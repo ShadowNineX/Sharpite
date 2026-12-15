@@ -67,4 +67,4 @@ Local pages use intercepted resources. Remote content starts without bridge acce
 | `-p:SharpiteObfuscateJavaScript=true` | During Release publish, rename eligible local variables with the TypeScript compiler. Install TypeScript in `frontend/` for this option. Dynamic scope can make a file ineligible. |
 | `-p:SharpiteMinifyHtmlCss=true` | Apply conservative whitespace trimming to HTML and CSS during Release publish. |
 
-Native AOT and both transforms are off by default. Local packs include only the adapters present in `artifacts/native/<rid>/`. A multi-platform distribution needs the native outputs from each supported host before packing. No public packages have been released.
+Native AOT and both transforms are off by default. Local packs include only the adapters present in `artifacts/native/<rid>/`. A multi-platform distribution needs the native outputs from each supported host before packing. The generator loads Roslyn from the consuming .NET SDK because an SDK compiler binary can be specific to the machine that created the package. No public packages have been released.

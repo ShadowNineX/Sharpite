@@ -9,6 +9,9 @@
     <_SpTools Condition="'$(_SpSource)' != 'true'">$(MSBuildThisFileDirectory)../tools/</_SpTools>
     <_SpGenerator>$(_SpTools)generator/Sharpite.Generator.dll</_SpGenerator>
     <_SpRunner>$(_SpTools)runner/Sharpite.Cli.dll</_SpRunner>
+    <!-- Roslyn in the build SDK can be compiled for the packing OS. Resolve
+         it from the consumer's compiler installation on each build host. -->
+    <_SpCompilerDeps>$(MSBuildSDKsPath)/../Roslyn/bincore/csc.deps.json</_SpCompilerDeps>
     <_SpObfuscator>$(_SpTools)obfuscate/index.js</_SpObfuscator>
     <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
     <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
@@ -47,7 +50,8 @@
     <MakeDir Directories="$(_SpOut)" />
     <WriteLinesToFile File="$(_SpOut)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(_SpOut)/refs.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Exec Command="dotnet &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;" />
+    <Error Condition="!Exists('$(_SpCompilerDeps)')" Text="Cannot locate the .NET SDK C# compiler dependencies at $(_SpCompilerDeps)." />
+    <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;" />
     <Copy SourceFiles="$(_SpOut)/bindings.d.ts" DestinationFolder="$(BaseIntermediateOutputPath)Sharpite/types" SkipUnchangedFiles="true" />
     <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;" />
     <ItemGroup>

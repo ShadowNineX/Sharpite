@@ -27,7 +27,7 @@
   <Target Name="PackBuildTools">
     <ItemGroup>
       <TfmSpecificPackageFile Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/*.dll;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.deps.json;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.runtimeconfig.json" PackagePath="tools/runner/" />
-      <TfmSpecificPackageFile Include="../Sharpite.Generator/bin/$(Configuration)/net11.0/*.dll;../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.deps.json;../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.runtimeconfig.json" PackagePath="tools/generator/" />
+      <TfmSpecificPackageFile Include="../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.dll;../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.runtimeconfig.json" PackagePath="tools/generator/" />
       <TfmSpecificPackageFile Include="$(_Web)/dist/obfuscate/index.js;$(_Web)/dist/obfuscate/transform.js;$(_Web)/obfuscate/package.json" PackagePath="tools/obfuscate/" />
       <_NativeFiles Include="$(_Native)/**/sharpite_native.dll;$(_Native)/**/libsharpite_native.so;$(_Native)/**/libsharpite_native.dylib" />
       <TfmSpecificPackageFile Include="@(_NativeFiles)" PackagePath="runtimes/%(_NativeFiles.RecursiveDir)native/%(_NativeFiles.Filename)%(_NativeFiles.Extension)" />

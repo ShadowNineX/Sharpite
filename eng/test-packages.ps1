@@ -12,6 +12,15 @@ $env:NUGET_PACKAGES = "$test/packages"
 New-Item -ItemType Directory -Path $test | Out-Null
 Set-Content "$test/Directory.Build.props" '<Project />'
 $templates = Get-Item "$packages/Sharpite.Templates.*.nupkg"
+$framework = Get-Item "$packages/Sharpite.[0-9]*.nupkg"
+$archive = [IO.Compression.ZipFile]::OpenRead($framework.FullName)
+try {
+    if ($archive.Entries.FullName -match '(^|/)Microsoft\.CodeAnalysis[^/]*\.dll$') {
+        throw 'Packaging SDK-specific Roslyn binaries prevents using this package on other platforms.'
+    }
+} finally {
+    $archive.Dispose()
+}
 dotnet new install $templates.FullName
 foreach ($frontend in 'html', 'razor', 'vite') {
     $project = "$test/Example$frontend"
