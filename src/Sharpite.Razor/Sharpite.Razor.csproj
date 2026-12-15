@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Interactive Razor component hosting for Sharpite.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView" Version="11.0.1" GeneratePathProperty="true" />
+    <ProjectReference Include="../Sharpite/Sharpite.csproj" />
+    <EmbeddedResource Include="$(PkgMicrosoft_AspNetCore_Components_WebView)/staticwebassets/blazor.webview.js" LogicalName="Sharpite.Razor.Script" />
+  </ItemGroup>
+</Project>

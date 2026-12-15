@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <SharpiteFrontend>Razor</SharpiteFrontend>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Sharpite.Razor/Sharpite.Razor.csproj" />
+  </ItemGroup>
+  <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
+</Project>

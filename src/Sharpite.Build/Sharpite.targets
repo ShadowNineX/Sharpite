@@ -1,0 +1,73 @@
+<Project>
+  <PropertyGroup>
+    <SharpiteAssetMode Condition="'$(SharpiteAssetMode)' == ''">Embedded</SharpiteAssetMode>
+    <SharpiteFrontend Condition="'$(SharpiteFrontend)' == ''">Html</SharpiteFrontend>
+    <SharpiteSpa Condition="'$(SharpiteSpa)' == '' and '$(SharpiteFrontend)' != 'Html'">true</SharpiteSpa>
+    <SharpiteSpa Condition="'$(SharpiteSpa)' == ''">false</SharpiteSpa>
+    <_SpRoot>$(MSBuildThisFileDirectory)../../</_SpRoot>
+    <_SpSource Condition="Exists('$(MSBuildThisFileDirectory)../Sharpite.Generator/Sharpite.Generator.csproj')">true</_SpSource>
+    <_SpTools Condition="'$(_SpSource)' != 'true'">$(MSBuildThisFileDirectory)../tools/</_SpTools>
+    <_SpGenerator>$(_SpTools)generator/Sharpite.Generator.dll</_SpGenerator>
+    <_SpRunner>$(_SpTools)runner/Sharpite.Cli.dll</_SpRunner>
+    <_SpObfuscator>$(_SpTools)obfuscate/index.js</_SpObfuscator>
+    <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
+    <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
+    <DefaultItemExcludes>$(DefaultItemExcludes);frontend/node_modules/**;frontend/dist/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_SpSource)' == 'true'">
+    <_SpGenerator>$(_SpRoot)src/Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.dll</_SpGenerator>
+    <_SpRunner>$(_SpRoot)src/Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.dll</_SpRunner>
+    <_SpObfuscator>$(_SpRoot)web/dist/obfuscate/index.js</_SpObfuscator>
+    <_SpNative>$(_SpRoot)artifacts/native/$(_SpRid)</_SpNative>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_SpSource)' == 'true'">
+    <Content Include="$(_SpNative)/*sharpite_native.*" Exclude="$(_SpNative)/*.lib;$(_SpNative)/*.exp;$(_SpNative)/*.obj;$(_SpNative)/*.pdb"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="frontend/node_modules/**;frontend/dist/**" />
+    <Content Remove="frontend/**" Condition="'$(SharpiteFrontend)' != 'Razor'" />
+    <None Remove="frontend/**" />
+  </ItemGroup>
+
+  <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
+          DependsOnTargets="ResolveReferences;GenerateGlobalUsings"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_SpOut>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))</_SpOut>
+      <_SpDebug>false</_SpDebug>
+      <_SpDebug Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">true</_SpDebug>
+      <_SpObfuscate>false</_SpObfuscate>
+      <_SpMinify>false</_SpMinify>
+      <_SpObfuscate Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteObfuscateJavaScript)' == 'true'">true</_SpObfuscate>
+      <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
+    </PropertyGroup>
+    <MakeDir Directories="$(_SpOut)" />
+    <WriteLinesToFile File="$(_SpOut)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(_SpOut)/refs.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="dotnet &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;" />
+    <Copy SourceFiles="$(_SpOut)/bindings.d.ts" DestinationFolder="$(BaseIntermediateOutputPath)Sharpite/types" SkipUnchangedFiles="true" />
+    <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;" />
+    <ItemGroup>
+      <Compile Include="$(_SpOut)/Bindings.g.cs" />
+      <EmbeddedResource Include="$(_SpOut)/settings.txt" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Settings" />
+      <EmbeddedResource Include="$(_SpOut)/frontend.zip" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Assets" Condition="'$(SharpiteAssetMode)' == 'Embedded'" />
+    </ItemGroup>
+    <ReadLinesFromFile File="$(_SpOut)/external/.sharpite-assets" Condition="'$(SharpiteAssetMode)' == 'External'">
+      <Output TaskParameter="Lines" ItemName="_SpExternalFiles" />
+    </ReadLinesFromFile>
+    <ItemGroup Condition="'$(SharpiteAssetMode)' == 'External'">
+      <_SpExternalFiles Include=".sharpite-assets" />
+      <ContentWithTargetPath Include="$(_SpOut)/external/%(_SpExternalFiles.Identity)" Condition="Exists('$(_SpOut)/external/%(_SpExternalFiles.Identity)')"
+          TargetPath="frontend/%(_SpExternalFiles.Identity)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="SharpiteRun" AfterTargets="ComputeRunArguments" Condition="'$(Configuration)' == 'Debug' and '$(SharpiteDirect)' != 'true' and '$(DotNetWatch)' != 'true'">
+    <PropertyGroup>
+      <RunCommand>dotnet</RunCommand>
+      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(TargetPath)&quot;</RunArguments>
+      <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
+    </PropertyGroup>
+  </Target>
+</Project>

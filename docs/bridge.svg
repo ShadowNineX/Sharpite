@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="570" viewBox="0 0 1080 570" role="img" aria-labelledby="title description" font-family="Segoe UI, Arial, sans-serif">
+  <title id="title">Sharpite binding generation and call routing</title>
+  <desc id="description">Build tools turn explicit C# exports into a shared contract, then emit the JavaScript client, declarations and C# dispatcher. A request from the webview must pass the native sender and permission check before the service runs. Reject unknown senders. Recheck the target before replying.</desc>
+  <rect x="0" y="0" width="1080" height="570" rx="18" fill="#f5f8fc"/>
+  <text x="32" y="41" font-size="17" font-weight="700" fill="#395a88">BUILD   /   Generate both sides of the call</text>
+  <rect x="32" y="61" width="288" height="111" rx="12" fill="#e1ebfa"/>
+  <text x="52" y="94" font-size="21" font-weight="700" fill="#18375c">C# exports</text>
+  <text x="52" y="125" font-size="18" fill="#25476c">Exposed services and</text>
+  <text x="52" y="149" font-size="18" fill="#25476c">marked methods</text>
+  <line x1="333" y1="116" x2="369" y2="116" stroke="#516889" stroke-width="3"/>
+  <polygon points="367,109 381,116 367,123" fill="#516889"/>
+  <rect x="396" y="61" width="288" height="111" rx="12" fill="#e1ebfa"/>
+  <text x="416" y="94" font-size="21" font-weight="700" fill="#18375c">One contract</text>
+  <text x="416" y="125" font-size="18" fill="#25476c">Names, payloads, results</text>
+  <text x="416" y="149" font-size="18" fill="#25476c">and events</text>
+  <line x1="697" y1="116" x2="733" y2="116" stroke="#516889" stroke-width="3"/>
+  <polygon points="731,109 745,116 731,123" fill="#516889"/>
+  <rect x="760" y="61" width="288" height="111" rx="12" fill="#e1ebfa"/>
+  <text x="780" y="94" font-size="21" font-weight="700" fill="#18375c">Generated outputs</text>
+  <text x="780" y="125" font-size="18" fill="#25476c">JS client, TS declarations,</text>
+  <text x="780" y="149" font-size="18" fill="#25476c">C# dispatcher and JSON</text>
+  <line x1="32" y1="201" x2="1048" y2="201" stroke="#d1dce9" stroke-width="1"/>
+  <text x="32" y="241" font-size="17" font-weight="700" fill="#116557">RUNTIME   /   Read the current theme</text>
+  <rect x="32" y="261" width="288" height="120" rx="12" fill="#d9efe8"/>
+  <text x="52" y="297" font-size="21" font-weight="700" fill="#134d44">Webview</text>
+  <text x="52" y="330" font-size="18" fill="#20544d">A click calls the generated</text>
+  <text x="52" y="355" font-size="18" fill="#20544d">getTheme() function.</text>
+  <line x1="333" y1="320" x2="369" y2="320" stroke="#166f63" stroke-width="3"/>
+  <polygon points="367,313 381,320 367,327" fill="#166f63"/>
+  <rect x="396" y="261" width="288" height="120" rx="12" fill="#134d44"/>
+  <text x="416" y="297" font-size="21" font-weight="700" fill="#ffffff">Host permission check</text>
+  <text x="416" y="330" font-size="18" fill="#e3faf4">Verify window, document,</text>
+  <text x="416" y="355" font-size="18" fill="#e3faf4">frame, origin and grant.</text>
+  <text x="699" y="304" font-size="15" font-weight="700" fill="#116557">Allow</text>
+  <line x1="697" y1="320" x2="733" y2="320" stroke="#166f63" stroke-width="3"/>
+  <polygon points="731,313 745,320 731,327" fill="#166f63"/>
+  <rect x="760" y="261" width="288" height="120" rx="12" fill="#d9efe8"/>
+  <text x="780" y="297" font-size="21" font-weight="700" fill="#134d44">C# dispatcher</text>
+  <text x="780" y="330" font-size="18" fill="#20544d">Resolve IThemeSettings</text>
+  <text x="780" y="355" font-size="18" fill="#20544d">and call GetThemeAsync().</text>
+  <line x1="540" y1="389" x2="540" y2="421" stroke="#a3422e" stroke-width="3"/>
+  <polygon points="533,419 540,432 547,419" fill="#a3422e"/>
+  <text x="554" y="413" font-size="15" font-weight="700" fill="#97331e">Deny or unknown</text>
+  <rect x="396" y="440" width="288" height="58" rx="12" fill="#ffe5dc"/>
+  <text x="416" y="476" font-size="18" font-weight="700" fill="#88321f">Reject before dispatch</text>
+  <line x1="904" y1="390" x2="904" y2="526" stroke="#166f63" stroke-width="2"/>
+  <line x1="904" y1="526" x2="176" y2="526" stroke="#166f63" stroke-width="2"/>
+  <line x1="176" y1="526" x2="176" y2="402" stroke="#166f63" stroke-width="2"/>
+  <polygon points="169,405 176,391 183,405" fill="#166f63"/>
+  <text x="275" y="553" font-size="17" font-weight="700" fill="#116557">Reply only if the original document still has permission</text>
+</svg>

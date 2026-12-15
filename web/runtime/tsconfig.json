@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "none",
+    "moduleDetection": "legacy",
+    "types": [],
+    "lib": ["ES2022", "DOM"],
+    "rootDir": ".",
+    "outDir": "../dist/runtime",
+    "noEmitOnError": true
+  },
+  "files": ["bridge.ts"]
+}

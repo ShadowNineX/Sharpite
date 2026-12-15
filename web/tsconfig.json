@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": true,
+    "noEmitOnError": true,
+    "types": ["node"]
+  },
+  "include": ["obfuscate/*.ts", "vite/*.ts", "stage.ts"],
+  "exclude": ["**/dist/**", "**/node_modules/**"]
+}

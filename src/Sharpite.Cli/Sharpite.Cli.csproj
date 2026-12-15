@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ShouldBeValidatedAsExecutableReference>false</ShouldBeValidatedAsExecutableReference>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>sharpite</ToolCommandName>
+    <Description>Development runner for Sharpite desktop projects.</Description>
+  </PropertyGroup>
+</Project>

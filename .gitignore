@@ -1,0 +1,14 @@
+bin/
+obj/
+artifacts/
+.vs/
+.idea/
+node_modules/
+dist/
+*.user
+*.binlog
+TestResults/
+.github/modernize/.runtime/
+.fallow/
+.impeccable/
+.DS_Store

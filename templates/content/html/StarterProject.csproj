@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SharpiteFrontend>Html</SharpiteFrontend>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Sharpite" Version="0.1.0" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,371 @@
+#include "../include/sharpite.hpp"
+#include <gtk/gtk.h>
+#include <stdlib.h>
+#include <string.h>
+#include <webkit2/webkit2.h>
+
+typedef struct {
+  int id;
+  GtkWidget *window;
+  GtkWidget *box;
+  GtkWidget *menu;
+  WebKitWebView *view;
+  gboolean ready;
+  gboolean privileged;
+  char *origin;
+} Window;
+static sp_event_fn events;
+static sp_asset_fn assets;
+static GHashTable *windows;
+static GtkStatusIcon *tray;
+static GtkWidget *tray_menu;
+static gboolean quitting;
+static Window *lookup(int id) {
+  return windows ? g_hash_table_lookup(windows, GINT_TO_POINTER(id)) : NULL;
+}
+static int emit(int id, int kind, const char *v, const char *s) {
+  return events ? events(id, kind, v, s) : 0;
+}
+static gboolean wake_cb(gpointer p) {
+  (void)p;
+  emit(0, SP_WAKE, NULL, NULL);
+  return G_SOURCE_REMOVE;
+}
+SP void sp_wake(void) { g_idle_add(wake_cb, NULL); }
+static void response(void *ctx, int status, const char *mime, const void *bytes,
+                     int length) {
+  WebKitURISchemeRequest *r = ctx;
+  if (status != 200 || length < 0 || (!bytes && length)) {
+    GError *e = g_error_new_literal(g_quark_from_static_string("sharpite"),
+                                    status, "Asset unavailable");
+    webkit_uri_scheme_request_finish_error(r, e);
+    g_error_free(e);
+    return;
+  }
+  void *copy = g_memdup2(bytes, (gsize)length);
+  GInputStream *stream =
+      g_memory_input_stream_new_from_data(copy, length, g_free);
+  WebKitURISchemeResponse *response =
+      webkit_uri_scheme_response_new(stream, length);
+  webkit_uri_scheme_response_set_content_type(
+      response, mime ? mime : "application/octet-stream");
+  SoupMessageHeaders *headers =
+      soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+  soup_message_headers_append(headers, "Content-Security-Policy",
+                              "frame-src 'none'; child-src 'none'; object-src "
+                              "'none'; frame-ancestors 'none'");
+  /* WebKit takes ownership of the headers. */
+  webkit_uri_scheme_response_set_http_headers(response, headers);
+  webkit_uri_scheme_request_finish_with_response(r, response);
+  g_object_unref(response);
+  g_object_unref(stream);
+}
+static void scheme(WebKitURISchemeRequest *r, gpointer p) {
+  (void)p;
+  WebKitWebView *v = webkit_uri_scheme_request_get_web_view(r);
+  Window *w = g_object_get_data(G_OBJECT(v), "sharpite-window");
+  if (w && assets)
+    assets(w->id, webkit_uri_scheme_request_get_uri(r), r, response);
+  else
+    response(r, 404, NULL, NULL, 0);
+}
+static gboolean close_cb(GtkWidget *widget, GdkEvent *e, gpointer data) {
+  (void)widget;
+  (void)e;
+  Window *w = data;
+  return !quitting && emit(w->id, SP_CLOSING, NULL, NULL);
+}
+static void destroyed(GtkWidget *widget, gpointer data) {
+  (void)widget;
+  Window *w = data;
+  int id = w->id;
+  g_hash_table_remove(windows, GINT_TO_POINTER(id));
+  emit(id, SP_CLOSED, NULL, NULL);
+  g_free(w->origin);
+  g_free(w);
+}
+static gboolean local(const char *uri) {
+  return uri && g_str_has_prefix(uri, "sharpite://localhost/");
+}
+static gboolean permitted(Window *w, const char *uri) {
+  if (!uri)
+    return FALSE;
+  if (!w->origin)
+    return local(uri);
+  return g_str_has_prefix(uri, w->origin) &&
+         (uri[strlen(w->origin)] == '/' || uri[strlen(w->origin)] == '\0' ||
+          uri[strlen(w->origin)] == '?' || uri[strlen(w->origin)] == '#');
+}
+static void message(WebKitUserContentManager *m, WebKitJavascriptResult *result,
+                    gpointer data) {
+  (void)m;
+  Window *w = data;
+  const char *uri = webkit_web_view_get_uri(w->view);
+  if (!w->privileged || !permitted(w, uri))
+    return;
+  JSCValue *v = webkit_javascript_result_get_js_value(result);
+  if (!jsc_value_is_string(v))
+    return;
+  char *text = jsc_value_to_string(v);
+  emit(w->id, SP_MESSAGE, text, uri);
+  g_free(text);
+}
+static gboolean policy(WebKitWebView *v, WebKitPolicyDecision *decision,
+                       WebKitPolicyDecisionType type, gpointer data) {
+  (void)v;
+  Window *w = data;
+  if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+    WebKitNavigationAction *a =
+        webkit_navigation_policy_decision_get_navigation_action(
+            WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    WebKitURIRequest *r = webkit_navigation_action_get_request(a);
+    const char *uri = webkit_uri_request_get_uri(r);
+    if ((w->privileged && !permitted(w, uri)) ||
+        emit(w->id, SP_NAVIGATING, uri, NULL)) {
+      webkit_policy_decision_ignore(decision);
+      return TRUE;
+    }
+  } else if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+    webkit_policy_decision_ignore(decision);
+    return TRUE;
+  }
+  return FALSE;
+}
+static void load(WebKitWebView *v, WebKitLoadEvent e, gpointer data) {
+  Window *w = data;
+  if (e == WEBKIT_LOAD_STARTED)
+    w->ready = FALSE;
+  if (e == WEBKIT_LOAD_FINISHED) {
+    w->ready = TRUE;
+    emit(w->id, SP_READY, webkit_web_view_get_uri(v), NULL);
+  }
+}
+SP int sp_init(sp_event_fn e, sp_asset_fn a) {
+  if (!e || !a || !gtk_init_check(NULL, NULL))
+    return 0;
+  events = e;
+  assets = a;
+  windows = g_hash_table_new(g_direct_hash, g_direct_equal);
+  webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
+                                         "sharpite", scheme, NULL, NULL);
+  return 1;
+}
+SP int sp_create(int id, const char *title, int width, int height,
+                 const char *url, const char *init_js) {
+  if (!windows || id <= 0 || lookup(id) || !url)
+    return 0;
+  Window *w = g_new0(Window, 1);
+  w->id = id;
+  w->privileged = local(url);
+  if (g_str_has_prefix(url, "http://127.0.0.1:")) {
+    const char *end = strchr(url + 17, '/');
+    w->origin = end ? g_strndup(url, end - url) : g_strdup(url);
+    w->privileged = TRUE;
+  }
+  w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  WebKitUserContentManager *m = webkit_user_content_manager_new();
+  if (w->privileged) {
+    webkit_user_content_manager_register_script_message_handler(m, "sharpite");
+    g_signal_connect(m, "script-message-received::sharpite",
+                     G_CALLBACK(message), w);
+  }
+  if (w->privileged && init_js) {
+    WebKitUserScript *s = webkit_user_script_new(
+        init_js, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+    webkit_user_content_manager_add_script(m, s);
+    webkit_user_script_unref(s);
+  }
+  w->view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(m));
+  g_object_unref(m);
+  g_object_set_data(G_OBJECT(w->view), "sharpite-window", w);
+  gtk_window_set_title(GTK_WINDOW(w->window), title ? title : "");
+  gtk_window_set_default_size(GTK_WINDOW(w->window), width, height);
+  w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_container_add(GTK_CONTAINER(w->window), w->box);
+  gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
+  g_signal_connect(w->window, "delete-event", G_CALLBACK(close_cb), w);
+  g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
+  g_signal_connect(w->view, "decide-policy", G_CALLBACK(policy), w);
+  g_signal_connect(w->view, "load-changed", G_CALLBACK(load), w);
+  g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
+  gtk_widget_show_all(w->window);
+  webkit_web_view_load_uri(w->view, url);
+  return 1;
+}
+SP void sp_send(int id, const char *message) {
+  Window *w = lookup(id);
+  if (!w || !w->privileged || !permitted(w, webkit_web_view_get_uri(w->view)) ||
+      !message)
+    return;
+  GString *js = g_string_new("globalThis.__sharpiteReceive(\"");
+  for (const unsigned char *p = (const unsigned char *)message; *p; p++) {
+    if (*p == '\\' || *p == '"') {
+      g_string_append_c(js, '\\');
+      g_string_append_c(js, *p);
+    } else if (*p < 32)
+      g_string_append_printf(js, "\\u%04x", *p);
+    else
+      g_string_append_c(js, *p);
+  }
+  g_string_append(js, "\")");
+  webkit_web_view_evaluate_javascript(w->view, js->str, -1, NULL, NULL, NULL,
+                                      NULL, NULL);
+  g_string_free(js, TRUE);
+}
+SP void sp_run(void) { gtk_main(); }
+static gboolean quit_cb(gpointer unused) {
+  (void)unused;
+  if (windows) {
+    GList *vals = g_hash_table_get_values(windows);
+    for (GList *p = vals; p; p = p->next)
+      gtk_widget_destroy(((Window *)p->data)->window);
+    g_list_free(vals);
+  }
+  if (tray) {
+    g_object_unref(tray);
+    tray = NULL;
+  }
+  if (gtk_main_level())
+    gtk_main_quit();
+  events = NULL;
+  assets = NULL;
+  return G_SOURCE_REMOVE;
+}
+SP void sp_quit(void) {
+  if (quitting)
+    return;
+  quitting = TRUE;
+  /* Do not destroy a webview while one of its native callbacks is active. */
+  g_idle_add(quit_cb, NULL);
+}
+SP void sp_show(int id) {
+  Window *w = lookup(id);
+  if (w) {
+    gtk_widget_show_all(w->window);
+    gtk_window_present(GTK_WINDOW(w->window));
+  }
+}
+SP void sp_hide(int id) {
+  Window *w = lookup(id);
+  if (w)
+    gtk_widget_hide(w->window);
+}
+SP void sp_close(int id) {
+  Window *w = lookup(id);
+  if (w)
+    gtk_window_close(GTK_WINDOW(w->window));
+}
+SP void sp_reload(int id) {
+  Window *w = lookup(id);
+  if (w)
+    webkit_web_view_reload(w->view);
+}
+static void activated(GtkMenuItem *item, gpointer data) {
+  int id = GPOINTER_TO_INT(data);
+  const char *index = g_object_get_data(G_OBJECT(item), "index");
+  emit(id, SP_MENU, index, NULL);
+}
+static GtkWidget *make_menu(int id, const char *text) {
+  GtkWidget *m = gtk_menu_new();
+  char **lines = g_strsplit(text ? text : "", "\n", -1);
+  for (int i = 0; lines[i]; i++) {
+    if (!*lines[i] && !lines[i + 1])
+      break;
+    GtkWidget *item = !strcmp(lines[i], "-")
+                          ? gtk_separator_menu_item_new()
+                          : gtk_menu_item_new_with_label(lines[i]);
+    g_object_set_data_full(G_OBJECT(item), "index", g_strdup_printf("%d", i),
+                           g_free);
+    g_signal_connect(item, "activate", G_CALLBACK(activated),
+                     GINT_TO_POINTER(id));
+    gtk_menu_shell_append(GTK_MENU_SHELL(m), item);
+  }
+  g_strfreev(lines);
+  gtk_widget_show_all(m);
+  return m;
+}
+static void popup(GtkStatusIcon *i, guint button, guint time, gpointer data) {
+  (void)i;
+  gtk_menu_popup(GTK_MENU(data), NULL, NULL, gtk_status_icon_position_menu, i,
+                 button, time);
+}
+SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
+  if (!tray)
+    tray = gtk_status_icon_new();
+  if (icon_path && *icon_path)
+    gtk_status_icon_set_from_file(tray, icon_path);
+  else
+    gtk_status_icon_set_from_icon_name(tray, "applications-system");
+  gtk_status_icon_set_tooltip_text(tray, tooltip);
+  if (tray_menu) {
+    g_signal_handlers_disconnect_by_func(tray, popup, tray_menu);
+    gtk_widget_destroy(tray_menu);
+  }
+  tray_menu = make_menu(0, menu);
+  g_signal_connect(tray, "popup-menu", G_CALLBACK(popup), tray_menu);
+  gtk_status_icon_set_visible(tray, TRUE);
+  return gtk_status_icon_is_embedded(tray);
+}
+SP int sp_menu(int id, const char *menu) {
+  Window *w = lookup(id);
+  if (!w)
+    return 0;
+  if (w->menu)
+    gtk_widget_destroy(w->menu);
+  w->menu = gtk_menu_bar_new();
+  char **lines = g_strsplit(menu ? menu : "", "\n", -1);
+  for (int i = 0; lines[i]; i++) {
+    if (!*lines[i] && !lines[i + 1])
+      break;
+    GtkWidget *item = !strcmp(lines[i], "-")
+                          ? gtk_separator_menu_item_new()
+                          : gtk_menu_item_new_with_label(lines[i]);
+    g_object_set_data_full(G_OBJECT(item), "index", g_strdup_printf("%d", i),
+                           g_free);
+    g_signal_connect(item, "activate", G_CALLBACK(activated),
+                     GINT_TO_POINTER(id));
+    gtk_menu_shell_append(GTK_MENU_SHELL(w->menu), item);
+  }
+  g_strfreev(lines);
+  gtk_box_pack_start(GTK_BOX(w->box), w->menu, FALSE, FALSE, 0);
+  gtk_widget_show_all(w->menu);
+  return 1;
+}
+SP void sp_notify(const char *title, const char *body) {
+  GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus)
+    return;
+  GVariantBuilder actions, hints;
+  g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+  g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+  g_dbus_connection_call(
+      bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+      "org.freedesktop.Notifications", "Notify",
+      g_variant_new("(susssasa{sv}i)", "Sharpite", 0, "", title ? title : "",
+                    body ? body : "", &actions, &hints, -1),
+      NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+  g_object_unref(bus);
+}
+SP void sp_alert(int id, const char *title, const char *body) {
+  Window *w = lookup(id);
+  GtkWidget *d = gtk_message_dialog_new(w ? GTK_WINDOW(w->window) : NULL,
+                                        GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
+                                        GTK_BUTTONS_OK, "%s", body ? body : "");
+  gtk_window_set_title(GTK_WINDOW(d), title ? title : "");
+  gtk_dialog_run(GTK_DIALOG(d));
+  gtk_widget_destroy(d);
+}
+SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
+  Window *w = lookup(id);
+  GtkWidget *d = gtk_file_chooser_dialog_new(
+      "Open", w ? GTK_WINDOW(w->window) : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
+      "Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT, NULL);
+  if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
+    char *p = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
+    reply(ctx, 200, "text/plain", p, (int)strlen(p));
+    g_free(p);
+  } else
+    reply(ctx, 204, NULL, NULL, 0);
+  gtk_widget_destroy(d);
+}

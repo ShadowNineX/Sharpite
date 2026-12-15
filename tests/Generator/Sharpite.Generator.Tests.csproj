@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <ProjectReference Include="../../src/Sharpite/Sharpite.csproj" />
+    <ProjectReference Include="../../src/Sharpite.Generator/Sharpite.Generator.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

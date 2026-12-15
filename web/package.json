@@ -1,0 +1,16 @@
+{
+  "name": "sharpite-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p runtime --noEmit",
+    "build": "tsc -p tsconfig.json && tsc -p runtime && bun ./stage.ts",
+    "test": "bun run build && node dist/obfuscate/test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

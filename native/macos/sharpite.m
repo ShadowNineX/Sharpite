@@ -1,0 +1,308 @@
+#include "../include/sharpite.hpp"
+#import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
+#import <WebKit/WebKit.h>
+#include <string.h>
+static sp_event_fn events;
+static sp_asset_fn assets;
+static NSMutableDictionary<NSNumber *, id> *windows;
+static NSStatusItem *tray;
+static BOOL quitting;
+static NSString *str(const char *s) {
+  return s ? [NSString stringWithUTF8String:s] : @"";
+}
+static int emit(int i, int k, NSString *v, NSString *s) {
+  return events ? events(i, k, v.UTF8String, s.UTF8String) : 0;
+}
+static BOOL local(NSURL *u) {
+  return [u.scheme.lowercaseString isEqualToString:@"sharpite"] &&
+         [u.host.lowercaseString isEqualToString:@"localhost"];
+}
+@interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
+                                WKScriptMessageHandler, WKURLSchemeHandler>
+@property int ident;
+@property NSWindow *window;
+@property WKWebView *view;
+@property NSMutableSet *tasks;
+@end
+static void reply_asset(void *context, int status, const char *mime,
+                        const void *bytes, int length) {
+  id<WKURLSchemeTask> task = (__bridge id<WKURLSchemeTask>)context;
+  if (status != 200 || length < 0 || (!bytes && length)) {
+    [task didFailWithError:[NSError errorWithDomain:@"Sharpite"
+                                               code:status
+                                           userInfo:nil]];
+    return;
+  }
+  NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)length];
+  NSURLResponse *response = [[NSURLResponse alloc] initWithURL:task.request.URL
+                                                      MIMEType:str(mime)
+                                         expectedContentLength:length
+                                              textEncodingName:nil];
+  [task didReceiveResponse:response];
+  [task didReceiveData:data];
+  [task didFinish];
+}
+@implementation SPWindow
+- (void)webView:(WKWebView *)webView
+    startURLSchemeTask:(id<WKURLSchemeTask>)task {
+  (void)webView;
+  if (assets && local(task.request.URL))
+    assets(self.ident, task.request.URL.absoluteString.UTF8String,
+           (__bridge void *)task, reply_asset);
+  else
+    reply_asset((__bridge void *)task, 404, NULL, NULL, 0);
+}
+- (void)webView:(WKWebView *)webView
+    stopURLSchemeTask:(id<WKURLSchemeTask>)task {
+  (void)webView;
+  (void)task;
+}
+- (BOOL)windowShouldClose:(id)sender {
+  (void)sender;
+  return quitting || !emit(self.ident, SP_CLOSING, nil, nil);
+}
+- (void)windowWillClose:(NSNotification *)n {
+  (void)n;
+  int i = self.ident;
+  [self.view.configuration.userContentController
+      removeScriptMessageHandlerForName:@"sharpite"];
+  self.view.navigationDelegate = nil;
+  [windows removeObjectForKey:@(i)];
+  emit(i, SP_CLOSED, nil, nil);
+}
+- (void)webView:(WKWebView *)webView
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:
+                        (void (^)(WKNavigationActionPolicy))handler {
+  (void)webView;
+  if (!action.targetFrame) {
+    handler(WKNavigationActionPolicyCancel);
+    return;
+  }
+  if (action.targetFrame.mainFrame &&
+      emit(self.ident, SP_NAVIGATING, action.request.URL.absoluteString, nil)) {
+    handler(WKNavigationActionPolicyCancel);
+    return;
+  }
+  handler(WKNavigationActionPolicyAllow);
+}
+- (void)webView:(WKWebView *)webView
+    didFinishNavigation:(WKNavigation *)navigation {
+  (void)navigation;
+  emit(self.ident, SP_READY, webView.URL.absoluteString, nil);
+}
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+  (void)controller;
+  if (!message.frameInfo.mainFrame ||
+      ![message.body isKindOfClass:NSString.class])
+    return;
+  NSURL *sender = message.frameInfo.request.URL;
+  NSURL *current = self.view.URL;
+  if (!sender || !current ||
+      ![sender.absoluteString isEqualToString:current.absoluteString])
+    return;
+  emit(self.ident, SP_MESSAGE, message.body, sender.absoluteString);
+}
+@end
+@interface SPMenu : NSObject
+@property int ident;
+- (void)click:(NSMenuItem *)item;
+@end
+@implementation SPMenu
+- (void)click:(NSMenuItem *)item {
+  emit(self.ident, SP_MENU, [NSString stringWithFormat:@"%ld", (long)item.tag],
+       nil);
+}
+@end
+static NSMutableArray *menuTargets;
+static NSMenu *makeMenu(int id, const char *text) {
+  NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+  SPMenu *target = [SPMenu new];
+  target.ident = id;
+  [menuTargets addObject:target];
+  NSArray *lines = [str(text) componentsSeparatedByString:@"\n"];
+  for (NSUInteger i = 0; i < lines.count; i++) {
+    NSString *line = lines[i];
+    if (!line.length && i + 1 == lines.count)
+      break;
+    if ([line isEqualToString:@"-"]) {
+      [m addItem:NSMenuItem.separatorItem];
+      continue;
+    }
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:line
+                                                  action:@selector(click:)
+                                           keyEquivalent:@""];
+    item.tag = (NSInteger)i;
+    item.target = target;
+    [m addItem:item];
+  }
+  return m;
+}
+SP int sp_init(sp_event_fn e, sp_asset_fn a) {
+  if (!e || !a || !NSThread.isMainThread)
+    return 0;
+  events = e;
+  assets = a;
+  windows = [NSMutableDictionary new];
+  menuTargets = [NSMutableArray new];
+  [NSApplication sharedApplication];
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  return 1;
+}
+SP int sp_create(int id, const char *title, int width, int height,
+                 const char *url, const char *init_js) {
+  if (!windows || id <= 0 || windows[@(id)])
+    return 0;
+  NSURL *u = [NSURL URLWithString:str(url)];
+  if (!u)
+    return 0;
+  SPWindow *w = [SPWindow new];
+  w.ident = id;
+  WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+  [config setURLSchemeHandler:w forURLScheme:@"sharpite"];
+  [config.userContentController addScriptMessageHandler:w name:@"sharpite"];
+  if (init_js) {
+    WKUserScript *script = [[WKUserScript alloc]
+          initWithSource:str(init_js)
+           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES];
+    [config.userContentController addUserScript:script];
+  }
+  w.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
+                              configuration:config];
+  w.view.navigationDelegate = w;
+  w.window = [[NSWindow alloc]
+      initWithContentRect:NSMakeRect(0, 0, width, height)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                          NSWindowStyleMaskResizable |
+                          NSWindowStyleMaskMiniaturizable
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  w.window.releasedWhenClosed = NO;
+  w.window.title = str(title);
+  w.window.contentView = w.view;
+  w.window.delegate = w;
+  windows[@(id)] = w;
+  [w.window center];
+  [w.window makeKeyAndOrderFront:nil];
+  [w.view loadRequest:[NSURLRequest requestWithURL:u]];
+  return 1;
+}
+SP void sp_send(int id, const char *message) {
+  SPWindow *w = windows[@(id)];
+  if (!w || !message)
+    return;
+  NSData *json =
+      [NSJSONSerialization dataWithJSONObject:@[ str(message) ]
+                                      options:NSJSONWritingFragmentsAllowed
+                                        error:nil];
+  NSString *array = [[NSString alloc] initWithData:json
+                                          encoding:NSUTF8StringEncoding];
+  NSString *script = [NSString
+      stringWithFormat:@"globalThis.__sharpiteReceive(%@ [0])", array];
+  [w.view evaluateJavaScript:script completionHandler:nil];
+}
+SP void sp_run(void) {
+  [NSApp activateIgnoringOtherApps:YES];
+  [NSApp run];
+}
+SP void sp_wake(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    emit(0, SP_WAKE, nil, nil);
+  });
+}
+SP void sp_quit(void) {
+  quitting = YES;
+  for (SPWindow *w in windows.allValues.copy)
+    [w.window close];
+  if (tray) {
+    [NSStatusBar.systemStatusBar removeStatusItem:tray];
+    tray = nil;
+  }
+  events = NULL;
+  assets = NULL;
+  [NSApp stop:nil];
+  NSEvent *event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                      location:NSZeroPoint
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:0
+                                       context:nil
+                                       subtype:0
+                                         data1:0
+                                         data2:0];
+  [NSApp postEvent:event atStart:NO];
+}
+SP void sp_show(int id) {
+  SPWindow *w = windows[@(id)];
+  [w.window makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+}
+SP void sp_hide(int id) {
+  SPWindow *w = windows[@(id)];
+  [w.window orderOut:nil];
+}
+SP void sp_close(int id) {
+  SPWindow *w = windows[@(id)];
+  [w.window performClose:nil];
+}
+SP void sp_reload(int id) {
+  SPWindow *w = windows[@(id)];
+  [w.view reload];
+}
+SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
+  if (!tray)
+    tray = [NSStatusBar.systemStatusBar
+        statusItemWithLength:NSVariableStatusItemLength];
+  tray.button.toolTip = str(tooltip);
+  NSImage *image = icon_path && *icon_path
+                       ? [[NSImage alloc] initWithContentsOfFile:str(icon_path)]
+                       : [NSImage imageNamed:NSImageNameApplicationIcon];
+  tray.button.image = image;
+  tray.menu = makeMenu(0, menu);
+  return tray != nil;
+}
+SP int sp_menu(int id, const char *menu) {
+  if (!windows[@(id)])
+    return 0;
+  NSMenu *root = [[NSMenu alloc] initWithTitle:@""];
+  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@""
+                                                action:nil
+                                         keyEquivalent:@""];
+  item.submenu = makeMenu(id, menu);
+  [root addItem:item];
+  NSApp.mainMenu = root;
+  return 1;
+}
+SP void sp_notify(const char *title, const char *body) {
+  UNUserNotificationCenter *c =
+      UNUserNotificationCenter.currentNotificationCenter;
+  UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+  content.title = str(title);
+  content.body = str(body);
+  [c addNotificationRequest:[UNNotificationRequest
+                                requestWithIdentifier:NSUUID.UUID.UUIDString
+                                              content:content
+                                              trigger:nil]
+      withCompletionHandler:nil];
+}
+SP void sp_alert(int id, const char *title, const char *body) {
+  (void)id;
+  NSAlert *alert = [NSAlert new];
+  alert.messageText = str(title);
+  alert.informativeText = str(body);
+  [alert runModal];
+}
+SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
+  (void)id;
+  NSOpenPanel *panel = NSOpenPanel.openPanel;
+  panel.canChooseFiles = YES;
+  panel.canChooseDirectories = NO;
+  if ([panel runModal] == NSModalResponseOK) {
+    const char *path = panel.URL.path.UTF8String;
+    reply(ctx, 200, "text/plain", path, (int)strlen(path));
+  } else
+    reply(ctx, 204, NULL, NULL, 0);
+}

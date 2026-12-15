@@ -1,0 +1,28 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #162e2b; background: #f5f6ef; font: 16px/1.5 system-ui, sans-serif }
+header, footer, .brand, form, .secondary { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+header { padding: 17px 6%; border-bottom: 1px solid #d6ddd4; background: #fff }
+.brand { font-size: 22px; font-weight: 720; letter-spacing: -.8px }
+#status, .eyebrow { color: #126249; font-weight: 650; font-size: 13px }
+main { width: min(920px, 88%); margin: clamp(24px, 6vh, 68px) auto }
+.eyebrow { letter-spacing: 1.8px; margin: 0 }
+h1 { font-size: clamp(40px, 6vw, 68px); line-height: 1.1; letter-spacing: -.06em; margin: 12px 0 }
+.intro, footer { color: #536462 }
+.intro { margin: 0 0 32px }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px,100%), 1fr)); gap: 20px }
+section { padding: 26px; border: 1px solid #dae1d7; background: white; border-radius: 18px }
+h2 { font-size: 21px; margin: 0 0 18px; letter-spacing: -.6px }
+label { font-size: 14px; font-weight: 550 }
+form { margin-top: 6px }
+button, input { font: inherit; padding: 11px 16px; border-radius: 9px; border: 1px solid #cad6d0; min-width: 0 }
+input { flex: 1 }
+button { color: white; background: #11644e; font-weight: 600; cursor: pointer; border-color: transparent }
+button:hover { background: #0a4938 }
+:focus-visible { outline: 3px solid #cf7400; outline-offset: 3px }
+.secondary { margin: 10px 0; width: 100%; color: #153f36; background: #edf4ef; text-align: left }
+.secondary:hover { background: #d7eddf }
+.secondary span { font-size: 19px }
+output { display: block; min-height: 22px; color: #236a58; margin: 13px 0; overflow-wrap: anywhere }
+#greeting { font-size: 21px; font-weight: 600 }
+footer { margin-top: 23px; font-size: 14px }
+#exit { color: #394a44; background: transparent; padding: 6px 0; text-decoration: underline }

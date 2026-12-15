@@ -1,0 +1,68 @@
+# Sharpite desktop preview
+
+[Product decisions](plan.md) · [Technical design](architecture.md) · [Release checks](roadmap.md)
+
+## What runs today
+
+Sharpite targets .NET 11. The system backend has native adapters for Win32 and WebView2, GTK 3 and WebKitGTK 4.1, and AppKit and WKWebView. The adapters share a C ABI in `native/include/sharpite.hpp`. The host uses direct platform APIs so it can check navigation and message sources before calling .NET.
+
+| Feature | Current coverage |
+| --- | --- |
+| Windows x64 | The HTML, Vite and Razor demo windows pass automated smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
+| Linux x64 | All three demos passed under Ubuntu in WSLg using software rendering. A GTK scale-factor diagnostic appeared during the tray-enabled HTML test. Desktop tray availability varies. |
+| macOS | The adapter source is present. Building and exercising it on Intel and Apple Silicon remain release checks. |
+| Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings and failed the interactive check. |
+| Later releases | Bundled Chromium, bidirectional Razor integration with React, Vue and Svelte, Android, installers and updates remain on the roadmap. |
+
+## Building and testing
+
+From the repository root, run `pwsh ./eng/build.ps1`. This restores Bun dependencies, compiles the framework TypeScript, installs the local Vite plugin into the demo, restores .NET packages, builds the native adapter for this host and builds the solution. The ordering matters because the local plugin exports files in `dist/`.
+
+```powershell
+dotnet run --project samples/Sharpite.Demo
+dotnet run --project samples/Sharpite.ViteDemo
+dotnet run --project samples/Sharpite.RazorDemo
+```
+
+Run each command separately. The desktop demo exercises a generated C# greeting, an event sent to subscribed windows, a typed frontend request, a file picker, a notification and a replacement tray menu. Use `-- --no-tray` to disable the tray. On Windows, notifications use the tray icon. For automatic verification use `-- --smoke`. Each demo exits with a nonzero code if the round trip fails.
+
+The CI entry point is `pwsh ./eng/build.ps1 -Test -Pack -PublishTests`. The Windows and Linux jobs use the same commands. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
+
+- Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
+- Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.
+- `bun run --cwd web check` type-checks the runtime, Vite plugin and obfuscator. `bun run --cwd web test` builds them and tests the transformation. JavaScript emitted by TypeScript is a build product. The HTML demo and template intentionally use plain JavaScript so their users can skip frontend tooling.
+- `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the template in an isolated CLI home, generates HTML, Razor and Vite projects, and builds them against the local packages. The Vite check substitutes the local plugin in the disposable project until `@sharpite/vite` is published.
+
+## App layout and bindings
+
+Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite` and `--frontend razor`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite, point `@sharpite/vite` at the built `web/vite` folder and run `bun install` in `frontend/`.
+
+A Debug `dotnet run` launches the package's development session. The `sharpite dev` tool calls that same path. Plain HTML edits reload the view, Vite owns frontend HMR and C# or Razor source edits rebuild and restart the app. A restart loses in-memory state. IDE debugging through the handoff needs separate verification.
+
+```csharp
+var builder = SharpiteApp.CreateBuilder(args);
+builder.Services.AddSingleton<ISettings, Settings>();
+builder.Expose<ISettings>()
+    .MainWindow(window => window.Title("Settings"))
+    .UseTray(tray => tray.Menu(menu => menu
+        .Item("Preferences", app => app.MainWindow.Show())
+        .Quit("Exit")));
+```
+
+`UseTray()` supplies Open and Quit and hides the main window on close when a tray is available. `Menu(...)` replaces the full menu. It may omit either or both items. Supply a way to restore or exit if you hide the window.
+
+`[JsFunction]` exports one method. `Expose<T>()` exposes a registered service contract. Use `[JsIgnore]` or `[JsName("name")]` for exceptions. A Roslyn build tool writes C# dispatchers, JSON metadata, JavaScript and TypeScript declarations. Editor declarations go to `obj/Sharpite/types/bindings.d.ts`. An `IEvent` carries a typed notification and an `IRequest<TResult>` asks the targeted frontend for a result. See the [demo service](../samples/Sharpite.Demo/backend/Program.cs) and [frontend](../samples/Sharpite.Demo/frontend/main.js) for both directions.
+
+## Origins and publishing
+
+Local pages use intercepted resources. Remote content starts without bridge access. A remote window needs `Navigate("https://example.org/")` and an exact grant such as `AllowOrigin("https://example.org", "settings.read")` for a method. Linux always disables the remote bridge. Grant only the names required by a site you control. The managed tests cover exact origins and document retirement. A full live cross-origin, redirect and subframe test matrix is still required before deploying remote bindings.
+
+| Publish option | Behavior |
+| --- | --- |
+| Default | The frontend is embedded. The system engine is used. Deployment still needs the native adapter. |
+| `-p:SharpiteAssetMode=External` | Include `frontend/` beside the application. Keep its `.sharpite-assets` manifest and matching generated bindings together. The contract check detects incompatible generated declarations. It does not authenticate modified files. |
+| `-p:PublishAot=true -r win-x64` | Compile the HTML or Vite host to native code. Change the RID for a different build host. Native compilation does not protect secrets. |
+| `-p:SharpiteObfuscateJavaScript=true` | During Release publish, rename eligible local variables with the TypeScript compiler. Install TypeScript in `frontend/` for this option. Dynamic scope can make a file ineligible. |
+| `-p:SharpiteMinifyHtmlCss=true` | Apply conservative whitespace trimming to HTML and CSS during Release publish. |
+
+Native AOT and both transforms are off by default. Local packs include only the adapters present in `artifacts/native/<rid>/`. A multi-platform distribution needs the native outputs from each supported host before packing. No public packages have been released.

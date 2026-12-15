@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/Framework/">
+    <Project Path="src/Sharpite/Sharpite.csproj" />
+    <Project Path="src/Sharpite.Razor/Sharpite.Razor.csproj" />
+  </Folder>
+  <Folder Name="/Tooling/">
+    <Project Path="src/Sharpite.Generator/Sharpite.Generator.csproj" />
+    <Project Path="src/Sharpite.Cli/Sharpite.Cli.csproj" />
+    <Project Path="templates/Sharpite.Templates.csproj" />
+  </Folder>
+  <Folder Name="/Samples/">
+    <Project Path="samples/Sharpite.Demo/Sharpite.Demo.csproj" />
+    <Project Path="samples/Sharpite.RazorDemo/Sharpite.RazorDemo.csproj" />
+    <Project Path="samples/Sharpite.ViteDemo/Sharpite.ViteDemo.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="tests/Generator/Sharpite.Generator.Tests.csproj" />
+    <Project Path="tests/Sharpite.Tests/Sharpite.Tests.csproj" />
+  </Folder>
+</Solution>

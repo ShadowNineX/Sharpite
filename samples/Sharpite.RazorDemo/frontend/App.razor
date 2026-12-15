@@ -1,0 +1,28 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@inject SharpiteApp Desktop
+
+<h1>Sharpite Razor demo</h1>
+<p>Count: @count</p>
+<button @onclick="Increment">Click me</button>
+
+@code {
+    private int count;
+    private void Increment() => count++;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Environment.GetCommandLineArgs().Contains("--smoke")) return;
+        if (firstRender)
+        {
+            try { await JS.InvokeVoidAsync("testCounter"); }
+            catch (JSException ex) { Console.Error.WriteLine(ex.Message); Desktop.Quit(); }
+        }
+        else if (count == 1)
+        {
+            Console.WriteLine("PASS: Razor component rendered, received a DOM click and rerendered");
+            Environment.ExitCode = 0;
+            Desktop.Quit();
+        }
+    }
+}

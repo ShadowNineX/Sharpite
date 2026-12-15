@@ -1,0 +1,59 @@
+#Requires -Version 7.3
+[CmdletBinding()]
+param([switch] $Test, [switch] $Pack, [switch] $PublishTests)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_NOLOGO = '1'
+$rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+
+Push-Location "$PSScriptRoot/.."
+try {
+    bun install --cwd web --frozen-lockfile
+    if ($Test) {
+        bun run --cwd web check
+        bun run --cwd web test
+    } else {
+        bun run --cwd web build
+    }
+    $vite = 'samples/Sharpite.ViteDemo/frontend'
+    bun install --cwd $vite --frozen-lockfile
+    dotnet restore Sharpite.slnx -m:1
+    switch ($rid) {
+        'win-x64' { & ./native/windows/build.ps1 }
+        'linux-x64' { sh native/linux/build.sh "artifacts/native/$rid" }
+        { $_ -in 'osx-x64', 'osx-arm64' } { sh native/macos/build.sh "artifacts/native/$rid" }
+        default { throw "Unsupported desktop architecture $rid." }
+    }
+
+    dotnet build Sharpite.slnx --no-restore -m:1 -p:UseSharedCompilation=false
+    if ($Test) {
+        node "$vite/node_modules/typescript/bin/tsc" -p $vite
+        dotnet test --solution Sharpite.slnx --no-build
+        foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo') {
+            dotnet run --project "samples/$app" --no-build -- --smoke
+        }
+        dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --no-tray
+    }
+
+    if ($Pack) {
+        foreach ($project in 'src/Sharpite', 'src/Sharpite.Razor', 'src/Sharpite.Cli', 'templates/Sharpite.Templates.csproj') {
+            dotnet pack $project -c Release -m:1 --no-restore -p:UseSharedCompilation=false -o artifacts/packages
+        }
+        if ($Test) { pwsh -NoProfile -File ./eng/test-packages.ps1 }
+    }
+
+    if ($PublishTests) {
+        $publish = @('-c', 'Release', '-m:1', '-p:UseSharedCompilation=false')
+        dotnet publish samples/Sharpite.Demo @publish -p:SharpiteAssetMode=External -o artifacts/demo-external
+        dotnet artifacts/demo-external/Sharpite.Demo.dll --smoke --no-tray
+        $exe = if ($IsWindows) { '.exe' } else { '' }
+        dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -o artifacts/demo-aot
+        & "./artifacts/demo-aot/Sharpite.Demo$exe" --smoke --no-tray
+        dotnet publish samples/Sharpite.ViteDemo @publish -r $rid -p:PublishAot=true -p:SharpiteObfuscateJavaScript=true -p:SharpiteMinifyHtmlCss=true -o artifacts/vite-aot
+        & "./artifacts/vite-aot/Sharpite.ViteDemo$exe" --smoke
+    }
+} finally {
+    Pop-Location
+}

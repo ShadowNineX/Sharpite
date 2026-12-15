@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Sharpite",
+  "identity": "Sharpite.Templates.App",
+  "name": "Sharpite desktop app",
+  "shortName": "sharpite",
+  "description": "A desktop app with HTML, Vite, or Razor frontend.",
+  "classifications": ["Desktop", "Web"],
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "StarterProject",
+  "defaultName": "SharpiteApp",
+  "symbols": {
+    "frontend": {
+      "type": "parameter", "datatype": "choice", "displayName": "Frontend", "description": "Choose the frontend technology.", "defaultValue": "html",
+      "choices": [ { "choice": "html", "description": "Plain HTML and JavaScript" }, { "choice": "vite", "description": "Vite and TypeScript" }, { "choice": "razor", "description": "Interactive Razor components" } ]
+    }
+  },
+  "sources": [
+    { "source": "./html/", "target": "./", "condition": "(frontend == \"html\")" },
+    { "source": "./vite/", "target": "./", "condition": "(frontend == \"vite\")" },
+    { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" }
+  ],
+  "primaryOutputs": [{ "path": "StarterProject.csproj" }]
+}
