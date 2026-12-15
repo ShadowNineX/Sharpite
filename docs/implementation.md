@@ -32,7 +32,7 @@ The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.
 
 - Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
 - Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.
-- `bun run --cwd web check` type-checks the runtime, Vite plugin and obfuscator. `bun run --cwd web test` builds them and tests the transformation. JavaScript emitted by TypeScript is a build product. The HTML demo and template intentionally use plain JavaScript so their users can skip frontend tooling.
+- `bun run --cwd web check` type-checks the runtime, Vite plugin, obfuscator and tests. `bun run --cwd web test` builds the web tools and runs Vitest against the obfuscator, compiled CLI, TypeBox schema and bundled bridge. The HTML demo and template intentionally use plain JavaScript so their users can skip frontend tooling.
 - `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the template in an isolated CLI home, generates HTML, Razor and Vite projects, and builds them against the local packages. The Vite check substitutes the local plugin in the disposable project until `@sharpite/vite` is published.
 
 ## App layout and bindings
@@ -56,6 +56,8 @@ builder.Expose<ISettings>()
 `[JsFunction]` exports one method. `Expose<T>()` exposes a registered service contract. Use `[JsIgnore]` or `[JsName("name")]` for exceptions. A Roslyn build tool writes C# dispatchers, JSON metadata, JavaScript and TypeScript declarations. Editor declarations go to `obj/Sharpite/types/bindings.d.ts`. An `IEvent` carries a typed notification and an `IRequest<TResult>` asks the targeted frontend for a result. See the [demo service](../samples/Sharpite.Demo/backend/Program.cs) and [frontend](../samples/Sharpite.Demo/frontend/main.js) for both directions.
 
 ## Origins and publishing
+
+The webview receives one self-contained script. TypeBox validates each incoming host envelope before the bridge can resolve a call, emit an event, dispatch a request or deliver a Razor message. The TypeScript type is inferred from that schema. The document ID must match the current page. Replies must also match both the pending call ID and the method name. Payload types belong to the generated application contract.
 
 Local pages use intercepted resources. Remote content starts without bridge access. A remote window needs `Navigate("https://example.org/")` and an exact grant such as `AllowOrigin("https://example.org", "settings.read")` for a method. Linux always disables the remote bridge. Grant only the names required by a site you control. The managed tests cover exact origins and document retirement. A full live cross-origin, redirect and subframe test matrix is still required before deploying remote bindings.
 

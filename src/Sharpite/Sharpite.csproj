@@ -11,7 +11,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageDownload Include="Microsoft.Web.WebView2" Version="[1.0.3719.77]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <EmbeddedResource Include="../../web/dist/runtime/bridge.js" LogicalName="Sharpite.Bridge" />
-    <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/*.ts;$(_Web)/tsconfig.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" />
+    <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
     <None Include="../Sharpite.Build/Sharpite.targets" Pack="true" PackagePath="build/Sharpite.targets" />
     <ProjectReference Include="../Sharpite.Cli/Sharpite.Cli.csproj;../Sharpite.Generator/Sharpite.Generator.csproj"
                       Private="false" PrivateAssets="all" ReferenceOutputAssembly="false"

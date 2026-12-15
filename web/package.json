@@ -5,12 +5,16 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "check": "tsc -p tsconfig.json --noEmit && tsc -p runtime --noEmit",
-    "build": "tsc -p tsconfig.json && tsc -p runtime && bun ./stage.ts",
-    "test": "bun run build && node dist/obfuscate/test.js"
+    "build": "tsc -p tsconfig.build.json && tsc -p runtime && bun build runtime/bridge.ts --target browser --format iife --minify --outfile dist/runtime/bridge.js && bun ./stage.ts",
+    "test": "bun run build && vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "5.9.3",
-    "vite": "7.3.8"
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "typebox": "1.4.9"
   }
 }

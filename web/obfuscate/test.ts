@@ -1,9 +1,9 @@
-import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
 import obfuscate from './index.js';
 
 const source = `
@@ -15,25 +15,60 @@ export function calculate(input) {
   return [object.value, object.fixed, inner(value), publicName];
 }
 `;
-const output = obfuscate(source, 'fixture.js');
-assert.notEqual(output, source);
-assert.match(output, /export function calculate/);
-const load = (text: string): Promise<{ calculate(input: number): unknown }> => import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'));
-assert.deepEqual((await load(output)).calculate(4), (await load(source)).calculate(4));
-assert.match(output, /fixed:/);
-assert.equal(obfuscate('function f() { const value = 2; return eval("value"); }'), 'function f() { const value = 2; return eval("value"); }');
-assert.throws(() => obfuscate('function {'), /invalid JavaScript/);
 
-const dir = await mkdtemp(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
-const input = path.join(dir, 'input.js');
-const result = path.join(dir, 'output.js');
-await writeFile(input, source);
-const cli = fileURLToPath(new URL('./transform.js', import.meta.url));
-const run = spawnSync(process.execPath, [cli, input, result], { cwd: process.cwd(), encoding: 'utf8' });
-assert.equal(run.status, 0, run.stderr);
-assert.deepEqual((await load(await readFile(result, 'utf8'))).calculate(4), (await load(source)).calculate(4));
-assert.notEqual(spawnSync(process.execPath, [cli, input, input], { cwd: process.cwd() }).status, 0);
-const missingProvider = spawnSync(process.execPath, [cli, input, result], { cwd: dir, encoding: 'utf8' });
-assert.notEqual(missingProvider.status, 0);
-assert.match(missingProvider.stderr, /requires TypeScript/);
-console.log('Obfuscator tests passed.');
+const cli = fileURLToPath(new URL('../dist/obfuscate/transform.js', import.meta.url));
+
+async function calculate(script: string) {
+  const url = 'data:text/javascript;base64,' + Buffer.from(script).toString('base64');
+  const module: { calculate(input: number): unknown } = await import(/* @vite-ignore */ url);
+  return module.calculate(4);
+}
+
+describe('obfuscate', () => {
+  it('renames locals while preserving exports, shorthand keys and nested scopes', async () => {
+    const output = obfuscate(source, 'fixture.js');
+    expect(output).not.toContain('const value =');
+    expect(output).toContain('export function calculate');
+    expect(output).toContain('fixed:');
+    expect(await calculate(output)).toEqual([5, 5, 10, 'exported']);
+  });
+
+  it('keeps names visible to eval intact', () => {
+    const script = 'function f() { const value = 2; return eval("value"); }';
+    expect(obfuscate(script)).toBe(script);
+  });
+
+  it('rejects invalid JavaScript', () => {
+    expect(() => obfuscate('function {')).toThrow(/invalid JavaScript/);
+  });
+});
+
+describe('obfuscation CLI', () => {
+  it('writes an executable module and preserves the input file', async () => {
+    await using dir = await mkdtempDisposable(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
+    const input = path.join(dir.path, 'input.js');
+    const output = path.join(dir.path, 'output.js');
+    await writeFile(input, source);
+    const run = spawnSync(process.execPath, [cli, input, output], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    expect(await calculate(await readFile(output, 'utf8'))).toEqual(await calculate(source));
+    expect(await readFile(input, 'utf8')).toBe(source);
+  });
+
+  it('refuses to overwrite the input', () => {
+    const run = spawnSync(process.execPath, [cli, 'input.js', 'input.js'], { encoding: 'utf8' });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('paths must differ');
+  });
+
+  it('explains how to fix a missing TypeScript dependency', async () => {
+    await using dir = await mkdtempDisposable(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
+    await writeFile(path.join(dir.path, 'input.js'), source);
+    const run = spawnSync(process.execPath, [cli, 'input.js', 'output.js'], {
+      cwd: dir.path,
+      encoding: 'utf8',
+    });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/requires TypeScript/);
+  });
+});

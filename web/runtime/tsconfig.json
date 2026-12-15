@@ -2,13 +2,12 @@
   "compilerOptions": {
     "strict": true,
     "target": "ES2022",
-    "module": "none",
-    "moduleDetection": "legacy",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "types": [],
     "lib": ["ES2022", "DOM"],
     "rootDir": ".",
-    "outDir": "../dist/runtime",
-    "noEmitOnError": true
+    "noEmit": true
   },
   "files": ["bridge.ts"]
 }

@@ -1,4 +1,6 @@
-// Injected as a classic script. The host substitutes these constants for each window.
+import { readHostMessage } from './protocol.js';
+
+// Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
 declare const SHARPITE_RAZOR: boolean;
 declare const SHARPITE_TRACE: boolean;
@@ -7,16 +9,9 @@ interface HostPipe {
   postMessage(text: string): void;
   addEventListener?(event: "message", handler: (event: MessageEvent<string>) => void): void;
 }
-interface HostMessage {
-  documentId: string;
-  kind: "reply" | "request" | "event" | "navigate" | "razor";
-  id: number;
-  name: string;
-  data: unknown;
-  error?: string;
-}
 type Callback = (payload: unknown) => unknown;
 interface PendingCall {
+  name: string;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: number;
@@ -45,30 +40,29 @@ interface PendingCall {
     addEventListener("error", event => post("clientError", "", event.message));
     addEventListener("unhandledrejection", event => post("clientError", "", String(event.reason)));
   }
-  const receive = (text: string) => {
-    if (typeof text !== "string") return;
-    const message: HostMessage = JSON.parse(text);
-    if (message.documentId !== documentId) return;
-    const { kind, id, name, data, error } = message;
+  const receive = (text: unknown) => {
+    const message = readHostMessage(text);
+    if (!message || message.documentId !== documentId) return;
+    const { kind, id, name } = message;
     if (kind === "reply") {
       const call = pending.get(id);
-      if (!call) return;
+      if (!call || call.name !== name) return;
       pending.delete(id);
       clearTimeout(call.timer);
-      if (error) call.reject(new Error(error));
-      else call.resolve(data);
+      if ("error" in message) call.reject(new Error(message.error));
+      else call.resolve(message.data);
     } else if (kind === "event") {
       for (const fn of subscriptions.get(name) || []) {
-        try { fn(data); } catch (e) { console.error(e); }
+        try { fn(message.data); } catch (e) { console.error(e); }
       }
     } else if (kind === "request") {
       const handler = requests.get(name);
       if (!handler) return post("failure", name, "no_handler", id);
-      Promise.resolve().then(() => handler(data))
+      Promise.resolve().then(() => handler(message.data))
         .then(value => post("result", name, value, id))
         .catch(() => post("failure", name, "handler_failed", id));
-    } else if (kind === "razor" && typeof data === "string") razor?.(data);
-    else if (kind === "navigate" && typeof data === "string") location.assign(data);
+    } else if (kind === "razor") razor?.(message.data);
+    else if (kind === "navigate") location.assign(message.data);
   };
   Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
   pipe.addEventListener?.("message", e => receive(e.data));
@@ -82,7 +76,7 @@ interface PendingCall {
           reject(new Error("timeout"));
           post("cancel", name, null, id);
         }, 30000);
-        pending.set(id, { resolve, reject, timer });
+        pending.set(id, { name, resolve, reject, timer });
         try { post("invoke", name, args, id); }
         catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
       });

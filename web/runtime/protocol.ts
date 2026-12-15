@@ -1,0 +1,33 @@
+import Type, { type Static } from 'typebox';
+import { Check } from 'typebox/value';
+
+const nonEmpty = Type.String({ minLength: 1 });
+const correlationId = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const call = { documentId: nonEmpty, name: nonEmpty, id: correlationId };
+const strict = { additionalProperties: false };
+
+// Mirrors the host-to-page variants of Sharpite.Envelope. The application
+// contract determines the payload type for a call, request or event.
+const hostMessage = Type.Union([
+  Type.Object({ ...call, kind: Type.Literal('reply'), data: Type.Unknown() }, strict),
+  Type.Object({ ...call, kind: Type.Literal('reply'), error: nonEmpty }, strict),
+  Type.Object({ ...call, kind: Type.Literal('request'), data: Type.Unknown() }, strict),
+  Type.Object({
+    documentId: nonEmpty, kind: Type.Literal('event'), id: Type.Literal(0),
+    name: nonEmpty, data: Type.Unknown(),
+  }, strict),
+  Type.Object({
+    documentId: nonEmpty, kind: Type.Union([Type.Literal('navigate'), Type.Literal('razor')]),
+    id: Type.Literal(0), name: Type.Literal(''), data: Type.String(),
+  }, strict),
+]);
+
+export type HostMessage = Static<typeof hostMessage>;
+
+export function readHostMessage(text: unknown): HostMessage | undefined {
+  if (!Check(nonEmpty, text)) return;
+  let value: unknown;
+  try { value = JSON.parse(text); }
+  catch { return; }
+  return Check(hostMessage, value) ? value : undefined;
+}
