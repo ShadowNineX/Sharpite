@@ -8,6 +8,7 @@ let count = 0;
 window.addEventListener("unhandledrejection", ({ reason }) => show("status", reason.message));
 requests.getSelection.handle(() => window.getSelection()?.toString() || name());
 let lastSource;
+requests.getPulseState.handle(() => count + ":" + lastSource);
 events.pulse.on(({ source }) => {
   lastSource = source;
   show("response", "Received an event from " + source);
@@ -26,7 +27,11 @@ element("exit").onclick = () => demoService.exit();
 show("greeting", await greet(name()));
 show("status", "●  Connected");
 if (await isSmokeTest()) {
-  await demoService.sendPulse();
-  const selected = await demoService.readSelection();
-  await completeSmokeTest([element("greeting").textContent, lastSource, selected].join("|"));
+  if (location.search === "?preview") {
+    await completeSmokeTest("preview");
+  } else {
+    await demoService.sendPulse();
+    const selected = await demoService.readSelection();
+    await completeSmokeTest([element("greeting").textContent, lastSource, selected].join("|"));
+  }
 }

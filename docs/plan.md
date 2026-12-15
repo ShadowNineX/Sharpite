@@ -321,7 +321,7 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 
 **Proposed approach.** Use the same C# API in both modes. Resolve explicitly registered services through dependency injection. Generate calls to those services and [JSON serialization metadata](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/reflection-vs-source-generation) at build time. Test a published native app alongside a regular build, including allowed and denied calls.
 
-**Compatibility to verify.** Windows interop needs an AOT-compatible path such as a native C API or [source-generated COM](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation). For Razor, test a published desktop app on each target. Confirm that trimming preserves components, services, and event handlers. Native AOT support for this custom host is unverified.
+**Preview results.** HTML and Vite pass Native AOT smoke tests on Windows and Linux using the native C API. The Windows Razor AOT run failed before the counter became interactive. Use a managed publish for Razor. See [implementation status](implementation.md) for the remaining platform checks.
 
 ## System backend
 
@@ -347,5 +347,5 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 
 ## Open questions
 
-- The [roadmap](roadmap.md) tests three engineering questions early. Can each system webview verify a message sender? Can the Razor host publish with Native AOT? Can IDE debuggers attach to the app through the CLI handoff?
+- The [roadmap](roadmap.md) tracks three engineering questions. Can each system webview verify a message sender? What needs to change for Razor to run under Native AOT? Can IDE debuggers attach to the app through the CLI handoff?
 - For the mixed framework work after v1, how should developers mark components for reuse and specify their data and events across C# and JavaScript or TypeScript?

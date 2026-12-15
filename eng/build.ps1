@@ -34,7 +34,7 @@ try {
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo') {
             dotnet run --project "samples/$app" --no-build -- --smoke
         }
-        dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --no-tray
+        dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --two-windows
     }
 
     if ($Pack) {
@@ -48,6 +48,8 @@ try {
         $publish = @('-c', 'Release', '-m:1', '-p:UseSharedCompilation=false')
         dotnet publish samples/Sharpite.Demo @publish -p:SharpiteAssetMode=External -o artifacts/demo-external
         dotnet artifacts/demo-external/Sharpite.Demo.dll --smoke --no-tray
+        dotnet publish samples/Sharpite.RazorDemo @publish -o artifacts/razor-managed
+        dotnet artifacts/razor-managed/Sharpite.RazorDemo.dll --smoke
         $exe = if ($IsWindows) { '.exe' } else { '' }
         dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -o artifacts/demo-aot
         & "./artifacts/demo-aot/Sharpite.Demo$exe" --smoke --no-tray

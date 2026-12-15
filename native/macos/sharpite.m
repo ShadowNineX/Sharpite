@@ -21,9 +21,8 @@ static BOOL local(NSURL *u) {
 @interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
                                 WKScriptMessageHandler, WKURLSchemeHandler>
 @property int ident;
-@property NSWindow *window;
-@property WKWebView *view;
-@property NSMutableSet *tasks;
+@property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, strong) WKWebView *view;
 @end
 static void reply_asset(void *context, int status, const char *mime,
                         const void *bytes, int length) {
@@ -68,6 +67,8 @@ static void reply_asset(void *context, int status, const char *mime,
   [self.view.configuration.userContentController
       removeScriptMessageHandlerForName:@"sharpite"];
   self.view.navigationDelegate = nil;
+  self.window.contentView = nil;
+  self.view = nil;
   [windows removeObjectForKey:@(i)];
   emit(i, SP_CLOSED, nil, nil);
 }
@@ -117,10 +118,10 @@ static void reply_asset(void *context, int status, const char *mime,
 }
 @end
 static NSMutableArray *menuTargets;
-static NSMenu *makeMenu(int id, const char *text) {
+static NSMenu *makeMenu(int windowId, const char *text) {
   NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
   SPMenu *target = [SPMenu new];
-  target.ident = id;
+  target.ident = windowId;
   [menuTargets addObject:target];
   NSArray *lines = [str(text) componentsSeparatedByString:@"\n"];
   for (NSUInteger i = 0; i < lines.count; i++) {
@@ -151,15 +152,15 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
   return 1;
 }
-SP int sp_create(int id, const char *title, int width, int height,
+SP int sp_create(int windowId, const char *title, int width, int height,
                  const char *url, const char *init_js) {
-  if (!windows || id <= 0 || windows[@(id)])
+  if (!windows || windowId <= 0 || windows[@(windowId)])
     return 0;
   NSURL *u = [NSURL URLWithString:str(url)];
   if (!u)
     return 0;
   SPWindow *w = [SPWindow new];
-  w.ident = id;
+  w.ident = windowId;
   WKWebViewConfiguration *config = [WKWebViewConfiguration new];
   [config setURLSchemeHandler:w forURLScheme:@"sharpite"];
   [config.userContentController addScriptMessageHandler:w name:@"sharpite"];
@@ -184,14 +185,14 @@ SP int sp_create(int id, const char *title, int width, int height,
   w.window.title = str(title);
   w.window.contentView = w.view;
   w.window.delegate = w;
-  windows[@(id)] = w;
+  windows[@(windowId)] = w;
   [w.window center];
   [w.window makeKeyAndOrderFront:nil];
   [w.view loadRequest:[NSURLRequest requestWithURL:u]];
   return 1;
 }
-SP void sp_send(int id, const char *message) {
-  SPWindow *w = windows[@(id)];
+SP void sp_send(int windowId, const char *message) {
+  SPWindow *w = windows[@(windowId)];
   if (!w || !message)
     return;
   NSData *json =
@@ -235,21 +236,21 @@ SP void sp_quit(void) {
                                          data2:0];
   [NSApp postEvent:event atStart:NO];
 }
-SP void sp_show(int id) {
-  SPWindow *w = windows[@(id)];
+SP void sp_show(int windowId) {
+  SPWindow *w = windows[@(windowId)];
   [w.window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
 }
-SP void sp_hide(int id) {
-  SPWindow *w = windows[@(id)];
+SP void sp_hide(int windowId) {
+  SPWindow *w = windows[@(windowId)];
   [w.window orderOut:nil];
 }
-SP void sp_close(int id) {
-  SPWindow *w = windows[@(id)];
+SP void sp_close(int windowId) {
+  SPWindow *w = windows[@(windowId)];
   [w.window performClose:nil];
 }
-SP void sp_reload(int id) {
-  SPWindow *w = windows[@(id)];
+SP void sp_reload(int windowId) {
+  SPWindow *w = windows[@(windowId)];
   [w.view reload];
 }
 SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
@@ -264,14 +265,14 @@ SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
   tray.menu = makeMenu(0, menu);
   return tray != nil;
 }
-SP int sp_menu(int id, const char *menu) {
-  if (!windows[@(id)])
+SP int sp_menu(int windowId, const char *menu) {
+  if (!windows[@(windowId)])
     return 0;
   NSMenu *root = [[NSMenu alloc] initWithTitle:@""];
   NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@""
                                                 action:nil
                                          keyEquivalent:@""];
-  item.submenu = makeMenu(id, menu);
+  item.submenu = makeMenu(windowId, menu);
   [root addItem:item];
   NSApp.mainMenu = root;
   return 1;
@@ -288,15 +289,15 @@ SP void sp_notify(const char *title, const char *body) {
                                               trigger:nil]
       withCompletionHandler:nil];
 }
-SP void sp_alert(int id, const char *title, const char *body) {
-  (void)id;
+SP void sp_alert(int windowId, const char *title, const char *body) {
+  (void)windowId;
   NSAlert *alert = [NSAlert new];
   alert.messageText = str(title);
   alert.informativeText = str(body);
   [alert runModal];
 }
-SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
-  (void)id;
+SP void sp_pick_file(int windowId, void *ctx, sp_reply_fn reply) {
+  (void)windowId;
   NSOpenPanel *panel = NSOpenPanel.openPanel;
   panel.canChooseFiles = YES;
   panel.canChooseDirectories = NO;

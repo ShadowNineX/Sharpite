@@ -61,12 +61,33 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
     [JsFunction]
     public static bool IsSmokeTest() => Environment.GetCommandLineArgs().Contains("--smoke");
 
-    /// <summary>Exit the automated test after the page confirms all three bridge operations.</summary>
+    /// <summary>Check the bridge round trip and optionally test independent routing in a second window.</summary>
     /// <param name="value">Results reported by the frontend.</param>
     [JsFunction]
-    public void CompleteSmokeTest(string value)
+    public async Task CompleteSmokeTest(string value)
     {
-        if (!IsSmokeTest() || value != "Hello, Sharpite!|C#|Sharpite") return;
+        if (!IsSmokeTest()) return;
+        if (value == "Hello, Sharpite!|C#|Sharpite")
+        {
+            if (Environment.GetCommandLineArgs().Contains("--two-windows"))
+            {
+                app.Dispatch(() => app.OpenWindow("preview", window =>
+                    window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview")));
+                return;
+            }
+        }
+        else if (value == "preview" && Environment.GetCommandLineArgs().Contains("--two-windows"))
+        {
+            var preview = app.GetWindow("preview");
+            await app.BroadcastAsync(new Pulse("All"));
+            await preview.EmitAsync(new Pulse("Preview"));
+            var states = await Task.WhenAll(
+                app.MainWindow.RequestAsync(new GetPulseState()),
+                preview.RequestAsync(new GetPulseState()));
+            if (states[0] != "2:All" || states[1] != "2:Preview") return;
+            Console.WriteLine("PASS: independent subscriptions, targeted events and requests in two windows");
+        }
+        else return;
         Console.WriteLine("PASS: native webview, generated C# call, broadcast and typed frontend request");
         Environment.ExitCode = 0;
         app.Quit();
@@ -78,3 +99,6 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
 public sealed record Pulse(string Source) : IEvent;
 /// <summary>Ask the targeted window to return its current selection.</summary>
 public sealed record GetSelection : IRequest<string>;
+
+/// <summary>Read the event count and last source in a particular window.</summary>
+public sealed record GetPulseState : IRequest<string>;

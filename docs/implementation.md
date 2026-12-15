@@ -8,10 +8,10 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 
 | Feature | Current coverage |
 | --- | --- |
-| Windows x64 | The HTML, Vite and Razor demo windows pass automated smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
-| Linux x64 | All three demos passed under Ubuntu in WSLg using software rendering. A GTK scale-factor diagnostic appeared during the tray-enabled HTML test. Desktop tray availability varies. |
+| Windows x64 | The HTML, Vite and Razor demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
+| Linux x64 | All three WebKitGTK demos pass in Ubuntu under WSLg on Wayland and X11. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
 | macOS | The adapter source is present. Building and exercising it on Intel and Apple Silicon remain release checks. |
-| Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings and failed the interactive check. |
+| Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings in Blazor WebView and JS interop, then failed the interactive check. A Razor AOT publish reports `SHARPITE001`. |
 | Later releases | Bundled Chromium, bidirectional Razor integration with React, Vue and Svelte, Android, installers and updates remain on the roadmap. |
 
 ## Building and testing
@@ -26,7 +26,9 @@ dotnet run --project samples/Sharpite.RazorDemo
 
 Run each command separately. The desktop demo exercises a generated C# greeting, an event sent to subscribed windows, a typed frontend request, a file picker, a notification and a replacement tray menu. Use `-- --no-tray` to disable the tray. On Windows, notifications use the tray icon. For automatic verification use `-- --smoke`. Each demo exits with a nonzero code if the round trip fails.
 
-The CI entry point is `pwsh ./eng/build.ps1 -Test -Pack -PublishTests`. The Windows and Linux jobs use the same commands. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
+For a two-window routing check, run `dotnet run --project samples/Sharpite.Demo -- --smoke --no-tray --two-windows`. The test opens a preview after the first round trip. It broadcasts an event, sends another event to the preview and asks each window for its own count and last event.
+
+The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.ps1 -Test -Pack -PublishTests` on Windows and Linux. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
 
 - Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
 - Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.

@@ -29,7 +29,8 @@ enum sp_event_kind {
   SP_CLOSED = 6,     // window destroyed
   SP_MENU = 7,       // id=0 tray, else window; value=decimal action index
   SP_ERROR = 8,      // value=description
-  SP_TRAY_LOST = 9
+  SP_TRAY_LOST = 9,
+  SP_TRAY_READY = 10 // an asynchronous tray host has accepted the icon
 };
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure

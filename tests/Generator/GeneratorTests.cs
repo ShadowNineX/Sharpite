@@ -38,6 +38,11 @@ public sealed class GeneratorTests
             [JsFunction] public static long Echo(long value) => value;
             /// <summary>Returns the tone.</summary><param name="value">Tone.</param><returns>Tone.</returns>
             [JsFunction] public static Tone EchoTone(Tone value) => value;
+            /// <summary>Maps a sequence to a dictionary of base64 values.</summary>
+            /// <param name="class">Keys.</param>
+            [JsFunction] public static System.Collections.Generic.IReadOnlyDictionary<string, byte[]> Files(
+                System.Collections.Generic.IEnumerable<string> @class) =>
+                new System.Collections.Generic.Dictionary<string, byte[]>();
         }
         /// <summary>Exposure setup.</summary>
         public static class Setup {
@@ -92,7 +97,10 @@ public sealed class GeneratorTests
         var js = await Run("node", fixture.Path, "check.mjs");
         Assert.True(js.ExitCode == 0, js.Output);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
-            import { greet, themeSettings, events, requests } from './bindings.js';
+            import { greet, files, themeSettings, events, requests } from './bindings.js';
+            const blobs: Promise<Record<string, string>> = files(['logo']);
+            // @ts-expect-error File keys must be strings.
+            files([123]);
             const name: Promise<string> = greet('Alex');
             const theme: Promise<{name: string; size: number}> = themeSettings.theme();
             events.progress.on(p => p.percent.toFixed());

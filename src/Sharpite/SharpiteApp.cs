@@ -16,7 +16,10 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
 {
     private static SharpiteApp? current;
     private readonly ConcurrentQueue<Action> queue = new();
-    private readonly Dictionary<int, Window> windows = [];
+    // Exported services run on worker threads and may look up a window while
+    // the UI thread is opening or closing another one.
+    private readonly ConcurrentDictionary<int, Window> windows = new();
+    private readonly CancellationTokenSource stopped = new();
     private readonly ServiceProvider services;
     private readonly SharpiteBuilder builder;
     private readonly List<Task> disposals = [];
@@ -109,6 +112,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             reload?.Dispose();
             if (running && !quitting) Native.sp_quit();
             running = false;
+            stopped.Cancel();
             foreach (var window in windows.Values.ToArray()) window.EndDocument();
             windows.Clear();
             Interlocked.Exchange(ref current, null);
@@ -153,7 +157,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     private Window Create(WindowOptions options)
     {
         var window = new Window(this, ++nextWindow, options, builder.ComponentFactory);
-        windows.Add(window.Id, window);
+        windows[window.Id] = window;
         window.Create();
         if (options.Items is { } menu && Native.sp_menu(window.Id, menu.Labels) == 0)
             throw new InvalidOperationException("Could not attach the window menu.");
@@ -192,7 +196,9 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             try { action(); done.TrySetResult(); }
             catch (Exception e) { done.TrySetException(e); }
         });
-        return done.Task;
+        // A quit can win the race between queuing this work and pumping it.
+        // Do not leave an exported service waiting on a stopped event loop.
+        return done.Task.WaitAsync(stopped.Token);
     }
 
     /// <summary>Requests a desktop notification.</summary>
@@ -218,7 +224,16 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     {
         if (kind == 1)
         {
-            while (queue.TryDequeue(out var work)) work();
+            while (running && !quitting && queue.TryDequeue(out var work))
+            {
+                try { work(); }
+                catch (Exception ex) { Console.Error.WriteLine($"Sharpite UI callback failed: {ex}"); }
+            }
+            return 0;
+        }
+        if (kind == 10)
+        {
+            trayActive = builder.Tray is not null;
             return 0;
         }
         if (kind == 9)
@@ -247,7 +262,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
                 }
                 break;
             case 6:
-                windows.Remove(id);
+                windows.TryRemove(id, out _);
                 window.EndDocument();
                 if (windows.Count == 0 && !quitting) Quit();
                 break;
@@ -298,6 +313,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     {
         await Task.WhenAll(disposals).ConfigureAwait(false);
         assets?.Dispose();
+        stopped.Dispose();
         await services.DisposeAsync().ConfigureAwait(false);
     }
     /// <summary>Disposes retired document scopes, assets, and the root service provider.</summary>

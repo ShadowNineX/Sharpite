@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebView;
@@ -19,7 +20,9 @@ public static class RazorBuilderExtensions
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="selector"/> is empty or whitespace.</exception>
     /// <example><code>builder.UseRazor&lt;App&gt;("#app");</code></example>
-    public static SharpiteBuilder UseRazor<TComponent>(this SharpiteBuilder builder, string selector = "#app")
+    public static SharpiteBuilder UseRazor<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TComponent>(
+        this SharpiteBuilder builder, string selector = "#app")
         where TComponent : IComponent
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -36,15 +39,27 @@ internal sealed class RazorComponentHost : WebViewManager, IComponentHost
     private static readonly byte[] Script = LoadScript();
     private readonly Window window;
 
-    public RazorComponentHost(Window window, Type component, string selector)
+    public RazorComponentHost(Window window,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type component, string selector)
         : base(window.Services, Dispatcher.CreateDefault(), window.BaseUri,
             new WindowFileProvider(window), new JSComponentConfigurationStore(), "index.html")
     {
         this.window = window;
-        _ = Dispatcher.InvokeAsync(() => AddRootComponentAsync(component, selector, ParameterView.Empty));
+        _ = ObserveAsync(Dispatcher.InvokeAsync(() => AddRootComponentAsync(component, selector, ParameterView.Empty)));
     }
 
-    public void Receive(Uri uri, string message) => _ = Dispatcher.InvokeAsync(() => MessageReceived(uri, message));
+    public void Receive(Uri uri, string message) =>
+        _ = ObserveAsync(Dispatcher.InvokeAsync(() => MessageReceived(uri, message)));
+
+    private static async Task ObserveAsync(Task operation)
+    {
+        try { await operation.ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Sharpite Razor failed to dispatch a component operation ({ex.GetType().Name}).");
+            if (Diagnostics.Enabled) Console.Error.WriteLine(ex);
+        }
+    }
 
     public byte[]? ReadAsset(string path) => path.TrimStart('/') switch
     {

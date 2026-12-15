@@ -1,5 +1,8 @@
 #include "../include/sharpite.hpp"
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <webkit2/webkit2.h>
@@ -79,6 +82,11 @@ static void destroyed(GtkWidget *widget, gpointer data) {
   (void)widget;
   Window *w = data;
   int id = w->id;
+  // The view and its content manager can outlive the parent during shutdown.
+  g_signal_handlers_disconnect_by_data(w->view, w);
+  g_signal_handlers_disconnect_by_data(
+      webkit_web_view_get_user_content_manager(w->view), w);
+  g_object_set_data(G_OBJECT(w->view), "sharpite-window", NULL);
   g_hash_table_remove(windows, GINT_TO_POINTER(id));
   emit(id, SP_CLOSED, NULL, NULL);
   g_free(w->origin);
@@ -290,9 +298,25 @@ static void popup(GtkStatusIcon *i, guint button, guint time, gpointer data) {
   gtk_menu_popup(GTK_MENU(data), NULL, NULL, gtk_status_icon_position_menu, i,
                  button, time);
 }
+static void tray_changed(GtkStatusIcon *icon, GParamSpec *property,
+                         gpointer data) {
+  (void)property;
+  (void)data;
+  if (!quitting)
+    emit(0, gtk_status_icon_is_embedded(icon) ? SP_TRAY_READY : SP_TRAY_LOST,
+         NULL, NULL);
+}
 SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
-  if (!tray)
+#ifdef GDK_WINDOWING_WAYLAND
+  // GtkStatusIcon needs an X11 tray manager. Never hide a window on Wayland
+  // when the user has no icon to bring it back.
+  if (GDK_IS_WAYLAND_DISPLAY(gdk_display_get_default()))
+    return 0;
+#endif
+  if (!tray) {
     tray = gtk_status_icon_new();
+    g_signal_connect(tray, "notify::embedded", G_CALLBACK(tray_changed), NULL);
+  }
   if (icon_path && *icon_path)
     gtk_status_icon_set_from_file(tray, icon_path);
   else

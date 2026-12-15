@@ -33,6 +33,8 @@
   <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
           DependsOnTargets="ResolveReferences;GenerateGlobalUsings"
           Condition="'$(DesignTimeBuild)' != 'true'">
+    <Warning Condition="'$(SharpiteFrontend)' == 'Razor' and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'"
+             Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
     <PropertyGroup>
       <_SpOut>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))</_SpOut>
       <_SpDebug>false</_SpDebug>

@@ -57,11 +57,15 @@ try
             if (model.GetDeclaredSymbol(decl) is IMethodSymbol m && Has(m, "JsFunctionAttribute"))
                 methods.Add((m, m.IsStatic ? null : m.ContainingType, Name(m), true));
     }
+    var topLevelFunctions = methods.Where(item => !item.Name.Contains('.')).Select(item => item.Name).ToHashSet();
     foreach (var item in methods)
     {
-        foreach (var part in item.Name.Split('.'))
+        var path = item.Name.Split('.');
+        if (path.Length > 2 || IsReserved(path[0]) || (path.Length == 2 && topLevelFunctions.Contains(path[0])))
+            throw new InvalidOperationException($"Invalid or conflicting JavaScript export '{item.Name}' at {item.Method.Locations.FirstOrDefault()}.");
+        foreach (var part in path)
         {
-            if (!global::System.Text.RegularExpressions.Regex.IsMatch(part, @"^[A-Za-z_$][A-Za-z0-9_$]*$") || part is "events" or "requests")
+            if (!global::System.Text.RegularExpressions.Regex.IsMatch(part, @"^[A-Za-z_$][A-Za-z0-9_$]*$") || part is "events" or "requests" or "__proto__")
                 throw new InvalidOperationException($"Invalid or reserved JavaScript export name {item.Name}: {item.Method.Locations.FirstOrDefault()}");
         }
     }
@@ -84,16 +88,16 @@ try
         if (result != null) types.Add(Type(result));
         string target = service == null ? Type(method.ContainingType) : $"(({Type(service)})(services.GetService(typeof({Type(service)})) ?? throw new global::System.InvalidOperationException(\"Missing service\")))";
         var arguments = method.Parameters.Select(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken" ? "ct" : $"global::System.Text.Json.JsonSerializer.Deserialize(args[{Array.IndexOf(parameters, p)}], SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(p.Type)}>())!");
-        string call = $"{target}.{method.Name}({string.Join(", ", arguments)})";
+        string call = $"{target}.@{method.Name}({string.Join(", ", arguments)})";
         body.Append($"global::Sharpite.GeneratedBindings.Method({JsonSerializer.Serialize(name)}, {(service == null ? "null" : $"typeof({Type(service)})")}, {explicitExport.ToString().ToLowerInvariant()}, async (services, args, ct) => {{ if (args.ValueKind != global::System.Text.Json.JsonValueKind.Array || args.GetArrayLength() != {parameters.Length}) throw new global::System.ArgumentException(\"Invalid argument count\"); ");
-        if (result == null) body.Append($"{(task ? "await " : "")}{call}; return global::System.Text.Json.JsonDocument.Parse(\"null\").RootElement.Clone();");
+        if (result == null) body.Append($"{(task ? "await " : "")}{call}; return global::System.Text.Json.JsonElement.Parse(\"null\");");
         else body.Append($"var value = {(task ? "await " : "")}{call}; return global::System.Text.Json.JsonSerializer.SerializeToElement(value!, SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(result)}>());");
         body.Append(" });\n");
         var pieces = name.Split('.');
         if (pieces.Length == 1)
         {
             js.Append($"export const {name} = (...args) => globalThis.__sharpite.invoke({JsonSerializer.Serialize(name)}, args);\n");
-            ts.Append($"export function {name}({string.Join(", ", parameters.Select(p => p.Name + ": " + Ts(p.Type)))}): Promise<{TsResult(method)}>;\n");
+            ts.Append($"export function {name}({TsParameters(parameters)}): Promise<{TsResult(method)}>;\n");
         }
     }
     foreach (var group in methods.Where(m => m.Name.Contains('.')).GroupBy(m => m.Name.Split('.')[0]))
@@ -105,7 +109,7 @@ try
             var member = name.Split('.')[1];
             var parameters = method.Parameters.Where(p => p.Type.ToDisplayString() != "System.Threading.CancellationToken");
             js.Append($"  {member}: (...args) => globalThis.__sharpite.invoke({JsonSerializer.Serialize(name)}, args),\n");
-            ts.Append($"  {member}({string.Join(", ", parameters.Select(p => p.Name + ": " + Ts(p.Type)))}): Promise<{TsResult(method)}>;\n");
+            ts.Append($"  {member}({TsParameters(parameters)}): Promise<{TsResult(method)}>;\n");
         }
         js.Append("};\n");
         ts.Append("};\n");
@@ -186,21 +190,35 @@ static IEnumerable<IMethodSymbol> ExposedMethods(INamedTypeSymbol type)
         method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !Has(method, "JsIgnoreAttribute"));
 }
 
-static string Camel(string s) => s.Length == 0 ? s : char.ToLowerInvariant(s[0]) + s[1..];
+static string Camel(string name) => JsonNamingPolicy.CamelCase.ConvertName(name);
+
+static bool IsReserved(string name) => name is
+    "await" or "break" or "case" or "catch" or "class" or "const" or "continue" or "debugger" or
+    "default" or "delete" or "do" or "else" or "enum" or "export" or "extends" or "false" or
+    "finally" or "for" or "function" or "if" or "implements" or "import" or "in" or "instanceof" or
+    "interface" or "let" or "new" or "null" or "package" or "private" or "protected" or "public" or
+    "return" or "static" or "super" or "switch" or "this" or "throw" or "true" or "try" or "typeof" or
+    "var" or "void" or "while" or "with" or "yield" or "eval" or "arguments";
+
+static string TsParameters(IEnumerable<IParameterSymbol> parameters) =>
+    string.Join(", ", parameters.Select(p => (IsReserved(p.Name) ? "_" : "") + p.Name + ": " + Ts(p.Type)));
+
 static string Name(IMethodSymbol method)
 {
     var attribute = GetAttribute(method, "JsNameAttribute") ?? GetAttribute(method, "JsFunctionAttribute");
     return attribute?.ConstructorArguments.FirstOrDefault().Value as string
         ?? Camel(method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name[..^5] : method.Name);
 }
-
-
-
 static string Ts(ITypeSymbol t) => TsCore(t, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 static string TsCore(ITypeSymbol t, HashSet<ITypeSymbol> stack)
 {
     if (t.NullableAnnotation == NullableAnnotation.Annotated) return TsCore(t.WithNullableAnnotation(NullableAnnotation.NotAnnotated), stack) + " | null";
-    if (t is IArrayTypeSymbol array) return "Array<" + TsCore(array.ElementType, stack) + ">";
+    if (t is IArrayTypeSymbol array)
+    {
+        if (array.Rank != 1) throw new InvalidOperationException($"Unsupported multidimensional array {t}.");
+        return array.ElementType.SpecialType == SpecialType.System_Byte
+            ? "string" : "Array<" + TsCore(array.ElementType, stack) + ">";
+    }
     if (t is INamedTypeSymbol n && n.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return TsCore(n.TypeArguments[0], stack) + " | null";
 
     var primitive = t.SpecialType switch
@@ -211,16 +229,33 @@ static string TsCore(ITypeSymbol t, HashSet<ITypeSymbol> stack)
         _ => null
     };
     if (primitive != null) return primitive;
-    if (t.ToDisplayString() is "System.Guid" or "System.DateTimeOffset") return "string";
+    if (t.ToDisplayString() is "System.Guid" or "System.DateTimeOffset" or "System.DateTime" or
+        "System.DateOnly" or "System.TimeOnly" or "System.TimeSpan" or "System.Uri") return "string";
     if (t.TypeKind == TypeKind.Enum) return string.Join(" | ", t.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).Select(f => JsonSerializer.Serialize(f.Name)));
-    if (t is INamedTypeSymbol named && named.TypeArguments.Length == 1 && named.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IEnumerable<T>")) return "Array<" + TsCore(named.TypeArguments[0], stack) + ">";
-    if (t is INamedTypeSymbol dict && dict.TypeArguments.Length == 2 && dict.TypeArguments[0].SpecialType == SpecialType.System_String && dict.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IDictionary<TKey, TValue>")) return "Record<string, " + TsCore(dict.TypeArguments[1], stack) + ">";
     if (!stack.Add(t)) throw new InvalidOperationException($"Recursive DTO {t} is not supported.");
-    var properties = t.GetMembers().OfType<IPropertySymbol>().Where(p => p.DeclaredAccessibility == Accessibility.Public && !p.IsStatic && p.GetMethod != null && !p.IsIndexer && !Has(p, "JsonIgnoreAttribute"));
-    var fields = properties.Select(p => JsonSerializer.Serialize(GetAttribute(p, "JsonPropertyNameAttribute")?.ConstructorArguments.FirstOrDefault().Value as string ?? Camel(p.Name)) + ": " + TsCore(p.Type, stack));
-    var result = "{ " + string.Join("; ", fields) + " }";
-    stack.Remove(t);
-    return result;
+    try
+    {
+        if (t is INamedTypeSymbol named)
+        {
+            var contracts = named.AllInterfaces.Prepend(named);
+            var dictionary = contracts.FirstOrDefault(i => i.OriginalDefinition.ToDisplayString() is
+                "System.Collections.Generic.IDictionary<TKey, TValue>" or
+                "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>");
+            if (dictionary is not null)
+            {
+                if (dictionary.TypeArguments[0].SpecialType != SpecialType.System_String)
+                    throw new InvalidOperationException($"Use string keys for the dictionary {t}.");
+                return "Record<string, " + TsCore(dictionary.TypeArguments[1], stack) + ">";
+            }
+            var collection = contracts.FirstOrDefault(i =>
+                i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
+            if (collection is not null) return "Array<" + TsCore(collection.TypeArguments[0], stack) + ">";
+        }
+        var properties = t.GetMembers().OfType<IPropertySymbol>().Where(p => p.DeclaredAccessibility == Accessibility.Public && !p.IsStatic && p.GetMethod != null && !p.IsIndexer && !Has(p, "JsonIgnoreAttribute"));
+        var fields = properties.Select(p => JsonSerializer.Serialize(GetAttribute(p, "JsonPropertyNameAttribute")?.ConstructorArguments.FirstOrDefault().Value as string ?? Camel(p.Name)) + ": " + TsCore(p.Type, stack));
+        return "{ " + string.Join("; ", fields) + " }";
+    }
+    finally { stack.Remove(t); }
 }
 static string TsResult(IMethodSymbol method)
 {
