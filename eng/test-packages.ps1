@@ -40,6 +40,12 @@ foreach ($frontend in 'html', 'razor', 'vite') {
         if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
     }
     dotnet build $project --no-restore -p:UseSharedCompilation=false
+    if ($IsWindows) {
+        $manifest = dotnet msbuild $project -getProperty:ApplicationManifest -nologo
+        if (!$manifest -or !(Test-Path -LiteralPath $manifest -PathType Leaf)) {
+            throw "Missing $frontend Windows application manifest in the installed package."
+        }
+    }
     $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
     if (!(Test-Path "$project/bin/Debug/net11.0/runtimes/$rid/native/*sharpite_native.*")) { throw "Missing $rid adapter." }
     if ($frontend -eq 'vite') { node "$project/frontend/node_modules/typescript/bin/tsc" -p "$project/frontend" }

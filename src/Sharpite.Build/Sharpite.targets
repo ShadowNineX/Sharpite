@@ -15,6 +15,9 @@
     <_SpObfuscator>$(_SpTools)obfuscate/index.js</_SpObfuscator>
     <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
     <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
+    <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
+    <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')
+        and '$(ApplicationManifest)' == '' and '$(Win32Resource)' == '' and '$(NoWin32Manifest)' != 'true'">$(MSBuildThisFileDirectory)Sharpite.manifest</ApplicationManifest>
     <DefaultItemExcludes>$(DefaultItemExcludes);frontend/node_modules/**;frontend/dist/**</DefaultItemExcludes>
   </PropertyGroup>
   <PropertyGroup Condition="'$(_SpSource)' == 'true'">

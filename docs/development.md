@@ -116,6 +116,18 @@ body { margin: 0; background: rgb(245 246 239 / 84%) }
 
 The controls apply to local borderless pages. Use native HTML buttons for keyboard access. The bridge adds `data-sharpite-borderless` to the root element so one page can hide custom controls in framed windows. The attributes `data-sharpite-drag`, `data-sharpite-no-drag` and `data-sharpite-window="close"` also work. C# can call `Minimize()`, `Maximize()`, `Restore()`, `ToggleMaximize()` or `Close()` on a window.
 
-Windows owns the [Snap Layouts menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/apply-snap-layout-menu). Keep one visible maximize target and style `[data-sharpite-hover]` alongside `:hover`. Windows settings and display geometry determine the available choices. Linux uses the window manager's behavior. On Linux, transparency requires a compositor. macOS page transparency remains unverified.
+Windows owns the [Snap Layouts menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu). Keep one visible maximize target and style `[data-sharpite-hover]` alongside `:hover`. Windows settings and display geometry determine the available choices. Linux uses the window manager's behavior. On Linux, transparency requires a compositor. macOS page transparency remains unverified.
+
+Sharpite includes a [default manifest](../src/Sharpite.Build/Sharpite.manifest) for Windows executables, including Native AOT. If you set `ApplicationManifest`, provide a `Win32Resource` or enable `NoWin32Manifest`, Sharpite leaves that choice in place. The maximize target uses a [layered child window](https://learn.microsoft.com/en-us/windows/win32/winmsg/using-windows#using-layered-windows). For a custom manifest, include the Windows 10 and 11 compatibility entry under `assembly`, merging it into any existing `compatibility` section.
+
+```xml
+<compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+  <application>
+    <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+  </application>
+</compatibility>
+```
+
+Rebuild and launch the published `.exe` directly to verify hover. Running the DLL with `dotnet` uses the host's own manifest.
 
 Run the [demo](../samples/Sharpite.Demo/frontend/styles.css) from the repository root with `dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray`.

@@ -52,7 +52,11 @@ try {
         dotnet artifacts/razor-managed/Sharpite.RazorDemo.dll --smoke
         $exe = if ($IsWindows) { '.exe' } else { '' }
         dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -o artifacts/demo-aot
-        & "./artifacts/demo-aot/Sharpite.Demo$exe" --smoke --no-tray
+        if ($IsWindows) {
+            & ./eng/test-snap.ps1 -Executable ./artifacts/demo-aot/Sharpite.Demo.exe
+        } else {
+            & "./artifacts/demo-aot/Sharpite.Demo$exe" --smoke --no-tray
+        }
         dotnet publish samples/Sharpite.ViteDemo @publish -r $rid -p:PublishAot=true -p:SharpiteObfuscateJavaScript=true -p:SharpiteMinifyHtmlCss=true -o artifacts/vite-aot
         & "./artifacts/vite-aot/Sharpite.ViteDemo$exe" --smoke
     }
