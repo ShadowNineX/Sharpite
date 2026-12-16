@@ -39,9 +39,18 @@ if (location.search !== "?preview" && location.search !== "?transient") {
   update(await desktop.window.getState());
 }
 
-show("greeting", await greet(name()));
 show("status", "●  Connected");
 async function checkRoundTrip() {
+  const greeting = element("greeting");
+  if (greeting.textContent !== "Waiting for a call") throw new Error("Greeting appeared before submit");
+  await new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(greeting, { childList: true });
+    document.querySelector("form").requestSubmit();
+  });
   const current = await desktop.window.getState();
   if (current.name !== "main" || current.width <= 0 || current.height <= 0) throw new Error("Missing window state");
   const displays = await desktop.screen.getDisplays();
@@ -61,7 +70,7 @@ async function checkRoundTrip() {
   await expectDenied(desktop.browser.openUrl("invalid"));
   await demoService.sendPulse();
   const selected = await demoService.readSelection();
-  await completeSmokeTest([element("greeting").textContent, lastSource, selected].join("|"));
+  await completeSmokeTest([greeting.textContent, lastSource, selected].join("|"));
 }
 async function expectDenied(promise) {
   try { await promise; }
@@ -83,7 +92,7 @@ if (location.search !== "?transient" && await isSmokeTest()) {
     await changed;
     location.assign("about:blank");
     await new Promise(resolve => setTimeout(resolve, 100));
-    if (await greet(name()) !== element("greeting").textContent) throw new Error("Bridge disconnected");
+    if ((await desktop.window.getState()).name !== "main") throw new Error("Bridge disconnected");
     history.replaceState({ returning: true }, "");
     addEventListener("pageshow", event => { if (event.persisted) void checkRoundTrip(); });
     location.assign("/?second");
