@@ -70,6 +70,18 @@ import { greeter } from '/sharpite/bindings.js';
 console.log(await greeter.greet('Alex'));
 ```
 
+## App icon
+
+Sharpite uses the purple [.NET logo](https://github.com/dotnet/brand/tree/91845f6ddf2123b3bb1bfd1b6a386d9ce02b43aa/logo) by default. To use your own icon, put a multi-size `.ico` file in the project and set `ApplicationIcon` in your `.csproj` before any explicit import of `Sharpite.targets`.
+
+```xml
+<PropertyGroup>
+  <ApplicationIcon>assets/app.ico</ApplicationIcon>
+</PropertyGroup>
+```
+
+Rebuild to update the Windows executable, window icons and default tray icon. On Linux and macOS, Sharpite embeds the image for the native host. A custom Windows `Win32Resource` or macOS bundle icon takes precedence. Use `builder.UseTray(tray => tray.Icon("tray.ico"))` for a separate tray icon and include that file in the output directory.
+
 ## Custom windows
 
 See [desktop APIs](desktop-api.md) for runtime controls, window events, permissions and native dialogs.

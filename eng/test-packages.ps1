@@ -21,6 +21,9 @@ try {
     if ($archive.Entries.FullName -match '(^|/)Microsoft\.CodeAnalysis[^/]*\.dll$') {
         throw 'Packaging SDK-specific Roslyn binaries prevents using this package on other platforms.'
     }
+    foreach ($asset in 'build/dotnet.ico', 'build/dotnet.png') {
+        if (!$archive.GetEntry($asset)) { throw "Missing default app icon $asset in the framework package." }
+    }
 } finally {
     $archive.Dispose()
 }
@@ -44,6 +47,22 @@ foreach ($frontend in 'html', 'razor', 'vite') {
         $manifest = dotnet msbuild $project -getProperty:ApplicationManifest -nologo
         if (!$manifest -or !(Test-Path -LiteralPath $manifest -PathType Leaf)) {
             throw "Missing $frontend Windows application manifest in the installed package."
+        }
+        $icon = [Drawing.Icon]::ExtractAssociatedIcon("$project/bin/Debug/net11.0/Example$frontend.exe")
+        try {
+            $bitmap = $icon.ToBitmap()
+            try {
+                if ($bitmap.GetPixel(1, 1).Name -ne 'ff512bd4') { throw "Missing .NET icon in the $frontend executable." }
+            } finally { $bitmap.Dispose() }
+        } finally { $icon.Dispose() }
+    }
+    if ($frontend -eq 'html') {
+        # Set the property before the package targets import, just as an app would.
+        Copy-Item "$root/src/Sharpite.Build/dotnet.ico" "$project/custom.ico"
+        Set-Content "$project/Directory.Build.props" '<Project><PropertyGroup><ApplicationIcon>custom.ico</ApplicationIcon></PropertyGroup></Project>'
+        $override = dotnet msbuild $project -getProperty:ApplicationIcon -nologo
+        if ($override -ne 'custom.ico') {
+            throw 'Sharpite replaced a user-supplied ApplicationIcon.'
         }
     }
     $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier

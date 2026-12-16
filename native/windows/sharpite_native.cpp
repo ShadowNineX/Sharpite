@@ -24,6 +24,7 @@ static std::wstring userDataFolder;
 static HWND dispatchWindow;
 static DPI_AWARENESS_CONTEXT previousDpiContext;
 static bool quitting;
+static HICON appIcon, smallAppIcon;
 static NOTIFYICONDATAW tray = {sizeof(tray)};
 static HMENU trayMenu;
 static UINT taskbarCreated;
@@ -381,6 +382,13 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
                                  nullptr, wc.hInstance, nullptr);
   return dispatchWindow != nullptr;
 }
+void sp_app_icon(const char *entry_path, const void *, int) {
+  // Both the compiler's ApplicationIcon and a custom .res supply an icon group.
+  ExtractIconExW(wide(entry_path).c_str(), 0, &appIcon, &smallAppIcon, 1);
+  // A custom Win32Resource may omit icons. Keep the tray usable in that case.
+  if (!smallAppIcon)
+    smallAppIcon = CopyIcon(appIcon ? appIcon : LoadIconW(nullptr, MAKEINTRESOURCEW(32512)));
+}
 int sp_create_window(int id, const char *title, int width, int height, const char *url,
                      const char *init_js, int transparent, int borderless) {
   if (id <= 0 || windows.count(id))
@@ -403,6 +411,10 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
   if (!w->hwnd)
     return 0;
   windows[id] = w;
+  if (appIcon)
+    SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(appIcon));
+  if (smallAppIcon)
+    SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallAppIcon));
   if (w->borderless) {
     MONITORINFO info = {sizeof(info)};
     if (GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTOPRIMARY), &info)) {
@@ -1042,18 +1054,29 @@ void sp_wake() {
   if (dispatchWindow)
     PostMessageW(dispatchWindow, WM_APP + 1, 0, 0);
 }
-void sp_quit() {
-  quitting = true;
-  while (!windows.empty())
-    DestroyWindow(windows.begin()->second->hwnd);
+static void removeTray() {
   if (tray.hWnd) {
     Shell_NotifyIconW(NIM_DELETE, &tray);
     tray.hWnd = nullptr;
   }
+  if (tray.hIcon && tray.hIcon != smallAppIcon)
+    DestroyIcon(tray.hIcon);
+  tray.hIcon = nullptr;
   if (trayMenu) {
     DestroyMenu(trayMenu);
     trayMenu = nullptr;
   }
+}
+void sp_quit() {
+  quitting = true;
+  while (!windows.empty())
+    DestroyWindow(windows.begin()->second->hwnd);
+  removeTray();
+  if (smallAppIcon)
+    DestroyIcon(smallAppIcon);
+  if (appIcon)
+    DestroyIcon(appIcon);
+  smallAppIcon = appIcon = nullptr;
   PostQuitMessage(0);
 }
 void sp_show(int id) {
@@ -1133,10 +1156,7 @@ void sp_reload(int id) {
     i->second->web->Reload();
 }
 int sp_tray(const char *tip, const char *icon, const char *menu) {
-  if (tray.hWnd)
-    Shell_NotifyIconW(NIM_DELETE, &tray);
-  if (trayMenu)
-    DestroyMenu(trayMenu);
+  removeTray();
   trayMenu = makeMenu(menu);
   tray.hWnd = dispatchWindow;
   tray.uID = 1;
@@ -1145,7 +1165,7 @@ int sp_tray(const char *tip, const char *icon, const char *menu) {
   tray.hIcon = *icon ? static_cast<HICON>(
                            LoadImageW(nullptr, wide(icon).c_str(), IMAGE_ICON,
                                       0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE))
-                     : LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+                     : smallAppIcon;
   if (!tray.hIcon)
     return 0;
   wcsncpy_s(tray.szTip, wide(tip).c_str(), _TRUNCATE);

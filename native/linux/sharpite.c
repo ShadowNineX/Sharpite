@@ -21,6 +21,7 @@ typedef struct {
 static sp_event_fn events;
 static sp_asset_fn assets;
 static GHashTable *windows;
+static GdkPixbuf *app_icon;
 static GtkStatusIcon *tray;
 static GtkWidget *tray_menu;
 static gboolean quitting;
@@ -187,6 +188,12 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
                                          "sharpite", scheme, NULL, NULL);
   return 1;
 }
+SP void sp_app_icon(const char *entry_path, const void *image, int length) {
+  (void)entry_path;
+  GInputStream *stream = g_memory_input_stream_new_from_data(image, length, NULL);
+  app_icon = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
+  g_object_unref(stream);
+}
 static gboolean clear_window(GtkWidget *widget, cairo_t *cr, gpointer data) {
   (void)widget; (void)data;
   cairo_save(cr);
@@ -240,6 +247,8 @@ SP int sp_create_window(int id, const char *title, int width, int height,
     w->privileged = TRUE;
   }
   w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  if (app_icon)
+    gtk_window_set_icon(GTK_WINDOW(w->window), app_icon);
   if (borderless)
     gtk_window_set_decorated(GTK_WINDOW(w->window), FALSE);
   if (transparent) {
@@ -328,6 +337,7 @@ static gboolean quit_cb(gpointer unused) {
     g_object_unref(tray);
     tray = NULL;
   }
+  g_clear_object(&app_icon);
   if (gtk_main_level())
     gtk_main_quit();
   events = NULL;
@@ -444,6 +454,8 @@ SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
   }
   if (icon_path && *icon_path)
     gtk_status_icon_set_from_file(tray, icon_path);
+  else if (app_icon)
+    gtk_status_icon_set_from_pixbuf(tray, app_icon);
   else
     gtk_status_icon_set_from_icon_name(tray, "applications-system");
   gtk_status_icon_set_tooltip_text(tray, tooltip);

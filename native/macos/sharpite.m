@@ -250,6 +250,16 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
       }];
   return 1;
 }
+SP void sp_app_icon(const char *entry_path, const void *image, int length) {
+  (void)entry_path;
+  NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+  if (info[@"CFBundleIconFile"] || info[@"CFBundleIconName"] || info[@"CFBundleIcons"])
+    return;
+  NSData *data = [NSData dataWithBytes:image length:length];
+  NSImage *icon = [[NSImage alloc] initWithData:data];
+  if (icon)
+    NSApp.applicationIconImage = icon;
+}
 SP int sp_create_window(int windowId, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
                         int borderless) {
@@ -401,7 +411,9 @@ SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
   tray.button.toolTip = str(tooltip);
   NSImage *image = icon_path && *icon_path
                        ? [[NSImage alloc] initWithContentsOfFile:str(icon_path)]
-                       : [NSImage imageNamed:NSImageNameApplicationIcon];
+                       : [NSApp.applicationIconImage copy];
+  if (!icon_path || !*icon_path)
+    image.size = NSMakeSize(18, 18);
   tray.button.image = image;
   tray.menu = makeMenu(0, menu);
   return tray != nil;

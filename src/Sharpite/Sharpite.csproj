@@ -14,6 +14,7 @@
     <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
     <None Include="../Sharpite.Build/Sharpite.targets" Pack="true" PackagePath="build/Sharpite.targets" />
     <None Include="../Sharpite.Build/Sharpite.manifest" Pack="true" PackagePath="build/Sharpite.manifest" />
+    <None Include="../Sharpite.Build/dotnet.ico;../Sharpite.Build/dotnet.png" Pack="true" PackagePath="build/" />
     <ProjectReference Include="../Sharpite.Cli/Sharpite.Cli.csproj;../Sharpite.Generator/Sharpite.Generator.csproj"
                       Private="false" PrivateAssets="all" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed;PublishSingleFile;SharpiteAssetMode" />

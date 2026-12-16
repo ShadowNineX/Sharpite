@@ -15,8 +15,11 @@
     <_SpObfuscator>$(_SpTools)obfuscate/index.js</_SpObfuscator>
     <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
     <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
+    <_SpExecutable Condition="'$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe'">true</_SpExecutable>
+    <ApplicationIcon Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
+        and '$(ApplicationIcon)' == '' and '$(Win32Resource)' == ''">$(MSBuildThisFileDirectory)dotnet.ico</ApplicationIcon>
     <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
-    <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')
+    <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationManifest)' == '' and '$(Win32Resource)' == '' and '$(NoWin32Manifest)' != 'true'">$(MSBuildThisFileDirectory)Sharpite.manifest</ApplicationManifest>
     <DefaultItemExcludes>$(DefaultItemExcludes);frontend/node_modules/**;frontend/dist/**</DefaultItemExcludes>
   </PropertyGroup>
@@ -68,6 +71,11 @@
       <Compile Include="$(_SpOut)/Bindings.g.cs" />
       <EmbeddedResource Include="$(_SpOut)/settings.txt" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Settings" />
       <EmbeddedResource Include="$(_SpOut)/frontend.zip" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Assets" Condition="'$(SharpiteAssetMode)' == 'Embedded'" />
+    </ItemGroup>
+    <!-- GTK and AppKit need image data rather than a PE icon resource. -->
+    <ItemGroup Condition="!$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'">
+      <EmbeddedResource Include="$(ApplicationIcon)" Condition="'$(ApplicationIcon)' != ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
+      <EmbeddedResource Include="$(MSBuildThisFileDirectory)dotnet.png" Condition="'$(ApplicationIcon)' == ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
     </ItemGroup>
     <ReadLinesFromFile File="$(_SpOut)/external/.sharpite-assets" Condition="'$(SharpiteAssetMode)' == 'External'">
       <Output TaskParameter="Lines" ItemName="_SpExternalFiles" />

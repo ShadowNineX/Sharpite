@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -107,6 +108,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (Native.sp_init(&OnEvent, &OnAsset) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             running = true;
+            SetAppIcon();
             foreach (var options in builder.Definitions.Values) Create(options);
             if (builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) != 0;
@@ -129,6 +131,22 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             windows.Clear();
             Interlocked.Exchange(ref current, null);
         }
+    }
+
+    private static unsafe void SetAppIcon()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // In a dev session the icon belongs to the entry DLL, not dotnet.exe.
+            Native.sp_app_icon(Environment.GetCommandLineArgs()[0], null, 0);
+            return;
+        }
+
+        using var icon = Assembly.GetEntryAssembly()!.GetManifestResourceStream("Sharpite.Icon");
+        if (icon is null) return;
+        var image = new byte[checked((int)icon.Length)];
+        icon.ReadExactly(image);
+        fixed (byte* bytes = image) Native.sp_app_icon(null, bytes, image.Length);
     }
 
     private void Watch(string path)

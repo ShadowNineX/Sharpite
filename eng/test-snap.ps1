@@ -23,6 +23,15 @@ public static class SharpiteSnapProbe
     static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam,
         IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
+    public static bool HasWindowIcons(IntPtr window)
+    {
+        const uint WM_GETICON = 0x7f;
+        return SendMessageTimeoutW(window, WM_GETICON, IntPtr.Zero, IntPtr.Zero, 2, 500, out var small)
+            != IntPtr.Zero && small != IntPtr.Zero &&
+            SendMessageTimeoutW(window, WM_GETICON, (IntPtr)1, IntPtr.Zero, 2, 500, out var large)
+            != IntPtr.Zero && large != IntPtr.Zero;
+    }
+
     public static bool HasMaximizeTarget(IntPtr window)
     {
         if (window == IntPtr.Zero) return false;
@@ -48,6 +57,7 @@ $demo = [Diagnostics.Process]::Start($start)
 try {
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $found = $false
+    $icons = $false
     while (!$demo.WaitForExit(20)) {
         if ($elapsed.Elapsed.TotalSeconds -gt 30) {
             $demo.Kill()
@@ -55,12 +65,16 @@ try {
         }
         if (!$found) {
             $demo.Refresh()
-            $found = [SharpiteSnapProbe]::HasMaximizeTarget($demo.MainWindowHandle)
+            $window = $demo.MainWindowHandle
+            if ($window -ne [IntPtr]::Zero -and !$icons) { $icons = [SharpiteSnapProbe]::HasWindowIcons($window) }
+            $found = [SharpiteSnapProbe]::HasMaximizeTarget($window)
         }
     }
     if ($demo.ExitCode) { throw "Sharpite demo failed with exit code $($demo.ExitCode)." }
     if (!$found) { throw 'The packaged maximize button did not report HTMAXBUTTON. Check the Windows application manifest.' }
     Write-Output 'PASS: standalone Windows demo exposes a visible native Snap target'
+    if (!$icons) { throw 'The packaged demo did not set both large and small native window icons.' }
+    Write-Output 'PASS: standalone Windows demo exposes both window icon sizes'
 } finally {
     $demo.Dispose()
 }

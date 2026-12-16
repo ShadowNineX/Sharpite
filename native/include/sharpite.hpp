@@ -39,6 +39,9 @@ enum sp_event_kind {
 };
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
+// Before creating windows. Windows uses the entry PE's icon group, GTK and
+// AppKit decode the embedded image. Neither input is retained.
+SP void sp_app_icon(const char *entry_path, const void *image, int length);
 // Show the window and inject init_js at document start. Returns 1 on success.
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
