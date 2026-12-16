@@ -29,8 +29,11 @@ try {
 
     dotnet build Sharpite.slnx --no-restore -m:1 -p:UseSharedCompilation=false
     if ($Test) {
+        pwsh -NoProfile -File ./eng/test-doctor.ps1
+        if ($IsWindows) { pwsh -NoProfile -File ./eng/test-desktop-native.ps1 }
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         dotnet test --solution Sharpite.slnx --no-build
+        pwsh -NoProfile -File ./eng/test-activation.ps1
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo') {
             dotnet run --project "samples/$app" --no-build -- --smoke
         }

@@ -55,12 +55,13 @@ public sealed partial class Window
         if (Options.Centered) Center();
         if (Options.Topmost) SetAlwaysOnTop(true);
         if (Options.FixedSize) SetResizable(false);
+        ConfigureFeatures();
         if (Options.StartFullscreen) SetFullscreen(true);
     }
 
     internal void QueueStateChange()
     {
-        if (changeQueued || (StateChanged is null && document?.ObservesWindow != true)) return;
+        if (changeQueued || (!Options.RememberState && StateChanged is null && document?.ObservesWindow != true)) return;
         changeQueued = true;
         app.Post(() =>
         {
@@ -69,6 +70,7 @@ public sealed partial class Window
             var state = Snapshot(info);
             if (state == lastState) return;
             lastState = state;
+            if (Options.RememberState) TrackPlacement(state);
             document?.WindowChanged(state);
             StateChanged?.Invoke(state);
         });

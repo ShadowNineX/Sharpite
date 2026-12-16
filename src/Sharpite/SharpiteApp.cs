@@ -25,18 +25,21 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private readonly ServiceProvider services;
     private readonly SharpiteBuilder builder;
     private readonly List<Task> disposals = [];
+    private Task? cleanupTask;
     private int uiThread = Environment.CurrentManagedThreadId;
     private AssetStore? assets;
     private FileSystemWatcher? watcher;
     private Timer? reload;
-    private bool trayActive, quitting;
+    private bool trayActive;
+    private volatile bool quitting;
     private volatile bool running;
     private int nextWindow;
 
     /// <summary>Creates a builder for a desktop app.</summary>
-    /// <param name="args">Application arguments, reserved for future configuration.</param>
+    /// <param name="args">Application arguments supplied to activation and deep-link handlers.</param>
     /// <returns>A new builder.</returns>
-    public static SharpiteBuilder CreateBuilder(string[]? args = null) => new();
+    public static SharpiteBuilder CreateBuilder(string[]? args = null) =>
+        new() { Arguments = args?.ToArray() ?? Environment.GetCommandLineArgs().Skip(1).ToArray() };
     /// <summary>Gets the root service provider. Resolve scoped services from a scope rather than this provider.</summary>
     public IServiceProvider Services => services;
     /// <summary>Gets the open main window.</summary>
@@ -65,6 +68,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     internal SharpiteApp(SharpiteBuilder builder)
     {
         this.builder = builder;
+        Info = GetInfo(builder);
         builder.Services.AddSingleton(this);
         services = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
@@ -77,6 +81,26 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     public void Run()
     {
         if (!IsUiThread) throw new InvalidOperationException("Start the app on its creating thread.");
+        try
+        {
+            if (!StartActivation()) return;
+            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+            RunOnDesktopThread();
+        }
+        catch (Exception ex)
+        {
+            Report(new("host", ex.Message, Exception: ex));
+            throw;
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+            StopActivation();
+        }
+    }
+
+    private void RunOnDesktopThread()
+    {
         if (OperatingSystem.IsWindows() && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
         {
             // A top-level C# entry point normally starts in the multithreaded apartment.
@@ -103,11 +127,16 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             throw new InvalidOperationException("Only one desktop host may run per process.");
         try
         {
+            Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load();
             if (Native.sp_init(&OnEvent, &OnAsset) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             running = true;
             SetAppIcon();
+            if (builder.IconPath is { } icon && Native.sp_app_icon_file(icon) == 0)
+                throw new InvalidOperationException($"Could not load application icon '{icon}'.");
+            foreach (var shortcut in builder.Shortcuts)
+                RegisterShortcut(shortcut.Key, shortcut.Value, null);
             foreach (var options in builder.Definitions.Values) Create(options);
             if (builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) != 0;
@@ -123,9 +152,15 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         {
             watcher?.Dispose();
             reload?.Dispose();
-            if (running && !quitting) Native.sp_quit();
+            if (running && !quitting)
+            {
+                quitting = true;
+                foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
+                shortcuts.Clear();
+                Native.sp_quit();
+            }
             running = false;
-            stopped.Cancel();
+            StopWork();
             foreach (var window in windows.Values.ToArray()) window.EndDocument();
             windows.Clear();
             Interlocked.Exchange(ref current, null);
@@ -218,13 +253,13 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     /// <remarks>Posted work is not run after the event loop has stopped.</remarks>
     public void Dispatch(Action action)
     {
-        if (IsUiThread && running) action();
+        if (IsUiThread && running && !quitting) action();
         else Post(action);
     }
 
     internal void Post(Action action)
     {
-        if (!running) return;
+        if (!running || quitting) return;
         queue.Enqueue(action);
         Native.sp_wake();
     }
@@ -238,7 +273,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
 
     internal Task DispatchAsync(Action action)
     {
-        if (!running) return Task.FromException(new InvalidOperationException("App is not running."));
+        if (!running || quitting) return Task.FromException(new InvalidOperationException("App is not running."));
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatch(() =>
         {
@@ -271,31 +306,50 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         OnUiAsync(() => SubmitNotification(title, message));
 
     internal NotificationResult SubmitNotification(string title, string message) =>
-        OperatingSystem.IsWindows() && !trayActive ? NotificationResult.Unavailable : Native.sp_notify(title, message);
+        Native.sp_notify(DesktopInput.Text(title), DesktopInput.Text(message));
 
     /// <summary>Posts a request to stop the host and close its windows.</summary>
     public void Quit() => Post(() =>
     {
         if (quitting) return;
         quitting = true;
+        StopWork();
+        foreach (var window in windows.Values) window.PersistOnClose();
+        foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
+        shortcuts.Clear();
         Native.sp_quit();
     });
 
-    internal void Ready(Window window) => WindowReady?.Invoke(window);
+    private void StopWork()
+    {
+        if (!stopped.IsCancellationRequested) Retire(CancelWorkAsync());
+    }
+
+    private async Task CancelWorkAsync()
+    {
+        try { await stopped.CancelAsync().ConfigureAwait(false); }
+        catch (AggregateException ex) { Report(new("shutdown", ex.Message, Exception: ex)); }
+    }
+
+    internal void Ready(Window window)
+    {
+        if (window.Name == "main") ActivationReady();
+        WindowReady?.Invoke(window);
+    }
     internal void Retire(Task disposal)
     {
         if (!disposal.IsCompletedSuccessfully) disposals.Add(disposal);
         disposals.RemoveAll(task => task.IsCompletedSuccessfully);
     }
 
-    private int HandleEvent(int id, int kind, string value, string source)
+    internal int HandleEvent(int id, int kind, string value, string source)
     {
         if (kind == 1)
         {
             while (running && !quitting && queue.TryDequeue(out var work))
             {
                 try { work(); }
-                catch (Exception ex) { Console.Error.WriteLine($"Sharpite UI callback failed: {ex}"); }
+                catch (Exception ex) { Report(new("callback", ex.Message, Exception: ex)); }
             }
             return 0;
         }
@@ -307,13 +361,30 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         if (kind == 9)
         {
             trayActive = false;
-            windows.Values.FirstOrDefault(w => w.Name == "main")?.Show();
+            if (builder.Tray is not null) Post(RestoreMainWindow);
             return 0;
         }
         if (kind == 7 && int.TryParse(value, out var index))
         {
             var menu = id == 0 ? builder.Tray?.Items : windows.GetValueOrDefault(id)?.Options.Items;
-            Post(() => menu?.Click(index, this));
+            Post(() => menu?.Click(index, this, () =>
+            {
+                if (id == 0 && builder.Tray is { } tray)
+                    trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) != 0;
+                else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
+            }));
+            return 0;
+        }
+        if (kind == 21) { ReceiveOpenUrl(value); return 0; }
+        if (kind == 16 && value is "dark" or "light")
+        {
+            Broadcast("theme.changed", value);
+            ThemeChanged?.Invoke(value == "dark" ? SystemTheme.Dark : SystemTheme.Light);
+            return 0;
+        }
+        if (kind == 18 && int.TryParse(value, out var hotkey))
+        {
+            Post(() => shortcuts.GetValueOrDefault(hotkey)?.Invoke());
             return 0;
         }
         if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
@@ -323,15 +394,21 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;
             case 15: window.QueueStateChange(); break;
+            case 17: window.FileDrop(value); break;
+            case 19: RendererLost(window, value); break;
+            case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
             case 12 or 13:
-                Console.Error.WriteLine($"Sharpite ({window.Name}): {value}");
+                Report(new("navigation", value, window.Name));
                 window.NavigationFailed(provisional: kind == 13);
                 if (window.LoadFailed) Post(() => { if (window.LoadFailed) Native.sp_close(id); });
                 break;
             case 3: window.Loaded(value); break;
             case 4: window.Receive(value, source); break;
             case 5:
-                if (!quitting && !window.LoadFailed && window.CancelClose()) return 1;
+                if (quitting) break;
+                if (restarting.Contains(id)) { window.PersistOnClose(); break; }
+                if (!window.LoadFailed && window.CancelClose()) return 1;
+                window.PersistOnClose();
                 if (!quitting && !window.LoadFailed && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
                 {
                     window.Hide();
@@ -344,7 +421,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 try { window.RaiseClosed(); }
                 finally
                 {
-                    if (windows.IsEmpty && !quitting)
+                    if (restarting.Remove(id)) Post(() => Recreate(window.Options));
+                    else if (windows.IsEmpty && !quitting)
                     {
                         if (window.LoadFailed) Environment.ExitCode = 1;
                         Quit();
@@ -353,7 +431,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 break;
             case 8:
                 window.EndDocument();
-                Console.Error.WriteLine($"Sharpite ({window.Name}): {value}");
+                Report(new("native", value, window.Name));
                 Environment.ExitCode = 1;
                 Quit();
                 break;
@@ -371,7 +449,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine($"Sharpite callback {kind} failed: {error}");
+            current?.Report(new($"callback {kind}", error.Message, Exception: error));
             return kind == 2 ? 1 : 0;
         }
     }
@@ -397,6 +475,31 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     /// <returns>A task representing disposal.</returns>
     public async ValueTask DisposeAsync()
     {
+        var cleanup = cleanupTask ??= CleanupAsync();
+        if (builder.ShutdownLimit != Timeout.InfiniteTimeSpan && !cleanup.IsCompleted)
+        {
+            using var timeout = new CancellationTokenSource();
+            var delay = Task.Delay(builder.ShutdownLimit, timeout.Token);
+            if (await Task.WhenAny(cleanup, delay).ConfigureAwait(false) != cleanup)
+            {
+                Report(new("shutdown", "Timed out waiting for background work. Cleanup is still pending."));
+                _ = ObserveCleanupAsync(cleanup);
+                return;
+            }
+            await timeout.CancelAsync().ConfigureAwait(false);
+        }
+        await cleanup.ConfigureAwait(false);
+    }
+
+    private async Task ObserveCleanupAsync(Task cleanup)
+    {
+        try { await cleanup.ConfigureAwait(false); }
+        catch (Exception ex) { Report(new("shutdown", ex.Message, Exception: ex)); }
+    }
+
+    private async Task CleanupAsync()
+    {
+        StopWork();
         await using var provider = services.ConfigureAwait(false);
         using var lifetime = stopped;
         using var store = assets;

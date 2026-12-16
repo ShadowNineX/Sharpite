@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Threading.Channels;
 
 namespace Sharpite.Cli;
 
@@ -12,10 +10,11 @@ internal static class Program
 
           sharpite dev [--project <path>] [-- <app arguments>]
               Start the same Debug session as dotnet run. Press Ctrl+C to stop.
-          sharpite bindings [--project <path>]
+          sharpite bindings [--project <path>] [--watch]
               Refresh generated clients and IntelliSense without launching the app.
-          sharpite doctor
-              Show the platform, system webview requirements and installed .NET SDKs.
+              Use --watch to regenerate after C#, Razor and project edits.
+          sharpite doctor [--project <path>]
+              Check the SDK, system webview and project frontend prerequisites.
 
         Create an app with dotnet new sharpite -n MyApp --frontend html
         Choose html, vite or razor. Vite apps need bun install --cwd frontend once.
@@ -38,20 +37,26 @@ internal static class Program
                 case ["dev", .. var run]:
                     // Let MSBuild select the runner version from the app's package.
                     return await RunAsync(new("dotnet", ["run", .. run]), stop.Token);
-                case ["bindings"]:
-                case ["bindings", "--project", _]:
-                    var projectPath = args.Length == 3 ? Path.GetFullPath(args[2]) : Environment.CurrentDirectory;
-                    return await RunAsync(new("dotnet", ["build", projectPath, "-t:SharpiteBindings",
-                        "-p:SharpiteBindingsOnly=true", "--nologo"]), stop.Token);
+                case ["bindings" or "doctor"]:
+                case ["bindings" or "doctor", "--project", _]:
+                case ["bindings", "--watch"]:
+                case ["bindings", "--watch", "--project", _]:
+                case ["bindings", "--project", _, "--watch"]:
+                    var index = Array.IndexOf(args, "--project");
+                    var doctor = args[0] == "doctor";
+                    var path = index < 0 ? Environment.CurrentDirectory : args[index + 1];
+                    var projects = FindProjects(path);
+                    if (doctor && index < 0 && projects.Length == 0) return await new Doctor(null).RunAsync(stop.Token);
+                    if (projects.Length != 1)
+                    {
+                        Console.Error.WriteLine($"Expected one C# project at '{path}'. Specify a .csproj file with --project.");
+                        return 2;
+                    }
+                    return doctor ? await new Doctor(projects[0]).RunAsync(stop.Token)
+                        : await BindingsAsync(projects[0], args.Contains("--watch"), stop.Token);
                 case ["session", var project, var mode, var generated, var entry, var config, var framework, var rid, .. var pass]
                     when rid.StartsWith("rid=", StringComparison.Ordinal):
                     return await SessionAsync(project, mode, generated, entry, config, framework, rid[4..], pass, stop.Token);
-                case ["doctor"]:
-                    Console.WriteLine($"Sharpite on {RuntimeInformation.RuntimeIdentifier}, .NET {Environment.Version}");
-                    Console.WriteLine(OperatingSystem.IsWindows() ? "Requires WebView2 Evergreen." :
-                        OperatingSystem.IsMacOS() ? "Requires WKWebView." : "Requires GTK 3 and WebKitGTK 4.1.");
-                    Console.WriteLine("Installed SDKs (Sharpite targets .NET 11)");
-                    return await RunAsync(new("dotnet", ["--list-sdks"]), stop.Token);
                 default:
                     Console.Error.WriteLine("Unknown command or invalid arguments. Run sharpite --help for usage.");
                     return 2;
@@ -61,9 +66,18 @@ internal static class Program
         catch (Exception ex) { Console.Error.WriteLine($"Sharpite: {ex.Message}"); return 1; }
     }
 
+    private static string[] FindProjects(string path)
+    {
+        if (Directory.Exists(path)) return Directory.GetFiles(Path.GetFullPath(path), "*.csproj");
+        if (File.Exists(path) && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            return [Path.GetFullPath(path)];
+        return [];
+    }
+
     private static Process Start(ProcessStartInfo info)
     {
         info.UseShellExecute = false;
+        info.InheritedHandles = [];
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) info.KillOnParentExit = true;
         return Process.Start(info) ?? throw new InvalidOperationException($"Could not start {info.FileName}.");
     }
@@ -71,8 +85,27 @@ internal static class Program
     internal static async Task<int> RunAsync(ProcessStartInfo info, CancellationToken token)
     {
         using var child = Start(info);
-        await child.SafeHandle.WaitForExitOrKillOnCancellationAsync(token);
-        return child.ExitCode;
+        var status = await child.SafeHandle.WaitForExitOrKillOnCancellationAsync(token);
+        token.ThrowIfCancellationRequested();
+        return status.ExitCode;
+    }
+
+    private static async Task<int> BindingsAsync(string project, bool watch, CancellationToken token)
+    {
+        var root = Path.GetDirectoryName(project)!;
+        using var watcher = watch ? new SourceWatcher(root) : null;
+        while (true)
+        {
+            var result = await RunAsync(new("dotnet", ["build", project, "-t:SharpiteBindings",
+                "-p:SharpiteBindingsOnly=true", "-p:SharpiteDevBuild=true", "--nologo", "-clp:NoSummary"])
+            {
+                WorkingDirectory = root
+            }, token);
+            if (watcher is null) return result;
+            if (result != 0) Console.Error.WriteLine("Binding refresh failed. Save a correction to retry.");
+            Console.WriteLine("Watching binding sources. Press Ctrl+C to stop.");
+            Console.WriteLine($"Refreshing bindings after {await watcher.NextAsync(token)}...");
+        }
     }
 
     private static async Task<int> SessionAsync(string project, string mode, string generated, string entry,
@@ -112,22 +145,11 @@ internal static class Program
                 _ = vite.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
             }
 
-            var changes = Channel.CreateBounded<string>(1);
-            using var watcher = new FileSystemWatcher(root) { IncludeSubdirectories = true };
-            void Changed(object sender, FileSystemEventArgs e)
-            {
-                if (IsSource(e.Name)) changes.Writer.TryWrite(e.Name!);
-                else if (e is RenamedEventArgs renamed && IsSource(renamed.OldName))
-                    changes.Writer.TryWrite(renamed.OldName!);
-            }
-            watcher.Changed += Changed;
-            watcher.Renamed += Changed;
-            watcher.Created += Changed;
-            watcher.Deleted += Changed;
-            watcher.EnableRaisingEvents = true;
+            using var watcher = new SourceWatcher(root);
+            var types = Path.Combine(generated, "bindings.d.ts");
             Console.WriteLine($"Sharpite dev · {mode} · {Path.GetFileNameWithoutExtension(project)}");
             Console.WriteLine(server is null ? "Watching frontend/ for page reloads." : $"Vite HMR at {server}");
-            Console.WriteLine("C# and Razor edits restart the app. Press Ctrl+C to stop.");
+            Console.WriteLine("C#, Razor and project edits refresh bindings and restart the app. Press Ctrl+C to stop.");
             var lost = vite?.WaitForExitAsync(token) ?? Task.Delay(Timeout.Infinite, token);
             while (!token.IsCancellationRequested)
             {
@@ -139,7 +161,7 @@ internal static class Program
                 app.Environment["SHARPITE_DEV_ROOT"] = frontend;
                 app.Environment["SHARPITE_DEV_URL"] = server;
                 var run = RunAsync(app, iteration.Token);
-                var changed = changes.Reader.ReadAsync(iteration.Token).AsTask();
+                var changed = watcher.NextAsync(iteration.Token);
                 var first = await Task.WhenAny(run, changed, lost);
                 iteration.Cancel();
                 if (first == run) return await run;
@@ -147,13 +169,12 @@ internal static class Program
                 token.ThrowIfCancellationRequested();
                 if (first == lost) throw new InvalidOperationException("Vite stopped. Closing the development session.");
                 var change = await changed;
+                var previous = File.GetLastWriteTimeUtc(types);
                 do
                 {
-                    Console.WriteLine($"Rebuilding after {change} changed...");
-                    await Task.Delay(240, token);
-                    while (changes.Reader.TryRead(out _)) { }
+                    Console.WriteLine($"Rebuilding after {change}...");
                     var build = new ProcessStartInfo("dotnet", ["build", project, "-c", configuration,
-                        "-f", framework, "--nologo", "-v:q", "-p:SharpiteDevBuild=true"])
+                        "-f", framework, "--nologo", "-v:minimal", "-clp:NoSummary", "-p:SharpiteDevBuild=true"])
                     {
                         WorkingDirectory = root
                     };
@@ -163,12 +184,13 @@ internal static class Program
                         build.ArgumentList.Add(runtime);
                     }
                     if (await RunAsync(build, token) == 0) break;
-                    Console.Error.WriteLine("Build failed. Edit a source file to retry.");
-                    var retry = changes.Reader.ReadAsync(token).AsTask();
+                    Console.Error.WriteLine("Build failed. Fix the errors above and save a C#, Razor or project file to retry.");
+                    var retry = watcher.NextAsync(token);
                     if (await Task.WhenAny(retry, lost) == lost && !token.IsCancellationRequested)
                         throw new InvalidOperationException("Vite stopped during the rebuild. Run 'dotnet run' to restart.");
                     change = await retry;
                 } while (true);
+                if (File.GetLastWriteTimeUtc(types) != previous) Console.WriteLine($"Updated TypeScript declarations: {types}");
                 Console.WriteLine("Restarting desktop app.");
             }
             return 130;
@@ -185,8 +207,4 @@ internal static class Program
             }
         }
     }
-
-    private static bool IsSource(string? path) =>
-        path is not null && Path.GetExtension(path) is ".cs" or ".razor" or ".csproj" &&
-        !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules" or "dist");
 }

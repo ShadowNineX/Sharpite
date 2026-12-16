@@ -1,0 +1,164 @@
+#Requires -Version 7.3
+[CmdletBinding()]
+param([string] $Cli = "$PSScriptRoot/../src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll")
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = (Resolve-Path "$PSScriptRoot/..").Path
+$Cli = (Resolve-Path $Cli).Path
+$env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
+$env:DOTNET_NOLOGO = '1'
+
+function Assert-SharpiteCommand([int] $Expected, [string[]] $Arguments, [string] $Pattern) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $output = (dotnet $Cli @Arguments 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne $Expected -or $output -notmatch $Pattern) {
+        throw "sharpite $Arguments returned $LASTEXITCODE, expected $Expected matching '$Pattern'. $output"
+    }
+}
+
+function Start-SharpiteCommand([string[]] $Arguments) {
+    $start = [Diagnostics.ProcessStartInfo]::new('dotnet')
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.ArgumentList.Add($Cli)
+    foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Wait-SharpiteOutput([Diagnostics.Process] $Command, [string] $Until) {
+    $log = [Text.StringBuilder]::new()
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+        $remaining = $deadline - [DateTime]::UtcNow
+        if ($remaining.TotalSeconds -le 0) { throw "Timed out waiting for '$Until'. $log" }
+        $line = $Command.StandardOutput.ReadLineAsync().WaitAsync($remaining).GetAwaiter().GetResult()
+        if ($null -eq $line) { throw "Exited before '$Until'. $log" }
+        [void] $log.AppendLine($line)
+    } until ($line -match $Until)
+    return $log.ToString()
+}
+
+$test = "$root/artifacts/doctor/$([Guid]::NewGuid().ToString('N'))/App With Spaces"
+$project = "$test/Example.csproj"
+New-Item -ItemType Directory -Path "$test/frontend" | Out-Null
+Set-Content "$test/Directory.Build.props" '<Project />'
+Set-Content "$test/Directory.Build.targets" '<Project><PropertyGroup><SharpiteFrontend>Vite</SharpiteFrontend></PropertyGroup></Project>'
+Set-Content "$test/frontend/index.html" '<!doctype html><title>Doctor</title>'
+Set-Content "$test/frontend/package.json" '{}'
+$escapedRoot = [Security.SecurityElement]::Escape($root)
+Set-Content $project @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <SharpiteIcon>custom.ico</SharpiteIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Sharpite" HintPath="$escapedRoot/src/Sharpite/bin/Debug/net11.0/Sharpite.dll" />
+  </ItemGroup>
+  <Import Project="$escapedRoot/src/Sharpite.Build/Sharpite.targets" />
+</Project>
+"@
+
+Push-Location $root
+try {
+    Assert-SharpiteCommand 0 @('doctor') '\[ok\] (WebView2|WebKitGTK|WKWebView)'
+    Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.Demo') 'frontend: Html'
+    Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.RazorDemo') 'frontend: Razor'
+    Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.ViteDemo') '\[ok\] @sharpite/vite/dist/dev.js'
+    Assert-SharpiteCommand 1 @('doctor','--project',$project) 'bun install --cwd frontend'
+    Set-Content "$test/global.json" '{"sdk":{"version":"99.0.100","rollForward":"disable"}}'
+    Assert-SharpiteCommand 1 @('doctor','--project',$project) '\[fail\] Selected SDK.*global.json'
+    Copy-Item "$root/global.json" "$test/global.json"
+    Assert-SharpiteCommand 2 @('doctor','--project',"$test/missing.csproj") 'Expected one C# project'
+    Assert-SharpiteCommand 2 @('bindings','--not-an-option') 'invalid arguments'
+    if ((dotnet msbuild $project -nologo -getProperty:ApplicationIcon) -ne 'custom.ico') {
+        throw 'SharpiteIcon was not applied.'
+    }
+    if ((dotnet msbuild $project -nologo -getProperty:ApplicationIcon -p:ApplicationIcon=explicit.ico) -ne 'explicit.ico') {
+        throw 'An explicit ApplicationIcon did not take precedence.'
+    }
+
+    $source = "$test/Exports.cs"
+    $types = "$test/obj/Sharpite/types/bindings.d.ts"
+    Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Initial() => "ok"; }'
+    Assert-SharpiteCommand 0 @('bindings','--project',$test) 'bindings.d.ts'
+    if ((Get-Content $types -Raw) -notmatch '\binitial\b') { throw 'Binding generation failed before frontend install.' }
+    $time = (Get-Item $types).LastWriteTimeUtc
+
+    $watch = Start-SharpiteCommand @('bindings', '--watch', '--project', $project)
+    try {
+        $errors = $watch.StandardError.ReadToEndAsync()
+        [void] (Wait-SharpiteOutput $watch 'Watching binding sources')
+        if ((Get-Item $types).LastWriteTimeUtc -ne $time) { throw 'Unchanged declarations were rewritten.' }
+        Set-Content $source 'using Sharpite; public static class Api { [JsFunction("same")] public static int A() => 1; [JsFunction("same")] public static int B() => 2; }'
+        $failure = Wait-SharpiteOutput $watch 'Watching binding sources'
+        if ($failure -notmatch 'SHARPITE002.*Duplicate export.*Exports.cs') { throw "Missing binding diagnostic. $failure" }
+        if ((Get-Item $types).LastWriteTimeUtc -ne $time) { throw 'Failed generation replaced valid declarations.' }
+        Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "new"; }'
+        $refresh = Wait-SharpiteOutput $watch 'Watching binding sources'
+        $updated = Get-Content $types -Raw
+        if ($updated -notmatch '\brevised\b' -or $updated -match '\binitial\b') {
+            throw "Watch did not recover and remove the old export. $refresh"
+        }
+    } finally {
+        if (!$watch.HasExited) { $watch.Kill($true) }
+        $watch.WaitForExit()
+        $watch.Dispose()
+    }
+    if ($errors.GetAwaiter().GetResult() -notmatch 'Binding refresh failed') { throw 'Missing watch retry message.' }
+
+    $failure = & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $output = dotnet build $project --no-restore --nologo 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) { throw 'The Vite build succeeded without its dependencies.' }
+        return $output
+    }
+    if ($failure -notmatch 'SHARPITE003.*sharpite doctor' -or $failure -notmatch 'bun install') {
+        throw "Missing frontend packaging diagnostic. $failure"
+    }
+
+    # The fixture forwards to the same dev session as a desktop app, with no GUI dependency.
+    $escapedCli = [Security.SecurityElement]::Escape($Cli)
+    Set-Content "$test/Directory.Build.targets" @"
+<Project>
+  <PropertyGroup>
+    <SharpiteFrontend>Html</SharpiteFrontend>
+    <_SpRunner>$escapedCli</_SpRunner>
+    <UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+</Project>
+"@
+    Copy-Item "$root/src/Sharpite.Build/dotnet.ico" "$test/custom.ico"
+    Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "waiting"; }'
+    Set-Content "$test/Program.cs" @'
+using System;
+if (args is not ["with spaces"] || Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") is null) return 3;
+Console.WriteLine("Ready: " + Api.Revised());
+if (Api.Revised() == "waiting") await System.Threading.Tasks.Task.Delay(-1);
+return 17;
+'@
+    dotnet build $project --no-restore --nologo
+    $session = Start-SharpiteCommand @('dev', '--project', $project, '--no-build', '--', 'with spaces')
+    try {
+        $errors = $session.StandardError.ReadToEndAsync()
+        [void] (Wait-SharpiteOutput $session 'Ready: waiting')
+        Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => MissingName; }'
+        [void] (Wait-SharpiteOutput $session 'Exports.cs.*CS0103')
+        Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "done"; [JsFunction] public static int Added() => 42; }'
+        $recovery = Wait-SharpiteOutput $session 'Ready: done'
+        if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 17) { throw 'Dev session did not propagate the app exit code.' }
+        if ($errors.GetAwaiter().GetResult() -notmatch 'Build failed' -or
+            $recovery -notmatch 'Updated TypeScript declarations' -or (Get-Content $types -Raw) -notmatch '\badded\b') {
+            throw "Missing retry or binding diagnostics. $recovery"
+        }
+    } finally {
+        if (!$session.HasExited) { $session.Kill($true) }
+        $session.WaitForExit()
+        $session.Dispose()
+    }
+    Write-Output 'Sharpite doctor, app icon, binding diagnostics, watch recovery and developer restart passed.'
+} finally {
+    Pop-Location
+}

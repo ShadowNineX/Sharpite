@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Sharpite;
 
 /// <summary>Configures services, windows, and desktop features before building an app.</summary>
-public sealed class SharpiteBuilder
+public sealed partial class SharpiteBuilder
 {
     internal readonly HashSet<Type> Exports = [];
     internal readonly Dictionary<string, WindowOptions> Definitions = new(StringComparer.Ordinal)
@@ -198,21 +198,19 @@ public sealed class TrayOptions
 }
 
 /// <summary>Builds an ordered window or tray menu.</summary>
-public sealed class MenuBuilder
+public sealed partial class MenuBuilder
 {
-    private readonly List<(string Label, Action<SharpiteApp>? Click)> entries = [];
-    internal string Labels => string.Join('\n', entries.Select(item => item.Label));
     /// <summary>Adds an item that shows the main window.</summary>
     /// <param name="label">Display label.</param>
     /// <returns>This menu.</returns>
-    public MenuBuilder Open(string label = "Open") => Item(label, app => app.MainWindow.Show());
+    public MenuBuilder Open(string label = "Open") => Item(label, app => app.RestoreMainWindow());
     /// <summary>Adds an item that quits the app.</summary>
     /// <param name="label">Display label.</param>
     /// <returns>This menu.</returns>
     public MenuBuilder Quit(string label = "Quit") => Item(label, app => app.Quit());
     /// <summary>Adds a separator.</summary>
     /// <returns>This menu.</returns>
-    public MenuBuilder Separator() { entries.Add(("-", null)); return this; }
+    public MenuBuilder Separator() { Add(new("-", null, Flags: 1)); return this; }
     /// <summary>Adds an item with a callback.</summary>
     /// <param name="label">Single-line display label.</param>
     /// <param name="click">Callback invoked when selected.</param>
@@ -230,11 +228,7 @@ public sealed class MenuBuilder
         ArgumentNullException.ThrowIfNull(click);
         if (label == "-" || label.IndexOfAny(['\n', '\r', '\0']) >= 0)
             throw new ArgumentException("Expected a single-line menu label.", nameof(label));
-        entries.Add((label, click));
+        Add(new(label, click));
         return this;
-    }
-    internal void Click(int index, SharpiteApp app)
-    {
-        if ((uint)index < entries.Count) entries[index].Click?.Invoke(app);
     }
 }

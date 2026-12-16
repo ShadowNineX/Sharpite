@@ -12,6 +12,7 @@ typedef struct {
   GtkWidget *window;
   GtkWidget *box;
   GtkWidget *menu;
+  GtkWidget *context_menu;
   WebKitWebView *view;
   gboolean ready;
   gboolean load_failed;
@@ -84,6 +85,8 @@ static void destroyed(GtkWidget *widget, gpointer data) {
   (void)widget;
   Window *w = data;
   int id = w->id;
+  if (w->context_menu)
+    gtk_widget_destroy(w->context_menu);
   // The view and its content manager can outlive the parent during shutdown.
   g_signal_handlers_disconnect_by_data(w->window, w);
   g_signal_handlers_disconnect_by_data(
@@ -176,13 +179,20 @@ static void process_terminated(WebKitWebView *view,
   (void)view; (void)reason;
   Window *w = data;
   w->ready = FALSE;
-  if (!quitting) emit(w->id, SP_ERROR, "WebKit web process terminated", NULL);
+  if (!quitting)
+    emit(w->id, SP_PROCESS_LOST, "WebKit web process terminated", NULL);
 }
+static void theme_changed(GObject *, GParamSpec *, gpointer);
 SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || !gtk_init_check(NULL, NULL))
     return 0;
   events = e;
   assets = a;
+  g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name",
+                   G_CALLBACK(theme_changed), NULL);
+  g_signal_connect(gtk_settings_get_default(),
+                   "notify::gtk-application-prefer-dark-theme",
+                   G_CALLBACK(theme_changed), NULL);
   windows = g_hash_table_new(g_direct_hash, g_direct_equal);
   webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
                                          "sharpite", scheme, NULL, NULL);
@@ -193,6 +203,19 @@ SP void sp_app_icon(const char *entry_path, const void *image, int length) {
   GInputStream *stream = g_memory_input_stream_new_from_data(image, length, NULL);
   app_icon = gdk_pixbuf_new_from_stream(stream, NULL, NULL);
   g_object_unref(stream);
+}
+SP int sp_app_icon_file(const char *path) {
+  if (!path || !g_path_is_absolute(path))
+    return 0;
+  const char *ext = strrchr(path, '.');
+  if (!ext || g_ascii_strcasecmp(ext, ".png") != 0)
+    return 0;
+  GdkPixbuf *icon = gdk_pixbuf_new_from_file(path, NULL);
+  if (!icon)
+    return 0;
+  g_clear_object(&app_icon);
+  app_icon = icon;
+  return 1;
 }
 static gboolean clear_window(GtkWidget *widget, cairo_t *cr, gpointer data) {
   (void)widget; (void)data;
@@ -235,9 +258,14 @@ static void visibility_changed(GtkWidget *widget, gpointer data) {
 }
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless) {
+                        int borderless, const char *profile) {
   if (!windows || id <= 0 || lookup(id) || !url)
     return 0;
+  if (profile && *profile) {
+    for (const char *p = profile; *p; p++)
+      if (!g_ascii_isalnum(*p))
+        return 0;
+  }
   Window *w = g_new0(Window, 1);
   w->id = id;
   w->privileged = local(url);
@@ -271,7 +299,38 @@ SP int sp_create_window(int id, const char *title, int width, int height,
     webkit_user_content_manager_add_script(m, s);
     webkit_user_script_unref(s);
   }
-  w->view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(m));
+  WebKitWebContext *context = webkit_web_context_get_default();
+  if (profile && *profile) {
+    static GHashTable *contexts;
+    if (!contexts)
+      contexts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                       g_object_unref);
+    context = g_hash_table_lookup(contexts, profile);
+    if (!context) {
+      char *data = g_build_filename(g_get_user_data_dir(), "sharpite",
+                                    "profiles", profile, NULL);
+      char *cache = g_build_filename(g_get_user_cache_dir(), "sharpite",
+                                     "profiles", profile, NULL);
+      WebKitWebsiteDataManager *manager = webkit_website_data_manager_new(
+          "base-data-directory", data, "base-cache-directory", cache, NULL);
+      context = webkit_web_context_new_with_website_data_manager(manager);
+      g_mkdir_with_parents(data, 0700);
+      char *cookies = g_build_filename(data, "cookies.sqlite", NULL);
+      webkit_cookie_manager_set_persistent_storage(
+          webkit_web_context_get_cookie_manager(context), cookies,
+          WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+      g_free(cookies);
+      g_object_unref(manager);
+      g_free(data);
+      g_free(cache);
+      webkit_web_context_register_uri_scheme(context, "sharpite", scheme, NULL,
+                                             NULL);
+      g_hash_table_insert(contexts, g_strdup(profile), context);
+    }
+  }
+  w->view =
+      WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
+                                   "user-content-manager", m, NULL));
   g_object_unref(m);
   if (transparent) {
     GdkRGBA clear = {0, 0, 0, 0};
@@ -406,27 +465,102 @@ SP void sp_reload(int id) {
 }
 static void activated(GtkMenuItem *item, gpointer data) {
   int id = GPOINTER_TO_INT(data);
-  const char *index = g_object_get_data(G_OBJECT(item), "index");
-  emit(id, SP_MENU, index, NULL);
+  int kind = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "event-kind"));
+  emit(id, kind, g_object_get_data(G_OBJECT(item), "index"), NULL);
 }
-static GtkWidget *make_menu(int id, const char *text) {
-  GtkWidget *m = gtk_menu_new();
+static GtkWidget *build_menu(int id, const char *text, int kind, gboolean bar,
+                             GtkAccelGroup *accels) {
+  GtkWidget *root = bar ? gtk_menu_bar_new() : gtk_menu_new();
+  GtkWidget *levels[32] = {root};
   char **lines = g_strsplit(text ? text : "", "\n", -1);
   for (int i = 0; lines[i]; i++) {
     if (!*lines[i] && !lines[i + 1])
       break;
-    GtkWidget *item = !strcmp(lines[i], "-")
-                          ? gtk_separator_menu_item_new()
-                          : gtk_menu_item_new_with_label(lines[i]);
+    char **parts = g_strsplit(lines[i], "\t", 5);
+    int count = g_strv_length(parts);
+    int depth = count == 5 ? (int)g_ascii_strtoll(parts[0], NULL, 10) : 0;
+    int flags = count == 5 ? (int)g_ascii_strtoll(parts[1], NULL, 10)
+                           : (!strcmp(lines[i], "-") ? 1 : 0);
+    int mods = count == 5 ? (int)g_ascii_strtoll(parts[2], NULL, 10) : 0;
+    const char *key = count == 5 ? parts[3] : "";
+    const char *label = count == 5 ? parts[4] : lines[i];
+    if (depth < 0 || depth >= 32 || !levels[depth]) {
+      g_strfreev(parts);
+      continue;
+    }
+    for (int n = depth + 1; n < 32; n++)
+      levels[n] = NULL;
+    GtkWidget *item = flags & 1   ? gtk_separator_menu_item_new()
+                      : flags & 4 ? gtk_check_menu_item_new_with_label(label)
+                                  : gtk_menu_item_new_with_label(label);
+    if (flags & 4)
+      gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), !!(flags & 8));
+    gtk_widget_set_sensitive(item, !(flags & 16));
     g_object_set_data_full(G_OBJECT(item), "index", g_strdup_printf("%d", i),
                            g_free);
-    g_signal_connect(item, "activate", G_CALLBACK(activated),
-                     GINT_TO_POINTER(id));
-    gtk_menu_shell_append(GTK_MENU_SHELL(m), item);
+    g_object_set_data(G_OBJECT(item), "event-kind", GINT_TO_POINTER(kind));
+    if (!(flags & 3))
+      g_signal_connect(item, "activate", G_CALLBACK(activated),
+                       GINT_TO_POINTER(id));
+    gtk_menu_shell_append(GTK_MENU_SHELL(levels[depth]), item);
+    if ((flags & 2) && depth < 31) {
+      GtkWidget *sub = gtk_menu_new();
+      gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), sub);
+      levels[depth + 1] = sub;
+    }
+    if (accels && *key && !(flags & 3)) {
+      guint k = gdk_keyval_from_name(key);
+      GdkModifierType mask = 0;
+      if (mods & 1)
+        mask |= GDK_MOD1_MASK;
+      if (mods & 2)
+        mask |= GDK_CONTROL_MASK;
+      if (mods & 4)
+        mask |= GDK_SHIFT_MASK;
+      if (mods & 8)
+        mask |= GDK_SUPER_MASK;
+      if (k)
+        gtk_widget_add_accelerator(item, "activate", accels, k, mask,
+                                   GTK_ACCEL_VISIBLE);
+    }
+    g_strfreev(parts);
   }
   g_strfreev(lines);
-  gtk_widget_show_all(m);
-  return m;
+  gtk_widget_show_all(root);
+  return root;
+}
+static GtkWidget *make_menu(int id, const char *text) {
+  return build_menu(id, text, SP_MENU, FALSE, NULL);
+}
+static void context_destroyed(GtkWidget *menu, gpointer data) {
+  Window *w = data;
+  if (w->context_menu == menu)
+    w->context_menu = NULL;
+}
+SP int sp_context_menu(int id, const char *text) {
+  Window *w = lookup(id);
+  if (!w)
+    return 0;
+  if (w->context_menu)
+    gtk_widget_destroy(w->context_menu);
+  GtkWidget *menu = build_menu(id, text, SP_CONTEXT, FALSE, NULL);
+  w->context_menu = menu;
+  g_signal_connect(menu, "destroy", G_CALLBACK(context_destroyed), w);
+  g_signal_connect_swapped(menu, "selection-done",
+                           G_CALLBACK(gtk_widget_destroy), menu);
+  GdkWindow *anchor = gtk_widget_get_window(w->window);
+  GdkSeat *seat =
+      gdk_display_get_default_seat(gtk_widget_get_display(w->window));
+  GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+  if (!anchor || !pointer) {
+    gtk_widget_destroy(menu);
+    return 0;
+  }
+  GdkRectangle rect = {0, 0, 1, 1};
+  gdk_window_get_device_position(anchor, pointer, &rect.x, &rect.y, NULL);
+  gtk_menu_popup_at_rect(GTK_MENU(menu), anchor, &rect, GDK_GRAVITY_SOUTH_WEST,
+                         GDK_GRAVITY_NORTH_WEST, NULL);
+  return 1;
 }
 static void popup(GtkStatusIcon *i, guint button, guint time, gpointer data) {
   (void)i;
@@ -474,21 +608,14 @@ SP int sp_menu(int id, const char *menu) {
     return 0;
   if (w->menu)
     gtk_widget_destroy(w->menu);
-  w->menu = gtk_menu_bar_new();
-  char **lines = g_strsplit(menu ? menu : "", "\n", -1);
-  for (int i = 0; lines[i]; i++) {
-    if (!*lines[i] && !lines[i + 1])
-      break;
-    GtkWidget *item = !strcmp(lines[i], "-")
-                          ? gtk_separator_menu_item_new()
-                          : gtk_menu_item_new_with_label(lines[i]);
-    g_object_set_data_full(G_OBJECT(item), "index", g_strdup_printf("%d", i),
-                           g_free);
-    g_signal_connect(item, "activate", G_CALLBACK(activated),
-                     GINT_TO_POINTER(id));
-    gtk_menu_shell_append(GTK_MENU_SHELL(w->menu), item);
-  }
-  g_strfreev(lines);
+  GtkAccelGroup *old = g_object_get_data(G_OBJECT(w->window), "sp-menu-accels");
+  if (old)
+    gtk_window_remove_accel_group(GTK_WINDOW(w->window), old);
+  GtkAccelGroup *group = gtk_accel_group_new();
+  gtk_window_add_accel_group(GTK_WINDOW(w->window), group);
+  g_object_set_data_full(G_OBJECT(w->window), "sp-menu-accels", group,
+                         g_object_unref);
+  w->menu = build_menu(id, menu, SP_MENU, TRUE, group);
   gtk_box_pack_start(GTK_BOX(w->box), w->menu, FALSE, FALSE, 0);
   gtk_widget_show_all(w->menu);
   return 1;
@@ -764,4 +891,115 @@ SP int sp_open_url(const char *url) {
   if (error)
     g_error_free(error);
   return ok;
+}
+SP int sp_abi_version(void) { return SP_ABI_VERSION; }
+SP int sp_theme(void) {
+  GtkSettings *settings = gtk_settings_get_default();
+  if (!settings)
+    return -1;
+  gboolean dark = FALSE;
+  gchar *name = NULL;
+  g_object_get(settings, "gtk-application-prefer-dark-theme", &dark,
+               "gtk-theme-name", &name, NULL);
+  if (name) {
+    gchar *lower = g_ascii_strdown(name, -1);
+    dark |= strstr(lower, "dark") != NULL;
+    g_free(lower);
+    g_free(name);
+  }
+  return dark ? 1 : 0;
+}
+static void theme_changed(GObject *obj, GParamSpec *param, gpointer data) {
+  (void)obj;
+  (void)param;
+  (void)data;
+  int theme = sp_theme();
+  if (!quitting && theme >= 0)
+    emit(0, SP_THEME_CHANGED, theme ? "dark" : "light", NULL);
+}
+static void drop_received(GtkWidget *widget, GdkDragContext *drag, gint x,
+                          gint y, GtkSelectionData *selection, guint info,
+                          guint time, gpointer data) {
+  (void)widget;
+  (void)x;
+  (void)y;
+  (void)info;
+  Window *w = data;
+  gchar **uris = gtk_selection_data_get_uris(selection);
+  gboolean accepted = FALSE;
+  if (uris) {
+    for (int i = 0; uris[i]; i++) {
+      gchar *host = NULL;
+      gchar *path = g_filename_from_uri(uris[i], &host, NULL);
+      if (path && (!host || !*host || !strcmp(host, "localhost"))) {
+        gchar *utf8 = g_filename_to_utf8(path, -1, NULL, NULL, NULL);
+        if (utf8 && g_path_is_absolute(path)) {
+          emit(w->id, SP_FILE_DROP, utf8, NULL);
+          accepted = TRUE;
+        }
+        g_free(utf8);
+      }
+      g_free(path);
+      g_free(host);
+    }
+    g_strfreev(uris);
+  }
+  gtk_drag_finish(drag, accepted, FALSE, time);
+}
+SP int sp_hotkey(int index, int modifiers, const char *key) {
+  (void)index;
+  (void)modifiers;
+  (void)key;
+  return 0;
+}
+SP int sp_extra(int id, int kind, int a, const char *text) {
+  (void)text;
+  Window *w = lookup(id);
+  if (!w)
+    return 0;
+  switch (kind) {
+  case SP_DROPS:
+    if (a) {
+      GtkTargetEntry targets[] = {{"text/uri-list", 0, 0}};
+      gtk_drag_dest_set(GTK_WIDGET(w->view), GTK_DEST_DEFAULT_ALL, targets, 1,
+                        GDK_ACTION_COPY);
+      g_signal_handlers_disconnect_by_func(w->view, drop_received, w);
+      g_signal_connect(w->view, "drag-data-received", G_CALLBACK(drop_received),
+                       w);
+    } else {
+      gtk_drag_dest_unset(GTK_WIDGET(w->view));
+      g_signal_handlers_disconnect_by_func(w->view, drop_received, w);
+    }
+    return 1;
+  case SP_FLASH:
+    gtk_window_set_urgency_hint(GTK_WINDOW(w->window), !!a);
+    return 1;
+  case SP_DEVTOOLS: {
+    WebKitSettings *settings = webkit_web_view_get_settings(w->view);
+    webkit_settings_set_enable_developer_extras(settings, TRUE);
+    WebKitWebInspector *inspector = webkit_web_view_get_inspector(w->view);
+    if (a)
+      webkit_web_inspector_show(inspector);
+    else
+      webkit_web_inspector_close(inspector);
+    return 1;
+  }
+  case SP_CLEAR_DATA: {
+    WebKitWebsiteDataTypes types = 0;
+    if (a & 1)
+      types |=
+          WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE;
+    if (a & 2)
+      types |= WEBKIT_WEBSITE_DATA_COOKIES;
+    if (!types || (a & ~3))
+      return 0;
+    webkit_website_data_manager_clear(
+        webkit_web_context_get_website_data_manager(
+            webkit_web_view_get_context(w->view)),
+        types, 0, NULL, NULL, NULL);
+    return 1;
+  }
+  default:
+    return 0;
+  }
 }

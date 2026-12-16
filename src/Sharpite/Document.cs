@@ -48,7 +48,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         {
             Name = name;
             // A human may leave a file picker open longer than the ordinary call timeout.
-            var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) || name == "desktop:webView.print"
+            var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) || name is "desktop:webView.print" or "desktop:menus.popup"
                 ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(30);
             deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this, timeout, Timeout.InfiniteTimeSpan);
             completion = Task.Run(() => invoke(source.Token));
@@ -87,8 +87,10 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
         switch (kind)
         {
-            case "subscribe" when name == DesktopMethod.Changed && grants is null && owner?.Permits(DesktopAccess.Window) == true:
+            case "subscribe" when name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal)
+                && grants is null && owner?.PermitsEvent(name) == true:
                 subscriptions.Add(name);
+                owner.Subscribed(this, name);
                 break;
             case "subscribe" when GeneratedBindings.IsEvent(name): subscriptions.Add(name); break;
             case "unsubscribe": subscriptions.Remove(name); break;
@@ -152,12 +154,25 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         });
     }
 
-    internal bool ObservesWindow => !ended && subscriptions.Contains(DesktopMethod.Changed);
+    internal bool Observes(string name) => !ended && subscriptions.Contains(name);
+    internal bool ObservesWindow => Observes(DesktopMethod.Changed);
 
     internal void WindowChanged(WindowState state)
     {
         if (ObservesWindow && grants is null && owner?.Permits(DesktopAccess.Window) == true)
             Send(new("event", DesktopMethod.Changed, Data: JsonSerializer.SerializeToElement(state, BridgeJson.Default.WindowState)));
+    }
+
+    internal void DesktopEvent(string name, object value)
+    {
+        if (ended || grants is not null || !subscriptions.Contains(name) || owner?.PermitsEvent(name) != true) return;
+        var data = value switch
+        {
+            string s => JsonSerializer.SerializeToElement(s, BridgeJson.Default.String),
+            string[] items => JsonSerializer.SerializeToElement(items, BridgeJson.Default.StringArray),
+            _ => throw new ArgumentException("Unsupported desktop event payload.", nameof(value))
+        };
+        Send(new("event", name, Data: data));
     }
 
     internal void Emit<T>(T payload) where T : IEvent

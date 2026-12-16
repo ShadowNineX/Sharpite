@@ -63,14 +63,82 @@ All JS methods below return promises except `onChanged`, which returns an unsubs
 | `ClipboardRead` | `clipboard.readText()` | `app.ReadClipboardTextAsync()` returns text or null. |
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
-| `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows requires an active tray icon. |
+| `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows creates a temporary notification icon when the app has no configured tray. |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes entry assembly name and version, platform, process architecture and .NET version. |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
 
 ### Notification feedback
 
-`NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. The JavaScript promise rejects when submission is unavailable. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.
+`NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. `desktop.notifications.show()` rejects when submission is unavailable. `desktop.notifications.send(title, message)` resolves to `submitted`, `bannerMayBeHidden` or `unavailable`. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.
+
+## Desktop integration
+
+Use a stable ID for profile storage, activation, saved placement and the optional Windows startup shortcut. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
+
+```csharp
+using Sharpite;
+
+var builder = SharpiteApp.CreateBuilder(args)
+    .Identity("org.example.editor", "Editor", "1.2.0")
+    .UseSingleInstance().DeepLink("editor")
+    .RecoverWebViews(maxRestarts: 1)
+    .UseTray(t => t.HideOnClose(false))
+    .MainWindow(w => w.Title("Editor").PersistState().Profile("work")
+        .AcceptFileDrops()
+        .Menu(m => m.Submenu("File", file => file
+            .Item("Save", "Ctrl+S", () => Console.WriteLine("Save"))
+            .Checkbox("Show preview", true, enabled => Console.WriteLine(enabled))
+            .Separator().Quit()))
+        .AllowDesktop(DesktopAccess.Theme | DesktopAccess.FileDrops
+            | DesktopAccess.Menus | DesktopAccess.Activation));
+
+using var app = builder.Build();
+app.Error += error => Console.Error.WriteLine(error.Source);
+app.Run();
+```
+
+```ts
+import { desktop } from "/sharpite/bindings.js";
+
+const stopTheme = desktop.theme.onChanged(theme => document.body.dataset.theme = theme);
+document.body.dataset.theme = await desktop.theme.get();
+const stopDrops = desktop.files.onDropped(path => console.log(path));
+const stopCommands = desktop.menus.onSelected(id => console.log(id));
+document.addEventListener("contextmenu", event => {
+  event.preventDefault();
+  void desktop.menus.popup([{ label: "Preview", id: "preview", checked: true }]);
+});
+// Call stopTheme(), stopDrops() and stopCommands() on component teardown.
+```
+
+Methods below are relative to the generated `desktop` client. Each row requires its own local `DesktopAccess` grant. A remote origin allowlist cannot grant these operations. Event registrations return an unsubscribe function. Unsupported operations reject with `desktop_unavailable` or throw `PlatformNotSupportedException` in C#. Desktop services may also reject an individual request.
+
+| Grant | JS and TypeScript | C# and scope |
+| --- | --- | --- |
+| `Theme` | `theme.get()`, `theme.onChanged(fn)` | `app.GetThemeAsync()`, `app.ThemeChanged`. Light, dark or unknown. |
+| `FileDrops` | `files.acceptsDrops()`, `files.onDropped(fn)` | Enable `w.AcceptFileDrops()` and subscribe to `window.FileDropped`. Each event contains one absolute path. Validate files before use. |
+| `Activation` | `activation.getInitialArguments()`, `getInitialDeepLinks()`, `onActivated(fn)`, `onDeepLink(fn)` | [Single instance and protocol registration](activation.md). Arguments may contain sensitive data. |
+| `Menus` | `menus.popup(items)`, `menus.onSelected(fn)` | `window.ShowContextMenuAsync(menu => …)`. A submenu has children. A selectable row has an ID. Cancellation emits no selection. |
+| `Shortcuts` | `shortcuts.register(combo)`, `unregister(combo)`, `onPressed(fn)` | `builder.GlobalShortcut(combo, action)`, `app.RegisterGlobalShortcutAsync` and `UnregisterGlobalShortcutAsync`. Windows only. JS registrations belong to one document and expire on navigation. |
+| `Taskbar` | `taskbar.setProgress(percent)`, `setBadge(text)`, `flash(enabled)` | `window.SetProgressAsync`, `SetBadgeAsync`, `FlashAsync`. Windows supports progress from 0 to 100, -1 to clear and -2 for indeterminate. An empty badge clears it. macOS supports badges and attention. Linux supports urgency. |
+| `Window` | `window.setBackdrop(kind)` | `w.Backdrop(WindowBackdrop.Mica)` requests transparency. `window.SetBackdropAsync` changes the background at runtime. On [Windows 11 build 22621 and later](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type), blur and Acrylic both request Desktop Acrylic. Mica requests the main window material. OS settings determine the visible effect. |
+| `WindowState` | `windowState.save()`, `windowState.reset()` | `window.SaveStateAsync()`, `ResetStateAsync()`. Enable `w.PersistState()` for automatic restore and close-time save. Reset skips the next automatic save until reopened or explicitly saved. |
+| `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`. Acceptance starts asynchronous profile-wide clearing. Clearing cookies can sign out other windows in the same profile. |
+| `DevTools` | `devTools.open()` | `w.OpenDevTools()` on first load, or `window.OpenDevToolsAsync()`. Windows and Linux only. |
+| `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Windows apphost only. Explicitly enabling creates a per-user Startup shortcut to that executable. Disabling checks the target before removal. No registry writes. |
+
+Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or F1 through F24. Window menu accelerators are local to the active window. Windows reserves the Windows key for global combinations. A global shortcut already owned by another app can fail. The tray and window menu support submenus, disabled entries and checkboxes. A custom tray menu replaces the defaults. With a secondary window still open, Open recreates a destroyed main window from its original definition.
+
+Named profiles use an app ID and profile name. The unnamed profile keeps the engine default. On macOS named profiles require macOS 14 or later. Treat a shared profile as shared browser storage. Persistent placement is stored under the local application data directory in `Sharpite`, keyed by app ID and window name. An unavailable display falls back to centering. Wayland may ignore positioning requests.
+
+### Diagnostics and recovery
+
+The native ABI version is checked before registering callbacks. Rebuild stale application outputs with matching packages if the host reports an ABI mismatch. [Doctor and binding watch](tooling.md) cover toolchain and compiler diagnostics.
+
+Local development sessions report script errors and unhandled rejections. Use `builder.CaptureFrontendErrors()` to opt in outside development. `app.Error` receives local diagnostics, including navigation, native and renderer errors. Messages may include user data. Sharpite does not upload reports. `app.Stopping` signals background tasks on shutdown. Bound methods should observe their cancellation tokens so document scopes can be retired safely. By default disposal waits for them. `builder.ShutdownTimeout(TimeSpan.FromSeconds(5))` limits that wait, reports a timeout and leaves disposal running until work completes. An unhandled managed exception during `Run` can still terminate the process after the local error handler runs.
+
+`RecoverWebViews(n)` permits up to `n` recreations per window name during this process. Recovery starts a fresh document from the window configuration. Persist unsaved changes separately. The default budget is zero. When the budget is exhausted the host exits with a failure code.
 
 ## Window lifetime
 
@@ -91,10 +159,10 @@ A canceled close also prevents hiding to the tray. Explicit app shutdown and fat
 - Sizes are logical pixels. Desktop positions and display rectangles use physical pixels on Windows and desktop points on Linux and macOS. Match display rectangles to positions in the same coordinate system. Wayland can restrict placement, centering and focus. Some window managers ignore requests to stay on top.
 - The HTML [demo](../samples/Sharpite.Demo/frontend/main.js) uses the generated client for zoom, fullscreen and picking a folder. Run `dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray` to try it.
 - Native pickers and print dialogs can stay open longer than the ordinary 30-second bridge deadline. Private app data is never needed for the hosted clipboard test. The dedicated `--test-clipboard` smoke flag replaces and clears the clipboard and is intended only for disposable desktops.
-- The Windows and Linux adapters have live smoke checks. AppKit and WKWebView changes still need a macOS build and interaction tests. Keep the managed package and native adapter from the same build.
+- The Windows and Linux adapters have live smoke checks. CI cross-compiles AppKit and WKWebView on macOS. Interactive checks on both Mac architectures are still required. Keep the managed package and native adapter from the same build.
 
 ## Comparison and remaining gaps
 
 The shared window controls follow the operations available in [Electron BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window), [Wails Window](https://v3.wails.io/reference/window/) and [Tauri Window](https://v2.tauri.app/reference/javascript/api/namespacewindow/). The comparison also covered [Electron displays](https://www.electronjs.org/docs/latest/api/screen), [Wails dialogs](https://v3.wails.io/reference/dialogs/), [Tauri clipboard](https://v2.tauri.app/plugin/clipboard/), [Tauri dialogs](https://v2.tauri.app/plugin/dialog/), [Tauri paths](https://v2.tauri.app/reference/javascript/api/namespacepath/) and [Tauri opener](https://v2.tauri.app/plugin/opener/).
 
-This preview covers common desktop operations. Further work includes global shortcuts, file drops and deep links, single-instance activation, custom protocol registration, native theme events, advanced menus, notification actions, more dialog options, updater support and browser session management. The C# host can implement application-specific file and process operations using .NET and expose narrowly scoped services. The built-in JS client provides no general filesystem or shell execution capability.
+This preview covers common desktop operations. Remaining work includes notification actions, more dialog options, automatic updates, packaging integration for protocol registration and expanding the platform coverage in the [desktop integration table](#desktop-integration). The C# host can implement application-specific file and process operations using .NET and expose narrowly scoped services. The built-in JS client provides no general filesystem or shell execution capability.

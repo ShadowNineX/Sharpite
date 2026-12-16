@@ -17,10 +17,10 @@ public sealed partial class Window
     internal bool Permits(DesktopAccess capability) => Options.Remote is null &&
         capability != DesktopAccess.None && (Options.Access & capability) == capability;
 
-    internal Export? ResolveDesktop(string name, Document sender)
-    {
-        if (!DesktopMethods.TryGetValue(name, out var method)) return null;
-        var access = method.Group switch
+    internal bool PermitsEvent(string name) => DesktopMethod.Events.Any(e =>
+        name == DesktopMethod.Prefix + e.Name && Permits(Capability(e.Name[..e.Name.IndexOf('.')], e.Name)));
+
+    private static DesktopAccess Capability(string group, string name) => group switch
         {
             "app" => DesktopAccess.AppInfo,
             "paths" => DesktopAccess.Paths,
@@ -28,12 +28,27 @@ public sealed partial class Window
             "window" => DesktopAccess.Window,
             "webView" => DesktopAccess.WebView,
             "dialogs" => DesktopAccess.Dialogs,
-            "clipboard" when method.Name == "clipboard.readText" => DesktopAccess.ClipboardRead,
+            "clipboard" when name == "clipboard.readText" => DesktopAccess.ClipboardRead,
             "clipboard" => DesktopAccess.ClipboardWrite,
             "browser" => DesktopAccess.Browser,
             "notifications" => DesktopAccess.Notifications,
+            "theme" => DesktopAccess.Theme,
+            "files" => DesktopAccess.FileDrops,
+            "activation" => DesktopAccess.Activation,
+            "shortcuts" => DesktopAccess.Shortcuts,
+            "menus" => DesktopAccess.Menus,
+            "taskbar" => DesktopAccess.Taskbar,
+            "storage" => DesktopAccess.WebViewData,
+            "devTools" => DesktopAccess.DevTools,
+            "startup" => DesktopAccess.Startup,
+            "windowState" => DesktopAccess.WindowState,
             _ => DesktopAccess.None
         };
+
+    internal Export? ResolveDesktop(string name, Document sender)
+    {
+        if (!DesktopMethods.TryGetValue(name, out var method)) return null;
+        var access = Capability(method.Group, method.Name);
         if (!Permits(access)) return null;
         return new(null, true, async (_, args, token) =>
         {
@@ -42,16 +57,17 @@ public sealed partial class Window
             {
                 token.ThrowIfCancellationRequested();
                 if (document != sender || !Permits(access)) throw new OperationCanceledException();
-                return Execute(method.Name, args);
+                return Execute(method.Name, args, sender);
             }).ConfigureAwait(false);
         });
     }
 
-    private JsonElement Execute(string method, JsonElement args)
+    private JsonElement Execute(string method, JsonElement args, Document sender)
     {
         string Text(int index = 0) => DesktopInput.Text(args[index].GetString() ?? throw new ArgumentException("Expected text."));
         int Number(int index = 0) => args[index].GetInt32();
         bool Flag() => args[0].GetBoolean();
+        static JsonElement Boolean(bool value) => JsonSerializer.SerializeToElement(value, BridgeJson.Default.Boolean);
         static JsonElement StringResult(string? value) => value is null ? JsonElement.Parse("null")
             : JsonSerializer.SerializeToElement(value, BridgeJson.Default.String);
 
@@ -101,6 +117,50 @@ public sealed partial class Window
             case "clipboard.writeText": SharpiteApp.WriteClipboard(Text()); break;
             case "clipboard.clear": SharpiteApp.WriteClipboard(null); break;
             case "browser.openUrl": SharpiteApp.OpenBrowser(Text()); break;
+            case "notifications.send":
+                return StringResult(app.SubmitNotification(Text(), Text(1)) switch
+                {
+                    NotificationResult.Submitted => "submitted",
+                    NotificationResult.BannerMayBeHidden => "bannerMayBeHidden",
+                    _ => "unavailable"
+                });
+            case "theme.get": return StringResult(Native.sp_theme() switch { 1 => "dark", 0 => "light", _ => "unknown" });
+            case "files.acceptsDrops": return Boolean(Options.Drops);
+            case "activation.getInitialArguments":
+                return JsonSerializer.SerializeToElement(app.GetInitialArguments(), BridgeJson.Default.StringArray);
+            case "activation.getInitialDeepLinks":
+                return JsonSerializer.SerializeToElement(app.GetInitialDeepLinks(), BridgeJson.Default.StringArray);
+            case "shortcuts.register":
+                var key = Text();
+                app.RegisterShortcut(key, () => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);
+                break;
+            case "shortcuts.unregister": return Boolean(app.UnregisterShortcut(Text(), sender));
+            case "menus.popup":
+                ShowContextMenu(MenuBuilder.FromJson(args[0], id => sender.DesktopEvent("desktop:menus.selected", id)));
+                break;
+            case "taskbar.setProgress": Extra(Feature.Progress, Number()); break;
+            case "taskbar.setBadge": Extra(Feature.Badge, text: Text()); break;
+            case "taskbar.flash": Extra(Feature.Flash, Flag() ? 1 : 0); break;
+            case "window.setBackdrop":
+                Extra(Feature.Backdrop, Text() switch
+                {
+                    "none" => 0, "blur" => 1, "mica" => 2, "acrylic" => 3,
+                    _ => throw new ArgumentException("Unknown backdrop.")
+                });
+                break;
+            case "storage.getProfile": return StringResult(Profile);
+            case "storage.clear":
+                Extra(Feature.ClearData, Text() switch
+                {
+                    "cache" => 1, "cookies" => 2, "both" => 3,
+                    _ => throw new ArgumentException("Unknown webview data selection.")
+                });
+                break;
+            case "devTools.open": Extra(Feature.DevTools, 1); break;
+            case "startup.isEnabled": return Boolean(app.Startup(-1));
+            case "startup.setEnabled": return Boolean(app.Startup(Flag() ? 1 : 0));
+            case "windowState.save": SavePlacement(); break;
+            case "windowState.reset": ResetPlacement(); break;
             case "notifications.show":
                 if (app.SubmitNotification(Text(), Text(1)) == NotificationResult.Unavailable)
                     throw new PlatformNotSupportedException("The desktop notification service is unavailable.");

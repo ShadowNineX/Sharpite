@@ -152,6 +152,10 @@ public sealed class GeneratorTests
             assert.deepEqual(client.desktop.window.setSize(800, 600), ['desktop:window.setSize', [800, 600]]);
             assert.deepEqual(client.desktop.clipboard.readText(), ['desktop:clipboard.readText', []]);
             assert.equal(client.desktop.window.onChanged(() => {})[0], 'desktop:window.changed');
+            assert.equal(client.desktop.files.onDropped(() => {})[0], 'desktop:files.dropped');
+            assert.equal(client.desktop.activation.onDeepLink(() => {})[0], 'desktop:activation.deepLink');
+            assert.deepEqual(client.desktop.storage.clear('cookies'), ['desktop:storage.clear', ['cookies']]);
+            assert.deepEqual(client.desktop.taskbar.setBadge('3'), ['desktop:taskbar.setBadge', ['3']]);
             assert.deepEqual(client.greet('Alex'), ['greet', ['Alex']]);
             assert.deepEqual(client.themeSettings.theme(), ['themeSettings.theme', []]);
             assert.equal(client.events.progress.on(() => {})[0], 'progress');
@@ -163,6 +167,18 @@ public sealed class GeneratorTests
             import { desktop, greet, files, themeSettings, events, requests, type WindowState } from './bindings.js';
             const state: Promise<WindowState> = desktop.window.getState();
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
+            desktop.theme.onChanged(theme => theme.toUpperCase());
+            const args: string[] = await desktop.activation.getInitialArguments();
+            desktop.activation.onActivated(values => values.forEach(s => s.toLowerCase()));
+            desktop.shortcuts.onPressed(combo => combo.split('+'));
+            desktop.menus.popup([{label: 'Tools', children: [{label: 'Inspect', id: 'dev', checked: true}]}]);
+            desktop.window.setBackdrop('mica');
+            const started: boolean = await desktop.startup.isEnabled();
+            const result: 'submitted' | 'unavailable' | 'bannerMayBeHidden' = await desktop.notifications.send('Test', 'Sent');
+            // @ts-expect-error invalid removal category
+            desktop.storage.clear('history');
+            // @ts-expect-error missing menu command id
+            desktop.menus.popup([{label: 'Broken'}]);
             const confirm: Promise<boolean> = desktop.dialogs.confirm('Editor', 'Close?');
             const selected: Promise<string | null> = desktop.dialogs.pickFolder();
             const scale: number = (await desktop.screen.getDisplays())[0].scalePercent;
@@ -271,7 +287,7 @@ public sealed class GeneratorTests
         Assert.Contains("inherited(): Promise<string>", declarations);
         Assert.DoesNotContain("wrong", declarations);
         Assert.DoesNotContain("secret", declarations, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("hidden", declarations, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hidden(", declarations, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("unrelated", declarations, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, declarations.Split("  read():", StringSplitOptions.None).Length - 1);
         var dispatcher = await File.ReadAllTextAsync(Path.Combine(fixture.Path, "Bindings.g.cs"), TestContext.Current.CancellationToken);

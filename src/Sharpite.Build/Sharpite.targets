@@ -16,6 +16,8 @@
     <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
     <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
     <_SpExecutable Condition="'$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe'">true</_SpExecutable>
+    <ApplicationIcon Condition="'$(SharpiteIcon)' != '' and '$(ApplicationIcon)' == ''
+        and '$(Win32Resource)' == ''">$(SharpiteIcon)</ApplicationIcon>
     <ApplicationIcon Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationIcon)' == '' and '$(Win32Resource)' == ''">$(MSBuildThisFileDirectory)dotnet.ico</ApplicationIcon>
     <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
@@ -48,8 +50,16 @@
     <MakeDir Directories="$(_SpOut)" />
     <WriteLinesToFile File="$(_SpOut)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(_SpOut)/refs.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Error Condition="!Exists('$(_SpCompilerDeps)')" Text="Cannot locate the .NET SDK C# compiler dependencies at $(_SpCompilerDeps)." />
-    <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;" />
+    <Error Condition="!Exists('$(_SpCompilerDeps)')" Code="SHARPITE002" Text="Cannot locate the .NET SDK C# compiler dependencies at $(_SpCompilerDeps). Run 'sharpite doctor' to check the selected SDK." />
+    <Error Condition="!Exists('$(_SpGenerator)')" Code="SHARPITE002" Text="Cannot locate the binding generator at $(_SpGenerator). Restore the Sharpite package or build the generator from source." />
+    <!-- Preserve the actual contract error in quiet builds and the IDE error list. -->
+    <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardErrorImportance="Low" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_SpBindingDiagnostic" />
+      <Output TaskParameter="ExitCode" PropertyName="_SpBindingExitCode" />
+    </Exec>
+    <Error Condition="'$(_SpBindingExitCode)' != '0'" Code="SHARPITE002" File="$(MSBuildProjectFullPath)"
+           Text="Binding generation failed (exit $(_SpBindingExitCode)). @(_SpBindingDiagnostic, ' ')" />
     <Copy SourceFiles="$(_SpOut)/bindings.d.ts" DestinationFolder="$(BaseIntermediateOutputPath)Sharpite/types" SkipUnchangedFiles="true" />
     <Message Importance="High" Condition="'$(SharpiteBindingsOnly)' == 'true'" Text="Sharpite bindings written to $(BaseIntermediateOutputPath)Sharpite/types/bindings.d.ts" />
   </Target>
@@ -66,7 +76,12 @@
       <_SpObfuscate Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteObfuscateJavaScript)' == 'true'">true</_SpObfuscate>
       <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
     </PropertyGroup>
-    <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;" />
+    <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;"
+          IgnoreExitCode="true" StandardErrorImportance="High">
+      <Output TaskParameter="ExitCode" PropertyName="_SpAssetsExitCode" />
+    </Exec>
+    <Error Condition="'$(_SpAssetsExitCode)' != '0'" Code="SHARPITE003" File="$(MSBuildProjectFullPath)"
+           Text="$(SharpiteFrontend) frontend packaging failed (exit $(_SpAssetsExitCode)). Check the frontend diagnostics above or run 'sharpite doctor --project &quot;$(MSBuildProjectFullPath)&quot;'." />
     <ItemGroup>
       <Compile Include="$(_SpOut)/Bindings.g.cs" />
       <EmbeddedResource Include="$(_SpOut)/settings.txt" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Settings" />

@@ -1,0 +1,140 @@
+namespace Sharpite;
+
+/// <summary>Requested native surface behind a transparent page. Availability depends on the compositor.</summary>
+public enum WindowBackdrop
+{
+    /// <summary>No special surface.</summary>
+    None,
+    /// <summary>System blur where supported.</summary>
+    Blur,
+    /// <summary>Windows Mica surface.</summary>
+    Mica,
+    /// <summary>Windows Acrylic surface.</summary>
+    Acrylic
+}
+
+/// <summary>Data to remove from the calling webview's profile.</summary>
+[Flags]
+public enum WebViewData
+{
+    /// <summary>Cached responses on disk.</summary>
+    Cache = 1,
+    /// <summary>Cookies, including login sessions.</summary>
+    Cookies = 2,
+    /// <summary>Both cache and cookies.</summary>
+    CacheAndCookies = Cache | Cookies
+}
+
+public sealed partial class WindowOptions
+{
+    internal string? ProfileName;
+    internal bool Drops, RememberState, InspectOnLoad;
+    internal WindowBackdrop Surface;
+
+    /// <summary>Shares a persistent profile only with windows using this app ID and profile name.</summary>
+    public WindowOptions Profile(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ProfileName = DesktopInput.Text(name);
+        return this;
+    }
+
+    /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
+    public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
+
+    /// <summary>Restores normal size, desktop position and maximized state across runs.</summary>
+    public WindowOptions PersistState(bool enabled = true) { RememberState = enabled; return this; }
+
+    /// <summary>Requests a native backdrop with transparent web content. Unsupported desktops keep the default surface.</summary>
+    public WindowOptions Backdrop(WindowBackdrop backdrop)
+    {
+        if (!Enum.IsDefined(backdrop)) throw new ArgumentOutOfRangeException(nameof(backdrop));
+        Surface = backdrop;
+        if (backdrop != WindowBackdrop.None) Transparent = true;
+        return this;
+    }
+
+    /// <summary>Open the inspector on the first successful load of this window.</summary>
+    public WindowOptions OpenDevTools(bool enabled = true) { InspectOnLoad = enabled; return this; }
+}
+
+public sealed partial class Window
+{
+    private bool inspectorRequested;
+
+    /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
+    public string? Profile => Options.ProfileName;
+
+    internal string ProfileKey => Profile is null ? "" : SharpiteApp.StorageKey(app.Info.Id + "\0" + Profile);
+
+    /// <summary>Occurs once per absolute path dropped on a window configured with AcceptFileDrops.</summary>
+    public event Action<string>? FileDropped;
+
+    internal void FileDrop(string path)
+    {
+        if (!Options.Drops || !Path.IsPathFullyQualified(path)) return;
+        DesktopEvent("files.dropped", path);
+        FileDropped?.Invoke(path);
+    }
+
+    // A later launch can recreate a destroyed window before its page has registered handlers.
+    private readonly Dictionary<string, Queue<object>> pendingLaunches = [];
+
+    internal void DesktopEvent(string name, object value)
+    {
+        var wireName = DesktopMethod.Prefix + name;
+        if (!PermitsEvent(wireName)) return;
+        if (name.StartsWith("activation.", StringComparison.Ordinal) && document?.Observes(wireName) != true)
+        {
+            if (!pendingLaunches.TryGetValue(wireName, out var queue)) pendingLaunches.Add(wireName, queue = new());
+            if (queue.Count == 128) queue.Dequeue();
+            queue.Enqueue(value);
+            return;
+        }
+        document?.DesktopEvent(wireName, value);
+    }
+
+    internal void Subscribed(Document sender, string name)
+    {
+        if (sender != document || !pendingLaunches.Remove(name, out var queue)) return;
+        foreach (var value in queue) sender.DesktopEvent(name, value);
+    }
+
+    private void Extra(Feature kind, int value = 0, string text = "")
+    {
+        if (kind == Feature.Progress && value is < -2 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        if (kind == Feature.Backdrop && !Enum.IsDefined((WindowBackdrop)value))
+            throw new ArgumentOutOfRangeException(nameof(value));
+        if (kind == Feature.ClearData && value is < 1 or > 3)
+            throw new ArgumentOutOfRangeException(nameof(value));
+        if (Native.sp_extra(Id, kind, value, DesktopInput.Text(text)) == 0)
+            throw new PlatformNotSupportedException($"The desktop could not perform {kind}.");
+    }
+
+    private void ConfigureFeatures()
+    {
+        if (Options.Drops) Extra(Feature.Drops, 1);
+        if (Options.Surface != WindowBackdrop.None && Native.sp_extra(Id, Feature.Backdrop, (int)Options.Surface, "") == 0)
+            app.Report(new("backdrop", $"{Options.Surface} is unavailable.", Name));
+        if (Options.RememberState) RestorePlacement();
+    }
+
+    /// <summary>Sets taskbar progress from 0 to 100. Use -1 to clear or -2 for indeterminate progress.</summary>
+    public Task SetProgressAsync(int percent) => app.DispatchAsync(() => Extra(Feature.Progress, percent));
+
+    /// <summary>Sets a short taskbar or dock badge. Empty text clears it.</summary>
+    public Task SetBadgeAsync(string text) => app.DispatchAsync(() => Extra(Feature.Badge, text: text));
+
+    /// <summary>Requests or cancels desktop attention.</summary>
+    public Task FlashAsync(bool enabled = true) => app.DispatchAsync(() => Extra(Feature.Flash, enabled ? 1 : 0));
+
+    /// <summary>Changes the native backdrop. Use a transparent window to see through the web content.</summary>
+    public Task SetBackdropAsync(WindowBackdrop backdrop) => app.DispatchAsync(() => Extra(Feature.Backdrop, (int)backdrop));
+
+    /// <summary>Opens the system webview inspector.</summary>
+    public Task OpenDevToolsAsync() => app.DispatchAsync(() => Extra(Feature.DevTools, 1));
+
+    /// <summary>Requests profile-wide removal of cache, cookies, or both. Completion means the request was accepted.</summary>
+    public Task ClearWebViewDataAsync(WebViewData data) => app.DispatchAsync(() => Extra(Feature.ClearData, (int)data));
+}

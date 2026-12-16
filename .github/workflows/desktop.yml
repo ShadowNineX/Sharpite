@@ -8,6 +8,22 @@ permissions:
   contents: read
 
 jobs:
+  macos-native:
+    name: macOS native adapter
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile the system adapter for Apple Silicon and Intel
+        run: |
+          for arch in arm64 x86_64; do
+            clang -arch "$arch" -fobjc-arc -dynamiclib -fvisibility=hidden native/macos/sharpite.m \
+              -framework Cocoa -framework WebKit -framework UserNotifications -o "libsharpite_native-$arch.dylib"
+            nm -gU "libsharpite_native-$arch.dylib" | grep ' _sp_abi_version$'
+          done
+
   desktop:
     name: ${{ matrix.os }}
     strategy:
@@ -50,7 +66,7 @@ jobs:
         run: dbus-run-session -- xvfb-run -a pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -PublishTests
       - name: Exercise clipboard on the disposable Windows runner
         if: runner.os == 'Windows'
-        run: dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard
+        run: dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard --test-notification
       - name: Exercise clipboard on an isolated Linux display
         if: runner.os == 'Linux'
         env:

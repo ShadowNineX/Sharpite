@@ -10,6 +10,17 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal string WireName { get; } = Prefix + Name;
     internal int Arity { get; } = Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1;
 
+    internal static readonly (string Name, string Callback, string Type)[] Events =
+    [
+        ("window.changed", "onChanged", "WindowState"),
+        ("theme.changed", "onChanged", "SystemTheme"),
+        ("files.dropped", "onDropped", "string"),
+        ("shortcuts.pressed", "onPressed", "string"),
+        ("menus.selected", "onSelected", "string"),
+        ("activation.activated", "onActivated", "string[]"),
+        ("activation.deepLink", "onDeepLink", "string")
+    ];
+
     internal static readonly DesktopMethod[] All =
     [
         new("app.getInfo", Result: "AppInfo"),
@@ -41,6 +52,24 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("clipboard.writeText", "text: string"),
         new("clipboard.clear"),
         new("browser.openUrl", "url: string"),
-        new("notifications.show", "title: string, message: string")
+        new("notifications.show", "title: string, message: string"),
+        new("notifications.send", "title: string, message: string", "NotificationResult"),
+        new("theme.get", Result: "SystemTheme"),
+        new("files.acceptsDrops", Result: "boolean"),
+        new("activation.getInitialArguments", Result: "string[]"),
+        new("activation.getInitialDeepLinks", Result: "string[]"),
+        new("shortcuts.register", "accelerator: string"),
+        new("shortcuts.unregister", "accelerator: string", "boolean"),
+        new("menus.popup", "items: readonly MenuItem[]"),
+        new("taskbar.setProgress", "percent: number"),
+        new("taskbar.setBadge", "text: string"),
+        new("taskbar.flash", "enabled: boolean"),
+        new("window.setBackdrop", "backdrop: WindowBackdrop"),
+        new("storage.getProfile", Result: "string | null"),
+        new("storage.clear", "data: 'cache' | 'cookies' | 'both'"),
+        new("devTools.open"),
+        new("startup.isEnabled", Result: "boolean"),
+        new("startup.setEnabled", "enabled: boolean", "boolean"),
+        new("windowState.save"), new("windowState.reset")
     ];
 }

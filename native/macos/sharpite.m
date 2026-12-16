@@ -1,7 +1,10 @@
 #include "../include/sharpite.hpp"
+#import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 #include <string.h>
 static sp_event_fn events;
 static sp_asset_fn assets;
@@ -20,6 +23,50 @@ static BOOL local(NSURL *u) {
   return [u.scheme.lowercaseString isEqualToString:@"sharpite"] &&
          [u.host.lowercaseString isEqualToString:@"localhost"];
 }
+@interface SPURLHandler : NSObject
+- (void)openURL:(NSAppleEventDescriptor *)event
+          reply:(NSAppleEventDescriptor *)reply;
+@end
+@implementation SPURLHandler
+- (void)openURL:(NSAppleEventDescriptor *)event
+          reply:(NSAppleEventDescriptor *)reply {
+  (void)reply;
+  NSString *url =
+      [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
+  if (!quitting && url && url.length <= 65536)
+    emit(0, SP_OPEN_URL, url, nil);
+}
+@end
+static SPURLHandler *urlHandler;
+@interface SPWebView : WKWebView
+@property int windowId;
+@property BOOL acceptsFiles;
+@end
+@implementation SPWebView
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+  if (self.acceptsFiles &&
+      [sender.draggingPasteboard
+          canReadObjectForClasses:@[ NSURL.class ]
+                          options:@{
+                            NSPasteboardURLReadingFileURLsOnlyKey : @YES
+                          }])
+    return NSDragOperationCopy;
+  return [super draggingEntered:sender];
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+  if (!self.acceptsFiles)
+    return [super performDragOperation:sender];
+  NSArray *urls = [sender.draggingPasteboard
+      readObjectsForClasses:@[ NSURL.class ]
+                    options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  if (!urls.count)
+    return [super performDragOperation:sender];
+  for (NSURL *url in urls)
+    if (url.isFileURL && url.path.isAbsolutePath)
+      emit(self.windowId, SP_FILE_DROP, url.path, nil);
+  return urls.count > 0;
+}
+@end
 @interface SPNativeWindow : NSWindow
 @end
 @implementation SPNativeWindow
@@ -30,6 +77,7 @@ static BOOL local(NSURL *u) {
                                 WKScriptMessageHandler, WKURLSchemeHandler>
 @property int ident;
 @property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) WKWebView *view;
 @property(nonatomic, weak) NSWindow *dialog;
 @end
@@ -92,6 +140,8 @@ static void reply_asset(void *context, int status, const char *mime,
 }
 - (void)windowDidBecomeKey:(NSNotification *)n {
   (void)n;
+  if (!quitting)
+    NSApp.mainMenu = self.menu;
   if (!quitting)
     emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
 }
@@ -184,7 +234,7 @@ static void reply_asset(void *context, int status, const char *mime,
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
   (void)webView;
   if (!quitting && windows[@(self.ident)] == self)
-    emit(self.ident, SP_ERROR, @"WebKit web process terminated", nil);
+    emit(self.ident, SP_PROCESS_LOST, @"WebKit web process terminated", nil);
 }
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -202,37 +252,97 @@ static void reply_asset(void *context, int status, const char *mime,
 @end
 @interface SPMenu : NSObject
 @property int ident;
+@property int kind;
 - (void)click:(NSMenuItem *)item;
 @end
 @implementation SPMenu
 - (void)click:(NSMenuItem *)item {
-  emit(self.ident, SP_MENU, [NSString stringWithFormat:@"%ld", (long)item.tag],
-       nil);
+  emit(self.ident, self.kind,
+       [NSString stringWithFormat:@"%ld", (long)item.tag], nil);
 }
 @end
-static NSMutableArray *menuTargets;
-static NSMenu *makeMenu(int windowId, const char *text) {
-  NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+static NSMenu *buildMenu(int windowId, const char *text, int kind) {
+  NSMenu *root = [[NSMenu alloc] initWithTitle:@""];
+  root.autoenablesItems = NO;
+  NSMutableArray<NSMenu *> *levels = [NSMutableArray arrayWithObject:root];
   SPMenu *target = [SPMenu new];
   target.ident = windowId;
-  [menuTargets addObject:target];
+  target.kind = kind;
+  objc_setAssociatedObject(root, @selector(click:), target,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   NSArray *lines = [str(text) componentsSeparatedByString:@"\n"];
   for (NSUInteger i = 0; i < lines.count; i++) {
     NSString *line = lines[i];
     if (!line.length && i + 1 == lines.count)
       break;
-    if ([line isEqualToString:@"-"]) {
-      [m addItem:NSMenuItem.separatorItem];
+    NSArray *parts = [line componentsSeparatedByString:@"\t"];
+    BOOL structured = parts.count >= 5;
+    NSInteger depth = structured ? [parts[0] integerValue] : 0,
+              flags = structured ? [parts[1] integerValue]
+                                 : ([line isEqualToString:@"-"] ? 1 : 0),
+              mods = structured ? [parts[2] integerValue] : 0;
+    if (depth < 0 || depth >= (NSInteger)levels.count || depth > 31)
+      continue;
+    while (levels.count > (NSUInteger)depth + 1)
+      [levels removeLastObject];
+    if (flags & 1) {
+      [levels[depth] addItem:NSMenuItem.separatorItem];
       continue;
     }
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:line
-                                                  action:@selector(click:)
-                                           keyEquivalent:@""];
-    item.tag = (NSInteger)i;
+    NSString *label = structured ? parts[4] : line,
+             *key = structured ? [parts[3] lowercaseString] : @"";
+    if ([key hasPrefix:@"f"] && key.length > 1) {
+      NSInteger f = [[key substringFromIndex:1] integerValue];
+      if (f >= 1 && f <= 24) {
+        unichar c = NSF1FunctionKey + f - 1;
+        key = [NSString stringWithCharacters:&c length:1];
+      }
+    }
+    NSMenuItem *item =
+        [[NSMenuItem alloc] initWithTitle:label
+                                   action:(flags & 2) ? NULL : @selector(click:)
+                            keyEquivalent:key.length == 1 ? key : @""];
+    item.tag = i;
     item.target = target;
-    [m addItem:item];
+    item.enabled = !(flags & 16);
+    item.state = (flags & 4) && (flags & 8) ? NSControlStateValueOn
+                                            : NSControlStateValueOff;
+    NSEventModifierFlags mask = 0;
+    if (mods & 1)
+      mask |= NSEventModifierFlagOption;
+    if (mods & 2)
+      mask |= NSEventModifierFlagControl;
+    if (mods & 4)
+      mask |= NSEventModifierFlagShift;
+    if (mods & 8)
+      mask |= NSEventModifierFlagCommand;
+    item.keyEquivalentModifierMask = mask;
+    [levels[depth] addItem:item];
+    if (flags & 2) {
+      NSMenu *sub = [[NSMenu alloc] initWithTitle:label];
+      sub.autoenablesItems = NO;
+      item.submenu = sub;
+      [levels addObject:sub];
+    }
   }
-  return m;
+  return root;
+}
+static NSMenu *makeMenu(int windowId, const char *text) {
+  return buildMenu(windowId, text, SP_MENU);
+}
+SP int sp_context_menu(int windowId, const char *text) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w)
+    return 0;
+  NSMenu *menu = buildMenu(windowId, text, SP_CONTEXT);
+  [menu popUpMenuPositioningItem:nil
+                      atLocation:[w.view
+                                     convertPoint:
+                                         w.window
+                                             .mouseLocationOutsideOfEventStream
+                                         fromView:nil]
+                          inView:w.view];
+  return 1;
 }
 SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || !NSThread.isMainThread)
@@ -240,9 +350,36 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   events = e;
   assets = a;
   windows = [NSMutableDictionary new];
-  menuTargets = [NSMutableArray new];
   [NSApplication sharedApplication];
+  [NSDistributedNotificationCenter.defaultCenter
+      addObserverForName:@"AppleInterfaceThemeChangedNotification"
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+                (void)note;
+                if (!quitting)
+                  emit(0, SP_THEME_CHANGED, sp_theme() ? @"dark" : @"light",
+                       nil);
+              }];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  urlHandler = [SPURLHandler new];
+  [NSAppleEventManager.sharedAppleEventManager
+      setEventHandler:urlHandler
+          andSelector:@selector(openURL:reply:)
+        forEventClass:kInternetEventClass
+           andEventID:kAEGetURL];
+  [NSApp finishLaunching];
+  // Dispatch launch events already queued by Launch Services before the first
+  // webview is created. Later URL events are delivered by the normal loop.
+  for (int i = 0; i < 64; i++) {
+    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                        untilDate:NSDate.distantPast
+                                           inMode:NSDefaultRunLoopMode
+                                          dequeue:YES];
+    if (!event)
+      break;
+    [NSApp sendEvent:event];
+  }
   mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp)
       handler:^NSEvent *(NSEvent *event) {
         lastMouseDown = event.type == NSEventTypeLeftMouseDown ? event : nil;
@@ -260,9 +397,22 @@ SP void sp_app_icon(const char *entry_path, const void *image, int length) {
   if (icon)
     NSApp.applicationIconImage = icon;
 }
+SP int sp_app_icon_file(const char *path) {
+  if (!path)
+    return 0;
+  NSString *file = str(path);
+  if (!file.isAbsolutePath ||
+      [file.pathExtension caseInsensitiveCompare:@"png"] != NSOrderedSame)
+    return 0;
+  NSImage *icon = [[NSImage alloc] initWithContentsOfFile:file];
+  if (!icon || !icon.isValid)
+    return 0;
+  NSApp.applicationIconImage = icon;
+  return 1;
+}
 SP int sp_create_window(int windowId, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless) {
+                        int borderless, const char *profile) {
   if (!windows || windowId <= 0 || windows[@(windowId)])
     return 0;
   NSURL *u = [NSURL URLWithString:str(url)];
@@ -271,6 +421,27 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
   SPWindow *w = [SPWindow new];
   w.ident = windowId;
   WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+  if (profile && *profile) {
+    for (const unsigned char *p = (const unsigned char *)profile; *p; p++)
+      if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+            (*p >= '0' && *p <= '9')))
+        return 0;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(profile, (CC_LONG)strlen(profile), digest);
+    NSString *uuidText = [NSString
+        stringWithFormat:@"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%"
+                         @"02x%02x%02x%02x%02x",
+                         digest[0], digest[1], digest[2], digest[3], digest[4],
+                         digest[5], digest[6], digest[7], digest[8], digest[9],
+                         digest[10], digest[11], digest[12], digest[13],
+                         digest[14], digest[15]];
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:uuidText];
+    if (@available(macOS 14.0, *))
+      config.websiteDataStore =
+          [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+    else
+      return 0;
+  }
   [config setURLSchemeHandler:w forURLScheme:@"sharpite"];
   [config.userContentController addScriptMessageHandler:w name:@"sharpite"];
   if (init_js) {
@@ -280,8 +451,9 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
         forMainFrameOnly:YES];
     [config.userContentController addUserScript:script];
   }
-  w.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
+  w.view = [[SPWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
                               configuration:config];
+  ((SPWebView *)w.view).windowId = windowId;
   w.view.navigationDelegate = w;
   for (NSString *key in @[ @"canGoBack", @"canGoForward", @"pageZoom" ])
     [w.view addObserver:w forKeyPath:key options:0 context:NULL];
@@ -337,6 +509,10 @@ SP void sp_wake(void) {
 }
 SP void sp_quit(void) {
   quitting = YES;
+  [NSAppleEventManager.sharedAppleEventManager
+      removeEventHandlerForEventClass:kInternetEventClass
+                           andEventID:kAEGetURL];
+  urlHandler = nil;
   if (mouseMonitor) { [NSEvent removeMonitor:mouseMonitor]; mouseMonitor = nil; }
   lastMouseDown = nil;
   for (SPWindow *w in windows.allValues.copy)
@@ -427,7 +603,10 @@ SP int sp_menu(int windowId, const char *menu) {
                                          keyEquivalent:@""];
   item.submenu = makeMenu(windowId, menu);
   [root addItem:item];
-  NSApp.mainMenu = root;
+  SPWindow *owner = windows[@(windowId)];
+  owner.menu = root;
+  if (owner.window.isKeyWindow)
+    NSApp.mainMenu = root;
   return 1;
 }
 SP int sp_notify(const char *title, const char *body) {
@@ -657,4 +836,60 @@ SP int sp_clipboard_write(const char *text) {
 SP int sp_open_url(const char *url) {
   NSURL *u = url ? [NSURL URLWithString:str(url)] : nil;
   return u && [NSWorkspace.sharedWorkspace openURL:u];
+}
+SP int sp_abi_version(void) { return SP_ABI_VERSION; }
+SP int sp_theme(void) {
+  if (@available(macOS 10.14, *))
+    return [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+      NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+    ]] isEqualToString:NSAppearanceNameDarkAqua]
+               ? 1
+               : 0;
+  return 0;
+}
+SP int sp_hotkey(int index, int modifiers, const char *key) {
+  (void)index;
+  (void)modifiers;
+  (void)key;
+  return 0;
+}
+SP int sp_extra(int windowId, int kind, int a, const char *text) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w)
+    return 0;
+  switch (kind) {
+  case SP_DROPS:
+    ((SPWebView *)w.view).acceptsFiles = a != 0;
+    if (a)
+      [w.view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    return 1;
+  case SP_BADGE:
+    NSApp.dockTile.badgeLabel = text && *text ? str(text) : nil;
+    return 1;
+  case SP_FLASH: {
+    static NSInteger request = 0;
+    if (request)
+      [NSApp cancelUserAttentionRequest:request];
+    request = a ? [NSApp requestUserAttention:NSInformationalRequest] : 0;
+    return 1;
+  }
+  case SP_CLEAR_DATA: {
+    if (a < 1 || a > 3)
+      return 0;
+    NSMutableSet *types = [NSMutableSet set];
+    if (a & 1)
+      [types addObjectsFromArray:@[
+        WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache
+      ]];
+    if (a & 2)
+      [types addObject:WKWebsiteDataTypeCookies];
+    [w.view.configuration.websiteDataStore removeDataOfTypes:types
+                                               modifiedSince:NSDate.distantPast
+                                           completionHandler:^{
+                                           }];
+    return 1;
+  }
+  default:
+    return 0;
+  }
 }

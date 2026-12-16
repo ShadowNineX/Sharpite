@@ -41,8 +41,12 @@ interface PendingCall {
     send(JSON.stringify({ kind, name, data, id, documentId, secret }));
   const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview)) : undefined;
   if (SHARPITE_TRACE) {
-    addEventListener("error", event => post("clientError", "", event.message));
-    addEventListener("unhandledrejection", event => post("clientError", "", String(event.reason)));
+    const report = (message: string) => post("clientError", "", message.slice(0, 2048));
+    addEventListener("error", event => {
+      const file = event.filename?.split(/[?#]/, 1)[0]?.split("/").pop();
+      report(file ? `${file}(${event.lineno},${event.colno}): ${event.message}` : event.message);
+    });
+    addEventListener("unhandledrejection", event => report(`Unhandled rejection: ${String(event.reason)}`));
   }
   const receive = (text: unknown) => {
     const message = readHostMessage(text);
@@ -79,7 +83,7 @@ interface PendingCall {
       return new Promise((resolve, reject) => {
         if (pending.size >= 256) return reject(new Error("too_many_calls"));
         const id = ++nextId;
-        const modal = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print";
+        const modal = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print" || name === "desktop:menus.popup";
         const timer = modal ? 0 : setTimeout(() => {
           pending.delete(id);
           reject(new Error("timeout"));

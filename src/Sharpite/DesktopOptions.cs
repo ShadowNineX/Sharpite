@@ -26,7 +26,27 @@ public enum DesktopAccess
     /// <summary>Read user-specific standard directory paths.</summary>
     Paths = 256,
     /// <summary>Enumerate connected displays and their work areas.</summary>
-    Displays = 512
+    Displays = 512,
+    /// <summary>Read system appearance and observe changes.</summary>
+    Theme = 1 << 10,
+    /// <summary>Receive full paths dropped by the user.</summary>
+    FileDrops = 1 << 11,
+    /// <summary>Read initial and forwarded process arguments, including deep links.</summary>
+    Activation = 1 << 12,
+    /// <summary>Register and release document-owned global keyboard shortcuts.</summary>
+    Shortcuts = 1 << 13,
+    /// <summary>Show context menus and receive menu commands.</summary>
+    Menus = 1 << 14,
+    /// <summary>Control desktop progress, badge and attention indicators.</summary>
+    Taskbar = 1 << 15,
+    /// <summary>Read the profile name and clear its cookies or disk cache.</summary>
+    WebViewData = 1 << 16,
+    /// <summary>Open the webview inspector.</summary>
+    DevTools = 1 << 17,
+    /// <summary>Inspect or change the current user's sign-in shortcut on Windows.</summary>
+    Startup = 1 << 18,
+    /// <summary>Save and reset remembered window placement.</summary>
+    WindowState = 1 << 19
 }
 
 internal static class DesktopInput

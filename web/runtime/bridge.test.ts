@@ -73,6 +73,22 @@ function createBridge(razor = false) {
 }
 
 describe('bundled webview bridge', () => {
+  it('reports bounded local errors with a source position and excludes URL parameters', () => {
+    const handlers = new Map<string, (event: unknown) => void>();
+    const messages: { kind: string; data?: string }[] = [];
+    const postMessage = (text: string) => messages.push(JSON.parse(text));
+    const window = { chrome: { webview: { postMessage } }, get top() { return this; } };
+    runInNewContext(bundle, {
+      window, crypto, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+      addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler),
+      SHARPITE_ALLOWED: true, SHARPITE_TRACE: true, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+    });
+    handlers.get('error')!({ filename: 'https://localhost/src/app.ts?query=private', lineno: 8, colno: 4, message: 'oops' });
+    handlers.get('unhandledrejection')!({ reason: 'x'.repeat(5000) });
+    const errors = messages.filter(message => message.kind === 'clientError');
+    expect(errors[0]?.data).toEqual('app.ts(8,4): oops');
+    expect(errors[1]?.data).toHaveLength(2048);
+  });
   it('only enables custom title bar actions for opted-in windows and trusted input', () => {
     class Element {
       constructor(readonly control = "drag", readonly interactive = false) {}

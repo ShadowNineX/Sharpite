@@ -40,6 +40,7 @@ if (location.search !== "?preview" && location.search !== "?transient") {
     show("fullscreen", state.isFullscreen ? "Exit fullscreen" : "Fullscreen");
   };
   desktop.window.onChanged(update);
+  desktop.files.onDropped(path => show("response", "Dropped " + path));
   update(await desktop.window.getState());
 }
 
@@ -59,7 +60,16 @@ async function checkRoundTrip() {
   if (current.name !== "main" || current.width <= 0 || current.height <= 0) throw new Error("Missing window state");
   const displays = await desktop.screen.getDisplays();
   if (!displays.some(d => d.bounds.width > 0 && d.scalePercent > 0)) throw new Error("Missing display");
-  if (!(await desktop.app.getInfo()).platform) throw new Error("Missing platform");
+  const info = await desktop.app.getInfo();
+  if (!info.platform || info.id !== "org.sharpite.demo") throw new Error("Missing application identity");
+  if (!(await desktop.files.acceptsDrops())) throw new Error("File drops were not enabled");
+  if (!["light", "dark", "unknown"].includes(await desktop.theme.get())) throw new Error("Invalid theme");
+  if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
+  if (!(await desktop.activation.getInitialArguments()).includes("--smoke")) throw new Error("Missing arguments");
+  await expectDenied(desktop.startup.isEnabled());
+  await expectDenied(desktop.devTools.open());
+  await expectDenied(desktop.menus.popup([{ label: "Close", id: "close" }]));
+  console.log("Sharpite desktop bindings passed");
   const titleChanged = new Promise(resolve => {
     const unsubscribe = desktop.window.onChanged(state => {
       if (state.title === "Desktop API check") { unsubscribe(); resolve(); }

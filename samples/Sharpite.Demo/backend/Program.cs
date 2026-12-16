@@ -2,11 +2,20 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 
 var builder = SharpiteApp.CreateBuilder(args)
+    .Identity("org.sharpite.demo", "Sharpite Demo")
+    .DeepLink("sharpite-demo")
+    .RecoverWebViews()
     .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).MinSize(400, 320)
         .Borderless(args.Contains("--borderless"))
-        .AllowDesktop(DesktopAccess.Window | DesktopAccess.WebView | DesktopAccess.Dialogs
+        .AcceptFileDrops()
+        .AllowDesktop(DesktopAccess.Theme | DesktopAccess.FileDrops | DesktopAccess.Window | DesktopAccess.WebView | DesktopAccess.Dialogs
             | DesktopAccess.AppInfo | DesktopAccess.Displays))
     .Expose<IDemoService>();
+if (args.Contains("--smoke"))
+    builder.MainWindow(window => window.Profile("smoke")
+        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation)
+        .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })
+            .Separator().Checkbox("Checked", true, _ => { }).Disabled("Disabled"))));
 if (args.Contains("--transparent"))
     builder.MainWindow(window => window.TransparentBackground().Navigate("/?transparent"));
 builder.Services.AddSingleton<DemoService>();
@@ -65,8 +74,6 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
     public async Task<string> NotifyAsync() =>
         await app.NotifyAsync("Sharpite", "Your C# service sent a notification.") switch
         {
-            NotificationResult.Unavailable when OperatingSystem.IsWindows() =>
-                "Couldn’t send. Check that the demo’s tray icon is active.",
             NotificationResult.Unavailable => "Desktop notifications are unavailable.",
             NotificationResult.BannerMayBeHidden => "Sent. Windows may hide the banner. Check Win + N.",
             _ when OperatingSystem.IsWindows() => "Sent to Windows. Press Win + N to check notifications.",
@@ -93,10 +100,10 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         if (!IsSmokeTest()) return;
         if (value == "Hello, Sharpite!|C#|Sharpite")
         {
-            if (OperatingSystem.IsWindows() && Environment.GetCommandLineArgs().Contains("--no-tray"))
+            if (OperatingSystem.IsWindows() && Environment.GetCommandLineArgs().Contains("--test-notification"))
             {
-                if (await app.NotifyAsync("Sharpite", "No tray") != NotificationResult.Unavailable) return;
-                Console.WriteLine("PASS: missing Windows tray reports unavailable");
+                if (await app.NotifyAsync("Sharpite", "CI submission check") == NotificationResult.Unavailable) return;
+                Console.WriteLine("PASS: Windows accepted a notification without a configured tray");
             }
             if (Environment.GetCommandLineArgs().Contains("--test-clipboard"))
             {

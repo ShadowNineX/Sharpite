@@ -67,10 +67,10 @@ public sealed partial class Window
             "location.protocol + '//' + location.host === " + JsonSerializer.Serialize(origin, BridgeJson.Default.String)));
         var script = js.ReadToEnd().Replace("SHARPITE_ALLOWED", allowed.Length > 0 ? $"({allowed})" : "false")
             .Replace("SHARPITE_BORDERLESS", Options.Frameless && Options.Remote is null ? "true" : "false")
-            .Replace("SHARPITE_TRACE", Diagnostics.Enabled && Options.Remote is null ? "true" : "false")
+            .Replace("SHARPITE_TRACE", app.FrontendDiagnostics && Options.Remote is null ? "true" : "false")
             .Replace("%%secret%%", secret).Replace("SHARPITE_RAZOR", components is null ? "false" : "true");
         if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
-            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0) == 0)
+            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey) == 0)
             throw new InvalidOperationException($"Could not create window '{Name}'. Check your system browser runtime.");
     }
 
@@ -104,6 +104,12 @@ public sealed partial class Window
         if (location is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && WebOrigin.Matches(uri, location))
         {
             QueueStateChange();
+            if (Options.InspectOnLoad && !inspectorRequested)
+            {
+                inspectorRequested = true;
+                if (Native.sp_extra(Id, Feature.DevTools, 1, "") == 0)
+                    app.Report(new("devtools", "Webview inspector is unavailable.", Name));
+            }
             app.Ready(this);
         }
     }
@@ -116,7 +122,13 @@ public sealed partial class Window
         var oldHost = razor.Host;
         document = null;
         razor.Host = null;
-        if (oldDocument is not null) app.Retire(oldDocument.EndAsync());
+        contextMenu = null;
+        if (oldDocument is not null)
+        {
+            pendingLaunches.Clear();
+            app.ReleaseShortcuts(oldDocument);
+            app.Retire(oldDocument.EndAsync());
+        }
         if (oldHost is not null) app.Retire(DisposeHostAsync(oldHost));
 
         static async Task DisposeHostAsync(IComponentHost host) => await host.DisposeAsync().ConfigureAwait(false);
@@ -169,8 +181,12 @@ public sealed partial class Window
                 case "close": Close(); break;
             }
         }
-        else if (message.Kind == "clientError" && Diagnostics.Enabled)
-            Console.Error.WriteLine("Sharpite script: " + message.Data?.GetString());
+        else if (message.Kind == "clientError" && app.FrontendDiagnostics && Options.Remote is null &&
+            message.Data is { ValueKind: JsonValueKind.String } error)
+        {
+            var detail = error.GetString()!;
+            app.Report(new("frontend", detail[..Math.Min(detail.Length, 2048)], Name));
+        }
         else if (message.Kind == "razor" && message.Data is { ValueKind: JsonValueKind.String } data)
             razor.Host?.Receive(uri, data.GetString()!);
         else document.Receive(message);

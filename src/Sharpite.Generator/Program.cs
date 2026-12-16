@@ -101,6 +101,14 @@ try
             ?? throw new InvalidOperationException($"Missing Sharpite.{model}. Rebuild the desktop host and generator together.");
         ts.Append($"export type {model} = {Ts(type)};\n");
     }
+    ts.Append("""
+        export type SystemTheme = 'light' | 'dark' | 'unknown';
+        export type WindowBackdrop = 'none' | 'blur' | 'mica' | 'acrylic';
+        export type NotificationResult = 'submitted' | 'bannerMayBeHidden' | 'unavailable';
+        export type MenuItem = { separator: true } | { label: string; children: readonly MenuItem[] }
+          | { label: string; disabled: true } | { label: string; id: string; checked?: boolean };
+
+        """);
     // Keep an app's existing export named desktop intact.
     var desktopName = "desktop";
     var appExports = methods.Select(method => method.Name.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
@@ -118,10 +126,11 @@ try
             ts.Append($"    {member}({method.Parameters}): Promise<{method.Result}>;\n");
             js.Append($"    {member}: (...args) => globalThis.__sharpite.invoke('{method.WireName}', args),\n");
         }
-        if (group.Key == "window")
+        foreach (var (eventName, callback, type) in DesktopMethod.Events)
         {
-            ts.Append("    onChanged(callback: (state: WindowState) => void): () => void;\n");
-            js.Append($"    onChanged: callback => globalThis.__sharpite.on('{DesktopMethod.Changed}', callback),\n");
+            if (!eventName.StartsWith(group.Key + ".", StringComparison.Ordinal)) continue;
+            ts.Append($"    {callback}(callback: (state: {type}) => void): () => void;\n");
+            js.Append($"    {callback}: callback => globalThis.__sharpite.on('{DesktopMethod.Prefix}{eventName}', callback),\n");
         }
         ts.Append("  };\n");
         js.Append("  },\n");

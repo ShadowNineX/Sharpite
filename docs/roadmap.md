@@ -6,6 +6,18 @@ Build a small app that reads a theme from C#, then use it to prove each addition
 
 Each milestone ends with a runnable example or a repeatable check. The [implementation status](implementation.md) records the current test coverage and outstanding platform checks.
 
+## Desktop API and tooling milestone
+
+The current goal is a system-webview desktop framework that developers can use from one .NET 11 project. Windows is the first target for system integration. Keep the following checks separate from the [post-v1 stages](#after-v1).
+
+| Area | Implementation | Remaining qualification |
+| --- | --- | --- |
+| Host reliability | ABI check before initialization, tray Open recreates the main window, cancellation on shutdown, opt-in renderer recovery and local error events | Force a renderer failure on each desktop and verify recovery with unsaved application state. |
+| Desktop features | [C# and typed JS/TS](desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. | Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. Keep OS-specific limits visible. |
+| App distribution | [Protocol declarations](activation.md) for packaging and a Windows startup shortcut that verifies its target | Verify installed protocol activation and sign-in on disposable desktops. |
+| Everyday workflow | [Doctor, compiler errors and binding watch](tooling.md) plus developer tools and frontend error reporting | Exercise project and package workflows on each supported RID. |
+| CI | Windows and Linux test the three demos, generated bindings, local packages and publish variants. macOS compiles the native adapter for both architectures. | Qualify interactive macOS behavior on Intel and Apple Silicon before calling it supported. |
+
 ## Build order
 
 | Step | Depends on | Result a developer can see |

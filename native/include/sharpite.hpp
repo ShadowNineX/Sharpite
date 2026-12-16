@@ -35,17 +35,43 @@ enum sp_event_kind {
   SP_LOAD_FAILED = 12, // committed page failed, value=description
   SP_PROVISIONAL_FAILED = 13, // no replacement committed, value=description
   SP_MAXIMIZE_HOVER = 14, // native caption button state, value=enter or leave
-  SP_WINDOW_CHANGED = 15 // position, size, focus, visibility or state changed
+  SP_WINDOW_CHANGED = 15, // position, size, focus, visibility or state changed
+  SP_THEME_CHANGED = 16, // id=0, value="dark"/"light"
+  SP_FILE_DROP = 17, // id=window, value=one absolute path per event
+  SP_HOTKEY = 18, // id=0, value=registration index in decimal
+  SP_PROCESS_LOST = 19, // id=window, value=diagnostic; host decides recovery
+  SP_CONTEXT = 20, // id=window, value=menu item index in decimal
+  SP_OPEN_URL = 21 // id=0, value=macOS application URL
 };
+#define SP_ABI_VERSION 2
+SP int sp_abi_version(void);
+SP int sp_theme(void); // 1 dark, 0 light, -1 unavailable
+// Modifiers: Alt 1, Control 2, Shift 4, Super/Win 8. Key = single ASCII A-Z/0-9 or F1..F24.
+SP int sp_hotkey(int index, int modifiers, const char *key); // NULL key unregisters
+// UTF8 menu rows: depth TAB flags TAB modifiers TAB key TAB label, LF separated.
+// Flags: 1 separator, 2 submenu, 4 checkbox, 8 checked, 16 disabled.
+// Index = 0-based row including separators and submenu roots. Plain label rows accepted for compatibility.
+SP int sp_context_menu(int id, const char *menu); // popup at cursor; command = SP_CONTEXT
+enum sp_extra_kind {
+  SP_DROPS = 1, // a: enable
+  SP_PROGRESS, // a: -1 none, -2 indeterminate, 0..100 percent
+  SP_BADGE, // text: "" clears
+  SP_FLASH, // a: 1 start, 0 stop
+  SP_BACKDROP, // a: 0 none, 1 blur, 2 mica, 3 acrylic
+  SP_DEVTOOLS, // a: 1 open, 0 close
+  SP_CLEAR_DATA // a: 1 cache, 2 cookies, 3 both
+};
+SP int sp_extra(int id, int kind, int a, const char *text); // 1 accepted, 0 unavailable
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
 // Before creating windows. Windows uses the entry PE's icon group, GTK and
 // AppKit decode the embedded image. Neither input is retained.
 SP void sp_app_icon(const char *entry_path, const void *image, int length);
+SP int sp_app_icon_file(const char *path); // absolute .ico (Windows) or .png
 // Show the window and inject init_js at document start. Returns 1 on success.
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless);
+                        int borderless, const char *profile);
 enum sp_window_command {
   SP_DRAG = 1, SP_MINIMIZE = 2, SP_MAXIMIZE = 3, SP_RESTORE = 4,
   SP_TOGGLE_MAXIMIZE = 5
@@ -84,6 +110,8 @@ SP void sp_clipboard_read(void *ctx, sp_reply_fn reply);
 SP int sp_clipboard_write(const char *text); // NULL clears the clipboard
 SP int sp_open_url(const char *url); // absolute http(s) URL checked by host
 #ifdef _WIN32
+// Startup link owned by target. Enable 1 creates, 0 removes, -1 queries.
+SP int sp_startup(const char *shortcut, const char *target, int enable);
 // Physical client pixels. An empty rectangle removes the native hit target.
 SP void sp_maximize_region(int id, int left, int top, int right, int bottom,
                            int toggle);

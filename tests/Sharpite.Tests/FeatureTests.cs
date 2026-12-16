@@ -1,0 +1,187 @@
+using System.Text.Json;
+using Sharpite;
+using Xunit;
+
+/// <summary>Desktop feature contracts and lifecycle checks without changing desktop settings.</summary>
+public sealed class FeatureTests
+{
+    /// <summary>Old adapters must fail before any callback registration.</summary>
+    [Fact]
+    public void RequiresMatchingAbi()
+    {
+        Native.EnsureCompatible(() => Native.AbiVersion);
+        Assert.Contains("ABI", Assert.Throws<InvalidOperationException>(() => Native.EnsureCompatible(() => 1)).Message);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Native.EnsureCompatible(() => throw new EntryPointNotFoundException()));
+        Assert.IsType<EntryPointNotFoundException>(error.InnerException);
+    }
+
+    /// <summary>Open recreates a destroyed main window once while retaining its configuration.</summary>
+    [Fact]
+    public void ReopensDestroyedMainWindow()
+    {
+        var builder = SharpiteApp.CreateBuilder().MainWindow(w => w.Title("Original").Profile("main"))
+            .UseTray(t => t.HideOnClose(false));
+        using var app = builder.Build();
+        Window Create(WindowOptions options) => app.Create(options, _ => { }, (_, _) => 1, _ => { });
+        var main = app.EnsureMainWindow(Create);
+        var second = Create(new("second"));
+        app.HandleEvent(main.Id, 6, "", "");
+        Assert.False(app.TryGetWindow("main", out _));
+        var reopened = app.EnsureMainWindow(Create);
+        Assert.NotSame(main, reopened);
+        Assert.Same(reopened, app.EnsureMainWindow(Create));
+        Assert.Same(second, app.GetWindow("second"));
+        Assert.Equal("Original", reopened.Options.Caption);
+        Assert.Equal("main", reopened.Profile);
+    }
+
+    /// <summary>Identity, arguments, storage keys and recovery limits are scoped to one application.</summary>
+    [Fact]
+    public void IdentitySeparatesProfilesAndRecoveryBudgets()
+    {
+        string[] args = ["a b"];
+        using var app = SharpiteApp.CreateBuilder(args).Identity("org.test.first", "First", "2.3.4").RecoverWebViews().Build();
+        using var other = SharpiteApp.CreateBuilder().Identity("org.test.other", "Other").Build();
+        args[0] = "";
+        Assert.Equal("a b", app.GetInitialArguments().Single());
+        Assert.Equal(("org.test.first", "First", "2.3.4"), (app.Info.Id, app.Info.Name, app.Info.Version));
+        static string Key(SharpiteApp owner, string profile) =>
+            new Window(owner, 1, new WindowOptions("one").Profile(profile), null, null).ProfileKey;
+        Assert.NotEqual(Key(app, "default"), Key(other, "default"));
+        Assert.Matches("^[A-F0-9]{32}$", Key(app, "../../unsafe"));
+        Assert.NotEqual(Key(app, "a"), Key(app, "A"));
+        Assert.True(app.CanRecover("main"));
+        Assert.False(app.CanRecover("main"));
+        Assert.True(app.CanRecover("other"));
+        Assert.False(other.CanRecover("main"));
+        Assert.Throws<ArgumentException>(() => SharpiteApp.CreateBuilder().Identity("../x", "bad"));
+    }
+
+    /// <summary>Every desktop method and event has an explicit local permission with no remote fallback.</summary>
+    [Fact]
+    public async Task GrantsCoverAllMethodsAndEvents()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        var all = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
+        foreach (bool remote in new[] { false, true })
+        {
+            var options = new WindowOptions("test").AllowDesktop(all);
+            if (remote) options.Navigate("https://example.org");
+            var owner = new Window(app, 1, options, null, null);
+            var doc = new Document(app.Services, app.Exports, null, "id", _ => { }, _ => { }, owner: owner);
+            foreach (var method in DesktopMethod.All)
+                Assert.Equal(!remote, owner.ResolveDesktop(method.WireName, doc) is not null);
+            foreach (var item in DesktopMethod.Events)
+                Assert.Equal(!remote, owner.PermitsEvent(DesktopMethod.Prefix + item.Name));
+            Assert.False(owner.PermitsEvent("desktop:theme.unknown"));
+            await doc.EndAsync();
+        }
+    }
+
+    /// <summary>Events obey subscription, capability and document retirement.</summary>
+    [Fact]
+    public async Task FileDropsStayWithSubscribedDocument()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("test").AllowDesktop(DesktopAccess.FileDrops).AcceptFileDrops();
+        var owner = new Window(app, 1, options, null, null);
+        var sent = new List<string>();
+        var doc = new Document(app.Services, app.Exports, null, "id", _ => { }, sent.Add, owner: owner);
+        const string drop = "desktop:files.dropped";
+        var path = Path.GetFullPath("example.txt");
+        string? dropped = null;
+        owner.FileDropped += value => dropped = value;
+        owner.FileDrop("relative/path");
+        Assert.Null(dropped);
+        owner.FileDrop(path);
+        Assert.Equal(path, dropped);
+        doc.DesktopEvent(drop, path);
+        doc.Receive(new("subscribe", drop));
+        doc.Receive(new("subscribe", "desktop:activation.activated"));
+        doc.DesktopEvent("desktop:activation.activated", new[] { "private" });
+        doc.DesktopEvent(drop, path);
+        doc.Receive(new("unsubscribe", drop));
+        doc.DesktopEvent(drop, path);
+        await doc.EndAsync();
+        doc.DesktopEvent(drop, path);
+        var received = JsonSerializer.Deserialize(Assert.Single(sent), BridgeJson.Default.Envelope)!;
+        Assert.Equal(path, received.Data?.GetString());
+        Assert.Equal("id", received.DocumentId);
+    }
+
+    /// <summary>Menu positions include disabled entries and subtree roots. Only commands invoke callbacks.</summary>
+    [Fact]
+    public void MenuProtocolAndAccelerators()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        var clicks = new List<string>();
+        var menu = new MenuBuilder().Submenu("File", m => m.Disabled("Unavailable").Separator()
+            .Item("Save", "CTRL+Shift+s", () => clicks.Add("save"))
+            .Checkbox("Show", false, value => clicks.Add(value.ToString())));
+        Assert.Contains("1\t0\t6\tS\tSave", menu.Labels);
+        for (var index = -1; index < 6; index++) menu.Click(index, app);
+        Assert.Equal(["save", "True"], clicks);
+        Assert.Contains("1\t12\t0\t\tShow", menu.Labels);
+        menu.Click(4, app);
+        Assert.Equal("False", clicks.Last());
+        Assert.Throws<ArgumentException>(() => menu.Disabled("label\tfield"));
+        Assert.Throws<ArgumentException>(() => Accelerator.Parse("Alt+F25"));
+        Assert.Throws<ArgumentException>(() => Accelerator.Parse("Ctrl+Control+S"));
+        var popup = MenuBuilder.FromJson(JsonElement.Parse("""
+            [{"label":"View","children":[{"separator":true},{"label":"Open","id":"open"}]}]
+            """), clicks.Add);
+        popup.Click(2, app);
+        Assert.Equal("open", clicks.Last());
+    }
+
+    /// <summary>Saved placement survives a round trip, excludes disconnected displays and rejects invalid sizes.</summary>
+    [Fact]
+    public void PlacementRoundTrip()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var expected = new Placement(-1600, 100, 860, 540, true);
+            expected.Write(path);
+            Assert.Equal(expected, Placement.Read(path));
+            Assert.True(expected.VisibleOn(new(-1920, 0, 1920, 1080)));
+            Assert.False(expected.VisibleOn(new(0, 0, 1920, 1080)));
+            (expected with { Width = -1 }).Write(path);
+            Assert.Null(Placement.Read(path));
+            File.WriteAllText(path, new string('x', 2048));
+            Assert.Null(Placement.Read(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    /// <summary>A non-cooperative service cannot block the caller beyond an opted-in shutdown limit.</summary>
+    [Fact]
+    public async Task GracePeriodKeepsCleanupAlive()
+    {
+        var app = SharpiteApp.CreateBuilder().ShutdownTimeout(TimeSpan.FromMilliseconds(20)).Build();
+        var stopped = app.Stopping;
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Retire(pending.Task);
+        AppError? reported = null;
+        app.Error += error => reported = error;
+        await app.DisposeAsync();
+        Assert.True(stopped.IsCancellationRequested);
+        Assert.Equal("shutdown", reported?.Source);
+        pending.SetResult();
+        await app.DisposeAsync();
+    }
+
+    /// <summary>Theme changes are typed and malformed payloads are ignored.</summary>
+    [Fact]
+    public void ThemeChanged()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        var themes = new List<SystemTheme>();
+        app.ThemeChanged += themes.Add;
+        app.HandleEvent(0, 16, "dark", "");
+        app.HandleEvent(0, 16, "invalid", "");
+        app.HandleEvent(0, 16, "light", "");
+        Assert.Equal([SystemTheme.Dark, SystemTheme.Light], themes);
+    }
+}

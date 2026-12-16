@@ -37,7 +37,7 @@ For repeated development outside the checkout, add the local feed to the project
 - The watcher restarts the C# host for `.cs`, `.razor` and project edits. Use `dotnet run --project path/to/MyApp` or `sharpite dev --project path/to/MyApp` from another directory. Use `--` before app arguments.
 - `sharpite bindings` or `dotnet build -t:SharpiteBindings` refreshes editor types without a desktop window or Vite build. It works before the first Bun install in the Vite starter. The generated declaration lives at `obj/Sharpite/types/bindings.d.ts`. Change the C# source to update it.
 - Both the HTML and Vite starters know where to find the declarations. Hover over `greet` in an editor with JavaScript or TypeScript support to see the C# summary and parameter documentation. Import from `/sharpite/bindings.js` in HTML or `@sharpite/bindings` in Vite.
-- `sharpite doctor` lists installed SDKs and identifies the required system webview. It does not launch or test the browser engine. See [desktop review](desktop-review.md) for runtime checks.
+- [Development tools](tooling.md) covers `sharpite doctor`, automatic binding refresh, `sharpite bindings --watch` and compiler diagnostics. Doctor checks SDK selection, webview prerequisites and the project frontend. See [desktop review](desktop-review.md) for runtime checks.
 
 ## Register a service
 

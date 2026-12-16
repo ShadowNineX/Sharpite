@@ -6,7 +6,7 @@ namespace Sharpite;
 /// <summary>Reports what happened when the desktop host submitted a notification request.</summary>
 public enum NotificationResult
 {
-    /// <summary>The host could not submit the request, for example when the Windows tray icon is missing.</summary>
+    /// <summary>The host could not submit the request, for example when no desktop is available.</summary>
     Unavailable = 0,
     /// <summary>The host submitted the request. The desktop decides whether to display a banner.</summary>
     Submitted = 1,
@@ -32,12 +32,16 @@ public sealed record DisplayInfo(string Name, DesktopRect Bounds, DesktopRect Wo
     bool IsPrimary, bool IsCurrent);
 
 /// <summary>Application identity and process platform.</summary>
-/// <param name="Name">Entry assembly name.</param>
-/// <param name="Version">Entry assembly version.</param>
+/// <param name="Name">Application display name.</param>
+/// <param name="Version">Application version.</param>
 /// <param name="Platform">The desktop operating system.</param>
 /// <param name="Architecture">Process architecture, such as x64 or arm64.</param>
 /// <param name="RuntimeVersion">The version of .NET running the host.</param>
-public sealed record AppInfo(string Name, string Version, string Platform, string Architecture, string RuntimeVersion);
+public sealed record AppInfo(string Name, string Version, string Platform, string Architecture, string RuntimeVersion)
+{
+    /// <summary>Stable identity used for activation, profiles and saved settings.</summary>
+    public string Id { get; init; } = Name;
+}
 
 /// <summary>Locations for the current user. This API never creates directories.</summary>
 /// <param name="Home">User profile directory.</param>
@@ -53,7 +57,7 @@ public sealed record DesktopPaths(string? Home, string? Desktop, string? Documen
 public sealed partial class SharpiteApp
 {
     /// <summary>Gets the application identity and runtime information.</summary>
-    public AppInfo Info { get; } = GetInfo();
+    public AppInfo Info { get; }
 
     /// <summary>Gets the current user's standard directories without creating them.</summary>
     public DesktopPaths Paths => new(Folder(Environment.SpecialFolder.UserProfile),
@@ -64,12 +68,13 @@ public sealed partial class SharpiteApp
     private static string? Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } path ? path : null;
 
-    private static AppInfo GetInfo()
+    private static AppInfo GetInfo(SharpiteBuilder builder)
     {
         var entry = Assembly.GetEntryAssembly()?.GetName();
-        return new(entry?.Name ?? AppDomain.CurrentDomain.FriendlyName, entry?.Version?.ToString() ?? "",
+        return new(builder.DisplayName ?? entry?.Name ?? AppDomain.CurrentDomain.FriendlyName,
+            builder.AppVersion ?? entry?.Version?.ToString() ?? "",
             OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), Environment.Version.ToString());
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), Environment.Version.ToString()) { Id = builder.AppId };
     }
 }
 

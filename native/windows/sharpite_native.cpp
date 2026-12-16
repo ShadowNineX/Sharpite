@@ -11,6 +11,7 @@
 #include <shellscalingapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <shobjidl.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,8 @@ static HICON appIcon, smallAppIcon;
 static NOTIFYICONDATAW tray = {sizeof(tray)};
 static HMENU trayMenu;
 static UINT taskbarCreated;
+static bool temporaryTray;
+static int lastTheme = -1;
 struct Window {
   int id;
   bool transparent = false;
@@ -44,6 +47,8 @@ struct Window {
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> web;
   HMENU menu = nullptr;
+  HACCEL accelerators = nullptr;
+  bool drops = false;
   UINT64 latestNavigation = 0;
   UINT64 committedNavigation = 0;
   bool errorPage = false;
@@ -97,8 +102,121 @@ static int emit(int id, int kind, const std::wstring &value = L"",
   auto v = utf8(value.c_str()), s = utf8(source.c_str());
   return events ? events(id, kind, v.c_str(), s.c_str()) : 0;
 }
-static HMENU makeMenu(const char *input) {
-  HMENU m = CreatePopupMenu();
+class FileDropTarget final : public IDropTarget {
+  ULONG refs = 1;
+  int id;
+  bool acceptable = false;
+  static bool supports(IDataObject *data) {
+    FORMATETC fmt = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    return data && data->QueryGetData(&fmt) == S_OK;
+  }
+
+public:
+  explicit FileDropTarget(int windowId) : id(windowId) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+    if (!out)
+      return E_POINTER;
+    *out = nullptr;
+    if (iid == IID_IUnknown || iid == IID_IDropTarget) {
+      *out = static_cast<IDropTarget *>(this);
+      AddRef();
+      return S_OK;
+    }
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override {
+    return InterlockedIncrement(&refs);
+  }
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG n = InterlockedDecrement(&refs);
+    if (!n)
+      delete this;
+    return n;
+  }
+  HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *data, DWORD, POINTL,
+                                      DWORD *effect) override {
+    acceptable = supports(data);
+    *effect = acceptable && (*effect & DROPEFFECT_COPY) ? DROPEFFECT_COPY
+                                                        : DROPEFFECT_NONE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD *effect) override {
+    *effect = acceptable && (*effect & DROPEFFECT_COPY) ? DROPEFFECT_COPY
+                                                        : DROPEFFECT_NONE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragLeave() override {
+    acceptable = false;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Drop(IDataObject *data, DWORD, POINTL,
+                                 DWORD *effect) override {
+    DWORD allowed = *effect;
+    *effect = DROPEFFECT_NONE;
+    acceptable = false;
+    if (!(allowed & DROPEFFECT_COPY) || !supports(data))
+      return S_OK;
+    FORMATETC fmt = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium{};
+    if (FAILED(data->GetData(&fmt, &medium)))
+      return S_OK;
+    std::vector<std::wstring> paths;
+    HDROP drop = static_cast<HDROP>(medium.hGlobal);
+    UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT i = 0; i < count; ++i) {
+      UINT len = DragQueryFileW(drop, i, nullptr, 0);
+      if (!len || len >= 32768)
+        continue;
+      std::wstring path(len + 1, L'\0');
+      if (DragQueryFileW(drop, i, path.data(), len + 1)) {
+        path.resize(len);
+        if (!PathIsRelativeW(path.c_str()))
+          paths.push_back(std::move(path));
+      }
+    }
+    ReleaseStgMedium(&medium);
+    if (!paths.empty())
+      *effect = DROPEFFECT_COPY;
+    for (auto &path : paths) {
+      auto it = windows.find(id);
+      if (it == windows.end() || !it->second->drops)
+        break;
+      emit(id, SP_FILE_DROP, path);
+    }
+    return S_OK;
+  }
+};
+static int readTheme() {
+  DWORD value = 1, size = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\P"
+                      L"ersonalize",
+                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value,
+                      &size) == ERROR_SUCCESS
+             ? (value == 0 ? 1 : 0)
+             : -1;
+}
+extern "C" {
+static void removeTray();
+}
+static int keyCode(const std::wstring &key) {
+  if (key.size() == 1 && ((key[0] >= L'A' && key[0] <= L'Z') ||
+                          (key[0] >= L'0' && key[0] <= L'9')))
+    return key[0];
+  if (key.size() >= 2 && key[0] == L'F') {
+    wchar_t *end = nullptr;
+    long n = wcstol(key.c_str() + 1, &end, 10);
+    if (*end == 0 && n >= 1 && n <= 24)
+      return VK_F1 + static_cast<int>(n) - 1;
+  }
+  return 0;
+}
+static HMENU makeMenu(const char *input,
+                      std::vector<ACCEL> *accelerators = nullptr) {
+  HMENU m = accelerators ? CreateMenu() : CreatePopupMenu();
+  if (!m)
+    return nullptr;
+  std::vector<HMENU> levels{m};
   std::wstring all = wide(input);
   size_t start = 0;
   int index = 0;
@@ -108,8 +226,67 @@ static HMENU makeMenu(const char *input) {
         all.substr(start, end == std::wstring::npos ? end : end - start);
     if (!label.empty() && label.back() == L'\r')
       label.pop_back();
-    AppendMenuW(m, label == L"-" ? MF_SEPARATOR : MF_STRING, 1000 + index,
-                label.c_str());
+    int depth = 0, flags = 0, modifiers = 0;
+    std::wstring key;
+    size_t t1 = label.find(L'\t'), t2, t3, t4;
+    if (t1 != std::wstring::npos &&
+        (t2 = label.find(L'\t', t1 + 1)) != std::wstring::npos &&
+        (t3 = label.find(L'\t', t2 + 1)) != std::wstring::npos &&
+        (t4 = label.find(L'\t', t3 + 1)) != std::wstring::npos) {
+      try {
+        depth = std::stoi(label.substr(0, t1));
+        flags = std::stoi(label.substr(t1 + 1, t2 - t1 - 1));
+        modifiers = std::stoi(label.substr(t2 + 1, t3 - t2 - 1));
+      } catch (...) {
+        DestroyMenu(m);
+        return nullptr;
+      }
+      key = label.substr(t3 + 1, t4 - t3 - 1);
+      label = label.substr(t4 + 1);
+    } else if (label == L"-")
+      flags = 1;
+    if (depth < 0 || static_cast<size_t>(depth) >= levels.size() ||
+        index > 64000) {
+      DestroyMenu(m);
+      return nullptr;
+    }
+    levels.resize(depth + 1);
+    HMENU parent = levels.back();
+    UINT f = (flags & 1) ? MF_SEPARATOR : MF_STRING;
+    if (flags & 16)
+      f |= MF_GRAYED;
+    if (flags & 8)
+      f |= MF_CHECKED;
+    HMENU sub = nullptr;
+    if (flags & 2) {
+      sub = CreatePopupMenu();
+      if (!sub) {
+        DestroyMenu(m);
+        return nullptr;
+      }
+      f |= MF_POPUP;
+    }
+    if (!AppendMenuW(parent, f,
+                     sub ? reinterpret_cast<UINT_PTR>(sub) : 1000 + index,
+                     label.c_str())) {
+      if (sub)
+        DestroyMenu(sub);
+      DestroyMenu(m);
+      return nullptr;
+    }
+    if (sub)
+      levels.push_back(sub);
+    int vk = keyCode(key);
+    if (accelerators && vk && !(flags & (1 | 2 | 16))) {
+      ACCEL ac{};
+      ac.fVirt = FVIRTKEY | ((modifiers & 1) ? FALT : 0) |
+                 ((modifiers & 2) ? FCONTROL : 0) |
+                 ((modifiers & 4) ? FSHIFT : 0);
+      ac.key = static_cast<WORD>(vk);
+      ac.cmd = static_cast<WORD>(1000 + index);
+      if (!(modifiers & 8))
+        accelerators->push_back(ac);
+    }
     ++index;
     if (end == std::wstring::npos)
       break;
@@ -170,8 +347,30 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     emit(0, SP_WAKE);
     return 0;
   }
+  if (msg == WM_HOTKEY && h == dispatchWindow) {
+    emit(0, SP_HOTKEY, std::to_wstring(static_cast<int>(wp)));
+    return 0;
+  }
+  if ((msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED) &&
+      h == dispatchWindow) {
+    int theme = readTheme();
+    if (theme >= 0 && theme != lastTheme) {
+      lastTheme = theme;
+      emit(0, SP_THEME_CHANGED, theme ? L"dark" : L"light");
+    }
+  }
+  if (temporaryTray && h == dispatchWindow &&
+      ((msg == WM_APP + 2 &&
+        (lp == NIN_BALLOONHIDE || lp == NIN_BALLOONTIMEOUT ||
+         lp == NIN_BALLOONUSERCLICK)) ||
+       (msg == WM_TIMER && wp == 42))) {
+    KillTimer(h, 42);
+    removeTray();
+    temporaryTray = false;
+    return 0;
+  }
   if (msg == taskbarCreated && tray.hWnd) {
-    if (!Shell_NotifyIconW(NIM_ADD, &tray))
+    if (!Shell_NotifyIconW(NIM_ADD, &tray) && !temporaryTray)
       emit(0, SP_TRAY_LOST);
     return 0;
   }
@@ -271,6 +470,12 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_DESTROY: {
     int id = w->id;
     auto keep = windows[id];
+    if (w->drops) {
+      w->drops = false;
+      RevokeDragDrop(h);
+    }
+    if (w->accelerators)
+      DestroyAcceleratorTable(w->accelerators);
     SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     if (w->web) {
       w->web->remove_NavigationStarting(w->navigating);
@@ -320,16 +525,236 @@ static void assetReply(void *context, int status, const char *mime,
     c->args->put_Response(response.Get());
 }
 extern "C" {
+int sp_abi_version() { return SP_ABI_VERSION; }
+SP int sp_startup(const char *shortcut, const char *target, int enable) {
+  if (!shortcut || !target || enable < -1 || enable > 1)
+    return -1;
+  auto path = wide(shortcut), exe = wide(target);
+  if (PathIsRelativeW(path.c_str()) || PathIsRelativeW(exe.c_str()))
+    return -1;
+  DWORD attr = GetFileAttributesW(path.c_str());
+  bool exists = attr != INVALID_FILE_ATTRIBUTES;
+  if (!exists && GetLastError() != ERROR_FILE_NOT_FOUND &&
+      GetLastError() != ERROR_PATH_NOT_FOUND)
+    return -1;
+  if (exists &&
+      (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+    return -1;
+  ComPtr<IShellLinkW> link;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&link))))
+    return -1;
+  ComPtr<IPersistFile> file;
+  if (FAILED(link.As(&file)))
+    return -1;
+  if (exists) {
+    wchar_t actual[32768] = {}, arguments[32768] = {};
+    if (FAILED(file->Load(path.c_str(), STGM_READ)) ||
+        FAILED(link->GetPath(actual, 32768, nullptr, SLGP_RAWPATH)) ||
+        FAILED(link->GetArguments(arguments, 32768)) || *arguments ||
+        _wcsicmp(actual, exe.c_str()) != 0)
+      return -1;
+  }
+  if (enable == -1)
+    return exists ? 1 : 0;
+  if (!enable)
+    return !exists || DeleteFileW(path.c_str()) ? 0 : -1;
+  if (exists)
+    return 1;
+  GUID guid;
+  wchar_t suffix[40];
+  if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, suffix, 40))
+    return -1;
+  auto temporary = path + suffix + L".tmp";
+  if (FAILED(link->SetPath(exe.c_str())) ||
+      FAILED(file->Save(temporary.c_str(), TRUE)))
+    return -1;
+  if (!MoveFileW(temporary.c_str(), path.c_str())) {
+    DeleteFileW(temporary.c_str());
+    return -1;
+  }
+  return 1;
+}
+int sp_theme() { return readTheme(); }
+int sp_hotkey(int index, int modifiers, const char *key) {
+  if (!dispatchWindow || index < 0 || index > 0xBFFF)
+    return 0;
+  if (!key)
+    return UnregisterHotKey(dispatchWindow, index) != FALSE;
+  int vk = keyCode(wide(key));
+  if (!vk || (modifiers & ~15))
+    return 0;
+  UINT flags = ((modifiers & 1) ? MOD_ALT : 0) |
+               ((modifiers & 2) ? MOD_CONTROL : 0) |
+               ((modifiers & 4) ? MOD_SHIFT : 0) |
+               ((modifiers & 8) ? MOD_WIN : 0) | MOD_NOREPEAT;
+  return RegisterHotKey(dispatchWindow, index, flags, vk) != FALSE;
+}
+int sp_context_menu(int id, const char *menu) {
+  auto it = windows.find(id);
+  if (it == windows.end())
+    return 0;
+  HMENU m = makeMenu(menu);
+  if (!m)
+    return 0;
+  POINT p;
+  GetCursorPos(&p);
+  SetForegroundWindow(it->second->hwnd);
+  int action = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0,
+                              it->second->hwnd, nullptr);
+  DestroyMenu(m);
+  if (action >= 1000)
+    emit(id, SP_CONTEXT, std::to_wstring(action - 1000));
+  return 1;
+}
+int sp_extra(int id, int kind, int a, const char *text) {
+  auto it = windows.find(id);
+  if (it == windows.end())
+    return 0;
+  auto w = it->second;
+  switch (kind) {
+  case SP_DROPS: {
+    bool enable = a != 0;
+    if (enable == w->drops)
+      return 1;
+    ComPtr<ICoreWebView2Controller4> controller4;
+    if (w->controller &&
+        (FAILED(w->controller.As(&controller4)) ||
+         FAILED(controller4->put_AllowExternalDrop(enable ? FALSE : TRUE))))
+      return 0;
+    if (enable) {
+      auto target = new FileDropTarget(id);
+      HRESULT hr = RegisterDragDrop(w->hwnd, target);
+      target->Release();
+      if (FAILED(hr)) {
+        if (controller4)
+          controller4->put_AllowExternalDrop(TRUE);
+        return 0;
+      }
+      w->drops = true;
+    } else {
+      if (FAILED(RevokeDragDrop(w->hwnd))) {
+        if (controller4)
+          controller4->put_AllowExternalDrop(FALSE);
+        return 0;
+      }
+      w->drops = false;
+    }
+    return 1;
+  }
+  case SP_FLASH: {
+    FLASHWINFO f = {
+        sizeof(f), w->hwnd,
+        static_cast<DWORD>(a ? FLASHW_TRAY | FLASHW_TIMERNOFG : FLASHW_STOP), 0,
+        0};
+    FlashWindowEx(&f);
+    return 1;
+  }
+  case SP_PROGRESS: {
+    ComPtr<ITaskbarList3> tb;
+    if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tb))) ||
+        FAILED(tb->HrInit()))
+      return 0;
+    TBPFLAG state = a == -1   ? TBPF_NOPROGRESS
+                    : a == -2 ? TBPF_INDETERMINATE
+                              : TBPF_NORMAL;
+    if (a < -2 || a > 100)
+      return 0;
+    if (FAILED(tb->SetProgressState(w->hwnd, state)))
+      return 0;
+    return a < 0 || SUCCEEDED(tb->SetProgressValue(w->hwnd, a, 100));
+  }
+  case SP_BADGE: {
+    ComPtr<ITaskbarList3> tb;
+    if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tb))) ||
+        FAILED(tb->HrInit()))
+      return 0;
+    if (!text || !*text)
+      return SUCCEEDED(tb->SetOverlayIcon(w->hwnd, nullptr, L""));
+    auto label = wide(text);
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, 32, 32),
+            mask = CreateBitmap(32, 32, 1, 1, nullptr);
+    if (!dc || !bmp || !mask) {
+      if (dc)
+        DeleteDC(dc);
+      if (bmp)
+        DeleteObject(bmp);
+      if (mask)
+        DeleteObject(mask);
+      ReleaseDC(nullptr, screen);
+      return 0;
+    }
+    auto old = SelectObject(dc, bmp);
+    RECT r = {0, 0, 32, 32};
+    HBRUSH bg = CreateSolidBrush(RGB(205, 35, 45));
+    FillRect(dc, &r, bg);
+    DeleteObject(bg);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, label.c_str(), -1, &r,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+    ICONINFO ii = {};
+    ii.fIcon = TRUE;
+    ii.hbmColor = bmp;
+    ii.hbmMask = mask;
+    HICON icon = CreateIconIndirect(&ii);
+    HRESULT hr =
+        icon ? tb->SetOverlayIcon(w->hwnd, icon, label.c_str()) : E_FAIL;
+    if (icon)
+      DestroyIcon(icon);
+    DeleteObject(bmp);
+    DeleteObject(mask);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    return SUCCEEDED(hr);
+  }
+  case SP_BACKDROP: {
+    if (a < 0 || a > 3)
+      return 0;
+    // Legacy DwmEnableBlurBehindWindow only enables alpha composition on
+    // modern Windows. Request the transient Acrylic material for blur.
+    int backdrop = a == 0 ? 1 : a == 2 ? 2 : 3;
+    return SUCCEEDED(DwmSetWindowAttribute(w->hwnd,
+                                           static_cast<DWMWINDOWATTRIBUTE>(38),
+                                           &backdrop, sizeof(backdrop)));
+  }
+  case SP_DEVTOOLS:
+    return a && w->web && SUCCEEDED(w->web->OpenDevToolsWindow());
+  case SP_CLEAR_DATA: {
+    if (a < 1 || a > 3 || !w->web)
+      return 0;
+    ComPtr<ICoreWebView2_13> web13;
+    ComPtr<ICoreWebView2Profile> profile;
+    ComPtr<ICoreWebView2Profile2> profile2;
+    if (FAILED(w->web.As(&web13)) || FAILED(web13->get_Profile(&profile)) ||
+        FAILED(profile.As(&profile2)))
+      return 0;
+    auto kinds = static_cast<COREWEBVIEW2_BROWSING_DATA_KINDS>(
+        ((a & 1) ? COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE : 0) |
+        ((a & 2) ? COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES : 0));
+    return SUCCEEDED(profile2->ClearBrowsingData(
+        kinds, Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
+                   [](HRESULT) -> HRESULT { return S_OK; })
+                   .Get()));
+  }
+  default:
+    return 0;
+  }
+}
 int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || events)
     return 0;
-  HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  HRESULT hr = OleInitialize(nullptr);
   if (FAILED(hr))
     return 0;
   PWSTR local = nullptr;
   if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE,
                                   nullptr, &local))) {
-    CoUninitialize();
+    OleUninitialize();
     return 0;
   }
   wchar_t executable[32768];
@@ -342,7 +767,7 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
   DWORD pathLength = GetModuleFileNameW(adapter, executable, 32768);
   if (!pathLength || pathLength >= 32768) {
     CoTaskMemFree(local);
-    CoUninitialize();
+    OleUninitialize();
     return 0;
   }
   unsigned long long hash = 14695981039346656037ull;
@@ -357,7 +782,7 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
   std::error_code ec;
   std::filesystem::create_directories(userDataFolder, ec);
   if (ec) {
-    CoUninitialize();
+    OleUninitialize();
     return 0;
   }
   events = e;
@@ -389,10 +814,46 @@ void sp_app_icon(const char *entry_path, const void *, int) {
   if (!smallAppIcon)
     smallAppIcon = CopyIcon(appIcon ? appIcon : LoadIconW(nullptr, MAKEINTRESOURCEW(32512)));
 }
-int sp_create_window(int id, const char *title, int width, int height, const char *url,
-                     const char *init_js, int transparent, int borderless) {
+int sp_app_icon_file(const char *path) {
+  auto file = wide(path);
+  if (file.empty() || PathIsRelativeW(file.c_str()) ||
+      _wcsicmp(PathFindExtensionW(file.c_str()), L".ico") != 0)
+    return 0;
+  HICON large = static_cast<HICON>(
+      LoadImageW(nullptr, file.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                 GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE));
+  if (!large)
+    return 0;
+  HICON smallIcon = static_cast<HICON>(LoadImageW(
+      nullptr, file.c_str(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+      GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE));
+  if (!smallIcon) {
+    DestroyIcon(large);
+    return 0;
+  }
+  if (appIcon)
+    DestroyIcon(appIcon);
+  if (smallAppIcon)
+    DestroyIcon(smallAppIcon);
+  appIcon = large;
+  smallAppIcon = smallIcon;
+  return 1;
+}
+int sp_create_window(int id, const char *title, int width, int height,
+                     const char *url, const char *init_js, int transparent,
+                     int borderless, const char *profile) {
   if (id <= 0 || windows.count(id))
     return 0;
+  std::wstring folder = userDataFolder;
+  if (profile && *profile) {
+    for (const char *p = profile; *p; ++p)
+      if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+            (*p >= '0' && *p <= '9')))
+        return 0;
+    folder = (std::filesystem::path(userDataFolder).parent_path() /
+              (L"profile-" + wide(profile)))
+                 .wstring();
+  }
   auto w = std::make_shared<Window>();
   w->id = id;
   w->transparent = transparent != 0;
@@ -447,7 +908,7 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
   }
   ShowWindow(w->hwnd, SW_SHOW);
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, userDataFolder.c_str(), nullptr,
+      nullptr, folder.c_str(), nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [w](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             if (!windows.count(w->id) || windows[w->id].get() != w.get())
@@ -473,6 +934,16 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
                         return S_OK;
                       }
                       w->controller = controller;
+                      if (w->drops) {
+                        ComPtr<ICoreWebView2Controller4> controller4;
+                        if (FAILED(w->controller.As(&controller4)) ||
+                            FAILED(controller4->put_AllowExternalDrop(FALSE))) {
+                          RevokeDragDrop(w->hwnd);
+                          w->drops = false;
+                          emit(w->id, SP_ERROR,
+                               L"WebView2 file drop support unavailable");
+                        }
+                      }
                       if (FAILED(controller->get_CoreWebView2(&w->web)) || !w->web) {
                         controller->Close();
                         w->controller.Reset();
@@ -526,7 +997,8 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
                                     SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
                                     (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
                                      kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED))
-                                  emit(w->id, SP_ERROR, L"WebView2 process exited");
+                                  emit(w->id, SP_PROCESS_LOST,
+                                       L"WebView2 process exited");
                                 return S_OK;
                               }).Get(), &w->processFailed);
                       w->web->add_NavigationStarting(
@@ -1044,11 +1516,22 @@ void sp_send(int id, const char *m) {
 void sp_run() {
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+    bool handled = false;
+    HWND root = GetAncestor(m.hwnd, GA_ROOT);
+    for (auto &entry : windows)
+      if (entry.second->hwnd == root && entry.second->accelerators &&
+          TranslateAcceleratorW(root, entry.second->accelerators, &m)) {
+        handled = true;
+        break;
+      }
+    if (handled)
+      continue;
     TranslateMessage(&m);
     DispatchMessageW(&m);
   }
   if (previousDpiContext)
     SetThreadDpiAwarenessContext(previousDpiContext);
+  OleUninitialize();
 }
 void sp_wake() {
   if (dispatchWindow)
@@ -1156,8 +1639,14 @@ void sp_reload(int id) {
     i->second->web->Reload();
 }
 int sp_tray(const char *tip, const char *icon, const char *menu) {
+  if (temporaryTray) {
+    KillTimer(dispatchWindow, 42);
+    temporaryTray = false;
+  }
   removeTray();
   trayMenu = makeMenu(menu);
+  if (!trayMenu)
+    return 0;
   tray.hWnd = dispatchWindow;
   tray.uID = 1;
   tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
@@ -1175,20 +1664,50 @@ int sp_menu(int id, const char *menu) {
   auto i = windows.find(id);
   if (i == windows.end())
     return 0;
-  HMENU m = makeMenu(menu);
+  std::vector<ACCEL> accelerators;
+  HMENU m = makeMenu(menu, &accelerators);
+  if (!m)
+    return 0;
+  HACCEL table =
+      accelerators.empty()
+          ? nullptr
+          : CreateAcceleratorTableW(accelerators.data(),
+                                    static_cast<int>(accelerators.size()));
+  if (!accelerators.empty() && !table) {
+    DestroyMenu(m);
+    return 0;
+  }
   if (!SetMenu(i->second->hwnd, m)) {
+    if (table)
+      DestroyAcceleratorTable(table);
     DestroyMenu(m);
     return 0;
   }
   if (i->second->menu)
     DestroyMenu(i->second->menu);
   i->second->menu = m;
+  if (i->second->accelerators)
+    DestroyAcceleratorTable(i->second->accelerators);
+  i->second->accelerators = table;
   DrawMenuBar(i->second->hwnd);
   return 1;
 }
 int sp_notify(const char *title, const char *body) {
-  if (!tray.hWnd)
-    return SP_NOTIFICATION_UNAVAILABLE;
+  if (!tray.hWnd) {
+    tray = {sizeof(tray)};
+    tray.hWnd = dispatchWindow;
+    tray.uID = 1;
+    tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    tray.uCallbackMessage = WM_APP + 2;
+    tray.hIcon = smallAppIcon
+                     ? smallAppIcon
+                     : CopyIcon(LoadIconW(nullptr, MAKEINTRESOURCEW(32512)));
+    if (!Shell_NotifyIconW(NIM_ADD, &tray)) {
+      removeTray();
+      return SP_NOTIFICATION_UNAVAILABLE;
+    }
+    temporaryTray = true;
+  }
   QUERY_USER_NOTIFICATION_STATE state{};
   const bool quiet = SUCCEEDED(SHQueryUserNotificationState(&state)) &&
                      state != QUNS_ACCEPTS_NOTIFICATIONS;
@@ -1197,8 +1716,15 @@ int sp_notify(const char *title, const char *body) {
   wcsncpy_s(tray.szInfo, wide(body).c_str(), _TRUNCATE);
   const BOOL submitted = Shell_NotifyIconW(NIM_MODIFY, &tray);
   tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-  if (!submitted)
+  if (!submitted) {
+    if (temporaryTray) {
+      removeTray();
+      temporaryTray = false;
+    }
     return SP_NOTIFICATION_UNAVAILABLE;
+  }
+  if (temporaryTray)
+    SetTimer(dispatchWindow, 42, 30000, nullptr);
   return quiet ? SP_NOTIFICATION_QUIET : SP_NOTIFICATION_SUBMITTED;
 }
 void sp_alert(int id, const char *title, const char *body) {

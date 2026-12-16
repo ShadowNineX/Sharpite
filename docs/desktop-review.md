@@ -31,6 +31,6 @@ An independent review of `ec57c6c` found failures in navigation, document owners
 
 ## Remaining release checks
 
-macOS compilation, window interaction and WKWebView transparency still need Intel and Apple Silicon hosts. Test mixed-DPI monitor changes on Windows and drag behavior on a standalone Linux desktop. Windows renderer termination, live cached Razor restoration and the full remote redirect and frame matrix still need dedicated runs. Linux remote pages remain display-only. Razor Native AOT remains unsupported. A bound service that ignores cancellation can delay shutdown until it finishes.
+CI compiles the macOS adapter for both architectures. Window interaction and WKWebView transparency still need Intel and Apple Silicon hosts. Test mixed-DPI monitor changes on Windows and drag behavior on a standalone Linux desktop. Windows renderer termination, live cached Razor restoration and the full remote redirect and frame matrix still need dedicated runs. Linux remote pages remain display-only. Razor Native AOT remains unsupported. By default, a bound service that ignores cancellation can delay shutdown until it finishes. An explicit `ShutdownTimeout` lets the caller limit the wait.
 
-Always pair the managed library with its matching native adapter. This revision changes the window creation signature, adds window commands and reports document commits and load failures.
+Always pair the managed library with its matching native adapter. The host checks ABI version 2 before initialization and rejects legacy binaries. [Feature tests](../tests/Sharpite.Tests/FeatureTests.cs) cover the compatibility check, tray reopening, access grants, file drop subscriptions, menu routing, saved placement and shutdown timeout.
