@@ -23,13 +23,16 @@ public sealed class ActivationTests
         var received = new System.Collections.Concurrent.ConcurrentBag<string>();
         using var primary = ActivationEndpoint.Start(appId, a => { received.Add(a[0]); return true; }, [], out bool first);
         Assert.True(first);
-        await Task.WhenAll(Enumerable.Range(0, 40).Select(i => Task.Run(() =>
+        // Real processes have independent main threads. Keep blocking launches
+        // off the primary's thread pool so it can service I/O on two-core hosts.
+        const int launches = 40;
+        await Task.WhenAll(Enumerable.Range(0, launches).Select(i => Task.Factory.StartNew(() =>
         {
             using var secondary = ActivationEndpoint.Start(appId, _ => true, [i.ToString()], out bool isPrimary);
             Assert.False(isPrimary);
-        })));
-        Assert.Equal(40, received.Count);
-        Assert.Equal(40, received.Distinct().Count());
+        }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+        Assert.Equal(launches, received.Count);
+        Assert.Equal(launches, received.Distinct().Count());
     }
 
     /// <summary>Only valid protocols are included in packaging declarations.</summary>

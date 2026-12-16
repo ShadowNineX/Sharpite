@@ -211,9 +211,12 @@ internal sealed class ActivationEndpoint : IDisposable
         byte[] payload = Encode(arguments);
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        const int timeoutMilliseconds = 5000;
+        using var timeout = new CancellationTokenSource(timeoutMilliseconds);
         var token = timeout.Token;
-        pipe.ConnectAsync(token).GetAwaiter().GetResult();
+        // Each secondary launch owns a startup thread. A queued blocking connect
+        // would compete with the pipe's read and acknowledgement continuations.
+        pipe.Connect(timeoutMilliseconds);
         pipe.WriteAsync(BitConverter.GetBytes(payload.Length), token).AsTask().GetAwaiter().GetResult();
         pipe.WriteAsync(payload, token).AsTask().GetAwaiter().GetResult();
         var ack = new byte[1];
