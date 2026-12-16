@@ -36,18 +36,5 @@ internal static unsafe partial class Native
     private static partial void sp_pick_file(int id, nint context,
         delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
 
-    internal static string? PickFile(int id)
-    {
-        var result = new StrongBox();
-        var handle = GCHandle.Alloc(result);
-        try { sp_pick_file(id, GCHandle.ToIntPtr(handle), &OnPicked); return result.Path; }
-        finally { handle.Free(); }
-    }
-    private sealed class StrongBox { public string? Path; }
-    [UnmanagedCallersOnly]
-    private static void OnPicked(nint context, int status, byte* mime, byte* data, int length)
-    {
-        if (status == 200 && data != null && length > 0 && GCHandle.FromIntPtr(context).Target is StrongBox result)
-            result.Path = Marshal.PtrToStringUTF8((nint)data, length);
-    }
+    internal static string? PickFile(int id) => ReadStrings(context => sp_pick_file(id, context, &OnText)).SingleOrDefault();
 }

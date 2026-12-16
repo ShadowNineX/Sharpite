@@ -1,13 +1,14 @@
 #include "sharpite.hpp"
 #include <WebView2.h>
 #include <commdlg.h>
-#include <dwmapi.h>
 #include <cwctype>
+#include <dwmapi.h>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <set>
 #include <shellapi.h>
+#include <shellscalingapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <string>
@@ -33,6 +34,10 @@ struct Window {
   HWND maximizeRegion = nullptr;
   bool maximizeHover = false;
   bool toggleMaximize = false;
+  bool fullscreen = false, resizable = true;
+  int minWidth = 0, minHeight = 0, maxWidth = 0, maxHeight = 0;
+  DWORD savedStyle = 0;
+  WINDOWPLACEMENT savedPlacement = {sizeof(WINDOWPLACEMENT)};
   HWND hwnd;
   std::wstring url, script;
   ComPtr<ICoreWebView2Controller> controller;
@@ -43,7 +48,8 @@ struct Window {
   bool errorPage = false;
   std::set<UINT64> deniedNavigations;
   EventRegistrationToken navigating{}, completed{}, message{}, popup{},
-      resource{}, processFailed{}, contentLoading{};
+      resource{}, processFailed{}, contentLoading{}, historyChanged{},
+      zoomChanged{};
 };
 static std::map<int, std::shared_ptr<Window>> windows;
 
@@ -187,12 +193,32 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                  bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
     return 0;
   }
+  case WM_GETMINMAXINFO: {
+    if (w->fullscreen)
+      break;
+    auto m = reinterpret_cast<MINMAXINFO *>(lp);
+    UINT dpi = GetDpiForWindow(h);
+    if (w->minWidth)
+      m->ptMinTrackSize.x = MulDiv(w->minWidth, dpi, 96);
+    if (w->minHeight)
+      m->ptMinTrackSize.y = MulDiv(w->minHeight, dpi, 96);
+    if (w->maxWidth)
+      m->ptMaxTrackSize.x = MulDiv(w->maxWidth, dpi, 96);
+    if (w->maxHeight)
+      m->ptMaxTrackSize.y = MulDiv(w->maxHeight, dpi, 96);
+    return 0;
+  }
+  case WM_SHOWWINDOW:
+  case WM_ACTIVATE:
+    emit(w->id, SP_WINDOW_CHANGED);
+    break;
   case WM_MOVE:
+    emit(w->id, SP_WINDOW_CHANGED);
     if (w->controller)
       w->controller->NotifyParentWindowPositionChanged();
     break;
   case WM_NCHITTEST:
-    if (w->borderless && !IsZoomed(h)) {
+    if (w->borderless && w->resizable && !w->fullscreen && !IsZoomed(h)) {
       RECT bounds;
       GetWindowRect(h, &bounds);
       const int x = static_cast<short>(LOWORD(lp));
@@ -216,7 +242,7 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     break;
   case WM_NCCALCSIZE:
     if (w->borderless && wp) {
-      if (IsZoomed(h)) {
+      if (IsZoomed(h) && !w->fullscreen) {
         MONITORINFO info = {sizeof(info)};
         if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &info))
           reinterpret_cast<NCCALCSIZE_PARAMS *>(lp)->rgrc[0] = info.rcWork;
@@ -225,6 +251,7 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     break;
   case WM_SIZE:
+    emit(w->id, SP_WINDOW_CHANGED);
     if (w->controller) {
       RECT r;
       GetClientRect(h, &r);
@@ -252,6 +279,8 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       w->web->remove_NewWindowRequested(w->popup);
       w->web->remove_WebResourceRequested(w->resource);
       w->web->remove_ProcessFailed(w->processFailed);
+      w->web->remove_HistoryChanged(w->historyChanged);
+      w->controller->remove_ZoomFactorChanged(w->zoomChanged);
     }
     if (w->controller)
       w->controller->Close();
@@ -458,6 +487,24 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
                       RECT r;
                       GetClientRect(w->hwnd, &r);
                       controller->put_Bounds(r);
+                      w->web->add_HistoryChanged(
+                          Callback<ICoreWebView2HistoryChangedEventHandler>(
+                              [id = w->id](ICoreWebView2 *,
+                                           IUnknown *) -> HRESULT {
+                                emit(id, SP_WINDOW_CHANGED);
+                                return S_OK;
+                              })
+                              .Get(),
+                          &w->historyChanged);
+                      controller->add_ZoomFactorChanged(
+                          Callback<ICoreWebView2ZoomFactorChangedEventHandler>(
+                              [id = w->id](ICoreWebView2Controller *,
+                                           IUnknown *) -> HRESULT {
+                                emit(id, SP_WINDOW_CHANGED);
+                                return S_OK;
+                              })
+                              .Get(),
+                          &w->zoomChanged);
 
                       w->web->add_ProcessFailed(
                           Callback<ICoreWebView2ProcessFailedEventHandler>(
@@ -633,6 +680,350 @@ int sp_create_window(int id, const char *title, int width, int height, const cha
   }
   return 1;
 }
+struct DisplayQuery {
+  void *context;
+  sp_display_fn reply;
+  HMONITOR current;
+  UINT windowDpi;
+};
+static BOOL CALLBACK reportMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+  auto &query = *reinterpret_cast<DisplayQuery *>(data);
+  MONITORINFOEXW m = {};
+  m.cbSize = sizeof(m);
+  if (!GetMonitorInfoW(monitor, &m))
+    return FALSE;
+  const auto &r = m.rcMonitor;
+  const auto &work = m.rcWork;
+  DEVICE_SCALE_FACTOR scale = SCALE_100_PERCENT;
+  const bool current = monitor == query.current;
+  if (!current && FAILED(GetScaleFactorForMonitor(monitor, &scale)))
+    scale = SCALE_100_PERCENT;
+  sp_display_info info = {r.left,
+                          r.top,
+                          r.right - r.left,
+                          r.bottom - r.top,
+                          work.left,
+                          work.top,
+                          work.right - work.left,
+                          work.bottom - work.top,
+                          current ? MulDiv(query.windowDpi, 100, 96)
+                                  : static_cast<int>(scale),
+                          (m.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                          current};
+  const auto name = utf8(m.szDevice);
+  query.reply(query.context, name.c_str(), &info);
+  return TRUE;
+}
+int sp_displays(int id, void *ctx, sp_display_fn reply) {
+  auto it = windows.find(id);
+  if (it == windows.end() || quitting)
+    return 0;
+  auto h = it->second->hwnd;
+  DisplayQuery query{ctx, reply, MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST),
+                     GetDpiForWindow(h)};
+  return EnumDisplayMonitors(nullptr, nullptr, reportMonitor,
+                             reinterpret_cast<LPARAM>(&query)) != FALSE;
+}
+int sp_inspect(int id, sp_window_info *out) {
+  auto it = windows.find(id);
+  if (it == windows.end() || !out)
+    return 0;
+  auto w = it->second;
+  HWND h = w->hwnd;
+  RECT r;
+  if (!GetWindowRect(h, &r))
+    return 0;
+  UINT dpi = GetDpiForWindow(h);
+  HWND fg = GetForegroundWindow();
+  *out = {};
+  out->x = r.left;
+  out->y = r.top;
+  out->width = MulDiv(r.right - r.left, 96, dpi);
+  out->height = MulDiv(r.bottom - r.top, 96, dpi);
+  out->visible = IsWindowVisible(h);
+  out->focused = fg == h || IsChild(h, fg);
+  out->minimized = IsIconic(h);
+  out->maximized = IsZoomed(h);
+  out->fullscreen = w->fullscreen;
+  out->topmost = (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+  out->resizable = w->resizable;
+  double zoom = 1;
+  if (w->controller)
+    w->controller->get_ZoomFactor(&zoom);
+  out->zoom = static_cast<int>(zoom * 100 + 0.5);
+  BOOL b = FALSE;
+  if (w->web) {
+    w->web->get_CanGoBack(&b);
+    out->can_back = b;
+    b = FALSE;
+    w->web->get_CanGoForward(&b);
+    out->can_forward = b;
+  }
+  return 1;
+}
+int sp_control(int id, int cmd, int a, int b, const char *text) {
+  auto it = windows.find(id);
+  if (it == windows.end() || quitting)
+    return 0;
+  auto w = it->second;
+  HWND h = w->hwnd;
+  UINT dpi = GetDpiForWindow(h);
+  switch (cmd) {
+  case SP_TITLE:
+    return SetWindowTextW(h, wide(text).c_str()) != FALSE;
+  case SP_SIZE:
+    return SetWindowPos(h, nullptr, 0, 0, MulDiv(a, dpi, 96),
+                        MulDiv(b, dpi, 96),
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  case SP_POSITION:
+    return SetWindowPos(h, nullptr, a, b, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  case SP_CENTER: {
+    RECT r;
+    MONITORINFO m = {sizeof(m)};
+    if (!GetWindowRect(h, &r) ||
+        !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m))
+      return 0;
+    return SetWindowPos(
+               h, nullptr,
+               m.rcWork.left +
+                   (m.rcWork.right - m.rcWork.left - (r.right - r.left)) / 2,
+               m.rcWork.top +
+                   (m.rcWork.bottom - m.rcWork.top - (r.bottom - r.top)) / 2,
+               0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  }
+  case SP_FOCUS:
+    return SetForegroundWindow(h) != FALSE;
+  case SP_TOPMOST: {
+    bool ok = SetWindowPos(h, a ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE;
+    if (ok)
+      emit(id, SP_WINDOW_CHANGED);
+    return ok;
+  }
+  case SP_RESIZABLE: {
+    w->resizable = a != 0;
+    LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
+    if (w->fullscreen) {
+      if (a)
+        w->savedStyle |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+      else
+        w->savedStyle &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    } else {
+      if (a)
+        style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+      else
+        style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+      SetWindowLongPtrW(h, GWL_STYLE, style);
+      SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+    }
+    emit(id, SP_WINDOW_CHANGED);
+    return 1;
+  }
+  case SP_FULLSCREEN: {
+    if ((a != 0) == w->fullscreen)
+      return 1;
+    if (a) {
+      MONITORINFO m = {sizeof(m)};
+      if (!GetWindowPlacement(h, &w->savedPlacement) ||
+          !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m))
+        return 0;
+      if (IsZoomed(h) || IsIconic(h))
+        ShowWindow(h, SW_RESTORE);
+      w->savedStyle = static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE));
+      w->fullscreen = true;
+      SetWindowLongPtrW(h, GWL_STYLE,
+                        (w->savedStyle & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+      SetWindowPos(h, nullptr, m.rcMonitor.left, m.rcMonitor.top,
+                   m.rcMonitor.right - m.rcMonitor.left,
+                   m.rcMonitor.bottom - m.rcMonitor.top,
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    } else {
+      w->fullscreen = false;
+      SetWindowLongPtrW(h, GWL_STYLE, w->savedStyle);
+      SetWindowPlacement(h, &w->savedPlacement);
+      SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+    }
+    emit(id, SP_WINDOW_CHANGED);
+    return 1;
+  }
+  case SP_MIN_SIZE:
+    w->minWidth = a;
+    w->minHeight = b;
+    return 1;
+  case SP_MAX_SIZE:
+    w->maxWidth = a;
+    w->maxHeight = b;
+    return 1;
+  case SP_ZOOM:
+    return w->controller && SUCCEEDED(w->controller->put_ZoomFactor(a / 100.0));
+  case SP_BACK:
+    return w->web && SUCCEEDED(w->web->GoBack());
+  case SP_FORWARD:
+    return w->web && SUCCEEDED(w->web->GoForward());
+  case SP_PRINT: {
+    ComPtr<ICoreWebView2_16> web16;
+    return w->web && SUCCEEDED(w->web.As(&web16)) &&
+           SUCCEEDED(
+               web16->ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER));
+  }
+  default:
+    return 0;
+  }
+}
+static void dialogReply(void *ctx, sp_reply_fn reply, int status,
+                        const wchar_t *value = nullptr) {
+  auto s = utf8(value);
+  reply(ctx, status, "text/plain", s.empty() ? nullptr : s.data(),
+        static_cast<int>(s.size()));
+}
+void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
+               sp_reply_fn reply) {
+  auto it = windows.find(id);
+  HWND owner = it == windows.end() ? nullptr : it->second->hwnd;
+  if (!owner || quitting) {
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  if (kind == SP_CONFIRM) {
+    int r = MessageBoxW(owner, wide(text).c_str(), wide(title).c_str(),
+                        MB_OKCANCEL | MB_ICONQUESTION);
+    dialogReply(ctx, reply, r == IDOK ? 200 : r == IDCANCEL ? 204 : 500);
+    return;
+  }
+  ComPtr<IFileDialog> dialog;
+  HRESULT hr;
+  if (kind == SP_SAVE_FILE)
+    hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARGS(&dialog));
+  else if (kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDER)
+    hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARGS(&dialog));
+  else {
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  if (FAILED(hr)) {
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  DWORD options = 0;
+  dialog->GetOptions(&options);
+  options |= FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM;
+  if (kind == SP_OPEN_FILES)
+    options |= FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST;
+  if (kind == SP_OPEN_FOLDER)
+    options |= FOS_PICKFOLDERS;
+  dialog->SetOptions(options);
+  if (title && *title)
+    dialog->SetTitle(wide(title).c_str());
+  if (kind == SP_SAVE_FILE && text && *text)
+    dialog->SetFileName(wide(text).c_str());
+  hr = dialog->Show(owner);
+  if (FAILED(hr)) {
+    dialogReply(ctx, reply,
+                hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? 204 : 500);
+    return;
+  }
+  if (kind == SP_OPEN_FILES) {
+    ComPtr<IFileOpenDialog> open;
+    ComPtr<IShellItemArray> items;
+    DWORD count = 0;
+    if (FAILED(dialog.As(&open)) || FAILED(open->GetResults(&items)) ||
+        FAILED(items->GetCount(&count)) || !count) {
+      dialogReply(ctx, reply, 500);
+      return;
+    }
+    for (DWORD i = 0; i < count; ++i) {
+      ComPtr<IShellItem> item;
+      PWSTR path = nullptr;
+      if (FAILED(items->GetItemAt(i, &item)) ||
+          FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        dialogReply(ctx, reply, 500);
+        return;
+      }
+      dialogReply(ctx, reply, 200, path);
+      CoTaskMemFree(path);
+    }
+    return;
+  }
+  ComPtr<IShellItem> item;
+  PWSTR path = nullptr;
+  if (FAILED(dialog->GetResult(&item)) ||
+      FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  dialogReply(ctx, reply, 200, path);
+  CoTaskMemFree(path);
+}
+void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
+  if (!OpenClipboard(nullptr)) {
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  HANDLE h = GetClipboardData(CF_UNICODETEXT);
+  if (!h) {
+    CloseClipboard();
+    dialogReply(ctx, reply, 204);
+    return;
+  }
+  auto p = static_cast<const wchar_t *>(GlobalLock(h));
+  if (!p) {
+    CloseClipboard();
+    dialogReply(ctx, reply, 500);
+    return;
+  }
+  const auto capacity = GlobalSize(h) / sizeof(wchar_t);
+  const bool valid = wmemchr(p, L'\0', capacity) != nullptr;
+  auto s = valid ? utf8(p) : std::string{};
+  GlobalUnlock(h);
+  CloseClipboard();
+  reply(ctx, valid ? 200 : 500, "text/plain", s.data(),
+        static_cast<int>(s.size()));
+}
+int sp_clipboard_write(const char *text) {
+  HGLOBAL h = nullptr;
+  if (text) {
+    auto s = wide(text);
+    h = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * sizeof(wchar_t));
+    if (!h)
+      return 0;
+    void *p = GlobalLock(h);
+    if (!p) {
+      GlobalFree(h);
+      return 0;
+    }
+    memcpy(p, s.c_str(), (s.size() + 1) * sizeof(wchar_t));
+    GlobalUnlock(h);
+  }
+  if (!OpenClipboard(dispatchWindow)) {
+    if (h)
+      GlobalFree(h);
+    return 0;
+  }
+  bool ok = EmptyClipboard() != FALSE;
+  if (ok && h) {
+    if (SetClipboardData(CF_UNICODETEXT, h))
+      h = nullptr;
+    else
+      ok = false;
+  }
+  CloseClipboard();
+  if (h)
+    GlobalFree(h);
+  return ok;
+}
+int sp_open_url(const char *url) {
+  auto u = wide(url);
+  return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", u.c_str(),
+                                                 nullptr, nullptr,
+                                                 SW_SHOWNORMAL)) > 32;
+}
 void sp_send(int id, const char *m) {
   auto it = windows.find(id);
   if (it != windows.end() && it->second->web)
@@ -786,14 +1177,19 @@ void sp_notify(const char *title, const char *body) {
 }
 void sp_alert(int id, const char *title, const char *body) {
   auto i = windows.find(id);
-  MessageBoxW(i == windows.end() ? nullptr : i->second->hwnd,
-              wide(body).c_str(), wide(title).c_str(), MB_OK);
+  if (i == windows.end() || quitting)
+    return;
+  MessageBoxW(i->second->hwnd, wide(body).c_str(), wide(title).c_str(), MB_OK);
 }
 void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
   wchar_t path[32768] = {};
   OPENFILENAMEW of = {sizeof(of)};
   auto i = windows.find(id);
-  of.hwndOwner = i == windows.end() ? nullptr : i->second->hwnd;
+  if (i == windows.end() || quitting) {
+    reply(ctx, 500, nullptr, nullptr, 0);
+    return;
+  }
+  of.hwndOwner = i->second->hwnd;
   of.lpstrFile = path;
   of.nMaxFile = 32768;
   of.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;

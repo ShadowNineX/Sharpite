@@ -27,7 +27,7 @@ internal sealed class ComponentChannel(Action<Action> dispatch, Action<Envelope>
 }
 
 /// <summary>Represents an open native window and its current document.</summary>
-public sealed class Window
+public sealed partial class Window
 {
     private readonly SharpiteApp app;
     private readonly Func<Window, IComponentHost>? components;
@@ -102,7 +102,10 @@ public sealed class Window
     internal void Loaded(string url)
     {
         if (location is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && WebOrigin.Matches(uri, location))
+        {
+            QueueStateChange();
             app.Ready(this);
+        }
     }
 
     internal void EndDocument()
@@ -145,7 +148,7 @@ public sealed class Window
         if (message.Kind == "hello" && document is null)
         {
             document = new(app.Services, app.Exports, grants, message.DocumentId, app.Post,
-                data => Native.sp_send(Id, data));
+                data => Native.sp_send(Id, data), owner: this);
             return;
         }
         if (document is null || document.Id != message.DocumentId) return;

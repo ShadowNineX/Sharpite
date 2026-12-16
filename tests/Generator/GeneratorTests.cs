@@ -149,6 +149,9 @@ public sealed class GeneratorTests
             import assert from 'node:assert/strict';
             globalThis.__sharpite = { invoke: (name, args) => [name, args], on: (name, callback) => [name, callback], handle: (name, callback) => [name, callback] };
             const client = await import('./bindings.js');
+            assert.deepEqual(client.desktop.window.setSize(800, 600), ['desktop:window.setSize', [800, 600]]);
+            assert.deepEqual(client.desktop.clipboard.readText(), ['desktop:clipboard.readText', []]);
+            assert.equal(client.desktop.window.onChanged(() => {})[0], 'desktop:window.changed');
             assert.deepEqual(client.greet('Alex'), ['greet', ['Alex']]);
             assert.deepEqual(client.themeSettings.theme(), ['themeSettings.theme', []]);
             assert.equal(client.events.progress.on(() => {})[0], 'progress');
@@ -157,7 +160,17 @@ public sealed class GeneratorTests
         var js = await Run("node", fixture.Path, "check.mjs");
         Assert.True(js.ExitCode == 0, js.Output);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
-            import { greet, files, themeSettings, events, requests } from './bindings.js';
+            import { desktop, greet, files, themeSettings, events, requests, type WindowState } from './bindings.js';
+            const state: Promise<WindowState> = desktop.window.getState();
+            const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
+            const confirm: Promise<boolean> = desktop.dialogs.confirm('Editor', 'Close?');
+            const selected: Promise<string | null> = desktop.dialogs.pickFolder();
+            const scale: number = (await desktop.screen.getDisplays())[0].scalePercent;
+            const path: string | null = (await desktop.paths.get()).desktop;
+            // @ts-expect-error Dimensions are numbers.
+            desktop.window.setSize('wide', 500);
+            // @ts-expect-error Reading requires a separate capability, and takes no new text.
+            desktop.clipboard.readText('text');
             const blobs: Promise<Record<string, string>> = files(['logo']);
             // @ts-expect-error File keys must be strings.
             files([123]);
@@ -171,6 +184,20 @@ public sealed class GeneratorTests
         var compiler = Path.Combine(Root, "web", "node_modules", "typescript", "bin", "tsc");
         var ts = await Run("node", fixture.Path, compiler, "--strict", "--noEmit", "--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext", "check.mts");
         Assert.True(ts.ExitCode == 0, ts.Output);
+    }
+
+    /// <summary>An existing application named desktop keeps its original export.</summary>
+    [Fact]
+    public async Task DesktopBindingsRespectExistingExports()
+    {
+        var fixture = await Generate("""
+            using Sharpite;
+            public static class Api { [JsFunction] public static string Desktop() => "app"; }
+            """);
+        Assert.True(fixture.Result.ExitCode == 0, fixture.Result.Output);
+        var declarations = await File.ReadAllTextAsync(Path.Combine(fixture.Path, "bindings.d.ts"), TestContext.Current.CancellationToken);
+        Assert.Contains("export function desktop()", declarations);
+        Assert.Contains("export const sharpiteDesktop:", declarations);
     }
 
     /// <summary>Reports both declarations for conflicting generated export names.</summary>

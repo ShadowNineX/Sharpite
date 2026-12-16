@@ -31,6 +31,7 @@ static BOOL local(NSURL *u) {
 @property int ident;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *view;
+@property(nonatomic, weak) NSWindow *dialog;
 @end
 static void reply_asset(void *context, int status, const char *mime,
                         const void *bytes, int length) {
@@ -51,6 +52,20 @@ static void reply_asset(void *context, int status, const char *mime,
   [task didFinish];
 }
 @implementation SPWindow
+- (void)observeValueForKeyPath:(NSString *)path
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+  if (object == self.view) {
+    if (!quitting)
+      emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+    return;
+  }
+  [super observeValueForKeyPath:path
+                       ofObject:object
+                         change:change
+                        context:context];
+}
 - (void)webView:(WKWebView *)webView
     startURLSchemeTask:(id<WKURLSchemeTask>)task {
   (void)webView;
@@ -65,11 +80,55 @@ static void reply_asset(void *context, int status, const char *mime,
   (void)webView;
   (void)task;
 }
+- (void)windowDidMove:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidResize:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidBecomeKey:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidResignKey:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidMiniaturize:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidDeminiaturize:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
+- (void)windowDidExitFullScreen:(NSNotification *)n {
+  (void)n;
+  if (!quitting)
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+}
 - (BOOL)windowShouldClose:(id)sender {
   (void)sender;
   return quitting || !emit(self.ident, SP_CLOSING, nil, nil);
 }
 - (void)windowWillClose:(NSNotification *)n {
+  if (self.dialog && self.dialog == NSApp.modalWindow)
+    [NSApp abortModal];
+  for (NSString *key in @[ @"canGoBack", @"canGoForward", @"pageZoom" ])
+    [self.view removeObserver:self forKeyPath:key];
   (void)n;
   int i = self.ident;
   [self.view.configuration.userContentController
@@ -214,6 +273,8 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
   w.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
                               configuration:config];
   w.view.navigationDelegate = w;
+  for (NSString *key in @[ @"canGoBack", @"canGoForward", @"pageZoom" ])
+    [w.view addObserver:w forKeyPath:key options:0 context:NULL];
   if (transparent) {
     // Public API affects the area underneath the page; WebKit does not expose
     // a public macOS API to disable its own page background drawing.
@@ -291,11 +352,14 @@ SP void sp_quit(void) {
 SP void sp_show(int windowId) {
   SPWindow *w = windows[@(windowId)];
   [w.window makeKeyAndOrderFront:nil];
+  emit(windowId, SP_WINDOW_CHANGED, nil, nil);
   [NSApp activateIgnoringOtherApps:YES];
 }
 SP void sp_hide(int windowId) {
   SPWindow *w = windows[@(windowId)];
   [w.window orderOut:nil];
+  if (w)
+    emit(windowId, SP_WINDOW_CHANGED, nil, nil);
 }
 SP void sp_close(int windowId) {
   SPWindow *w = windows[@(windowId)];
@@ -367,20 +431,217 @@ SP void sp_notify(const char *title, const char *body) {
       withCompletionHandler:nil];
 }
 SP void sp_alert(int windowId, const char *title, const char *body) {
-  (void)windowId;
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting || w.dialog)
+    return;
   NSAlert *alert = [NSAlert new];
   alert.messageText = str(title);
   alert.informativeText = str(body);
+  w.dialog = alert.window;
   [alert runModal];
+  w.dialog = nil;
 }
 SP void sp_pick_file(int windowId, void *ctx, sp_reply_fn reply) {
-  (void)windowId;
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting || w.dialog) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
   NSOpenPanel *panel = NSOpenPanel.openPanel;
   panel.canChooseFiles = YES;
   panel.canChooseDirectories = NO;
-  if ([panel runModal] == NSModalResponseOK) {
+  w.dialog = panel;
+  NSModalResponse response = [panel runModal];
+  w.dialog = nil;
+  if (response == NSModalResponseOK) {
     const char *path = panel.URL.path.UTF8String;
     reply(ctx, 200, "text/plain", path, (int)strlen(path));
   } else
     reply(ctx, 204, NULL, NULL, 0);
+}
+SP int sp_control(int windowId, int command, int a, int b, const char *text) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting)
+    return 0;
+  NSWindow *win = w.window;
+  switch (command) {
+  case SP_TITLE:
+    win.title = str(text);
+    break;
+  case SP_SIZE:
+    [win setContentSize:NSMakeSize(a, b)];
+    break;
+  case SP_POSITION:
+    [win
+        setFrameTopLeftPoint:NSMakePoint(
+                                 a, NSMaxY(NSScreen.screens.firstObject.frame) -
+                                        b)];
+    break;
+  case SP_CENTER:
+    [win center];
+    break;
+  case SP_FOCUS:
+    [win makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    break;
+  case SP_TOPMOST:
+    win.level = a ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    break;
+  case SP_RESIZABLE:
+    if (a)
+      win.styleMask |= NSWindowStyleMaskResizable;
+    else
+      win.styleMask &= ~NSWindowStyleMaskResizable;
+    break;
+  case SP_FULLSCREEN:
+    if (!!(win.styleMask & NSWindowStyleMaskFullScreen) != !!a)
+      [win toggleFullScreen:nil];
+    break;
+  case SP_MIN_SIZE:
+    win.contentMinSize = NSMakeSize(a, b);
+    break;
+  case SP_MAX_SIZE:
+    win.contentMaxSize =
+        a && b ? NSMakeSize(a, b) : NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+    break;
+  case SP_ZOOM:
+    w.view.pageZoom = a / 100.0;
+    break;
+  case SP_BACK:
+    if (!w.view.canGoBack)
+      return 0;
+    [w.view goBack];
+    break;
+  case SP_FORWARD:
+    if (!w.view.canGoForward)
+      return 0;
+    [w.view goForward];
+    break;
+  case SP_PRINT: {
+    NSPrintOperation *op =
+        [w.view printOperationWithPrintInfo:NSPrintInfo.sharedPrintInfo];
+    [op runOperation];
+    break;
+  }
+  default:
+    return 0;
+  }
+  return 1;
+}
+SP int sp_displays(int windowId, void *ctx, sp_display_fn reply) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting)
+    return 0;
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  CGFloat top = NSMaxY(screens.firstObject.frame);
+  for (NSScreen *screen in screens) {
+    NSRect r = screen.frame, work = screen.visibleFrame;
+    sp_display_info info = {(int)NSMinX(r),
+                            (int)(top - NSMaxY(r)),
+                            (int)NSWidth(r),
+                            (int)NSHeight(r),
+                            (int)NSMinX(work),
+                            (int)(top - NSMaxY(work)),
+                            (int)NSWidth(work),
+                            (int)NSHeight(work),
+                            (int)(screen.backingScaleFactor * 100),
+                            screen == screens.firstObject,
+                            screen == w.window.screen};
+    reply(ctx, screen.localizedName.UTF8String, &info);
+  }
+  return 1;
+}
+SP int sp_inspect(int windowId, sp_window_info *out) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || !out)
+    return 0;
+  memset(out, 0, sizeof(*out));
+  NSWindow *win = w.window;
+  NSRect frame = win.frame, content = [win contentRectForFrameRect:frame];
+  out->x = (int)frame.origin.x;
+  out->y = (int)(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame));
+  out->width = (int)content.size.width;
+  out->height = (int)content.size.height;
+  out->visible = win.isVisible;
+  out->focused = win.isKeyWindow;
+  out->minimized = win.isMiniaturized;
+  out->maximized = win.isZoomed;
+  out->fullscreen = !!(win.styleMask & NSWindowStyleMaskFullScreen);
+  out->topmost = win.level == NSFloatingWindowLevel;
+  out->resizable = !!(win.styleMask & NSWindowStyleMaskResizable);
+  out->zoom = (int)(w.view.pageZoom * 100 + 0.5);
+  out->can_back = w.view.canGoBack;
+  out->can_forward = w.view.canGoForward;
+  return 1;
+}
+SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
+                  void *ctx, sp_reply_fn reply) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting || w.dialog) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
+  if (kind == SP_CONFIRM) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = str(title);
+    alert.informativeText = str(text);
+    [alert addButtonWithTitle:@"OK"];
+    [alert addButtonWithTitle:@"Cancel"];
+    w.dialog = alert.window;
+    NSModalResponse response = [alert runModal];
+    w.dialog = nil;
+    reply(ctx, response == NSAlertFirstButtonReturn ? 200 : 204, NULL, NULL, 0);
+    return;
+  }
+  if (kind < SP_OPEN_FILES || kind > SP_SAVE_FILE) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
+  NSSavePanel *panel;
+  if (kind == SP_SAVE_FILE) {
+    panel = NSSavePanel.savePanel;
+    if (text)
+      panel.nameFieldStringValue = str(text);
+  } else {
+    NSOpenPanel *open = NSOpenPanel.openPanel;
+    open.canChooseFiles = kind == SP_OPEN_FILES;
+    open.canChooseDirectories = kind == SP_OPEN_FOLDER;
+    open.allowsMultipleSelection = kind == SP_OPEN_FILES;
+    panel = open;
+  }
+  panel.title = str(title);
+  w.dialog = panel;
+  NSModalResponse response = [panel runModal];
+  w.dialog = nil;
+  if (response != NSModalResponseOK) {
+    reply(ctx, 204, NULL, NULL, 0);
+    return;
+  }
+  NSArray<NSURL *> *urls =
+      kind == SP_SAVE_FILE ? @[ panel.URL ] : ((NSOpenPanel *)panel).URLs;
+  for (NSURL *url in urls) {
+    const char *path = url.path.UTF8String;
+    if (path)
+      reply(ctx, 200, "text/plain", path, (int)strlen(path));
+    else
+      reply(ctx, 500, NULL, NULL, 0);
+  }
+}
+SP void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
+  NSString *value =
+      [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+  const char *text = value.UTF8String;
+  if (text)
+    reply(ctx, 200, "text/plain", text, (int)strlen(text));
+  else
+    reply(ctx, 204, NULL, NULL, 0);
+}
+SP int sp_clipboard_write(const char *text) {
+  NSPasteboard *p = NSPasteboard.generalPasteboard;
+  [p clearContents];
+  return !text || [p setString:str(text) forType:NSPasteboardTypeString];
+}
+SP int sp_open_url(const char *url) {
+  NSURL *u = url ? [NSURL URLWithString:str(url)] : nil;
+  return u && [NSWorkspace.sharedWorkspace openURL:u];
 }

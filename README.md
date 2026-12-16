@@ -23,6 +23,22 @@ Try a [custom title bar and translucent background](docs/development.md#custom-w
 dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray
 ```
 
+## Use desktop APIs
+
+The [desktop API guide](docs/desktop-api.md) covers window controls, state events, displays, webview zoom and history, native dialogs, clipboard text, standard paths, notifications and opening links. C# can use these APIs directly. Grant each local page the features it needs.
+
+```csharp
+builder.MainWindow(w => w.Title("Editor").MinSize(560, 400).Center()
+    .AllowDesktop(DesktopAccess.Window | DesktopAccess.Dialogs));
+```
+
+```js
+import { desktop } from "/sharpite/bindings.js";
+
+const folder = await desktop.dialogs.pickFolder();
+if (folder !== null) await desktop.window.setTitle(folder);
+```
+
 ## Start a project
 
 The [development guide](docs/development.md) walks through installing the local preview, creating an app, refreshing editor bindings and customizing windows. After installing the template, choose `html`, `vite` or `razor`. From the checkout, use the local preview feed for the first restore.

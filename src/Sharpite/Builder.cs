@@ -69,7 +69,7 @@ public sealed class SharpiteBuilder
 }
 
 /// <summary>Configures the initial content and native appearance of a window.</summary>
-public sealed class WindowOptions
+public sealed partial class WindowOptions
 {
     internal WindowOptions(string name) => Name = name;
     internal string Name { get; }
@@ -84,7 +84,7 @@ public sealed class WindowOptions
     /// <summary>Sets the native window title.</summary>
     /// <param name="title">Window title.</param>
     /// <returns>This configuration.</returns>
-    public WindowOptions Title(string title) { Caption = title; return this; }
+    public WindowOptions Title(string title) { Caption = DesktopInput.Text(title); return this; }
     /// <summary>Allows the desktop to show through transparent areas of the web page.</summary>
     /// <param name="enabled">Enable transparency for this window. Windows are opaque by default.</param>
     /// <returns>This configuration.</returns>
@@ -108,8 +108,7 @@ public sealed class WindowOptions
     /// <exception cref="ArgumentOutOfRangeException">A dimension is not positive.</exception>
     public WindowOptions Size(int width, int height)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        DesktopInput.Size(width, height);
         Width = width;
         Height = height;
         return this;

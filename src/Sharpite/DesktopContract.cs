@@ -1,0 +1,46 @@
+namespace Sharpite;
+
+// Compiled into both the host and the binding generator. A colon separates
+// this private namespace from valid application method and event names.
+internal sealed record DesktopMethod(string Name, string Parameters = "", string Result = "void")
+{
+    internal const string Prefix = "desktop:";
+    internal const string Changed = Prefix + "window.changed";
+    internal string Group { get; } = Name[..Name.IndexOf('.')];
+    internal string WireName { get; } = Prefix + Name;
+    internal int Arity { get; } = Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1;
+
+    internal static readonly DesktopMethod[] All =
+    [
+        new("app.getInfo", Result: "AppInfo"),
+        new("paths.get", Result: "DesktopPaths"),
+        new("screen.getDisplays", Result: "DisplayInfo[]"),
+        new("window.getState", Result: "WindowState"),
+        new("window.setTitle", "title: string"),
+        new("window.setSize", "width: number, height: number"),
+        new("window.setMinSize", "width: number, height: number"),
+        new("window.setMaxSize", "width: number, height: number"),
+        new("window.setPosition", "x: number, y: number"),
+        new("window.center"), new("window.focus"), new("window.show"), new("window.hide"),
+        new("window.minimize"), new("window.maximize"), new("window.restore"),
+        new("window.toggleMaximize"), new("window.close"),
+        new("window.setAlwaysOnTop", "enabled: boolean"),
+        new("window.setResizable", "enabled: boolean"),
+        new("window.setFullscreen", "enabled: boolean"),
+        new("window.toggleFullscreen"),
+        new("webView.setZoom", "percent: number"),
+        new("webView.zoomIn"), new("webView.zoomOut"), new("webView.resetZoom"),
+        new("webView.goBack"), new("webView.goForward"), new("webView.reload"), new("webView.print"),
+        new("dialogs.alert", "title: string, message: string"),
+        new("dialogs.confirm", "title: string, message: string", "boolean"),
+        new("dialogs.pickFile", Result: "string | null"),
+        new("dialogs.pickFiles", Result: "string[]"),
+        new("dialogs.pickFolder", Result: "string | null"),
+        new("dialogs.saveFile", "suggestedName: string", "string | null"),
+        new("clipboard.readText", Result: "string | null"),
+        new("clipboard.writeText", "text: string"),
+        new("clipboard.clear"),
+        new("browser.openUrl", "url: string"),
+        new("notifications.show", "title: string, message: string")
+    ];
+}

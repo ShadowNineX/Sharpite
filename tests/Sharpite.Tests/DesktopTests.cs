@@ -1,0 +1,123 @@
+using System.Text.Json;
+using Sharpite;
+using Xunit;
+
+/// <summary>Exercises the desktop capability boundary without opening windows or reading the clipboard.</summary>
+public sealed class DesktopTests
+{
+    /// <summary>Desktop bindings require a local caller and an explicit per-window grant.</summary>
+    [Fact]
+    public async Task GrantsStayWithTheCallingWindow()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        Window Create(string name, Action<WindowOptions> configure)
+        {
+            var options = new WindowOptions(name);
+            configure(options);
+            return app.Create(options, _ => { }, (_, _) => 1, _ => { });
+        }
+        var editor = Create("editor", w => w.AllowDesktop(DesktopAccess.ClipboardWrite).AllowDesktop(DesktopAccess.Window));
+        var viewer = Create("viewer", _ => { });
+        var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
+            .AllowOrigin("https://example.org", "desktop:window.getState"));
+        Assert.Equal([editor, viewer, remote], app.Windows);
+        foreach (var window in app.Windows)
+        {
+            var replies = new List<Envelope>();
+            var document = new Document(app.Services, app.Exports, null, "doc", _ => { },
+                json => replies.Add(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), owner: window);
+            foreach (var method in DesktopMethod.All)
+            {
+                var permitted = window == editor && (method.Group == "window" ||
+                    method.Name is "clipboard.writeText" or "clipboard.clear");
+                Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
+            }
+            document.Receive(new("invoke", "desktop:clipboard.readText", 1, JsonElement.Parse("[]")));
+            document.Receive(new("invoke", "desktop:window.unknown", 2, JsonElement.Parse("[]")));
+            Assert.Equal(2, replies.Count);
+            Assert.All(replies, reply => Assert.Equal("forbidden", reply.Error));
+            document.Receive(new("subscribe", DesktopMethod.Changed));
+            Assert.Equal(window == editor, document.ObservesWindow);
+            document.Receive(new("unsubscribe", DesktopMethod.Changed));
+            Assert.False(document.ObservesWindow);
+            await document.EndAsync();
+        }
+    }
+
+    /// <summary>An ordinary origin allowlist cannot grant desktop operations.</summary>
+    [Fact]
+    public async Task RemoteGrantsDoNotAuthorizeDesktopAccess()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var owner = new Window(app, 1, new WindowOptions("doc").AllowDesktop(DesktopAccess.Window), null, null);
+        const string operation = "desktop:window.getState";
+        var sent = new List<string>();
+        var doc = new Document(app.Services, app.Exports, new HashSet<string> { operation, DesktopMethod.Changed },
+            "doc", _ => { }, sent.Add, owner: owner);
+        doc.Receive(new("subscribe", DesktopMethod.Changed));
+        doc.Receive(new("invoke", operation, 1, JsonElement.Parse("[]")));
+        Assert.False(doc.ObservesWindow);
+        Assert.Equal("forbidden", JsonSerializer.Deserialize(Assert.Single(sent), BridgeJson.Default.Envelope)!.Error);
+        await doc.EndAsync();
+    }
+
+    /// <summary>Only web URLs without credentials go to the OS URL opener.</summary>
+    [Theory]
+    [InlineData("file:///C:/test.txt")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://guest@example.org/")]
+    [InlineData("http://example.org/\0test")]
+    [InlineData("https://example.org/\r\nnext")]
+    [InlineData(@"https://example.org\foo")]
+    [InlineData("//example.org")]
+    public void RejectsNonWebTargets(string url) => Assert.Throws<ArgumentException>(() => DesktopInput.WebUrl(url));
+
+    /// <summary>Titles, dimensions, zoom and suggested filenames are validated before dispatch.</summary>
+    [Fact]
+    public async Task ValidatesArgumentsWithoutOpeningAWindow()
+    {
+        Assert.Equal("https://example.org/a%20b", DesktopInput.WebUrl("https://example.org/a b"));
+        Assert.Equal("café.txt", DesktopInput.FileName("café.txt"));
+        Assert.Throws<ArgumentException>(() => DesktopInput.FileName(@"..\a"));
+        Assert.Throws<ArgumentException>(() => DesktopInput.FileName("/etc/config"));
+        Assert.Throws<ArgumentException>(() => DesktopInput.FileName("C:test"));
+        var options = new WindowOptions("doc").MinSize(320, 240).MaxSize(1280, 900).Center().Position(-25, 50);
+        Assert.Equal((-25, 50), options.Origin);
+        Assert.False(options.Centered);
+        Assert.Null(options.Center().Origin);
+        Assert.Throws<ArgumentException>(() => options.MaxSize(800, 200));
+        Assert.Throws<ArgumentException>(() => options.MinSize(1300, 500));
+        Assert.Throws<ArgumentException>(() => options.Title("hidden\0title"));
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var window = new Window(app, 1, options, null, null);
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.SetZoom(24));
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.SetZoom(501));
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.SetMinSize(0, 40));
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.SetSize(-1, 200));
+        await Assert.ThrowsAsync<InvalidOperationException>(window.GetStateAsync);
+        await Assert.ThrowsAsync<InvalidOperationException>(window.GetDisplaysAsync);
+    }
+
+    /// <summary>A close veto is evaluated afresh for each request.</summary>
+    [Fact]
+    public async Task ClosingCanBeCancelled()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var window = new Window(app, 1, new WindowOptions("editor"), null, null);
+        var dirty = true;
+        window.Closing += (_, e) => e.Cancel = dirty;
+        Assert.True(window.CancelClose());
+        dirty = false;
+        Assert.False(window.CancelClose());
+    }
+
+    /// <summary>Directory results preserve missing folders as JSON null, matching their declared type.</summary>
+    [Fact]
+    public void MissingFoldersAreExplicitlyNull()
+    {
+        var paths = new DesktopPaths(null, null, null, null, null, null, "tmp");
+        var json = JsonSerializer.SerializeToElement(paths, DesktopJson.Default.DesktopPaths);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("documents").ValueKind);
+        Assert.Equal("tmp", json.GetProperty("temp").GetString());
+    }
+}

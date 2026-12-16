@@ -1,0 +1,78 @@
+using System.Runtime.InteropServices;
+
+namespace Sharpite;
+
+// Values and field order must match native/include/sharpite.hpp.
+internal enum WindowControl
+{
+    Title = 1, Size, Position, Center, Focus, Topmost, Resizable, Fullscreen,
+    MinSize, MaxSize, Zoom, Back, Forward, Print
+}
+
+internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeWindowInfo
+{
+    internal int X, Y, Width, Height, Visible, Focused, Minimized, Maximized,
+        Fullscreen, Topmost, Resizable, Zoom, CanBack, CanForward;
+}
+
+internal static unsafe partial class Native
+{
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_control(int id, WindowControl command, int a, int b, string text);
+
+    [LibraryImport(Library)]
+    internal static partial int sp_inspect(int id, out NativeWindowInfo info);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void sp_dialog(int id, DialogKind kind, string title, string text, nint context,
+        delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
+
+    [LibraryImport(Library)]
+    private static partial void sp_clipboard_read(nint context, delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_clipboard_write(string? text);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_open_url(string url);
+
+    internal static string[] Dialog(int id, DialogKind kind, string title, string text) =>
+        ReadStrings(context => sp_dialog(id, kind, DesktopInput.Text(title), DesktopInput.Text(text), context, &OnText));
+
+    internal static string? ReadClipboard() => ReadStrings(context => sp_clipboard_read(context, &OnText)).SingleOrDefault();
+
+    private sealed class Reply
+    {
+        internal readonly List<string> Values = [];
+        internal bool Failed;
+    }
+
+    private static string[] ReadStrings(Action<nint> invoke)
+    {
+        var result = new Reply();
+        var handle = GCHandle.Alloc(result);
+        try
+        {
+            invoke(GCHandle.ToIntPtr(handle));
+            if (result.Failed) throw new InvalidOperationException("The desktop operation failed.");
+            return result.Values.ToArray();
+        }
+        finally { handle.Free(); }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnText(nint context, int status, byte* mime, byte* data, int length)
+    {
+        var result = (Reply)GCHandle.FromIntPtr(context).Target!;
+        if (status == 204) return;
+        if (status != 200 || length < 0 || (length != 0 && data == null))
+        {
+            result.Failed = true;
+            return;
+        }
+        result.Values.Add(length == 0 ? "" : Marshal.PtrToStringUTF8((nint)data, length)!);
+    }
+}

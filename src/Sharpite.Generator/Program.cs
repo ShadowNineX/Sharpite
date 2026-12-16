@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sharpite;
 
 try
 {
@@ -94,6 +95,39 @@ try
     var types = new HashSet<string> { "global::System.Object" };
     var js = new StringBuilder();
     var ts = new StringBuilder();
+    foreach (var model in new[] { "WindowState", "AppInfo", "DesktopPaths", "DisplayInfo" })
+    {
+        var type = framework.GetTypeByMetadataName($"Sharpite.{model}")
+            ?? throw new InvalidOperationException($"Missing Sharpite.{model}. Rebuild the desktop host and generator together.");
+        ts.Append($"export type {model} = {Ts(type)};\n");
+    }
+    // Keep an app's existing export named desktop intact.
+    var desktopName = "desktop";
+    var appExports = methods.Select(method => method.Name.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
+    if (appExports.Contains(desktopName)) desktopName = "sharpiteDesktop";
+    while (appExports.Contains(desktopName)) desktopName += "_";
+    ts.Append($"/** Native capabilities granted to this local window by AllowDesktop. */\nexport const {desktopName}: {{\n");
+    js.Append($"export const {desktopName} = {{\n");
+    foreach (var group in DesktopMethod.All.GroupBy(method => method.Group))
+    {
+        ts.Append($"  readonly {group.Key}: {{\n");
+        js.Append($"  {group.Key}: {{\n");
+        foreach (var method in group)
+        {
+            var member = method.Name[(group.Key.Length + 1)..];
+            ts.Append($"    {member}({method.Parameters}): Promise<{method.Result}>;\n");
+            js.Append($"    {member}: (...args) => globalThis.__sharpite.invoke('{method.WireName}', args),\n");
+        }
+        if (group.Key == "window")
+        {
+            ts.Append("    onChanged(callback: (state: WindowState) => void): () => void;\n");
+            js.Append($"    onChanged: callback => globalThis.__sharpite.on('{DesktopMethod.Changed}', callback),\n");
+        }
+        ts.Append("  };\n");
+        js.Append("  },\n");
+    }
+    ts.Append("};\n");
+    js.Append("};\n");
     foreach (var (method, service, name, explicitExport) in methods)
     {
         if (method.IsGenericMethod || method.DeclaredAccessibility != Accessibility.Public || method.ContainingType.IsGenericType || method.Parameters.Any(p => p.RefKind != RefKind.None || p.IsParams)) throw new InvalidOperationException($"Unsupported signature: {method.ToDisplayString()}");

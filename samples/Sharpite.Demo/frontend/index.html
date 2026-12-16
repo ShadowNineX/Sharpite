@@ -33,11 +33,20 @@
         <h2>Desktop controls</h2>
         <button class="secondary" id="pulse">Broadcast an event <b id="count">0</b></button>
         <button class="secondary" id="pick">Choose a file <span>↗</span></button>
+        <button class="secondary" id="folder">Choose a folder <span>↗</span></button>
         <button class="secondary" id="notify">Send a notification <span>↗</span></button>
         <output id="response" aria-live="polite">Events and file names appear here.</output>
       </section>
     </div>
-    <footer><span>.NET 11 · Plain HTML · System webview</span><button id="exit">Quit demo</button></footer>
+    <footer>
+      <div class="view-controls" role="group" aria-label="View">
+        <button id="zoom-out" aria-label="Zoom out">−</button>
+        <button id="zoom-reset" aria-label="Reset zoom">100%</button>
+        <button id="zoom-in" aria-label="Zoom in">+</button>
+        <button id="fullscreen">Fullscreen</button>
+      </div>
+      <button id="exit">Quit demo</button>
+    </footer>
   </main>
 </body>
 </html>

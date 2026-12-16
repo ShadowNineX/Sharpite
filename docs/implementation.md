@@ -11,6 +11,7 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 | Windows x64 | The HTML, Vite and Razor demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
 | Linux x64 | All three WebKitGTK demos pass in Ubuntu under WSLg on Wayland and X11. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
 | macOS | The adapter source is present. Building and exercising it on Intel and Apple Silicon remain release checks. |
+| Desktop APIs | [C# and generated JS/TS controls](desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
 | Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings in Blazor WebView and JS interop, then failed the interactive check. A Razor AOT publish reports `SHARPITE001`. |
 | Later releases | Bundled Chromium, bidirectional Razor integration with React, Vue and Svelte, Android, installers and updates remain on the roadmap. |
 
@@ -37,7 +38,7 @@ The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.
 
 ## App layout and bindings
 
-Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite` and `--frontend razor`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite, point `@sharpite/vite` at the built `web/vite` folder and run `bun install` in `frontend/`.
+Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite` and `--frontend razor`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite, run `bun install` in `frontend/` to use the included plugin archive.
 
 A Debug `dotnet run` launches the package's development session. The `sharpite dev` tool calls that same path. Plain HTML edits reload the view, Vite owns frontend HMR and C# or Razor source edits rebuild and restart the app. A restart loses in-memory state. IDE debugging through the handoff needs separate verification.
 

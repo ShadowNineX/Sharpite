@@ -89,6 +89,8 @@ Steps 4 and 5 can proceed together. Start the Razor and AOT experiments in step 
 
 ## Desktop features
 
+The [desktop API reference](desktop-api.md) lists implemented controls and remaining framework gaps.
+
 **Build.** Deliver multiple windows, native menus, file and message dialogs, notifications and [the configurable system tray](plan.md#desktop-app-lifetime). Route actions to the correct window. Keep platform-specific capability failures visible to the app.
 
 **Example.** A download continues while the main window is hidden. A secondary settings window can close independently. Use a native file picker, report progress to the dashboard and request a completion notification.

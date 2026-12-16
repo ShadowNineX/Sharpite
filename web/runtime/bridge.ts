@@ -79,7 +79,8 @@ interface PendingCall {
       return new Promise((resolve, reject) => {
         if (pending.size >= 256) return reject(new Error("too_many_calls"));
         const id = ++nextId;
-        const timer = setTimeout(() => {
+        const modal = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print";
+        const timer = modal ? 0 : setTimeout(() => {
           pending.delete(id);
           reject(new Error("timeout"));
           post("cancel", name, null, id);

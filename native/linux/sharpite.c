@@ -84,6 +84,9 @@ static void destroyed(GtkWidget *widget, gpointer data) {
   Window *w = data;
   int id = w->id;
   // The view and its content manager can outlive the parent during shutdown.
+  g_signal_handlers_disconnect_by_data(w->window, w);
+  g_signal_handlers_disconnect_by_data(
+      webkit_web_view_get_back_forward_list(w->view), w);
   g_signal_handlers_disconnect_by_data(w->view, w);
   g_signal_handlers_disconnect_by_data(
       webkit_web_view_get_user_content_manager(w->view), w);
@@ -193,6 +196,36 @@ static gboolean clear_window(GtkWidget *widget, cairo_t *cr, gpointer data) {
   cairo_restore(cr);
   return FALSE;
 }
+static void history_changed(WebKitBackForwardList *history,
+                            WebKitBackForwardListItem *item, GList *removed,
+                            gpointer data) {
+  (void)history;
+  (void)item;
+  (void)removed;
+  if (!quitting)
+    emit(((Window *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
+}
+static void zoom_changed(GObject *view, GParamSpec *property, gpointer data) {
+  (void)view;
+  (void)property;
+  if (!quitting)
+    emit(((Window *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
+}
+static gboolean window_changed(GtkWidget *widget, GdkEvent *event,
+                               gpointer data) {
+  (void)widget;
+  (void)event;
+  Window *w = data;
+  if (!quitting)
+    emit(w->id, SP_WINDOW_CHANGED, NULL, NULL);
+  return FALSE;
+}
+static void visibility_changed(GtkWidget *widget, gpointer data) {
+  (void)widget;
+  Window *w = data;
+  if (!quitting)
+    emit(w->id, SP_WINDOW_CHANGED, NULL, NULL);
+}
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
                         int borderless) {
@@ -241,6 +274,16 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(w->window), w->box);
   gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
+  g_signal_connect(w->window, "configure-event", G_CALLBACK(window_changed), w);
+  g_signal_connect(w->view, "notify::zoom-level", G_CALLBACK(zoom_changed), w);
+  g_signal_connect(webkit_web_view_get_back_forward_list(w->view), "changed",
+                   G_CALLBACK(history_changed), w);
+  g_signal_connect(w->window, "window-state-event", G_CALLBACK(window_changed),
+                   w);
+  g_signal_connect(w->window, "focus-in-event", G_CALLBACK(window_changed), w);
+  g_signal_connect(w->window, "focus-out-event", G_CALLBACK(window_changed), w);
+  g_signal_connect(w->window, "show", G_CALLBACK(visibility_changed), w);
+  g_signal_connect(w->window, "hide", G_CALLBACK(visibility_changed), w);
   g_signal_connect(w->window, "delete-event", G_CALLBACK(close_cb), w);
   g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
   g_signal_connect(w->view, "decide-policy", G_CALLBACK(policy), w);
@@ -453,25 +496,259 @@ SP void sp_notify(const char *title, const char *body) {
       NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
   g_object_unref(bus);
 }
+static void cancel_dialog(GtkWidget *parent, GtkDialog *dialog) {
+  (void)parent;
+  gtk_dialog_response(dialog, GTK_RESPONSE_CANCEL);
+}
+static int run_dialog(GtkWidget *dialog, Window *owner) {
+  g_signal_connect_object(owner->window, "destroy", G_CALLBACK(cancel_dialog),
+                          dialog, 0);
+  return gtk_dialog_run(GTK_DIALOG(dialog));
+}
 SP void sp_alert(int id, const char *title, const char *body) {
   Window *w = lookup(id);
+  if (!w || quitting)
+    return;
   GtkWidget *d = gtk_message_dialog_new(w ? GTK_WINDOW(w->window) : NULL,
                                         GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
                                         GTK_BUTTONS_OK, "%s", body ? body : "");
   gtk_window_set_title(GTK_WINDOW(d), title ? title : "");
-  gtk_dialog_run(GTK_DIALOG(d));
+  run_dialog(d, w);
   gtk_widget_destroy(d);
 }
 SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
   Window *w = lookup(id);
+  if (!w || quitting) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
   GtkWidget *d = gtk_file_chooser_dialog_new(
       "Open", w ? GTK_WINDOW(w->window) : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
       "Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT, NULL);
-  if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
+  if (run_dialog(d, w) == GTK_RESPONSE_ACCEPT) {
     char *p = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
-    reply(ctx, 200, "text/plain", p, (int)strlen(p));
+    if (p)
+      reply(ctx, 200, "text/plain", p, (int)strlen(p));
+    else
+      reply(ctx, 500, NULL, NULL, 0);
     g_free(p);
   } else
     reply(ctx, 204, NULL, NULL, 0);
   gtk_widget_destroy(d);
+}
+SP int sp_control(int id, int command, int a, int b, const char *text) {
+  Window *w = lookup(id);
+  if (!w || quitting)
+    return 0;
+  GtkWindow *win = GTK_WINDOW(w->window);
+  switch (command) {
+  case SP_TITLE:
+    gtk_window_set_title(win, text ? text : "");
+    break;
+  case SP_SIZE:
+    gtk_window_resize(win, a, b);
+    break;
+  case SP_POSITION:
+    gtk_window_move(win, a, b);
+    break;
+  case SP_CENTER:
+    gtk_window_set_position(win, GTK_WIN_POS_CENTER_ALWAYS);
+    gtk_window_set_position(win, GTK_WIN_POS_CENTER);
+    break;
+  case SP_FOCUS:
+    gtk_window_present(win);
+    break;
+  case SP_TOPMOST:
+    g_object_set_data(G_OBJECT(win), "sp-topmost", GINT_TO_POINTER(!!a));
+    gtk_window_set_keep_above(win, !!a);
+    break;
+  case SP_RESIZABLE:
+    gtk_window_set_resizable(win, !!a);
+    break;
+  case SP_FULLSCREEN:
+    if (a)
+      gtk_window_fullscreen(win);
+    else
+      gtk_window_unfullscreen(win);
+    break;
+  case SP_MIN_SIZE:
+  case SP_MAX_SIZE: {
+    g_object_set_data(G_OBJECT(win),
+                      command == SP_MIN_SIZE ? "sp-min-w" : "sp-max-w",
+                      GINT_TO_POINTER(a));
+    g_object_set_data(G_OBJECT(win),
+                      command == SP_MIN_SIZE ? "sp-min-h" : "sp-max-h",
+                      GINT_TO_POINTER(b));
+    GdkGeometry g = {0};
+    GdkWindowHints h = 0;
+    g.min_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-min-w"));
+    g.min_height =
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-min-h"));
+    g.max_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-max-w"));
+    g.max_height =
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-max-h"));
+    if (g.min_width && g.min_height)
+      h |= GDK_HINT_MIN_SIZE;
+    if (g.max_width && g.max_height)
+      h |= GDK_HINT_MAX_SIZE;
+    gtk_window_set_geometry_hints(win, NULL, &g, h);
+    break;
+  }
+  case SP_ZOOM:
+    webkit_web_view_set_zoom_level(w->view, a / 100.0);
+    break;
+  case SP_BACK:
+    if (!webkit_web_view_can_go_back(w->view))
+      return 0;
+    webkit_web_view_go_back(w->view);
+    break;
+  case SP_FORWARD:
+    if (!webkit_web_view_can_go_forward(w->view))
+      return 0;
+    webkit_web_view_go_forward(w->view);
+    break;
+  case SP_PRINT: {
+    WebKitPrintOperation *op = webkit_print_operation_new(w->view);
+    webkit_print_operation_run_dialog(op, win);
+    g_object_unref(op);
+    break;
+  }
+  default:
+    return 0;
+  }
+  return 1;
+}
+SP int sp_displays(int id, void *ctx, sp_display_fn reply) {
+  Window *w = lookup(id);
+  if (!w || quitting)
+    return 0;
+  GdkDisplay *display = gtk_widget_get_display(w->window);
+  GdkWindow *surface = gtk_widget_get_window(w->window);
+  GdkMonitor *current =
+      surface ? gdk_display_get_monitor_at_window(display, surface) : NULL;
+  for (int i = 0; i < gdk_display_get_n_monitors(display); ++i) {
+    GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+    GdkRectangle r, work;
+    gdk_monitor_get_geometry(monitor, &r);
+    gdk_monitor_get_workarea(monitor, &work);
+    sp_display_info info = {r.x,
+                            r.y,
+                            r.width,
+                            r.height,
+                            work.x,
+                            work.y,
+                            work.width,
+                            work.height,
+                            gdk_monitor_get_scale_factor(monitor) * 100,
+                            gdk_monitor_is_primary(monitor),
+                            monitor == current};
+    reply(ctx, gdk_monitor_get_model(monitor), &info);
+  }
+  return 1;
+}
+SP int sp_inspect(int id, sp_window_info *out) {
+  Window *w = lookup(id);
+  if (!w || !out)
+    return 0;
+  memset(out, 0, sizeof(*out));
+  GtkWindow *win = GTK_WINDOW(w->window);
+  gtk_window_get_position(win, &out->x, &out->y);
+  gtk_window_get_size(win, &out->width, &out->height);
+  out->visible = gtk_widget_get_visible(w->window);
+  out->focused = gtk_window_is_active(win);
+  GdkWindow *surface = gtk_widget_get_window(w->window);
+  GdkWindowState state = surface ? gdk_window_get_state(surface) : 0;
+  out->minimized = !!(state & GDK_WINDOW_STATE_ICONIFIED);
+  out->maximized = !!(state & GDK_WINDOW_STATE_MAXIMIZED);
+  out->fullscreen = !!(state & GDK_WINDOW_STATE_FULLSCREEN);
+  out->topmost =
+      GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-topmost"));
+  out->resizable = gtk_window_get_resizable(win);
+  out->zoom = (int)(webkit_web_view_get_zoom_level(w->view) * 100 + 0.5);
+  out->can_back = webkit_web_view_can_go_back(w->view);
+  out->can_forward = webkit_web_view_can_go_forward(w->view);
+  return 1;
+}
+SP void sp_dialog(int id, int kind, const char *title, const char *text,
+                  void *ctx, sp_reply_fn reply) {
+  Window *w = lookup(id);
+  GtkWindow *parent = w ? GTK_WINDOW(w->window) : NULL;
+  if (!parent || quitting) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
+  if (kind == SP_CONFIRM) {
+    GtkWidget *d =
+        gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+                               GTK_BUTTONS_OK_CANCEL, "%s", text ? text : "");
+    gtk_window_set_title(GTK_WINDOW(d), title ? title : "");
+    int result = run_dialog(d, w);
+    gtk_widget_destroy(d);
+    reply(ctx, result == GTK_RESPONSE_OK ? 200 : 204, NULL, NULL, 0);
+    return;
+  }
+  if (kind < SP_OPEN_FILES || kind > SP_SAVE_FILE) {
+    reply(ctx, 500, NULL, NULL, 0);
+    return;
+  }
+  GtkFileChooserAction action =
+      kind == SP_OPEN_FOLDER ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
+      : kind == SP_SAVE_FILE ? GTK_FILE_CHOOSER_ACTION_SAVE
+                             : GTK_FILE_CHOOSER_ACTION_OPEN;
+  GtkWidget *d = gtk_file_chooser_dialog_new(
+      title ? title : "", parent, action, "Cancel", GTK_RESPONSE_CANCEL,
+      kind == SP_SAVE_FILE ? "Save" : "Open", GTK_RESPONSE_ACCEPT, NULL);
+  if (kind == SP_OPEN_FILES)
+    gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
+  if (kind == SP_SAVE_FILE) {
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
+    if (text && *text)
+      gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d), text);
+  }
+  if (run_dialog(d, w) == GTK_RESPONSE_ACCEPT) {
+    GSList *paths = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(d));
+    if (!paths)
+      reply(ctx, 500, NULL, NULL, 0);
+    for (GSList *p = paths; p; p = p->next) {
+      char *utf8 = g_filename_to_utf8(p->data, -1, NULL, NULL, NULL);
+      if (utf8) {
+        reply(ctx, 200, "text/plain", utf8, (int)strlen(utf8));
+        g_free(utf8);
+      } else
+        reply(ctx, 500, NULL, NULL, 0);
+    }
+    g_slist_free_full(paths, g_free);
+  } else
+    reply(ctx, 204, NULL, NULL, 0);
+  gtk_widget_destroy(d);
+}
+SP void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
+  char *text =
+      gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+  if (text) {
+    reply(ctx, 200, "text/plain", text, (int)strlen(text));
+    g_free(text);
+  } else
+    reply(ctx, 204, NULL, NULL, 0);
+}
+SP int sp_clipboard_write(const char *text) {
+  GtkClipboard *c = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (!c)
+    return 0;
+  // GTK only clears a selection we own. Claim it before releasing it.
+  gtk_clipboard_set_text(c, text ? text : "", -1);
+  if (!text)
+    gtk_clipboard_clear(c);
+  else
+    gtk_clipboard_store(c);
+  return 1;
+}
+SP int sp_open_url(const char *url) {
+  if (!url)
+    return 0;
+  GError *error = NULL;
+  gboolean ok = gtk_show_uri_on_window(NULL, url, GDK_CURRENT_TIME, &error);
+  if (error)
+    g_error_free(error);
+  return ok;
 }

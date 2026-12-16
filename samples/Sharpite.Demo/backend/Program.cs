@@ -2,7 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 
 var builder = SharpiteApp.CreateBuilder(args)
-    .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).Borderless(args.Contains("--borderless")))
+    .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).MinSize(400, 320)
+        .Borderless(args.Contains("--borderless"))
+        .AllowDesktop(DesktopAccess.Window | DesktopAccess.WebView | DesktopAccess.Dialogs
+            | DesktopAccess.AppInfo | DesktopAccess.Displays))
     .Expose<IDemoService>();
 if (args.Contains("--transparent"))
     builder.MainWindow(window => window.TransparentBackground().Navigate("/?transparent"));
@@ -71,6 +74,16 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         if (!IsSmokeTest()) return;
         if (value == "Hello, Sharpite!|C#|Sharpite")
         {
+            if (Environment.GetCommandLineArgs().Contains("--test-clipboard"))
+            {
+                // Only used on disposable CI desktops. Never inspect preexisting clipboard data.
+                const string example = "Sharpite · ÅÄÖ · 日本語";
+                await app.WriteClipboardTextAsync(example);
+                if (await app.ReadClipboardTextAsync() != example) return;
+                await app.ClearClipboardAsync();
+                if (!string.IsNullOrEmpty(await app.ReadClipboardTextAsync())) return;
+                Console.WriteLine("PASS: native Unicode clipboard round trip and clear");
+            }
             if (Environment.GetCommandLineArgs().Contains("--two-windows"))
             {
                 app.Dispatch(() =>

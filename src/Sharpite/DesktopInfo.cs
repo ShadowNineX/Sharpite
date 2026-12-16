@@ -1,0 +1,104 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace Sharpite;
+
+/// <summary>A display rectangle in desktop coordinates.</summary>
+/// <param name="X">Left edge relative to the desktop origin.</param>
+/// <param name="Y">Top edge relative to the desktop origin.</param>
+/// <param name="Width">Extent along the horizontal axis.</param>
+/// <param name="Height">Extent along the vertical axis.</param>
+public sealed record DesktopRect(int X, int Y, int Width, int Height);
+
+/// <summary>One desktop display. Coordinates use physical pixels on Windows and desktop points on Linux and macOS.</summary>
+/// <param name="Name">System-provided label. May be empty or shared by multiple displays.</param>
+/// <param name="Bounds">Full display area.</param>
+/// <param name="WorkArea">Area available to applications after desktop panels and taskbars.</param>
+/// <param name="ScalePercent">Display scaling percentage.</param>
+/// <param name="IsPrimary">Whether this is the primary display, when the platform identifies one.</param>
+/// <param name="IsCurrent">Whether the platform associates this window with the display.</param>
+public sealed record DisplayInfo(string Name, DesktopRect Bounds, DesktopRect WorkArea, int ScalePercent,
+    bool IsPrimary, bool IsCurrent);
+
+/// <summary>Application identity and process platform.</summary>
+/// <param name="Name">Entry assembly name.</param>
+/// <param name="Version">Entry assembly version.</param>
+/// <param name="Platform">The desktop operating system.</param>
+/// <param name="Architecture">Process architecture, such as x64 or arm64.</param>
+/// <param name="RuntimeVersion">The version of .NET running the host.</param>
+public sealed record AppInfo(string Name, string Version, string Platform, string Architecture, string RuntimeVersion);
+
+/// <summary>Locations for the current user. This API never creates directories.</summary>
+/// <param name="Home">User profile directory.</param>
+/// <param name="Desktop">Desktop directory, if configured.</param>
+/// <param name="Documents">Documents directory, if configured.</param>
+/// <param name="Pictures">Pictures directory, if configured.</param>
+/// <param name="AppData">Per-user application data root.</param>
+/// <param name="LocalAppData">Per-user local application data root.</param>
+/// <param name="Temp">Temporary files directory.</param>
+public sealed record DesktopPaths(string? Home, string? Desktop, string? Documents, string? Pictures,
+    string? AppData, string? LocalAppData, string Temp);
+
+public sealed partial class SharpiteApp
+{
+    /// <summary>Gets the application identity and runtime information.</summary>
+    public AppInfo Info { get; } = GetInfo();
+
+    /// <summary>Gets the current user's standard directories without creating them.</summary>
+    public DesktopPaths Paths => new(Folder(Environment.SpecialFolder.UserProfile),
+        Folder(Environment.SpecialFolder.DesktopDirectory), Folder(Environment.SpecialFolder.MyDocuments),
+        Folder(Environment.SpecialFolder.MyPictures), Folder(Environment.SpecialFolder.ApplicationData),
+        Folder(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath());
+
+    private static string? Folder(Environment.SpecialFolder folder) =>
+        Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } path ? path : null;
+
+    private static AppInfo GetInfo()
+    {
+        var entry = Assembly.GetEntryAssembly()?.GetName();
+        return new(entry?.Name ?? AppDomain.CurrentDomain.FriendlyName, entry?.Version?.ToString() ?? "",
+            OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), Environment.Version.ToString());
+    }
+}
+
+public sealed partial class Window
+{
+    /// <summary>Lists connected displays and their work areas relative to this window.</summary>
+    public Task<DisplayInfo[]> GetDisplaysAsync() => app.OnUiAsync(() => Native.Displays(Id));
+}
+
+internal static unsafe partial class Native
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        internal int X, Y, Width, Height, WorkX, WorkY, WorkWidth, WorkHeight, Scale, Primary, Current;
+    }
+
+    [LibraryImport(Library)]
+    private static partial int sp_displays(int id, nint context, delegate* unmanaged<nint, byte*, MonitorInfo*, void> callback);
+
+    internal static DisplayInfo[] Displays(int id)
+    {
+        List<DisplayInfo> result = [];
+        var handle = GCHandle.Alloc(result);
+        try
+        {
+            if (sp_displays(id, GCHandle.ToIntPtr(handle), &OnDisplay) == 0)
+                throw new InvalidOperationException("Could not enumerate displays.");
+            return result.ToArray();
+        }
+        finally { handle.Free(); }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnDisplay(nint context, byte* name, MonitorInfo* info)
+    {
+        var result = (List<DisplayInfo>)GCHandle.FromIntPtr(context).Target!;
+        result.Add(new(Marshal.PtrToStringUTF8((nint)name) ?? "",
+            new(info->X, info->Y, info->Width, info->Height),
+            new(info->WorkX, info->WorkY, info->WorkWidth, info->WorkHeight),
+            info->Scale, info->Primary != 0, info->Current != 0));
+    }
+}

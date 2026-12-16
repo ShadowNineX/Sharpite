@@ -1,4 +1,4 @@
-import { greet, demoService, events, requests, isSmokeTest, completeSmokeTest } from "./sharpite/bindings.js";
+import { desktop, greet, demoService, events, requests, isSmokeTest, completeSmokeTest } from "./sharpite/bindings.js";
 
 document.body.classList.toggle("transparent", location.search === "?transparent");
 
@@ -25,16 +25,52 @@ element("pulse").onclick = () => demoService.sendPulse();
 element("pick").onclick = async () => show("response", await demoService.pickFile() || "No file selected");
 element("notify").onclick = () => demoService.notify();
 element("exit").onclick = () => demoService.exit();
+element("folder").onclick = async () => show("response", await desktop.dialogs.pickFolder() ?? "No folder selected");
+element("fullscreen").onclick = () => desktop.window.toggleFullscreen();
+element("zoom-in").onclick = () => desktop.webView.zoomIn();
+element("zoom-out").onclick = () => desktop.webView.zoomOut();
+element("zoom-reset").onclick = () => desktop.webView.resetZoom();
+if (location.search !== "?preview" && location.search !== "?transient") {
+  const update = state => {
+    show("zoom-reset", state.zoom + "%");
+    show("fullscreen", state.isFullscreen ? "Exit fullscreen" : "Fullscreen");
+  };
+  desktop.window.onChanged(update);
+  update(await desktop.window.getState());
+}
 
 show("greeting", await greet(name()));
 show("status", "●  Connected");
 async function checkRoundTrip() {
+  const current = await desktop.window.getState();
+  if (current.name !== "main" || current.width <= 0 || current.height <= 0) throw new Error("Missing window state");
+  const displays = await desktop.screen.getDisplays();
+  if (!displays.some(d => d.bounds.width > 0 && d.scalePercent > 0)) throw new Error("Missing display");
+  if (!(await desktop.app.getInfo()).platform) throw new Error("Missing platform");
+  const titleChanged = new Promise(resolve => {
+    const unsubscribe = desktop.window.onChanged(state => {
+      if (state.title === "Desktop API check") { unsubscribe(); resolve(); }
+    });
+  });
+  await desktop.window.setTitle("Desktop API check");
+  await titleChanged;
+  await desktop.window.setTitle(current.title);
+  await desktop.webView.setZoom(120);
+  if ((await desktop.window.getState()).zoom !== 120) throw new Error("Incorrect webview zoom");
+  await desktop.webView.setZoom(current.zoom);
+  await expectDenied(desktop.browser.openUrl("invalid"));
   await demoService.sendPulse();
   const selected = await demoService.readSelection();
   await completeSmokeTest([element("greeting").textContent, lastSource, selected].join("|"));
 }
+async function expectDenied(promise) {
+  try { await promise; }
+  catch (error) { if (error.message === "forbidden") return; throw error; }
+  throw new Error("Unexpected desktop permission");
+}
 if (location.search !== "?transient" && await isSmokeTest()) {
   if (location.search === "?preview") {
+    await expectDenied(desktop.window.getState());
     await completeSmokeTest("preview");
   } else if (location.search === "?second") {
     history.back();

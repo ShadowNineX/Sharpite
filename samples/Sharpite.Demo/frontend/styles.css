@@ -26,6 +26,9 @@ button:hover { background: #0a4938 }
 output { display: block; min-height: 22px; color: #236a58; margin: 13px 0; overflow-wrap: anywhere }
 #greeting { font-size: 21px; font-weight: 600 }
 footer { margin-top: 23px; font-size: 14px; flex-wrap: wrap }
+.view-controls { display: flex; align-items: center; gap: 4px }
+.view-controls button { background: transparent; color: #155e49; padding: 6px 10px; min-width: 32px }
+.view-controls button:hover { background: #dcebe6 }
 #exit { color: #394a44; background: transparent; padding: 6px 0; text-decoration: underline }
 .window-controls { display: none }
 [data-sharpite-borderless] header { --sharpite-region: drag; user-select: none; padding-right: 14px }

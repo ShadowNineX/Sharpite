@@ -176,6 +176,22 @@ describe('bundled webview bridge', () => {
     await expect(result).rejects.toThrow('forbidden');
   });
 
+  it('lets people take longer than the ordinary call timeout in a native dialog', async () => {
+    vi.useFakeTimers();
+    try {
+      const { receive, result, reply, client, postMessage } = createBridge();
+      receive(JSON.stringify({ ...reply, data: true }));
+      await result;
+      const choice = client.invoke('desktop:dialogs.confirm', ['Editor', 'Close?']);
+      const invocation = JSON.parse(postMessage.mock.lastCall![0]);
+      postMessage.mockClear();
+      vi.advanceTimersByTime(60_000);
+      expect(postMessage).not.toHaveBeenCalled();
+      receive(JSON.stringify({ ...reply, name: invocation.name, id: invocation.id, data: false }));
+      await expect(choice).resolves.toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reconnects a cached page and restores only active subscriptions', async () => {
     const { client, result, reply, pageShow, receive, postMessage } = createBridge();
     const handler = vi.fn();

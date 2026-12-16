@@ -14,7 +14,7 @@ extern "C" {
 // call.
 typedef int (*sp_event_fn)(int id, int kind, const char *value,
                            const char *source);
-// Call synchronously once; receiver copies bytes and strings before return.
+// Call synchronously once per result. The receiver copies the data immediately.
 typedef void (*sp_reply_fn)(void *ctx, int status, const char *mime,
                             const void *bytes, int length);
 typedef void (*sp_asset_fn)(int id, const char *url, void *ctx,
@@ -34,7 +34,8 @@ enum sp_event_kind {
   SP_COMMITTED = 11, // top-level new document committed, value=url
   SP_LOAD_FAILED = 12, // committed page failed, value=description
   SP_PROVISIONAL_FAILED = 13, // no replacement committed, value=description
-  SP_MAXIMIZE_HOVER = 14 // native caption button state, value=enter or leave
+  SP_MAXIMIZE_HOVER = 14, // native caption button state, value=enter or leave
+  SP_WINDOW_CHANGED = 15 // position, size, focus, visibility or state changed
 };
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
@@ -47,6 +48,38 @@ enum sp_window_command {
   SP_TOGGLE_MAXIMIZE = 5
 };
 SP void sp_window_action(int id, int action);
+// Logical window sizes. Screen positions use the platform desktop coordinate
+// space (physical pixels on Windows). Booleans are 0 or 1. Zoom is percent.
+enum sp_control_kind {
+  SP_TITLE = 1, SP_SIZE, SP_POSITION, SP_CENTER, SP_FOCUS, SP_TOPMOST,
+  SP_RESIZABLE, SP_FULLSCREEN, SP_MIN_SIZE, SP_MAX_SIZE, SP_ZOOM,
+  SP_BACK, SP_FORWARD, SP_PRINT
+};
+// Returns 1 when accepted, 0 when unavailable. Size limits (0,0) clear.
+SP int sp_control(int id, int command, int a, int b, const char *text);
+typedef struct sp_window_info {
+  int x, y, width, height, visible, focused, minimized, maximized, fullscreen,
+      topmost, resizable, zoom, can_back, can_forward;
+} sp_window_info;
+SP int sp_inspect(int id, sp_window_info *out);
+typedef struct sp_display_info {
+  int x, y, width, height, work_x, work_y, work_width, work_height;
+  int scale_percent, primary, current;
+} sp_display_info;
+typedef void (*sp_display_fn)(void *ctx, const char *name, const sp_display_info *info);
+// Reports each display synchronously, in desktop coordinates.
+SP int sp_displays(int id, void *ctx, sp_display_fn reply);
+// Synchronous replies. One 200 per path/text (UTF-8), 204 for cancel/no
+// text, 500 for failure. Alert and confirm use text as the dialog body,
+// save uses it as a suggested filename. Confirm returns 200 for acceptance.
+enum sp_dialog_kind {
+  SP_OPEN_FILES = 1, SP_OPEN_FOLDER, SP_SAVE_FILE, SP_CONFIRM
+};
+SP void sp_dialog(int id, int kind, const char *title, const char *text,
+                  void *ctx, sp_reply_fn reply);
+SP void sp_clipboard_read(void *ctx, sp_reply_fn reply);
+SP int sp_clipboard_write(const char *text); // NULL clears the clipboard
+SP int sp_open_url(const char *url); // absolute http(s) URL checked by host
 #ifdef _WIN32
 // Physical client pixels. An empty rectangle removes the native hit target.
 SP void sp_maximize_region(int id, int left, int top, int right, int bottom,

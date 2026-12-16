@@ -1,0 +1,185 @@
+using System.ComponentModel;
+
+namespace Sharpite;
+
+/// <summary>A snapshot of a native window and its webview.</summary>
+/// <param name="Name">The unique application window name.</param>
+/// <param name="Title">The title set by the application.</param>
+/// <param name="X">Desktop X coordinate, in physical pixels on Windows.</param>
+/// <param name="Y">Desktop Y coordinate, in physical pixels on Windows.</param>
+/// <param name="Width">Window width in logical pixels.</param>
+/// <param name="Height">Window height in logical pixels.</param>
+/// <param name="IsVisible">Whether the window is shown.</param>
+/// <param name="IsFocused">Whether the window is active.</param>
+/// <param name="IsMinimized">Whether the window is minimized.</param>
+/// <param name="IsMaximized">Whether the window is maximized.</param>
+/// <param name="IsFullscreen">Whether the window is fullscreen.</param>
+/// <param name="IsAlwaysOnTop">Whether the window requests topmost placement.</param>
+/// <param name="IsResizable">Whether interactive resizing is enabled.</param>
+/// <param name="Zoom">Webview zoom percentage.</param>
+/// <param name="CanGoBack">Whether navigation history has an earlier entry.</param>
+/// <param name="CanGoForward">Whether navigation history has a later entry.</param>
+public sealed record WindowState(string Name, string Title, int X, int Y, int Width, int Height,
+    bool IsVisible, bool IsFocused, bool IsMinimized, bool IsMaximized, bool IsFullscreen,
+    bool IsAlwaysOnTop, bool IsResizable, int Zoom, bool CanGoBack, bool CanGoForward);
+
+public sealed partial class Window
+{
+    private bool changeQueued;
+    private WindowState? lastState;
+    private (int Width, int Height) minimum, maximum;
+    private string? currentTitle;
+
+    /// <summary>Occurs on the UI thread when the window state changes. Rapid changes are coalesced.</summary>
+    public event Action<WindowState>? StateChanged;
+    /// <summary>Occurs before a user close or a call to <see cref="Close"/>. Set Cancel to prevent closing or hiding.</summary>
+    /// <remarks>App shutdown and failed loads bypass cancellation.</remarks>
+    public event EventHandler<CancelEventArgs>? Closing;
+    /// <summary>Occurs after this window has been removed from the application.</summary>
+    public event Action? Closed;
+
+    internal bool CancelClose()
+    {
+        var args = new CancelEventArgs();
+        Closing?.Invoke(this, args);
+        return args.Cancel;
+    }
+
+    internal void RaiseClosed() => Closed?.Invoke();
+
+    internal void ApplyOptions()
+    {
+        if (Options.Minimum != default) SetMinSize(Options.Minimum.Width, Options.Minimum.Height);
+        if (Options.Maximum != default) SetMaxSize(Options.Maximum.Width, Options.Maximum.Height);
+        if (Options.Origin is { } position) SetPosition(position.X, position.Y);
+        if (Options.Centered) Center();
+        if (Options.Topmost) SetAlwaysOnTop(true);
+        if (Options.FixedSize) SetResizable(false);
+        if (Options.StartFullscreen) SetFullscreen(true);
+    }
+
+    internal void QueueStateChange()
+    {
+        if (changeQueued || (StateChanged is null && document?.ObservesWindow != true)) return;
+        changeQueued = true;
+        app.Post(() =>
+        {
+            changeQueued = false;
+            if (Native.sp_inspect(Id, out var info) == 0) return;
+            var state = Snapshot(info);
+            if (state == lastState) return;
+            lastState = state;
+            document?.WindowChanged(state);
+            StateChanged?.Invoke(state);
+        });
+    }
+
+    private WindowState Snapshot(NativeWindowInfo i) => new(Name, currentTitle ?? Options.Caption,
+        i.X, i.Y, i.Width, i.Height, i.Visible != 0, i.Focused != 0, i.Minimized != 0,
+        i.Maximized != 0, i.Fullscreen != 0, i.Topmost != 0, i.Resizable != 0,
+        i.Zoom, i.CanBack != 0, i.CanForward != 0);
+
+    private WindowState Inspect() => Native.sp_inspect(Id, out var i) == 0
+        ? throw new InvalidOperationException("The window is no longer available.") : Snapshot(i);
+
+    /// <summary>Reads the current native window and webview state on the UI thread.</summary>
+    public Task<WindowState> GetStateAsync() => app.OnUiAsync(Inspect);
+
+    private void Control(WindowControl command, int a = 0, int b = 0, string text = "")
+    {
+        if (Native.sp_control(Id, command, a, b, text) == 0)
+            throw new InvalidOperationException($"Window operation '{command}' is unavailable.");
+        QueueStateChange();
+    }
+
+    /// <summary>Updates the native window title.</summary>
+    public void SetTitle(string title)
+    {
+        DesktopInput.Text(title);
+        app.Dispatch(() =>
+        {
+            Control(WindowControl.Title, text: title);
+            currentTitle = title;
+        });
+    }
+
+    /// <summary>Requests a window size in logical pixels.</summary>
+    public void SetSize(int width, int height)
+    {
+        DesktopInput.Size(width, height);
+        app.Dispatch(() => Control(WindowControl.Size, width, height));
+    }
+
+    /// <summary>Sets the minimum logical size. Use zero for both dimensions to remove the limit.</summary>
+    public void SetMinSize(int width, int height) => SetLimit(true, width, height);
+
+    /// <summary>Sets the maximum logical size. Use zero for both dimensions to remove the limit.</summary>
+    public void SetMaxSize(int width, int height) => SetLimit(false, width, height);
+
+    private void SetLimit(bool min, int width, int height)
+    {
+        if ((width, height) != default) DesktopInput.Size(width, height);
+        app.Dispatch(() =>
+        {
+            var limit = (width, height);
+            DesktopInput.Bounds(min ? limit : minimum, min ? maximum : limit);
+            Control(min ? WindowControl.MinSize : WindowControl.MaxSize, width, height);
+            if (min) minimum = limit;
+            else maximum = limit;
+        });
+    }
+
+    /// <summary>Requests a desktop position. Wayland compositors may ignore this request.</summary>
+    public void SetPosition(int x, int y) => app.Dispatch(() => Control(WindowControl.Position, x, y));
+    /// <summary>Requests centering on the current display.</summary>
+    public void Center() => app.Dispatch(() => Control(WindowControl.Center));
+    /// <summary>Requests activation and keyboard focus.</summary>
+    public void Focus() => app.Dispatch(() => Control(WindowControl.Focus));
+    /// <summary>Requests placement above ordinary windows.</summary>
+    public void SetAlwaysOnTop(bool enabled) => app.Dispatch(() => Control(WindowControl.Topmost, enabled ? 1 : 0));
+    /// <summary>Enables or disables interactive resizing.</summary>
+    public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
+    /// <summary>Enters or leaves fullscreen mode.</summary>
+    public void SetFullscreen(bool enabled) => app.Dispatch(() => Control(WindowControl.Fullscreen, enabled ? 1 : 0));
+    /// <summary>Switches fullscreen mode on or off.</summary>
+    public void ToggleFullscreen() => app.Dispatch(() => SetFullscreen(!Inspect().IsFullscreen));
+
+    /// <summary>Sets webview zoom as a percentage from 25 through 500.</summary>
+    public void SetZoom(int percent)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(percent, 25);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(percent, 500);
+        app.Dispatch(() => Control(WindowControl.Zoom, percent));
+    }
+
+    /// <summary>Increases webview zoom by ten percentage points.</summary>
+    public void ZoomIn() => app.Dispatch(() => SetZoom(Math.Clamp(Inspect().Zoom + 10, 25, 500)));
+    /// <summary>Decreases webview zoom by ten percentage points.</summary>
+    public void ZoomOut() => app.Dispatch(() => SetZoom(Math.Clamp(Inspect().Zoom - 10, 25, 500)));
+    /// <summary>Restores 100 percent webview zoom.</summary>
+    public void ResetZoom() => SetZoom(100);
+    /// <summary>Navigates to the preceding history entry if one exists.</summary>
+    public void GoBack() => app.Dispatch(() => { if (Inspect().CanGoBack) Control(WindowControl.Back); });
+    /// <summary>Navigates to the next history entry if one exists.</summary>
+    public void GoForward() => app.Dispatch(() => { if (Inspect().CanGoForward) Control(WindowControl.Forward); });
+    /// <summary>Shows the webview print dialog for the current page.</summary>
+    public void Print() => app.Dispatch(() => Control(WindowControl.Print));
+
+    /// <summary>Shows an open dialog and returns the chosen paths or an empty array on cancellation.</summary>
+    public Task<string[]> PickFilesAsync(string title = "Open files") =>
+        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFiles, title, ""));
+
+    /// <summary>Returns a selected folder path or null on cancellation.</summary>
+    public Task<string?> PickFolderAsync(string title = "Choose a folder") =>
+        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFolder, title, "").SingleOrDefault());
+
+    /// <summary>Asks for a destination path. The caller writes the file. Returns null on cancellation.</summary>
+    /// <param name="suggestedName">Optional file name without a directory.</param>
+    /// <param name="title">Dialog title.</param>
+    public Task<string?> SaveFileAsync(string suggestedName = "", string title = "Save file") =>
+        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.SaveFile, title, DesktopInput.FileName(suggestedName)).SingleOrDefault());
+
+    /// <summary>Shows a native confirmation dialog. Cancellation returns false.</summary>
+    public Task<bool> ConfirmAsync(string title, string message) =>
+        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.Confirm, title, message).Length != 0);
+}

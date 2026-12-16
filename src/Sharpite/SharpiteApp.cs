@@ -13,7 +13,7 @@ internal static class Diagnostics
 }
 
 /// <summary>Owns the desktop event loop, windows, and root service provider.</summary>
-public sealed class SharpiteApp : IDisposable, IAsyncDisposable
+public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
 {
     private static SharpiteApp? current;
     private readonly ConcurrentQueue<Action> queue = new();
@@ -60,6 +60,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
     internal IReadOnlySet<Type> Exports => builder.Exports;
     internal bool IsUiThread => Environment.CurrentManagedThreadId == uiThread;
+    internal bool CanNotify => !OperatingSystem.IsWindows() || trayActive;
 
     internal SharpiteApp(SharpiteBuilder builder)
     {
@@ -158,6 +159,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     /// <exception cref="ArgumentException">A window with the same name is already open.</exception>
     public Window OpenWindow(string name, Action<WindowOptions> configure)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (!IsUiThread || !running || quitting) throw new InvalidOperationException("Open windows on the running UI thread via Dispatch.");
         if (windows.Values.Any(w => w.Name == name)) throw new ArgumentException("Window already open.", nameof(name));
         var options = new WindowOptions(name);
@@ -180,6 +182,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             opened = true;
             if (options.Items is { } menu && attachMenu(window.Id, menu.Labels) == 0)
                 throw new InvalidOperationException("Could not attach the window menu.");
+            window.ApplyOptions();
             return window;
         }
         catch
@@ -228,6 +231,13 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
         // A quit can win the race between queuing this work and pumping it.
         // Do not leave an exported service waiting on a stopped event loop.
         return done.Task.WaitAsync(stopped.Token);
+    }
+
+    internal async Task<T> OnUiAsync<T>(Func<T> read)
+    {
+        T value = default!;
+        await DispatchAsync(() => value = read()).ConfigureAwait(false);
+        return value;
     }
 
     /// <summary>Requests a desktop notification.</summary>
@@ -283,6 +293,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             case 2: return window.CanNavigate(value) ? 0 : 1;
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;
+            case 15: window.QueueStateChange(); break;
             case 12 or 13:
                 Console.Error.WriteLine($"Sharpite ({window.Name}): {value}");
                 window.NavigationFailed(provisional: kind == 13);
@@ -291,6 +302,7 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             case 3: window.Loaded(value); break;
             case 4: window.Receive(value, source); break;
             case 5:
+                if (!quitting && !window.LoadFailed && window.CancelClose()) return 1;
                 if (!quitting && !window.LoadFailed && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
                 {
                     window.Hide();
@@ -300,10 +312,14 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             case 6:
                 windows.TryRemove(id, out _);
                 window.EndDocument();
-                if (windows.IsEmpty && !quitting)
+                try { window.RaiseClosed(); }
+                finally
                 {
-                    if (window.LoadFailed) Environment.ExitCode = 1;
-                    Quit();
+                    if (windows.IsEmpty && !quitting)
+                    {
+                        if (window.LoadFailed) Environment.ExitCode = 1;
+                        Quit();
+                    }
                 }
                 break;
             case 8:

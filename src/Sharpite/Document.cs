@@ -15,12 +15,16 @@ internal readonly record struct MaximizeRegion(int Left, int Top, int Right, int
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Envelope))]
 [JsonSerializable(typeof(MaximizeRegion))]
+[JsonSerializable(typeof(WindowState))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(string))]
 internal partial class BridgeJson : JsonSerializerContext;
 
 /// <summary>One document owns one permission set, DI scope and correlation namespace.</summary>
 internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exposed,
-    IReadOnlySet<string>? grants, string id, Action<Action> post, Action<string> send, TimeProvider? clock = null)
+    IReadOnlySet<string>? grants, string id, Action<Action> post, Action<string> send, TimeProvider? clock = null,
+    Window? owner = null)
 {
     private readonly AsyncServiceScope scope = services.CreateAsyncScope();
     private readonly Dictionary<long, Invocation> calls = [];
@@ -43,8 +47,10 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         internal Invocation(string name, Func<CancellationToken, Task> invoke, TimeProvider clock)
         {
             Name = name;
-            deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this,
-                TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan);
+            // A human may leave a file picker open longer than the ordinary call timeout.
+            var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) || name == "desktop:webView.print"
+                ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(30);
+            deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this, timeout, Timeout.InfiniteTimeSpan);
             completion = Task.Run(() => invoke(source.Token));
         }
 
@@ -81,6 +87,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
         switch (kind)
         {
+            case "subscribe" when name == DesktopMethod.Changed && grants is null && owner?.Permits(DesktopAccess.Window) == true:
+                subscriptions.Add(name);
+                break;
             case "subscribe" when GeneratedBindings.IsEvent(name): subscriptions.Add(name); break;
             case "unsubscribe": subscriptions.Remove(name); break;
             case "cancel":
@@ -88,7 +97,15 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                 break;
             case "invoke":
                 if (key <= 0 || calls.ContainsKey(key)) break;
-                if (GeneratedBindings.Find(name, exposed) is not { } target ||
+                var desktop = name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal);
+                var target = desktop ? (grants is null ? owner?.ResolveDesktop(name, this) : null)
+                    : GeneratedBindings.Find(name, exposed);
+                if (desktop && target is null)
+                {
+                    Send(new("reply", name, key, Error: "forbidden"));
+                    return;
+                }
+                if (target is null ||
                     data is not { ValueKind: JsonValueKind.Array } args || calls.Count >= 256)
                 {
                     Send(new("reply", name, key, Error: "invalid_call"));
@@ -116,6 +133,10 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             reply = new("reply", name, key, value);
         }
         catch (OperationCanceledException) { reply = new("reply", name, key, Error: "cancelled"); }
+        catch (PlatformNotSupportedException) when (name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal))
+        {
+            reply = new("reply", name, key, Error: "desktop_unavailable");
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Sharpite binding '{name}' failed ({ex.GetType().Name}).");
@@ -129,6 +150,14 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             if (!cleanup.IsCompletedSuccessfully) finishing.Add(cleanup);
             if (Allowed(name)) Send(reply);
         });
+    }
+
+    internal bool ObservesWindow => !ended && subscriptions.Contains(DesktopMethod.Changed);
+
+    internal void WindowChanged(WindowState state)
+    {
+        if (ObservesWindow && grants is null && owner?.Permits(DesktopAccess.Window) == true)
+            Send(new("event", DesktopMethod.Changed, Data: JsonSerializer.SerializeToElement(state, BridgeJson.Default.WindowState)));
     }
 
     internal void Emit<T>(T payload) where T : IEvent

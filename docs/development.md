@@ -72,6 +72,8 @@ console.log(await greeter.greet('Alex'));
 
 ## Custom windows
 
+See [desktop APIs](desktop-api.md) for runtime controls, window events, permissions and native dialogs.
+
 The native frame and opaque background are defaults. Enable either option independently on the main window or a named window.
 
 ```csharp
