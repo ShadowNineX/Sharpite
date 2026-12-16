@@ -1186,14 +1186,20 @@ int sp_menu(int id, const char *menu) {
   DrawMenuBar(i->second->hwnd);
   return 1;
 }
-void sp_notify(const char *title, const char *body) {
+int sp_notify(const char *title, const char *body) {
   if (!tray.hWnd)
-    return;
+    return SP_NOTIFICATION_UNAVAILABLE;
+  QUERY_USER_NOTIFICATION_STATE state{};
+  const bool quiet = SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+                     state != QUNS_ACCEPTS_NOTIFICATIONS;
   tray.uFlags = NIF_INFO;
   wcsncpy_s(tray.szInfoTitle, wide(title).c_str(), _TRUNCATE);
   wcsncpy_s(tray.szInfo, wide(body).c_str(), _TRUNCATE);
-  Shell_NotifyIconW(NIM_MODIFY, &tray);
+  const BOOL submitted = Shell_NotifyIconW(NIM_MODIFY, &tray);
   tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  if (!submitted)
+    return SP_NOTIFICATION_UNAVAILABLE;
+  return quiet ? SP_NOTIFICATION_QUIET : SP_NOTIFICATION_SUBMITTED;
 }
 void sp_alert(int id, const char *title, const char *body) {
   auto i = windows.find(id);

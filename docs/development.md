@@ -33,6 +33,7 @@ For repeated development outside the checkout, add the local feed to the project
 ## Daily development
 
 - `dotnet run` and `sharpite dev` share the Debug session. The console reports the frontend mode, the changed source file and the next step if a rebuild fails. Edit the file again to retry. Ctrl+C stops the session.
+- On Windows, the watcher starts the [SDK's Debug apphost](https://learn.microsoft.com/en-us/dotnet/core/deploying/) so tray notifications use the project's name and icon. Use `AssemblyTitle` in your project file for a friendly display name. No publish step is needed. With `UseAppHost=false` the watcher runs the DLL through `dotnet.exe` and Windows may identify it as **.NET Host**.
 - The watcher restarts the C# host for `.cs`, `.razor` and project edits. Use `dotnet run --project path/to/MyApp` or `sharpite dev --project path/to/MyApp` from another directory. Use `--` before app arguments.
 - `sharpite bindings` or `dotnet build -t:SharpiteBindings` refreshes editor types without a desktop window or Vite build. It works before the first Bun install in the Vite starter. The generated declaration lives at `obj/Sharpite/types/bindings.d.ts`. Change the C# source to update it.
 - Both the HTML and Vite starters know where to find the declarations. Hover over `greet` in an editor with JavaScript or TypeScript support to see the C# summary and parameter documentation. Import from `/sharpite/bindings.js` in HTML or `@sharpite/bindings` in Vite.

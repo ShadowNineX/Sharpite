@@ -31,7 +31,7 @@ internal static unsafe partial class Native
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_menu(int id, string menu);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void sp_notify(string title, string body);
+    internal static partial NotificationResult sp_notify(string title, string body);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_alert(int id, string title, string body);
     [LibraryImport(Library)]

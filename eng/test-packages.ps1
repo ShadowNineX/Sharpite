@@ -44,6 +44,11 @@ foreach ($frontend in 'html', 'razor', 'vite') {
     }
     dotnet build $project --no-restore -p:UseSharedCompilation=false
     if ($IsWindows) {
+        $session = dotnet msbuild $project -t:ComputeRunArguments -getProperty:RunArguments -nologo
+        $dllSession = dotnet msbuild $project -t:ComputeRunArguments -getProperty:RunArguments -nologo -p:UseAppHost=false
+        if ($session -notlike "*Example$frontend.exe*" -or $dllSession -notlike "*Example$frontend.dll*") {
+            throw "The $frontend dev session did not honor UseAppHost."
+        }
         $manifest = dotnet msbuild $project -getProperty:ApplicationManifest -nologo
         if (!$manifest -or !(Test-Path -LiteralPath $manifest -PathType Leaf)) {
             throw "Missing $frontend Windows application manifest in the installed package."

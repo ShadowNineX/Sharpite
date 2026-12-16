@@ -43,9 +43,9 @@ internal static class Program
                     var projectPath = args.Length == 3 ? Path.GetFullPath(args[2]) : Environment.CurrentDirectory;
                     return await RunAsync(new("dotnet", ["build", projectPath, "-t:SharpiteBindings",
                         "-p:SharpiteBindingsOnly=true", "--nologo"]), stop.Token);
-                case ["session", var project, var mode, var generated, var dll, var config, var framework, var rid, .. var pass]
+                case ["session", var project, var mode, var generated, var entry, var config, var framework, var rid, .. var pass]
                     when rid.StartsWith("rid=", StringComparison.Ordinal):
-                    return await SessionAsync(project, mode, generated, dll, config, framework, rid[4..], pass, stop.Token);
+                    return await SessionAsync(project, mode, generated, entry, config, framework, rid[4..], pass, stop.Token);
                 case ["doctor"]:
                     Console.WriteLine($"Sharpite on {RuntimeInformation.RuntimeIdentifier}, .NET {Environment.Version}");
                     Console.WriteLine(OperatingSystem.IsWindows() ? "Requires WebView2 Evergreen." :
@@ -75,7 +75,7 @@ internal static class Program
         return child.ExitCode;
     }
 
-    private static async Task<int> SessionAsync(string project, string mode, string generated, string dll,
+    private static async Task<int> SessionAsync(string project, string mode, string generated, string entry,
         string configuration, string framework, string runtime, string[] args, CancellationToken token)
     {
         var root = Path.GetDirectoryName(project)!;
@@ -132,7 +132,10 @@ internal static class Program
             while (!token.IsCancellationRequested)
             {
                 using var iteration = CancellationTokenSource.CreateLinkedTokenSource(token);
-                var app = new ProcessStartInfo("dotnet", [dll, .. args]) { WorkingDirectory = root };
+                var app = OperatingSystem.IsWindows() && entry.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? new ProcessStartInfo(entry, args)
+                    : new ProcessStartInfo("dotnet", [entry, .. args]);
+                app.WorkingDirectory = root;
                 app.Environment["SHARPITE_DEV_ROOT"] = frontend;
                 app.Environment["SHARPITE_DEV_URL"] = server;
                 var run = RunAsync(app, iteration.Token);

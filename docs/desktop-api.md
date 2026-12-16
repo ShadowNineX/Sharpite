@@ -63,10 +63,14 @@ All JS methods below return promises except `onChanged`, which returns an unsubs
 | `ClipboardRead` | `clipboard.readText()` | `app.ReadClipboardTextAsync()` returns text or null. |
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
-| `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)`. Windows needs an active tray icon. Delivery depends on OS settings. |
+| `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows requires an active tray icon. |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes entry assembly name and version, platform, process architecture and .NET version. |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
+
+### Notification feedback
+
+`NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. The JavaScript promise rejects when submission is unavailable. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.
 
 ## Window lifetime
 

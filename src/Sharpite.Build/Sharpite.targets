@@ -89,8 +89,11 @@
 
   <Target Name="SharpiteRun" AfterTargets="ComputeRunArguments" Condition="'$(Configuration)' == 'Debug' and '$(SharpiteDirect)' != 'true' and '$(DotNetWatch)' != 'true'">
     <PropertyGroup>
+      <!-- Keep the SDK's Windows apphost as the session child so the shell sees the project's name and icon. -->
+      <_SpEntry>$(TargetPath)</_SpEntry>
+      <_SpEntry Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(UseAppHost)' == 'true' and '$(RunCommand)' == '$(TargetDir)$(AssemblyName).exe'">$(RunCommand)</_SpEntry>
       <RunCommand>dotnet</RunCommand>
-      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(TargetPath)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot;</RunArguments>
+      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(_SpEntry)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot;</RunArguments>
       <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     </PropertyGroup>
   </Target>

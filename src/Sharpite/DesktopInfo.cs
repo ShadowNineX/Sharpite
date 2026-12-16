@@ -3,6 +3,17 @@ using System.Runtime.InteropServices;
 
 namespace Sharpite;
 
+/// <summary>Reports what happened when the desktop host submitted a notification request.</summary>
+public enum NotificationResult
+{
+    /// <summary>The host could not submit the request, for example when the Windows tray icon is missing.</summary>
+    Unavailable = 0,
+    /// <summary>The host submitted the request. The desktop decides whether to display a banner.</summary>
+    Submitted = 1,
+    /// <summary>Windows accepted the request while reporting that banners may be hidden.</summary>
+    BannerMayBeHidden = 2
+}
+
 /// <summary>A display rectangle in desktop coordinates.</summary>
 /// <param name="X">Left edge relative to the desktop origin.</param>
 /// <param name="Y">Top edge relative to the desktop origin.</param>

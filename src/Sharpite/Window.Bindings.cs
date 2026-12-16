@@ -102,8 +102,8 @@ public sealed partial class Window
             case "clipboard.clear": SharpiteApp.WriteClipboard(null); break;
             case "browser.openUrl": SharpiteApp.OpenBrowser(Text()); break;
             case "notifications.show":
-                if (!app.CanNotify) throw new PlatformNotSupportedException("Windows notifications require an active tray icon.");
-                app.Notify(Text(), Text(1));
+                if (app.SubmitNotification(Text(), Text(1)) == NotificationResult.Unavailable)
+                    throw new PlatformNotSupportedException("The desktop notification service is unavailable.");
                 break;
             default: throw new InvalidOperationException("Unknown desktop operation.");
         }

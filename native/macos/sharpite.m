@@ -430,7 +430,7 @@ SP int sp_menu(int windowId, const char *menu) {
   NSApp.mainMenu = root;
   return 1;
 }
-SP void sp_notify(const char *title, const char *body) {
+SP int sp_notify(const char *title, const char *body) {
   UNUserNotificationCenter *c =
       UNUserNotificationCenter.currentNotificationCenter;
   UNMutableNotificationContent *content = [UNMutableNotificationContent new];
@@ -441,6 +441,7 @@ SP void sp_notify(const char *title, const char *body) {
                                               content:content
                                               trigger:nil]
       withCompletionHandler:nil];
+  return SP_NOTIFICATION_SUBMITTED;
 }
 SP void sp_alert(int windowId, const char *title, const char *body) {
   SPWindow *w = windows[@(windowId)];

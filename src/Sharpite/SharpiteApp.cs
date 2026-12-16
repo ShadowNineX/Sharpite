@@ -61,7 +61,6 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
     internal IReadOnlySet<Type> Exports => builder.Exports;
     internal bool IsUiThread => Environment.CurrentManagedThreadId == uiThread;
-    internal bool CanNotify => !OperatingSystem.IsWindows() || trayActive;
 
     internal SharpiteApp(SharpiteBuilder builder)
     {
@@ -137,7 +136,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            // In a dev session the icon belongs to the entry DLL, not dotnet.exe.
+            // With UseAppHost=false the icon belongs to the entry DLL.
             Native.sp_app_icon(Environment.GetCommandLineArgs()[0], null, 0);
             return;
         }
@@ -261,7 +260,19 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     /// <summary>Requests a desktop notification.</summary>
     /// <param name="title">Notification title.</param>
     /// <param name="message">Notification body.</param>
-    public void Notify(string title, string message) => Dispatch(() => Native.sp_notify(title, message));
+    /// <remarks>Use <see cref="NotifyAsync"/> to check the submission result.</remarks>
+    public void Notify(string title, string message) => Dispatch(() => SubmitNotification(title, message));
+
+    /// <summary>Submits a notification on the UI thread and reports the desktop host's response.</summary>
+    /// <param name="title">Notification title.</param>
+    /// <param name="message">Notification body.</param>
+    /// <returns>The submission result. A successful submission does not guarantee a visible banner.</returns>
+    public Task<NotificationResult> NotifyAsync(string title, string message) =>
+        OnUiAsync(() => SubmitNotification(title, message));
+
+    internal NotificationResult SubmitNotification(string title, string message) =>
+        OperatingSystem.IsWindows() && !trayActive ? NotificationResult.Unavailable : Native.sp_notify(title, message);
+
     /// <summary>Posts a request to stop the host and close its windows.</summary>
     public void Quit() => Post(() =>
     {

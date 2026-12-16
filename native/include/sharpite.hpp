@@ -107,7 +107,13 @@ sp_tray(const char *tooltip, const char *icon_path,
                            // separated labels; '-' = separator. indexes zero
                            // based including separators. No auto items.
 SP int sp_menu(int id, const char *menu); // same labels, attach window menu
-SP void sp_notify(const char *title, const char *body);
+// Submission status only. The desktop controls banner visibility.
+enum sp_notification_result {
+  SP_NOTIFICATION_UNAVAILABLE = 0,
+  SP_NOTIFICATION_SUBMITTED = 1,
+  SP_NOTIFICATION_QUIET = 2
+};
+SP int sp_notify(const char *title, const char *body);
 SP void sp_alert(int id, const char *title, const char *body);
 SP void sp_pick_file(
     int id, void *ctx,

@@ -23,7 +23,11 @@ document.querySelector("form").onsubmit = async event => {
 element("read").onclick = async () => show("selection", "C# received “" + await demoService.readSelection() + "”");
 element("pulse").onclick = () => demoService.sendPulse();
 element("pick").onclick = async () => show("response", await demoService.pickFile() || "No file selected");
-element("notify").onclick = () => demoService.notify();
+element("notify").onclick = async () => {
+  show("response", "Sending…");
+  try { show("response", await demoService.notify()); }
+  catch { show("response", "Couldn’t send the notification."); }
+};
 element("exit").onclick = () => demoService.exit();
 element("folder").onclick = async () => show("response", await desktop.dialogs.pickFolder() ?? "No folder selected");
 element("fullscreen").onclick = () => desktop.window.toggleFullscreen();

@@ -493,10 +493,10 @@ SP int sp_menu(int id, const char *menu) {
   gtk_widget_show_all(w->menu);
   return 1;
 }
-SP void sp_notify(const char *title, const char *body) {
+SP int sp_notify(const char *title, const char *body) {
   GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
   if (!bus)
-    return;
+    return SP_NOTIFICATION_UNAVAILABLE;
   GVariantBuilder actions, hints;
   g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
   g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
@@ -507,6 +507,7 @@ SP void sp_notify(const char *title, const char *body) {
                     body ? body : "", &actions, &hints, -1),
       NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
   g_object_unref(bus);
+  return SP_NOTIFICATION_SUBMITTED;
 }
 static void cancel_dialog(GtkWidget *parent, GtkDialog *dialog) {
   (void)parent;

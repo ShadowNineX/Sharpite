@@ -21,6 +21,15 @@ if (!args.Contains("--no-tray"))
 using var app = builder.Build();
 if (args.Contains("--smoke"))
 {
+    if (args.Contains("--test-dev-host"))
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT")))
+            throw new InvalidOperationException("The development runner did not start a live session.");
+        if (OperatingSystem.IsWindows() &&
+            !string.Equals(Path.GetFileName(Environment.ProcessPath), "Sharpite.Demo.exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The Windows development session lost its app identity.");
+        Console.WriteLine("PASS: live development session uses the expected desktop host");
+    }
     Environment.ExitCode = 1;
     _ = Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ => app.Quit());
 }
@@ -35,8 +44,9 @@ public interface IDemoService
     Task SendPulseAsync();
     /// <summary>Show a file dialog and return the selected path, or null on cancel.</summary>
     Task<string?> PickFileAsync();
-    /// <summary>Show a notification through the desktop host.</summary>
-    void Notify();
+    /// <summary>Send a notification through the desktop host.</summary>
+    /// <returns>Feedback about submission and potential banner suppression.</returns>
+    Task<string> NotifyAsync();
     /// <summary>Quit even if the main window is hidden in the tray.</summary>
     void Exit();
 }
@@ -52,7 +62,16 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
     /// <inheritdoc />
     public Task<string?> PickFileAsync() => app.MainWindow.PickFileAsync();
     /// <inheritdoc />
-    public void Notify() => app.Notify("Sharpite", "Your C# service sent a notification.");
+    public async Task<string> NotifyAsync() =>
+        await app.NotifyAsync("Sharpite", "Your C# service sent a notification.") switch
+        {
+            NotificationResult.Unavailable when OperatingSystem.IsWindows() =>
+                "Couldn’t send. Check that the demo’s tray icon is active.",
+            NotificationResult.Unavailable => "Desktop notifications are unavailable.",
+            NotificationResult.BannerMayBeHidden => "Sent. Windows may hide the banner. Check Win + N.",
+            _ when OperatingSystem.IsWindows() => "Sent to Windows. Press Win + N to check notifications.",
+            _ => "Notification requested."
+        };
     /// <inheritdoc />
     public void Exit() => app.Quit();
 
@@ -74,6 +93,11 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         if (!IsSmokeTest()) return;
         if (value == "Hello, Sharpite!|C#|Sharpite")
         {
+            if (OperatingSystem.IsWindows() && Environment.GetCommandLineArgs().Contains("--no-tray"))
+            {
+                if (await app.NotifyAsync("Sharpite", "No tray") != NotificationResult.Unavailable) return;
+                Console.WriteLine("PASS: missing Windows tray reports unavailable");
+            }
             if (Environment.GetCommandLineArgs().Contains("--test-clipboard"))
             {
                 // Only used on disposable CI desktops. Never inspect preexisting clipboard data.
