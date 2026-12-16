@@ -50,19 +50,22 @@ internal sealed class AssetStore : IDisposable
         using var reader = new StreamReader(config);
         var lines = reader.ReadToEnd().Split('\n');
         if (lines.Length < 4) throw new InvalidDataException("Invalid Sharpite asset settings.");
+        var root = lines[3] == "true" ? Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") : null;
         return new AssetStore(entry.GetManifestResourceStream("Sharpite.Assets"),
-            AppContext.BaseDirectory, lines[0], lines[1], lines[2] == "true", lines[3] == "true");
+            AppContext.BaseDirectory, lines[0], lines[1], lines[2] == "true", root,
+            root is null ? null : Environment.GetEnvironmentVariable("SHARPITE_DEV_URL"));
     }
 
-    internal AssetStore(Stream? embedded, string basePath, string mode, string contract, bool spa, bool development)
+    internal AssetStore(Stream? embedded, string basePath, string mode, string contract, bool spa,
+        string? developmentRoot = null, string? serverUrl = null)
     {
         this.spa = spa;
-        if (development && Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") is { } dev)
+        if (developmentRoot is not null)
         {
-            DevelopmentRoot = Path.GetFullPath(dev);
-            if (Environment.GetEnvironmentVariable("SHARPITE_DEV_URL") is { } url)
+            DevelopmentRoot = Path.GetFullPath(developmentRoot);
+            if (serverUrl is not null)
             {
-                var server = new Uri(url);
+                var server = new Uri(serverUrl);
                 if (server.Scheme != "http" || server.Host != "127.0.0.1" || server.IsDefaultPort)
                     throw new InvalidDataException("The Vite server must be on the session's loopback port.");
                 DevServer = server;
@@ -106,17 +109,20 @@ internal sealed class AssetStore : IDisposable
 
     internal byte[]? Read(string key)
     {
-        if (!Valid(key) || !allowed.Contains(key)) return null;
+        if (!Valid(key)) return null;
         try
         {
-            if (DevelopmentRoot is not null && !key.StartsWith("sharpite/", StringComparison.Ordinal)
-                && File.Exists(Path.Combine(DevelopmentRoot, key)))
-                return File.ReadAllBytes(Resolve(DevelopmentRoot, key));
+            if (DevelopmentRoot is not null && DevServer is null && !key.StartsWith("sharpite/", StringComparison.Ordinal))
+                return FrontendFiles.IsAsset(key) ? File.ReadAllBytes(Resolve(DevelopmentRoot, key)) : null;
+            if (!allowed.Contains(key)) return null;
             if (directory is not null) return File.ReadAllBytes(Resolve(directory, key));
-            using var stream = archive!.GetEntry(key)!.Open();
-            using var buffer = new MemoryStream();
-            stream.CopyTo(buffer);
-            return buffer.ToArray();
+            lock (archive!)
+            {
+                using var stream = archive.GetEntry(key)!.Open();
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                return buffer.ToArray();
+            }
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
@@ -136,5 +142,8 @@ internal sealed class AssetStore : IDisposable
         }
         return data is null ? Asset.Missing : new(200, Asset.ContentType(key), data);
     }
-    public void Dispose() => archive?.Dispose();
+    public void Dispose()
+    {
+        if (archive is not null) lock (archive) archive.Dispose();
+    }
 }

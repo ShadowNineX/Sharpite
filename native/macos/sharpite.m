@@ -8,6 +8,8 @@ static sp_asset_fn assets;
 static NSMutableDictionary<NSNumber *, id> *windows;
 static NSStatusItem *tray;
 static BOOL quitting;
+static id mouseMonitor;
+static NSEvent *lastMouseDown;
 static NSString *str(const char *s) {
   return s ? [NSString stringWithUTF8String:s] : @"";
 }
@@ -18,6 +20,12 @@ static BOOL local(NSURL *u) {
   return [u.scheme.lowercaseString isEqualToString:@"sharpite"] &&
          [u.host.lowercaseString isEqualToString:@"localhost"];
 }
+@interface SPNativeWindow : NSWindow
+@end
+@implementation SPNativeWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+@end
 @interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
                                 WKScriptMessageHandler, WKURLSchemeHandler>
 @property int ident;
@@ -89,9 +97,35 @@ static void reply_asset(void *context, int status, const char *mime,
   handler(WKNavigationActionPolicyAllow);
 }
 - (void)webView:(WKWebView *)webView
+    didCommitNavigation:(WKNavigation *)navigation {
+  (void)navigation;
+  emit(self.ident, SP_COMMITTED, webView.URL.absoluteString, nil);
+}
+- (void)webView:(WKWebView *)webView
     didFinishNavigation:(WKNavigation *)navigation {
   (void)navigation;
   emit(self.ident, SP_READY, webView.URL.absoluteString, nil);
+}
+- (void)reportLoadFailure:(NSError *)error kind:(int)kind {
+  if (!quitting && windows[@(self.ident)] == self &&
+      !([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) &&
+      !([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102))
+    emit(self.ident, kind, error.localizedDescription, nil);
+}
+- (void)webView:(WKWebView *)webView
+    didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+  (void)webView; (void)navigation;
+  [self reportLoadFailure:error kind:SP_LOAD_FAILED];
+}
+- (void)webView:(WKWebView *)webView
+    didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+  (void)webView; (void)navigation;
+  [self reportLoadFailure:error kind:SP_PROVISIONAL_FAILED];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+  (void)webView;
+  if (!quitting && windows[@(self.ident)] == self)
+    emit(self.ident, SP_ERROR, @"WebKit web process terminated", nil);
 }
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -150,10 +184,16 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   menuTargets = [NSMutableArray new];
   [NSApplication sharedApplication];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp)
+      handler:^NSEvent *(NSEvent *event) {
+        lastMouseDown = event.type == NSEventTypeLeftMouseDown ? event : nil;
+        return event;
+      }];
   return 1;
 }
-SP int sp_create(int windowId, const char *title, int width, int height,
-                 const char *url, const char *init_js) {
+SP int sp_create_window(int windowId, const char *title, int width, int height,
+                        const char *url, const char *init_js, int transparent,
+                        int borderless) {
   if (!windows || windowId <= 0 || windows[@(windowId)])
     return 0;
   NSURL *u = [NSURL URLWithString:str(url)];
@@ -174,14 +214,24 @@ SP int sp_create(int windowId, const char *title, int width, int height,
   w.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height)
                               configuration:config];
   w.view.navigationDelegate = w;
-  w.window = [[NSWindow alloc]
+  if (transparent) {
+    // Public API affects the area underneath the page; WebKit does not expose
+    // a public macOS API to disable its own page background drawing.
+    if (@available(macOS 12.0, *))
+      w.view.underPageBackgroundColor = NSColor.clearColor;
+  }
+  w.window = [[SPNativeWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, width, height)
-                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                          NSWindowStyleMaskResizable |
-                          NSWindowStyleMaskMiniaturizable
+                styleMask:(borderless ? (NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable) :
+                           (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                            NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable))
                   backing:NSBackingStoreBuffered
                     defer:NO];
   w.window.releasedWhenClosed = NO;
+  if (transparent) {
+    w.window.opaque = NO;
+    w.window.backgroundColor = NSColor.clearColor;
+  }
   w.window.title = str(title);
   w.window.contentView = w.view;
   w.window.delegate = w;
@@ -216,6 +266,8 @@ SP void sp_wake(void) {
 }
 SP void sp_quit(void) {
   quitting = YES;
+  if (mouseMonitor) { [NSEvent removeMonitor:mouseMonitor]; mouseMonitor = nil; }
+  lastMouseDown = nil;
   for (SPWindow *w in windows.allValues.copy)
     [w.window close];
   if (tray) {
@@ -247,7 +299,32 @@ SP void sp_hide(int windowId) {
 }
 SP void sp_close(int windowId) {
   SPWindow *w = windows[@(windowId)];
-  [w.window performClose:nil];
+  if (w && [w windowShouldClose:w.window])
+    [w.window close];
+}
+SP void sp_window_action(int windowId, int action) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting) return;
+  NSWindow *window = w.window;
+  switch (action) {
+  case SP_DRAG:
+    if (lastMouseDown && lastMouseDown.window == window &&
+        (NSEvent.pressedMouseButtons & 1) &&
+        NSProcessInfo.processInfo.systemUptime - lastMouseDown.timestamp < 1.0) {
+      NSEvent *event = lastMouseDown;
+      lastMouseDown = nil;
+      [window performWindowDragWithEvent:event];
+    }
+    break;
+  case SP_MINIMIZE: [window miniaturize:nil]; break;
+  case SP_MAXIMIZE: if (!window.isZoomed) [window zoom:nil]; break;
+  case SP_RESTORE:
+    if (window.isMiniaturized) [window deminiaturize:nil];
+    if (window.isZoomed) [window zoom:nil];
+    break;
+  case SP_TOGGLE_MAXIMIZE: [window zoom:nil]; break;
+  default: break;
+  }
 }
 SP void sp_reload(int windowId) {
   SPWindow *w = windows[@(windowId)];

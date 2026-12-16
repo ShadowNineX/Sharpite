@@ -6,4 +6,7 @@
     <ToolCommandName>sharpite</ToolCommandName>
     <Description>Development runner for Sharpite desktop projects.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
+  </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 {
   "name": "sharpite-app", "private": true, "type": "module",
   "packageManager": "bun@1.4.5",
-  "scripts": { "build": "tsc --noEmit && vite build" },
-  "devDependencies": { "@sharpite/vite": "0.1.0", "typescript": "^5.8.3", "vite": "^7.0.0" }
+  "scripts": { "check": "tsc --noEmit", "build": "dotnet build .." },
+  "devDependencies": { "@sharpite/vite": "file:./vendor/sharpite-vite.tgz", "typescript": "^5.8.3", "vite": "^7.0.0" }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Sharpite;
@@ -20,6 +21,22 @@ public sealed class SharpiteBuilder
     /// <example><code>builder.Services.AddSingleton&lt;ISettings, Settings&gt;();
     /// builder.Expose&lt;ISettings&gt;();</code></example>
     public SharpiteBuilder Expose<T>() { Exports.Add(typeof(T)); return this; }
+    /// <summary>Registers a service and exposes the public methods of its contract to permitted documents.</summary>
+    /// <typeparam name="TService">The contract that defines the generated JavaScript client.</typeparam>
+    /// <typeparam name="TImplementation">The concrete type created by dependency injection.</typeparam>
+    /// <param name="lifetime">Defaults to one service instance per connected document.</param>
+    /// <returns>This builder.</returns>
+    /// <remarks>Use <see cref="Expose{T}"/> for an existing registration or a custom factory.</remarks>
+    /// <example><code>builder.Expose&lt;ISettings, Settings&gt;();</code></example>
+    public SharpiteBuilder Expose<TService, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TImplementation>(
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TService : class
+        where TImplementation : class, TService
+    {
+        Services.Add(ServiceDescriptor.Describe(typeof(TService), typeof(TImplementation), lifetime));
+        return Expose<TService>();
+    }
+
     /// <summary>Configures the main window, which exists by default.</summary>
     /// <param name="configure">Configuration applied to the main window.</param>
     /// <returns>This builder.</returns>
@@ -58,6 +75,8 @@ public sealed class WindowOptions
     internal string Name { get; }
     internal string Caption = AppDomain.CurrentDomain.FriendlyName;
     internal int Width = 1040, Height = 720;
+    internal bool Transparent;
+    internal bool Frameless;
     internal string Page = "/";
     internal Uri? Remote;
     internal MenuBuilder? Items;
@@ -66,9 +85,25 @@ public sealed class WindowOptions
     /// <param name="title">Window title.</param>
     /// <returns>This configuration.</returns>
     public WindowOptions Title(string title) { Caption = title; return this; }
+    /// <summary>Allows the desktop to show through transparent areas of the web page.</summary>
+    /// <param name="enabled">Enable transparency for this window. Windows are opaque by default.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Use CSS background colors with an alpha channel to tint the page while keeping text and controls opaque.
+    /// The system webview and desktop compositor must support transparency.</remarks>
+    /// <example><code>builder.MainWindow(window =&gt; window.TransparentBackground());</code></example>
+    public WindowOptions TransparentBackground(bool enabled = true) { Transparent = enabled; return this; }
+    /// <summary>Removes the native window frame so the page can supply its own title bar and controls.</summary>
+    /// <param name="enabled">Remove the frame. The native frame is shown by default.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>On local pages, set the CSS property <c>--sharpite-region</c> to <c>drag</c>, <c>no-drag</c>,
+    /// <c>minimize</c>, <c>maximize</c>, <c>restore</c>, <c>toggle-maximize</c> or <c>close</c>.
+    /// Windows 11 can show Snap Layouts over a visible maximize or toggle-maximize button.
+    /// Provide a way to close or quit the app.</remarks>
+    /// <example><code>builder.MainWindow(window =&gt; window.Borderless().TransparentBackground());</code></example>
+    public WindowOptions Borderless(bool enabled = true) { Frameless = enabled; return this; }
     /// <summary>Sets the initial window dimensions.</summary>
-    /// <param name="width">Width in pixels, greater than zero.</param>
-    /// <param name="height">Height in pixels, greater than zero.</param>
+    /// <param name="width">Width in logical pixels, greater than zero.</param>
+    /// <param name="height">Height in logical pixels, greater than zero.</param>
     /// <returns>This configuration.</returns>
     /// <exception cref="ArgumentOutOfRangeException">A dimension is not positive.</exception>
     public WindowOptions Size(int width, int height)

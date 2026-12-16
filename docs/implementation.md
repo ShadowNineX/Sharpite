@@ -1,6 +1,6 @@
 # Sharpite desktop preview
 
-[Product decisions](plan.md) · [Technical design](architecture.md) · [Release checks](roadmap.md)
+[Developer guide](development.md) · [Product decisions](plan.md) · [Technical design](architecture.md) · [Release checks](roadmap.md) · [Desktop review](desktop-review.md)
 
 ## What runs today
 
@@ -26,14 +26,14 @@ dotnet run --project samples/Sharpite.RazorDemo
 
 Run each command separately. The desktop demo exercises a generated C# greeting, an event sent to subscribed windows, a typed frontend request, a file picker, a notification and a replacement tray menu. Use `-- --no-tray` to disable the tray. On Windows, notifications use the tray icon. For automatic verification use `-- --smoke`. Each demo exits with a nonzero code if the round trip fails.
 
-For a two-window routing check, run `dotnet run --project samples/Sharpite.Demo -- --smoke --no-tray --two-windows`. The test opens a preview after the first round trip. It broadcasts an event, sends another event to the preview and asks each window for its own count and last event.
+For a two-window routing check, run `dotnet run --project samples/Sharpite.Demo -- --smoke --no-tray --two-windows`. The test changes the URL fragment, attempts a blocked navigation, visits a second page and goes Back. It then closes one window during startup and opens a preview. It broadcasts an event, sends another event to the preview and asks each window for its own count and last event.
 
 The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.ps1 -Test -Pack -PublishTests` on Windows and Linux. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
 
 - Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
 - Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.
 - `bun run --cwd web check` type-checks the runtime, Vite plugin, obfuscator and tests. `bun run --cwd web test` builds the web tools and runs Vitest against the obfuscator, compiled CLI, TypeBox schema and bundled bridge. The HTML demo and template intentionally use plain JavaScript so their users can skip frontend tooling.
-- `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the template in an isolated CLI home, generates HTML, Razor and Vite projects, and builds them against the local packages. The Vite check substitutes the local plugin in the disposable project until `@sharpite/vite` is published.
+- `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the CLI and template in an isolated environment, generates HTML, Razor and Vite projects, refreshes their editor declarations and builds them against the local packages. The Vite starter includes a Bun archive of the matching plugin.
 
 ## App layout and bindings
 
@@ -54,6 +54,8 @@ builder.Expose<ISettings>()
 `UseTray()` supplies Open and Quit and hides the main window on close when a tray is available. `Menu(...)` replaces the full menu. It may omit either or both items. Supply a way to restore or exit if you hide the window.
 
 `[JsFunction]` exports one method. `Expose<T>()` exposes a registered service contract. Use `[JsIgnore]` or `[JsName("name")]` for exceptions. A Roslyn build tool writes C# dispatchers, JSON metadata, JavaScript and TypeScript declarations. Editor declarations go to `obj/Sharpite/types/bindings.d.ts`. An `IEvent` carries a typed notification and an `IRequest<TResult>` asks the targeted frontend for a result. See the [demo service](../samples/Sharpite.Demo/backend/Program.cs) and [frontend](../samples/Sharpite.Demo/frontend/main.js) for both directions.
+
+Each generated permission name must identify a single method, event or request. If two declarations claim the same name, the build reports both locations. Use a distinct `[JsFunction("name")]` or rename the message type. The generator models inherited public properties, nullable values, conditional omissions and renamed JSON enum members. Flags enums, recursive DTOs, custom JSON converters and nonstandard number handling require a simpler boundary type.
 
 ## Origins and publishing
 

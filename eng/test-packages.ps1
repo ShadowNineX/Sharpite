@@ -11,6 +11,9 @@ $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
 $env:NUGET_PACKAGES = "$test/packages"
 New-Item -ItemType Directory -Path $test | Out-Null
 Set-Content "$test/Directory.Build.props" '<Project />'
+$feed = [Security.SecurityElement]::Escape($packages)
+$fallback = [Security.SecurityElement]::Escape($cache)
+Set-Content "$test/NuGet.Config" "<configuration><packageSources><clear /><add key='preview' value='$feed' /><add key='cache' value='$fallback' /></packageSources></configuration>"
 $templates = Get-Item "$packages/Sharpite.Templates.*.nupkg"
 $framework = Get-Item "$packages/Sharpite.[0-9]*.nupkg"
 $archive = [IO.Compression.ZipFile]::OpenRead($framework.FullName)
@@ -22,22 +25,23 @@ try {
     $archive.Dispose()
 }
 dotnet new install $templates.FullName
+dotnet tool install Sharpite.Cli --tool-path "$test/tools" --configfile "$test/NuGet.Config"
+$cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
+& $cli --help
+& $cli doctor
 foreach ($frontend in 'html', 'razor', 'vite') {
     $project = "$test/Example$frontend"
     dotnet new sharpite -n "Example$frontend" -o $project --frontend $frontend --no-update-check
     if (Test-Path "$project/wwwroot") { throw 'Unexpected wwwroot in project.' }
-    if ($frontend -eq 'vite') {
-        # The plugin has not been published. Use this checkout in the disposable app.
-        $file = "$project/frontend/package.json"
-        $json = Get-Content -Raw $file | ConvertFrom-Json
-        $json.devDependencies.'@sharpite/vite' = 'file:' + [IO.Path]::GetRelativePath("$project/frontend", "$root/web/vite").Replace('\', '/')
-        $json | ConvertTo-Json -Depth 10 | Set-Content $file
-        bun install --cwd "$project/frontend" --ignore-scripts
-    }
-    dotnet restore $project --source $packages --source $cache -p:NuGetAudit=false
-    dotnet build $project --no-restore -p:UseSharedCompilation=false
+    & $cli bindings --project $project
     if (!(Test-Path "$project/obj/Sharpite/types/bindings.d.ts")) { throw "Missing $frontend declarations." }
+    if ($frontend -eq 'vite') {
+        bun install --cwd "$project/frontend" --ignore-scripts
+        if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
+    }
+    dotnet build $project --no-restore -p:UseSharedCompilation=false
     $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
     if (!(Test-Path "$project/bin/Debug/net11.0/runtimes/$rid/native/*sharpite_native.*")) { throw "Missing $rid adapter." }
     if ($frontend -eq 'vite') { node "$project/frontend/node_modules/typescript/bin/tsc" -p "$project/frontend" }
+    if ($frontend -eq 'html') { node "$root/web/node_modules/typescript/bin/tsc" -p "$project/frontend/jsconfig.json" }
 }

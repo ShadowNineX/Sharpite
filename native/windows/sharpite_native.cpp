@@ -1,14 +1,17 @@
 #include "sharpite.hpp"
 #include <WebView2.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <cwctype>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <windows.h>
 #include <wrl.h>
@@ -18,21 +21,48 @@ static sp_event_fn events;
 static sp_asset_fn assets;
 static std::wstring userDataFolder;
 static HWND dispatchWindow;
+static DPI_AWARENESS_CONTEXT previousDpiContext;
 static bool quitting;
 static NOTIFYICONDATAW tray = {sizeof(tray)};
 static HMENU trayMenu;
 static UINT taskbarCreated;
 struct Window {
   int id;
+  bool transparent = false;
+  bool borderless = false;
+  HWND maximizeRegion = nullptr;
+  bool maximizeHover = false;
+  bool toggleMaximize = false;
   HWND hwnd;
   std::wstring url, script;
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> web;
   HMENU menu = nullptr;
+  UINT64 latestNavigation = 0;
+  UINT64 committedNavigation = 0;
+  bool errorPage = false;
+  std::set<UINT64> deniedNavigations;
   EventRegistrationToken navigating{}, completed{}, message{}, popup{},
-      resource{};
+      resource{}, processFailed{}, contentLoading{};
 };
 static std::map<int, std::shared_ptr<Window>> windows;
+
+// WebView2 reports unsuccessful completion for window.stop() and HTTP error
+// responses even when the browser has committed a usable document.
+static bool hasDocumentResponse(ICoreWebView2NavigationCompletedEventArgs *args,
+                                LPCWSTR uri) {
+  ComPtr<ICoreWebView2NavigationCompletedEventArgs2> details;
+  int status = 0;
+  if (FAILED(args->QueryInterface(IID_PPV_ARGS(&details))) ||
+      FAILED(details->get_HttpStatusCode(&status)))
+    return false;
+  if (status >= 200 && status < 300)
+    return true;
+  // An intercepted local 404 is a missing app asset, not a site's error page.
+  return status >= 400 && status < 600 && uri &&
+         std::wstring_view(uri).find(L"https://sharpite.localhost/") != 0;
+}
+
 static std::wstring wide(const char *s) {
   if (!s)
     return {};
@@ -80,6 +110,48 @@ static HMENU makeMenu(const char *input) {
   }
   return m;
 }
+// WebView2 owns a child HWND, so a hit test on the parent alone cannot see
+// the HTML caption button. This sibling supplies just the OS hit target.
+static LRESULT CALLBACK maximizeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  auto parent = GetParent(h);
+  auto w = reinterpret_cast<Window *>(GetWindowLongPtrW(parent, GWLP_USERDATA));
+  if (!w)
+    return DefWindowProcW(h, msg, wp, lp);
+  switch (msg) {
+  case WM_NCHITTEST:
+    return HTMAXBUTTON;
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_NCMOUSEMOVE:
+    if (!w->maximizeHover) {
+      w->maximizeHover = true;
+      TRACKMOUSEEVENT tracking = {sizeof(tracking), TME_LEAVE | TME_NONCLIENT, h, 0};
+      TrackMouseEvent(&tracking);
+      emit(w->id, SP_MAXIMIZE_HOVER, L"enter");
+    }
+    break;
+  case WM_NCMOUSELEAVE:
+    w->maximizeHover = false;
+    emit(w->id, SP_MAXIMIZE_HOVER, L"leave");
+    break;
+  case WM_NCLBUTTONDOWN:
+    SetCapture(h);
+    return 0;
+  case WM_LBUTTONUP:
+    if (GetCapture() == h) {
+      ReleaseCapture();
+      RECT area;
+      GetClientRect(h, &area);
+      POINT pt = {static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+      if (PtInRect(&area, pt))
+        PostMessageW(parent, WM_SYSCOMMAND,
+                     w->toggleMaximize && IsZoomed(parent) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    }
+    return 0;
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
+
 static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   auto w = reinterpret_cast<Window *>(GetWindowLongPtrW(h, GWLP_USERDATA));
   if (msg == WM_NCCREATE) {
@@ -109,6 +181,49 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   if (!w)
     return DefWindowProcW(h, msg, wp, lp);
   switch (msg) {
+  case WM_DPICHANGED: {
+    const RECT &bounds = *reinterpret_cast<const RECT *>(lp);
+    SetWindowPos(h, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                 bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    return 0;
+  }
+  case WM_MOVE:
+    if (w->controller)
+      w->controller->NotifyParentWindowPositionChanged();
+    break;
+  case WM_NCHITTEST:
+    if (w->borderless && !IsZoomed(h)) {
+      RECT bounds;
+      GetWindowRect(h, &bounds);
+      const int x = static_cast<short>(LOWORD(lp));
+      const int y = static_cast<short>(HIWORD(lp));
+      int edge = MulDiv(6, GetDpiForWindow(h), 96);
+      bool left = x < bounds.left + edge, right = x >= bounds.right - edge;
+      if (y < bounds.top + edge)
+        return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+      if (y >= bounds.bottom - edge)
+        return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+      return left ? HTLEFT : right ? HTRIGHT : HTCLIENT;
+    }
+    break;
+  case WM_ERASEBKGND:
+    if (w->transparent) {
+      RECT area;
+      GetClientRect(h, &area);
+      FillRect(reinterpret_cast<HDC>(wp), &area, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+      return 1;
+    }
+    break;
+  case WM_NCCALCSIZE:
+    if (w->borderless && wp) {
+      if (IsZoomed(h)) {
+        MONITORINFO info = {sizeof(info)};
+        if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &info))
+          reinterpret_cast<NCCALCSIZE_PARAMS *>(lp)->rgrc[0] = info.rcWork;
+      }
+      return 0;
+    }
+    break;
   case WM_SIZE:
     if (w->controller) {
       RECT r;
@@ -132,16 +247,18 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (w->web) {
       w->web->remove_NavigationStarting(w->navigating);
       w->web->remove_NavigationCompleted(w->completed);
+      w->web->remove_ContentLoading(w->contentLoading);
       w->web->remove_WebMessageReceived(w->message);
       w->web->remove_NewWindowRequested(w->popup);
       w->web->remove_WebResourceRequested(w->resource);
+      w->web->remove_ProcessFailed(w->processFailed);
     }
     if (w->controller)
       w->controller->Close();
     w->web.Reset();
     w->controller.Reset();
-    emit(id, SP_CLOSED);
     windows.erase(id);
+    emit(id, SP_CLOSED);
     return 0;
   }
   }
@@ -215,33 +332,78 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
   }
   events = e;
   assets = a;
+  // The host can run under dotnet.exe, without a DPI manifest. Keep this
+  // change local to the UI thread, before creating any HWND or controller.
+  previousDpiContext = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
   WNDCLASSW wc = {};
   wc.lpfnWndProc = windowProc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = L"SharpiteWindow";
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  WNDCLASSW caption = wc;
+  caption.lpfnWndProc = maximizeProc;
+  caption.lpszClassName = L"SharpiteMaximizeRegion";
+  if (!RegisterClassW(&caption) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+    return 0;
   if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     return 0;
   dispatchWindow = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, nullptr,
                                  nullptr, wc.hInstance, nullptr);
   return dispatchWindow != nullptr;
 }
-int sp_create(int id, const char *title, int width, int height, const char *url,
-              const char *init_js) {
+int sp_create_window(int id, const char *title, int width, int height, const char *url,
+                     const char *init_js, int transparent, int borderless) {
   if (id <= 0 || windows.count(id))
     return 0;
   auto w = std::make_shared<Window>();
   w->id = id;
+  w->transparent = transparent != 0;
+  w->borderless = borderless != 0;
   w->url = wide(url);
   w->script = wide(init_js);
+  const UINT dpi = GetDpiForSystem();
+  width = MulDiv(width, dpi, 96);
+  height = MulDiv(height, dpi, 96);
+  const DWORD style = w->borderless ? WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX |
+                                      WS_MAXIMIZEBOX | WS_THICKFRAME : WS_OVERLAPPEDWINDOW;
   w->hwnd = CreateWindowExW(0, L"SharpiteWindow", wide(title).c_str(),
-                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                            style, CW_USEDEFAULT, CW_USEDEFAULT,
                             width, height, nullptr, nullptr,
                             GetModuleHandleW(nullptr), w.get());
   if (!w->hwnd)
     return 0;
   windows[id] = w;
+  if (w->borderless) {
+    MONITORINFO info = {sizeof(info)};
+    if (GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTOPRIMARY), &info)) {
+      auto work = info.rcWork;
+      SetWindowPos(w->hwnd, nullptr,
+                   work.left + max(0L, (work.right - work.left - width) / 2),
+                   work.top + max(0L, (work.bottom - work.top - height) / 2),
+                   width, height, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
+  if (w->transparent) {
+    if (!w->borderless) {
+      MARGINS entireClient = {-1, -1, -1, -1};
+      DwmExtendFrameIntoClientArea(w->hwnd, &entireClient);
+    }
+    DWM_BLURBEHIND blur = {};
+    blur.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+    blur.fEnable = TRUE;
+    blur.hRgnBlur = CreateRectRgn(0, 0, -1, -1);
+    if (!blur.hRgnBlur) {
+      DestroyWindow(w->hwnd);
+      return 0;
+    }
+    HRESULT blurResult = DwmEnableBlurBehindWindow(w->hwnd, &blur);
+    DeleteObject(blur.hRgnBlur);
+    if (FAILED(blurResult)) {
+      DestroyWindow(w->hwnd);
+      return 0;
+    }
+  }
   ShowWindow(w->hwnd, SW_SHOW);
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
       nullptr, userDataFolder.c_str(), nullptr,
@@ -254,25 +416,60 @@ int sp_create(int id, const char *title, int width, int height, const char *url,
               return S_OK;
             }
             ComPtr<ICoreWebView2Environment> keep = env;
-            return env->CreateCoreWebView2Controller(
+            HRESULT controllerResult = env->CreateCoreWebView2Controller(
                 w->hwnd,
                 Callback<
                     ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                     [w, keep](HRESULT result,
                               ICoreWebView2Controller *controller) -> HRESULT {
                       if (!windows.count(w->id) ||
-                          windows[w->id].get() != w.get())
+                          windows[w->id].get() != w.get()) {
+                        if (controller) controller->Close();
                         return S_OK;
+                      }
                       if (FAILED(result) || !controller) {
                         emit(w->id, SP_ERROR, L"WebView2 controller failed");
                         return S_OK;
                       }
                       w->controller = controller;
-                      controller->get_CoreWebView2(&w->web);
+                      if (FAILED(controller->get_CoreWebView2(&w->web)) || !w->web) {
+                        controller->Close();
+                        w->controller.Reset();
+                        emit(w->id, SP_ERROR, L"WebView2 initialization failed");
+                        return S_OK;
+                      }
+                      if (w->transparent) {
+                        ComPtr<ICoreWebView2Controller2> controller2;
+                        COREWEBVIEW2_COLOR clear = {0, 0, 0, 0};
+                        if (FAILED(controller->QueryInterface(IID_PPV_ARGS(&controller2))) ||
+                            FAILED(controller2->put_DefaultBackgroundColor(clear))) {
+                          emit(w->id, SP_ERROR, L"WebView2 transparent background unavailable");
+                          return S_OK;
+                        }
+                      }
+                      if (w->borderless && (w->url.find(L"https://sharpite.localhost/") == 0 ||
+                                            w->url.find(L"http://127.0.0.1:") == 0)) {
+                        ComPtr<ICoreWebView2Settings> settings;
+                        ComPtr<ICoreWebView2Settings9> regions;
+                        if (SUCCEEDED(w->web->get_Settings(&settings)) && settings &&
+                            SUCCEEDED(settings.As(&regions)))
+                          regions->put_IsNonClientRegionSupportEnabled(TRUE);
+                      }
                       RECT r;
                       GetClientRect(w->hwnd, &r);
                       controller->put_Bounds(r);
 
+                      w->web->add_ProcessFailed(
+                          Callback<ICoreWebView2ProcessFailedEventHandler>(
+                              [w](ICoreWebView2 *, ICoreWebView2ProcessFailedEventArgs *args) -> HRESULT {
+                                COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+                                if (!quitting && windows.count(w->id) && windows[w->id].get() == w.get() &&
+                                    SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+                                    (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
+                                     kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED))
+                                  emit(w->id, SP_ERROR, L"WebView2 process exited");
+                                return S_OK;
+                              }).Get(), &w->processFailed);
                       w->web->add_NavigationStarting(
                           Callback<ICoreWebView2NavigationStartingEventHandler>(
                               [w](ICoreWebView2 *,
@@ -283,26 +480,59 @@ int sp_create(int id, const char *title, int width, int height, const char *url,
                                 int cancel =
                                     emit(w->id, SP_NAVIGATING, u ? u : L"");
                                 CoTaskMemFree(u);
-                                if (cancel)
+                                UINT64 navigationId = 0;
+                                a->get_NavigationId(&navigationId);
+                                if (cancel) {
+                                  w->deniedNavigations.insert(navigationId);
                                   a->put_Cancel(TRUE);
+                                } else {
+                                  w->latestNavigation = navigationId;
+                                }
                                 return S_OK;
                               })
                               .Get(),
                           &w->navigating);
+                      w->web->add_ContentLoading(
+                          Callback<ICoreWebView2ContentLoadingEventHandler>(
+                              [w](ICoreWebView2 *web, ICoreWebView2ContentLoadingEventArgs *a) -> HRESULT {
+                                UINT64 navigationId = 0; BOOL errorPage = FALSE;
+                                a->get_NavigationId(&navigationId);
+                                a->get_IsErrorPage(&errorPage);
+                                if (navigationId == w->latestNavigation &&
+                                    !w->deniedNavigations.count(navigationId)) {
+                                  w->committedNavigation = navigationId;
+                                  w->errorPage = errorPage != FALSE;
+                                  LPWSTR uri = nullptr;
+                                  web->get_Source(&uri);
+                                  emit(w->id, SP_COMMITTED, !errorPage && uri ? uri : L"");
+                                  CoTaskMemFree(uri);
+                                }
+                                return S_OK;
+                              }).Get(), &w->contentLoading);
                       w->web->add_NavigationCompleted(
                           Callback<
                               ICoreWebView2NavigationCompletedEventHandler>(
                               [w](ICoreWebView2 *web,
                                   ICoreWebView2NavigationCompletedEventArgs *a)
                                   -> HRESULT {
+                                UINT64 navigationId = 0;
+                                a->get_NavigationId(&navigationId);
+                                if (w->deniedNavigations.erase(navigationId) || navigationId != w->latestNavigation)
+                                  return S_OK;
                                 BOOL ok = FALSE;
                                 a->get_IsSuccess(&ok);
                                 LPWSTR u = nullptr;
                                 web->get_Source(&u);
-                                if (ok)
+                                bool committed = navigationId == w->committedNavigation;
+                                if (ok || (committed && !w->errorPage && hasDocumentResponse(a, u)))
                                   emit(w->id, SP_READY, u ? u : L"");
-                                else
-                                  emit(w->id, SP_ERROR, L"Navigation failed");
+                                else {
+                                  COREWEBVIEW2_WEB_ERROR_STATUS status;
+                                  if (FAILED(a->get_WebErrorStatus(&status)) ||
+                                      status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
+                                    emit(w->id, committed ? SP_LOAD_FAILED : SP_PROVISIONAL_FAILED,
+                                         L"Navigation failed");
+                                }
                                 CoTaskMemFree(u);
                                 return S_OK;
                               })
@@ -392,6 +622,9 @@ int sp_create(int id, const char *title, int width, int height, const char *url,
                       return S_OK;
                     })
                     .Get());
+            if (FAILED(controllerResult))
+              emit(w->id, SP_ERROR, L"WebView2 controller creation failed");
+            return S_OK;
           })
           .Get());
   if (FAILED(hr)) {
@@ -411,6 +644,8 @@ void sp_run() {
     TranslateMessage(&m);
     DispatchMessageW(&m);
   }
+  if (previousDpiContext)
+    SetThreadDpiAwarenessContext(previousDpiContext);
 }
 void sp_wake() {
   if (dispatchWindow)
@@ -441,6 +676,60 @@ void sp_hide(int id) {
   auto i = windows.find(id);
   if (i != windows.end())
     ShowWindow(i->second->hwnd, SW_HIDE);
+}
+void sp_maximize_region(int id, int left, int top, int right, int bottom,
+                        int toggle) {
+  auto found = windows.find(id);
+  if (found == windows.end() || quitting || !found->second->borderless)
+    return;
+  auto w = found->second;
+  w->toggleMaximize = toggle != 0;
+  RECT client, clipped, requested = {left, top, right, bottom};
+  GetClientRect(w->hwnd, &client);
+  if (!IntersectRect(&clipped, &client, &requested)) {
+    if (w->maximizeRegion) {
+      DestroyWindow(w->maximizeRegion);
+      w->maximizeRegion = nullptr;
+      w->maximizeHover = false;
+    }
+    return;
+  }
+  if (!w->maximizeRegion) {
+    w->maximizeRegion = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_LAYERED, L"SharpiteMaximizeRegion",
+        L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 0, 0, w->hwnd, nullptr,
+        GetModuleHandleW(nullptr), nullptr);
+    // A completely zero-alpha layered window would also pass through input.
+    if (w->maximizeRegion && !SetLayeredWindowAttributes(w->maximizeRegion, 0, 1, LWA_ALPHA)) {
+      DestroyWindow(w->maximizeRegion);
+      w->maximizeRegion = nullptr;
+    }
+  }
+  if (w->maximizeRegion)
+    SetWindowPos(w->maximizeRegion, HWND_TOP, clipped.left, clipped.top,
+                 clipped.right - clipped.left, clipped.bottom - clipped.top,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void sp_window_action(int id, int action) {
+  auto it = windows.find(id);
+  if (it == windows.end() || quitting)
+    return;
+  HWND h = it->second->hwnd;
+  switch (action) {
+  case SP_DRAG: {
+    POINT p;
+    if (it->second->borderless && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) &&
+        GetCursorPos(&p)) {
+      ReleaseCapture();
+      PostMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(p.x, p.y));
+    }
+    break;
+  }
+  case SP_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
+  case SP_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
+  case SP_RESTORE: ShowWindow(h, SW_RESTORE); break;
+  case SP_TOGGLE_MAXIMIZE: ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE); break;
+  }
 }
 void sp_close(int id) {
   auto i = windows.find(id);

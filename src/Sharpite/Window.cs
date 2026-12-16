@@ -5,10 +5,25 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Sharpite;
 
+// Mirrors sp_window_command in native/include/sharpite.hpp.
+internal enum WindowAction { Drag = 1, Minimize, Maximize, Restore, ToggleMaximize }
+
 internal interface IComponentHost : IAsyncDisposable
 {
     void Receive(Uri uri, string message);
     byte[]? ReadAsset(string path);
+}
+
+internal sealed class ComponentChannel(Action<Action> dispatch, Action<Envelope> send)
+{
+    internal IComponentHost? Host { get; set; }
+
+    internal void Send(IComponentHost sender, string kind, string value) => dispatch(() =>
+    {
+        // A retiring renderer may post during or after its asynchronous disposal.
+        if (ReferenceEquals(Host, sender))
+            send(new(kind, Data: JsonSerializer.SerializeToElement(value, BridgeJson.Default.String)));
+    });
 }
 
 /// <summary>Represents an open native window and its current document.</summary>
@@ -17,24 +32,27 @@ public sealed class Window
     private readonly SharpiteApp app;
     private readonly Func<Window, IComponentHost>? components;
     private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-    private Document? document;
+    private volatile Document? document;
     private Uri? location;
-    private IComponentHost? razor;
+    private readonly ComponentChannel razor;
+    private bool hasMaximizeRegion;
     internal Uri BaseUri { get; }
     internal int Id { get; }
+    internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
     /// <summary>Gets the configured window name.</summary>
     public string Name => Options.Name;
     /// <summary>Gets the app root service provider. Scoped services should be resolved from an explicit scope.</summary>
     public IServiceProvider Services => app.Services;
 
-    internal Window(SharpiteApp app, int id, WindowOptions options, Func<Window, IComponentHost>? components)
+    internal Window(SharpiteApp app, int id, WindowOptions options, Func<Window, IComponentHost>? components, Uri? developmentServer)
     {
         this.app = app;
         Id = id;
         Options = options;
+        razor = new(app.Dispatch, message => document?.Send(message));
         this.components = options.Remote is null ? components : null;
-        BaseUri = app.Assets.DevServer ?? new Uri(OperatingSystem.IsWindows()
+        BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows()
             ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
 
@@ -48,21 +66,37 @@ public sealed class Window
         var allowed = string.Join(" || ", origins.Select(origin =>
             "location.protocol + '//' + location.host === " + JsonSerializer.Serialize(origin, BridgeJson.Default.String)));
         var script = js.ReadToEnd().Replace("SHARPITE_ALLOWED", allowed.Length > 0 ? $"({allowed})" : "false")
+            .Replace("SHARPITE_BORDERLESS", Options.Frameless && Options.Remote is null ? "true" : "false")
             .Replace("SHARPITE_TRACE", Diagnostics.Enabled && Options.Remote is null ? "true" : "false")
             .Replace("%%secret%%", secret).Replace("SHARPITE_RAZOR", components is null ? "false" : "true");
-        if (Native.sp_create(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script) == 0)
+        if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
+            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0) == 0)
             throw new InvalidOperationException($"Could not create window '{Name}'. Check your system browser runtime.");
     }
 
-    internal bool Navigate(string url)
+    internal bool CanNavigate(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && Permitted(uri);
+
+    private bool Permitted(Uri uri) => Options.Remote is null
+        ? uri.Scheme == BaseUri.Scheme && WebOrigin.Matches(uri, BaseUri)
+        : uri.Scheme == "https" && uri.Host.Length > 0 && uri.Host != "sharpite.localhost";
+
+    internal void Committed(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
-        if (Options.Remote is null ? !WebOrigin.Matches(uri, BaseUri) :
-            uri.Scheme != "https" || WebOrigin.Matches(uri, BaseUri)) return false;
+        // Policy decisions can be cancelled or stay within the same document.
+        // Only a committed replacement owns a new bridge and Razor host.
         EndDocument();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !Permitted(uri)) return;
+        LoadFailed = false;
         location = uri;
-        razor = components?.Invoke(this);
-        return true;
+        razor.Host = components?.Invoke(this);
+    }
+
+    internal void NavigationFailed(bool provisional)
+    {
+        if (provisional && location is not null) return;
+        LoadFailed = true;
+        EndDocument();
     }
 
     internal void Loaded(string url)
@@ -73,11 +107,28 @@ public sealed class Window
 
     internal void EndDocument()
     {
+        if (hasMaximizeRegion) SetMaximizeRegion(default);
         location = null;
-        if (document is not null) app.Retire(document.EndAsync());
+        var oldDocument = document;
+        var oldHost = razor.Host;
         document = null;
-        if (razor is not null) app.Retire(razor.DisposeAsync().AsTask());
-        razor = null;
+        razor.Host = null;
+        if (oldDocument is not null) app.Retire(oldDocument.EndAsync());
+        if (oldHost is not null) app.Retire(DisposeHostAsync(oldHost));
+
+        static async Task DisposeHostAsync(IComponentHost host) => await host.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void SetMaximizeRegion(MaximizeRegion bounds)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        hasMaximizeRegion = bounds.Right > bounds.Left && bounds.Bottom > bounds.Top;
+        Native.sp_maximize_region(Id, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, bounds.Toggle ? 1 : 0);
+    }
+
+    internal void MaximizeHover(string state)
+    {
+        if (hasMaximizeRegion) document?.Send(new("maximize-hover", state));
     }
 
     internal void Receive(string text, string source)
@@ -99,30 +150,41 @@ public sealed class Window
         }
         if (document is null || document.Id != message.DocumentId) return;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {Name} received {message.Kind} ({text.Length} chars)");
-        if (message.Kind == "clientError" && Diagnostics.Enabled)
+        if (message.Kind == "window" && Options.Remote is null && Options.Frameless)
+        {
+            switch (message.Name)
+            {
+                case "maximize-region" when OperatingSystem.IsWindows():
+                    try { SetMaximizeRegion(message.Data?.Deserialize(BridgeJson.Default.MaximizeRegion) ?? default); }
+                    catch (JsonException) { SetMaximizeRegion(default); }
+                    break;
+                case "drag": Native.sp_window_action(Id, WindowAction.Drag); break;
+                case "minimize": Minimize(); break;
+                case "maximize": Maximize(); break;
+                case "restore": Restore(); break;
+                case "toggle-maximize": ToggleMaximize(); break;
+                case "close": Close(); break;
+            }
+        }
+        else if (message.Kind == "clientError" && Diagnostics.Enabled)
             Console.Error.WriteLine("Sharpite script: " + message.Data?.GetString());
         else if (message.Kind == "razor" && message.Data is { ValueKind: JsonValueKind.String } data)
-            razor?.Receive(uri, data.GetString()!);
+            razor.Host?.Receive(uri, data.GetString()!);
         else document.Receive(message);
     }
 
-    internal void SendComponentMessage(string value) => SendInternal("razor", value);
-    internal void NavigateComponent(Uri uri)
+    internal void SendComponentMessage(IComponentHost sender, string value) => razor.Send(sender, "razor", value);
+    internal void NavigateComponent(IComponentHost sender, Uri uri)
     {
         if (!WebOrigin.Matches(uri, BaseUri)) throw new InvalidOperationException("Razor navigation must stay local.");
-        SendInternal("navigate", uri.AbsoluteUri);
-    }
-    private void SendInternal(string kind, string value)
-    {
-        var target = document;
-        app.Dispatch(() => target?.Send(new(kind, Data: JsonSerializer.SerializeToElement(value, BridgeJson.Default.String))));
+        razor.Send(sender, "navigate", uri.AbsoluteUri);
     }
 
     internal byte[]? ReadAsset(string key) => app.Assets.Read(key.TrimStart('/'));
     internal Asset Serve(Uri uri)
     {
         var result = Options.Remote is null && WebOrigin.Matches(BaseUri, uri)
-            ? app.Assets.Serve(uri, key => razor?.ReadAsset(key)) : Asset.Missing;
+            ? app.Assets.Serve(uri, key => razor.Host?.ReadAsset(key)) : Asset.Missing;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {uri.AbsolutePath} {result.Status} {result.Bytes.Length} B");
         return result;
     }
@@ -130,6 +192,14 @@ public sealed class Window
     public void Show() => app.Dispatch(() => Native.sp_show(Id));
     /// <summary>Hides the window without destroying its document.</summary>
     public void Hide() => app.Dispatch(() => Native.sp_hide(Id));
+    /// <summary>Minimizes this window without closing the current document.</summary>
+    public void Minimize() => app.Dispatch(() => Native.sp_window_action(Id, WindowAction.Minimize));
+    /// <summary>Maximizes this window within the available desktop area.</summary>
+    public void Maximize() => app.Dispatch(() => Native.sp_window_action(Id, WindowAction.Maximize));
+    /// <summary>Restores this window from its minimized or maximized state.</summary>
+    public void Restore() => app.Dispatch(() => Native.sp_window_action(Id, WindowAction.Restore));
+    /// <summary>Switches this window between its normal and maximized sizes.</summary>
+    public void ToggleMaximize() => app.Dispatch(() => Native.sp_window_action(Id, WindowAction.ToggleMaximize));
     /// <summary>Requests that the window close. Main-window tray behavior may hide it instead.</summary>
     public void Close() => app.Post(() => Native.sp_close(Id));
     /// <summary>Reloads the current document.</summary>
@@ -150,7 +220,11 @@ public sealed class Window
     /// <typeparam name="T">Generated event payload type.</typeparam>
     /// <param name="payload">Event data.</param>
     /// <returns>A task that completes after dispatch.</returns>
-    public Task EmitAsync<T>(T payload) where T : IEvent => app.DispatchAsync(() => Emit(payload));
+    public Task EmitAsync<T>(T payload) where T : IEvent
+    {
+        var target = document;
+        return app.DispatchAsync(() => target?.Emit(payload));
+    }
     internal void Emit<T>(T payload) where T : IEvent => document?.Emit(payload);
 
     /// <summary>Requests a result from a handler in this window’s current document.</summary>
@@ -162,13 +236,18 @@ public sealed class Window
     /// <exception cref="InvalidOperationException">There is no connected document or the frontend handler fails.</exception>
     /// <exception cref="UnauthorizedAccessException">The document is not permitted to receive the request.</exception>
     /// <exception cref="TimeoutException">The response does not arrive before the timeout.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The timeout is outside the supported timer range.</exception>
     /// <exception cref="OperationCanceledException">The request is cancelled or the document ends.</exception>
     public async Task<TResult> RequestAsync<TResult>(IRequest<TResult> request,
         CancellationToken cancellationToken = default, TimeSpan? timeout = null)
     {
+        var target = document ?? throw new InvalidOperationException("No connected document.");
         Task<TResult>? result = null;
-        await app.DispatchAsync(() => result = (document ?? throw new InvalidOperationException("No connected document."))
-            .RequestAsync(request, timeout ?? TimeSpan.FromSeconds(30), cancellationToken)).ConfigureAwait(false);
+        await app.DispatchAsync(() =>
+        {
+            if (target != document) throw new OperationCanceledException("The document was replaced.");
+            result = target.RequestAsync(request, timeout ?? TimeSpan.FromSeconds(30), cancellationToken);
+        }).ConfigureAwait(false);
         return await result!.ConfigureAwait(false);
     }
 }

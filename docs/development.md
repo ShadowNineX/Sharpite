@@ -1,0 +1,119 @@
+# Build your first Sharpite app
+
+## Install the local preview
+
+Start with the [repository prerequisites](../README.md#run-the-demos-from-source). These commands build the packages, install the template for your .NET CLI and put the optional Sharpite tool under `artifacts/tools`. Run them in PowerShell from the checkout.
+
+```powershell
+pwsh ./eng/build.ps1 -Pack
+$feed = (Resolve-Path ./artifacts/packages).Path
+dotnet new install "$feed/Sharpite.Templates.0.1.0.nupkg"
+dotnet tool install Sharpite.Cli --add-source $feed --tool-path ./artifacts/tools
+$tools = (Resolve-Path ./artifacts/tools).Path
+$env:PATH = "$tools$([IO.Path]::PathSeparator)$env:PATH"
+```
+
+Create the app in its own folder. The restore below points this project at the local preview and NuGet.org. If you rebuild the preview under the same package version, use a fresh package cache to test the new binaries.
+
+```powershell
+dotnet new sharpite -n MyApp --frontend html -o ../MyApp
+Set-Location ../MyApp
+dotnet restore --source $feed --source https://api.nuget.org/v3/index.json
+dotnet run --no-restore
+```
+
+For repeated development outside the checkout, add the local feed to the project's NuGet configuration. Keep the local packages available while the preview is unpublished.
+
+| Starter | First edit | Setup |
+| --- | --- | --- |
+| `html` | Change `frontend/main.js` and save to reload. | No Node.js or Bun required by the app. |
+| `vite` | Change `frontend/src/main.ts` to try hot module replacement. | Use `--frontend vite`, then `bun install --cwd frontend` before launching. Keep `frontend/vendor/sharpite-vite.tgz` under version control. |
+| `razor` | Edit the counter in `frontend/App.razor`. | Use `--frontend razor`. Publish a managed app. |
+
+## Daily development
+
+- `dotnet run` and `sharpite dev` share the Debug session. The console reports the frontend mode, the changed source file and the next step if a rebuild fails. Edit the file again to retry. Ctrl+C stops the session.
+- The watcher restarts the C# host for `.cs`, `.razor` and project edits. Use `dotnet run --project path/to/MyApp` or `sharpite dev --project path/to/MyApp` from another directory. Use `--` before app arguments.
+- `sharpite bindings` or `dotnet build -t:SharpiteBindings` refreshes editor types without a desktop window or Vite build. It works before the first Bun install in the Vite starter. The generated declaration lives at `obj/Sharpite/types/bindings.d.ts`. Change the C# source to update it.
+- Both the HTML and Vite starters know where to find the declarations. Hover over `greet` in an editor with JavaScript or TypeScript support to see the C# summary and parameter documentation. Import from `/sharpite/bindings.js` in HTML or `@sharpite/bindings` in Vite.
+- `sharpite doctor` lists installed SDKs and identifies the required system webview. It does not launch or test the browser engine. See [desktop review](desktop-review.md) for runtime checks.
+
+## Register a service
+
+Use `Expose<TService,TImplementation>()` for one instance per connected page. Pass `ServiceLifetime.Singleton` for shared state. Only the contract's public methods are exported. Keep the existing `Expose<TService>()` overload for your own DI factories.
+
+```csharp
+using Sharpite;
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .Expose<IGreeter, Greeter>()
+    .Build();
+app.Run();
+
+/// <summary>Greetings available to the page.</summary>
+public interface IGreeter
+{
+    /// <summary>Build a greeting for the supplied name.</summary>
+    /// <param name="name">Name to display.</param>
+    /// <returns>A personal greeting.</returns>
+    string Greet(string name);
+}
+
+internal sealed class Greeter : IGreeter
+{
+    public string Greet(string name) => $"Hello, {name}!";
+}
+```
+
+```js
+import { greeter } from '/sharpite/bindings.js';
+console.log(await greeter.greet('Alex'));
+```
+
+## Custom windows
+
+The native frame and opaque background are defaults. Enable either option independently on the main window or a named window.
+
+```csharp
+builder.MainWindow(w => w.Title("My app").Size(1000, 700)
+    .Borderless()
+    .TransparentBackground());
+```
+
+Use CSS alpha on the page background so text and controls stay opaque. For a completely clear area, leave both the root and body transparent. A clickable transparent area still belongs to the window.
+
+```html
+<header class="titlebar">
+  <strong>My app</strong>
+  <input class="search" aria-label="Search">
+  <button class="minimize" aria-label="Minimize">−</button>
+  <button class="maximize" aria-label="Maximize or restore">□</button>
+  <button class="close" aria-label="Close">×</button>
+</header>
+```
+
+```css
+html { background: transparent }
+body { margin: 0; background: rgb(245 246 239 / 84%) }
+.titlebar { --sharpite-region: drag; display: flex; align-items: center; user-select: none }
+.search { --sharpite-region: no-drag; margin-left: auto }
+.minimize { --sharpite-region: minimize }
+.maximize { --sharpite-region: toggle-maximize }
+.close { --sharpite-region: close }
+.maximize:is(:hover, [data-sharpite-hover]) { background: #dcebe6 }
+```
+
+| `--sharpite-region` | Behavior |
+| --- | --- |
+| `drag` | Move the window by its title bar. Double-click to toggle maximization. |
+| `no-drag` | Exclude an interactive area inside a drag region. Standard inputs, links and buttons are automatically excluded. |
+| `minimize` | Minimize this window. |
+| `maximize` or `toggle-maximize` | Mark the maximize button for native Snap Layouts on Windows 11. Use `toggle-maximize` for a combined maximize and restore button across platforms. |
+| `restore` | Restore the window. |
+| `close` | Use the same close policy as the native frame, including hide-to-tray when enabled. |
+
+The controls apply to local borderless pages. Use native HTML buttons for keyboard access. The bridge adds `data-sharpite-borderless` to the root element so one page can hide custom controls in framed windows. The attributes `data-sharpite-drag`, `data-sharpite-no-drag` and `data-sharpite-window="close"` also work. C# can call `Minimize()`, `Maximize()`, `Restore()`, `ToggleMaximize()` or `Close()` on a window.
+
+Windows owns the [Snap Layouts menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/apply-snap-layout-menu). Keep one visible maximize target and style `[data-sharpite-hover]` alongside `:hover`. Windows settings and display geometry determine the available choices. Linux uses the window manager's behavior. On Linux, transparency requires a compositor. macOS page transparency remains unverified.
+
+Run the [demo](../samples/Sharpite.Demo/frontend/styles.css) from the repository root with `dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray`.

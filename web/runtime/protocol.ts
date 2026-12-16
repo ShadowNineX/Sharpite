@@ -13,6 +13,10 @@ const hostMessage = Type.Union([
   Type.Object({ ...call, kind: Type.Literal('reply'), error: nonEmpty }, strict),
   Type.Object({ ...call, kind: Type.Literal('request'), data: Type.Unknown() }, strict),
   Type.Object({
+    documentId: nonEmpty, kind: Type.Literal('maximize-hover'), id: Type.Literal(0),
+    name: Type.Union([Type.Literal('enter'), Type.Literal('leave')]),
+  }, strict),
+  Type.Object({
     documentId: nonEmpty, kind: Type.Literal('event'), id: Type.Literal(0),
     name: nonEmpty, data: Type.Unknown(),
   }, strict),

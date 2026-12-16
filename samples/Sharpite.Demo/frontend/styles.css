@@ -1,5 +1,7 @@
 * { box-sizing: border-box }
 body { margin: 0; color: #162e2b; background: #f5f6ef; font: 16px/1.5 system-ui, sans-serif }
+body.transparent { background: rgb(245 246 239 / 84%) }
+body.transparent :is(.intro, footer) { color: #2b403d }
 header, footer, .brand, form, .secondary { display: flex; align-items: center; justify-content: space-between; gap: 12px }
 header { padding: 17px 6%; border-bottom: 1px solid #d6ddd4; background: #fff }
 .brand { font-size: 22px; font-weight: 720; letter-spacing: -.8px }
@@ -25,3 +27,15 @@ output { display: block; min-height: 22px; color: #236a58; margin: 13px 0; overf
 #greeting { font-size: 21px; font-weight: 600 }
 footer { margin-top: 23px; font-size: 14px; flex-wrap: wrap }
 #exit { color: #394a44; background: transparent; padding: 6px 0; text-decoration: underline }
+.window-controls { display: none }
+[data-sharpite-borderless] header { --sharpite-region: drag; user-select: none; padding-right: 14px }
+.window-controls .minimize { --sharpite-region: minimize }
+.window-controls .maximize { --sharpite-region: toggle-maximize }
+.window-controls .close { --sharpite-region: close }
+[data-sharpite-borderless] #status { margin-left: auto }
+[data-sharpite-borderless] .window-controls { display: flex; gap: 2px }
+.window-controls button { display: grid; place-items: center; width: 40px; height: 36px; border: 0; background: transparent; color: #162e2b; padding: 0 }
+.window-controls svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.4 }
+.window-controls button:is(:hover, [data-sharpite-hover]) { background: #edf4ef }
+.window-controls .close:hover { background: #b72333; color: white }
+@media (max-width: 460px) { [data-sharpite-borderless] #status { display: none } }

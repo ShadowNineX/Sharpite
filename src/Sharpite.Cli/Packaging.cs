@@ -8,13 +8,6 @@ namespace Sharpite.Cli;
 
 internal static class Packaging
 {
-    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".html", ".htm", ".js", ".css", ".mjs", ".png", ".svg", ".jpg", ".jpeg", ".gif",
-        ".webp", ".ico", ".avif", ".woff", ".woff2", ".ttf", ".json", ".txt", ".mp3",
-        ".mp4", ".webm", ".wasm"
-    };
-
     internal static async Task CreateAsync(string[] args, CancellationToken token)
     {
         if (args is not [var project, var output, var frontend, var mode, var spa, var debug,
@@ -45,7 +38,7 @@ internal static class Packaging
         {
             var key = Path.GetRelativePath(source, path).Replace('\\', '/');
             var extension = Path.GetExtension(key);
-            if (!Extensions.Contains(extension) || key.StartsWith("sharpite/", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!FrontendFiles.IsAsset(key)) continue;
             var bytes = File.ReadAllBytes(path);
             if (obfuscate == "true" && frontend != "Vite" && extension is ".js" or ".mjs")
             {
@@ -97,8 +90,7 @@ internal static class Packaging
         foreach (var path in Directory.EnumerateFileSystemEntries(directory))
         {
             var name = Path.GetFileName(path);
-            if (name.StartsWith('.') || name is "node_modules" or "dist" or "bin" or "obj" or "package.json"
-                or "package-lock.json" or "tsconfig.json" or "vite.config.js" or "vite.config.mjs") continue;
+            if (FrontendFiles.Skip(name)) continue;
             var attributes = File.GetAttributes(path);
             if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException($"Refusing asset link {path}.");
             if (attributes.HasFlag(FileAttributes.Directory))

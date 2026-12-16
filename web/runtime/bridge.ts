@@ -1,9 +1,11 @@
 import { readHostMessage } from './protocol.js';
+import { installWindowControls } from './window.js';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
 declare const SHARPITE_RAZOR: boolean;
 declare const SHARPITE_TRACE: boolean;
+declare const SHARPITE_BORDERLESS: boolean;
 
 interface HostPipe {
   postMessage(text: string): void;
@@ -28,7 +30,8 @@ interface PendingCall {
   const pipe = native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
   if (!pipe) return;
   const send = pipe.postMessage.bind(pipe);
-  const documentId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+  const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+  let documentId = newDocumentId();
   const pending = new Map<number, PendingCall>();
   const subscriptions = new Map<string, Set<Callback>>();
   const requests = new Map<string, Callback>();
@@ -36,6 +39,7 @@ interface PendingCall {
   let razor: ((value: string) => void) | undefined;
   const post = (kind: string, name: string, data?: unknown, id = 0) =>
     send(JSON.stringify({ kind, name, data, id, documentId, secret }));
+  const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview)) : undefined;
   if (SHARPITE_TRACE) {
     addEventListener("error", event => post("clientError", "", event.message));
     addEventListener("unhandledrejection", event => post("clientError", "", String(event.reason)));
@@ -58,10 +62,14 @@ interface PendingCall {
     } else if (kind === "request") {
       const handler = requests.get(name);
       if (!handler) return post("failure", name, "no_handler", id);
+      const respond = (kind: string, value: unknown) => {
+        if (message.documentId === documentId) post(kind, name, value, id);
+      };
       Promise.resolve().then(() => handler(message.data))
-        .then(value => post("result", name, value, id))
-        .catch(() => post("failure", name, "handler_failed", id));
-    } else if (kind === "razor") razor?.(message.data);
+        .then(value => respond("result", value))
+        .catch(() => respond("failure", "handler_failed"));
+    } else if (kind === "maximize-hover") hover?.(name === "enter");
+    else if (kind === "razor") razor?.(message.data);
     else if (kind === "navigate") location.assign(message.data);
   };
   Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
@@ -107,5 +115,19 @@ interface PendingCall {
       receiveMessage: (fn: (value: string) => void) => { razor = fn; }
     } });
   }
+  addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    // History can restore the JS heap after the host has disposed its DI scope.
+    // A cached Blazor renderer cannot reattach to a different component tree.
+    if (SHARPITE_RAZOR) return location.reload();
+    for (const call of pending.values()) {
+      clearTimeout(call.timer);
+      call.reject(new Error("document_replaced"));
+    }
+    pending.clear();
+    documentId = newDocumentId();
+    post("hello", "");
+    for (const name of subscriptions.keys()) post("subscribe", name);
+  });
   post("hello", "");
 })();

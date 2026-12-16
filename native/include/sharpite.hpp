@@ -30,14 +30,28 @@ enum sp_event_kind {
   SP_MENU = 7,       // id=0 tray, else window; value=decimal action index
   SP_ERROR = 8,      // value=description
   SP_TRAY_LOST = 9,
-  SP_TRAY_READY = 10 // an asynchronous tray host has accepted the icon
+  SP_TRAY_READY = 10, // an asynchronous tray host has accepted the icon
+  SP_COMMITTED = 11, // top-level new document committed, value=url
+  SP_LOAD_FAILED = 12, // committed page failed, value=description
+  SP_PROVISIONAL_FAILED = 13, // no replacement committed, value=description
+  SP_MAXIMIZE_HOVER = 14 // native caption button state, value=enter or leave
 };
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
-SP int sp_create(int id, const char *title, int width, int height,
-                 const char *url,
-                 const char *init_js); // 1 success. show window. Inject init_js
-                                       // document-start main frame.
+// Show the window and inject init_js at document start. Returns 1 on success.
+SP int sp_create_window(int id, const char *title, int width, int height,
+                        const char *url, const char *init_js, int transparent,
+                        int borderless);
+enum sp_window_command {
+  SP_DRAG = 1, SP_MINIMIZE = 2, SP_MAXIMIZE = 3, SP_RESTORE = 4,
+  SP_TOGGLE_MAXIMIZE = 5
+};
+SP void sp_window_action(int id, int action);
+#ifdef _WIN32
+// Physical client pixels. An empty rectangle removes the native hit target.
+SP void sp_maximize_region(int id, int left, int top, int right, int bottom,
+                           int toggle);
+#endif
 // Only serve https://sharpite.localhost/ on Windows; sharpite://localhost/ on
 // Mac and Linux. JS -> host string via window.chrome.webview.postMessage(str)
 // or window.webkit.messageHandlers.sharpite.postMessage(str) host -> JS run

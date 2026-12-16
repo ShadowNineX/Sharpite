@@ -33,19 +33,11 @@
     <None Remove="frontend/**" />
   </ItemGroup>
 
-  <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
+  <Target Name="SharpiteBindings"
           DependsOnTargets="ResolveReferences;GenerateGlobalUsings"
           Condition="'$(DesignTimeBuild)' != 'true'">
-    <Warning Condition="'$(SharpiteFrontend)' == 'Razor' and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'"
-             Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
     <PropertyGroup>
       <_SpOut>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))</_SpOut>
-      <_SpDebug>false</_SpDebug>
-      <_SpDebug Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">true</_SpDebug>
-      <_SpObfuscate>false</_SpObfuscate>
-      <_SpMinify>false</_SpMinify>
-      <_SpObfuscate Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteObfuscateJavaScript)' == 'true'">true</_SpObfuscate>
-      <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
     </PropertyGroup>
     <MakeDir Directories="$(_SpOut)" />
     <WriteLinesToFile File="$(_SpOut)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -53,6 +45,21 @@
     <Error Condition="!Exists('$(_SpCompilerDeps)')" Text="Cannot locate the .NET SDK C# compiler dependencies at $(_SpCompilerDeps)." />
     <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;" />
     <Copy SourceFiles="$(_SpOut)/bindings.d.ts" DestinationFolder="$(BaseIntermediateOutputPath)Sharpite/types" SkipUnchangedFiles="true" />
+    <Message Importance="High" Condition="'$(SharpiteBindingsOnly)' == 'true'" Text="Sharpite bindings written to $(BaseIntermediateOutputPath)Sharpite/types/bindings.d.ts" />
+  </Target>
+
+  <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
+          DependsOnTargets="SharpiteBindings" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Warning Condition="'$(SharpiteFrontend)' == 'Razor' and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'"
+             Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
+    <PropertyGroup>
+      <_SpDebug>false</_SpDebug>
+      <_SpDebug Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">true</_SpDebug>
+      <_SpObfuscate>false</_SpObfuscate>
+      <_SpMinify>false</_SpMinify>
+      <_SpObfuscate Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteObfuscateJavaScript)' == 'true'">true</_SpObfuscate>
+      <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
+    </PropertyGroup>
     <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;" />
     <ItemGroup>
       <Compile Include="$(_SpOut)/Bindings.g.cs" />
@@ -72,7 +79,7 @@
   <Target Name="SharpiteRun" AfterTargets="ComputeRunArguments" Condition="'$(Configuration)' == 'Debug' and '$(SharpiteDirect)' != 'true' and '$(DotNetWatch)' != 'true'">
     <PropertyGroup>
       <RunCommand>dotnet</RunCommand>
-      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(TargetPath)&quot;</RunArguments>
+      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(TargetPath)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot;</RunArguments>
       <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     </PropertyGroup>
   </Target>

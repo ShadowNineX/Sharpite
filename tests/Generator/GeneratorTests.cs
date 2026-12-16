@@ -9,13 +9,24 @@ namespace Sharpite.Generator.Tests;
 public sealed class GeneratorTests
 {
     private const string Contract = """
+        #nullable enable
         using Sharpite;
         /// <summary>Theme contract.</summary>
         public interface IThemeSettings {
-            /// <summary>Reads the theme.</summary>
+            /// <summary>Reads the current theme.</summary>
+            /// <returns>The selected theme.</returns>
             [JsName("theme")] Theme GetTheme();
             /// <summary>Private method.</summary>
             [JsIgnore] void Secret();
+        }
+        /// <summary>Theme service implementation.</summary>
+        public sealed class ThemeSettings : IThemeSettings {
+            /// <summary>Reads the theme.</summary><returns>The theme.</returns>
+            public Theme GetTheme() => new("dark", 1);
+            /// <summary>Clears data.</summary>
+            public void Secret() { }
+            /// <summary>Implementation-only method.</summary>
+            public string OnlyImplementation() => "private";
         }
         /// <summary>Theme value.</summary><param name="Name">Name.</param><param name="Size">Size.</param>
         public sealed record Theme(string Name, int Size);
@@ -23,21 +34,43 @@ public sealed class GeneratorTests
         public sealed record Progress(int Percent) : IEvent;
         /// <summary>Selection request.</summary>
         public sealed record GetText : IRequest<string>;
+        /// <summary>Base data.</summary>
+        public class BaseData {
+            /// <summary>Identifier.</summary>
+            public int Id { get; set; }
+            /// <summary>Base property with a hidden getter.</summary>
+            public int Visible { get; set; }
+            /// <summary>Base property hidden by a public setter-only property.</summary>
+            public int SetterOnly { get; set; }
+        }
+        /// <summary>Nullable data.</summary>
+        public sealed class NullableData : BaseData {
+            private new int Visible { get; set; }
+            /// <summary>A public property whose getter is not public.</summary>
+            public new int SetterOnly { private get; set; }
+            /// <summary>Optional text.</summary>
+            public string? Text { get; set; }
+            /// <summary>Optional number.</summary>
+            public int? Number { get; set; }
+        }
         /// <summary>Theme tone.</summary>
         public enum Tone {
             /// <summary>Light.</summary>
             Light,
             /// <summary>Dark.</summary>
+            [System.Text.Json.Serialization.JsonStringEnumMemberName("dark-mode")]
             Dark
         }
         /// <summary>Explicit exports.</summary>
         public static class Greetings {
-            /// <summary>Returns the name.</summary><param name="name">Name.</param><returns>Name.</returns>
+            /// <summary>Returns the <see cref="System.String"/> name. Escape *&#47; and @internal.</summary><param name="name">The requested name.</param><returns>The greeting.</returns>
             [JsFunction] public static string Greet(string name) => name;
             /// <summary>Returns the value.</summary><param name="value">Value.</param><returns>Value.</returns>
             [JsFunction] public static long Echo(long value) => value;
             /// <summary>Returns the tone.</summary><param name="value">Tone.</param><returns>Tone.</returns>
             [JsFunction] public static Tone EchoTone(Tone value) => value;
+            /// <summary>Returns the data.</summary><param name="data">Input.</param><returns>Data.</returns>
+            [JsFunction] public static NullableData? EchoData(NullableData? data) => data;
             /// <summary>Maps a sequence to a dictionary of base64 values.</summary>
             /// <param name="class">Keys.</param>
             [JsFunction] public static System.Collections.Generic.IReadOnlyDictionary<string, byte[]> Files(
@@ -47,7 +80,9 @@ public sealed class GeneratorTests
         /// <summary>Exposure setup.</summary>
         public static class Setup {
             /// <summary>Registers the service.</summary><param name="builder">Builder.</param>
-            public static void Register(SharpiteBuilder builder) => builder.Expose<IThemeSettings>();
+            public static void Register(SharpiteBuilder builder) {
+                builder.Expose<IThemeSettings, ThemeSettings>();
+            }
         }
         """;
 
@@ -64,7 +99,23 @@ public sealed class GeneratorTests
             </Project>
             """;
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "Fixture.csproj"), project, TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "Main.cs"), "internal static class Program { private static void Main() {} }", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "Main.cs"), """
+            using System;
+            using System.Text.Json;
+            internal static class Program {
+                private static void Main() {
+                    var value = new NullableData { Id = 42, Text = null, Number = null };
+                    ((BaseData)value).Visible = 7;
+                    var json = JsonSerializer.SerializeToElement(value, SharpiteJsonContext.Default.Options.GetTypeInfo<NullableData>());
+                    if (json.GetProperty("id").GetInt32() != 42 || json.GetProperty("text").ValueKind != JsonValueKind.Null ||
+                        json.GetProperty("number").ValueKind != JsonValueKind.Null || json.GetProperty("visible").GetInt32() != 7)
+                        throw new Exception("Unexpected DTO JSON.");
+                    if (json.TryGetProperty("setterOnly", out _)) throw new Exception("Unexpected hidden property.");
+                    var tone = JsonSerializer.SerializeToElement(Tone.Dark, SharpiteJsonContext.Default.Options.GetTypeInfo<Tone>());
+                    if (tone.GetString() != "dark-mode") throw new Exception("Unexpected enum JSON.");
+                }
+            }
+            """, TestContext.Current.CancellationToken);
         var result = await Run("dotnet", fixture.Path, "build", "Fixture.csproj", "-m:1", "-p:NuGetAudit=false", "-p:UseSharedCompilation=false");
         Assert.True(result.ExitCode == 0, result.Output);
         result = await Run("dotnet", fixture.Path, Path.Combine(fixture.Path, "bin", "Debug", "net11.0", "Fixture.dll"));
@@ -80,9 +131,18 @@ public sealed class GeneratorTests
         var declarations = await File.ReadAllTextAsync(Path.Combine(fixture.Path, "bindings.d.ts"), TestContext.Current.CancellationToken);
         Assert.Contains("theme(): Promise<{ \"name\": string; \"size\": number }>", declarations);
         Assert.Contains("echo(value: string): Promise<string>", declarations);
-        Assert.Contains("echoTone(value: \"Light\" | \"Dark\"): Promise<\"Light\" | \"Dark\">", declarations);
+        Assert.Contains("echoTone(value: \"Light\" | \"dark-mode\"): Promise<\"Light\" | \"dark-mode\">", declarations);
+        Assert.Contains("\"visible\": number", declarations);
+        Assert.DoesNotContain("setterOnly", declarations);
         Assert.Contains("progress:", declarations);
         Assert.Contains("getText:", declarations);
+        Assert.Contains(" * Returns the System.String name. Escape * / and &#64;internal.", declarations);
+        Assert.Contains(" * @param name The requested name.", declarations);
+        Assert.Contains(" * @param _class Keys.", declarations);
+        Assert.Contains(" * @returns The greeting.", declarations);
+        Assert.Contains("   * Reads the current theme.", declarations);
+        Assert.Contains("   * @returns The selected theme.", declarations);
+        Assert.DoesNotContain("onlyImplementation", declarations);
         Assert.DoesNotContain("secret", declarations, StringComparison.OrdinalIgnoreCase);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "package.json"), "{\"type\":\"module\"}", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mjs"), """
@@ -126,7 +186,25 @@ public sealed class GeneratorTests
             """);
         Assert.NotEqual(0, fixture.Result.ExitCode);
         Assert.Contains("Duplicate export 'same'", fixture.Result.Output);
-        Assert.Contains("Contract.cs", fixture.Result.Output);
+        Assert.Contains("Contract.cs:3:", fixture.Result.Output);
+        Assert.Contains("Contract.cs:4:", fixture.Result.Output);
+    }
+
+    /// <summary>Rejects permission names shared by a function and an event or request.</summary>
+    /// <param name="marker">The framework message interface.</param>
+    [Theory]
+    [InlineData("IEvent")]
+    [InlineData("IRequest<string>")]
+    public async Task MessageAndMethodWireNamesMustBeDistinct(string marker)
+    {
+        var fixture = await Generate($$"""
+            using Sharpite;
+            public sealed record Refresh : {{marker}};
+            public static class Api { [JsFunction] public static void Refresh() { } }
+            """);
+        Assert.NotEqual(0, fixture.Result.ExitCode);
+        Assert.Contains("Duplicate wire name 'refresh'", fixture.Result.Output);
+        Assert.Equal(2, fixture.Result.Output.Split("Contract.cs", StringSplitOptions.None).Length - 1);
     }
 
     /// <summary>Exposes concrete methods once and ignores unrelated APIs with similar names.</summary>
@@ -174,6 +252,52 @@ public sealed class GeneratorTests
         Assert.Contains("Method(\"read\", typeof(global::Thing), true,", dispatcher);
     }
 
+    /// <summary>Models inherited, nullable, and conditionally serialized properties accurately.</summary>
+    [Fact]
+    public async Task NullableAndInheritedDtoPropertiesMatchJson()
+    {
+        var fixture = await Generate("""
+            #nullable enable
+            using Sharpite;
+            using System.Text.Json.Serialization;
+            public class BaseDto { public int Id { get; set; } }
+            public sealed class ChildDto : BaseDto {
+                public string? Name { get; set; }
+                public int? Count { get; set; }
+                [JsonIgnore(Condition = JsonIgnoreCondition.Never)] public string Kept { get; set; } = "";
+                [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Optional { get; set; }
+            }
+            public static class Api {
+                [JsFunction] public static ChildDto Echo(ChildDto value, string @class, string _class) => value;
+            }
+            """);
+        Assert.True(fixture.Result.ExitCode == 0, fixture.Result.Output);
+        var declarations = await File.ReadAllTextAsync(Path.Combine(fixture.Path, "bindings.d.ts"), TestContext.Current.CancellationToken);
+        Assert.Contains("\"id\": number", declarations);
+        Assert.Contains("\"name\": string | null", declarations);
+        Assert.Contains("\"count\": number | null", declarations);
+        Assert.Contains("\"kept\": string", declarations);
+        Assert.Contains("\"optional\"?: string | null", declarations);
+        Assert.Contains("_class: string, __class: string", declarations);
+    }
+
+    /// <summary>Rejects shapes whose JSON representation cannot be described faithfully.</summary>
+    /// <param name="declaration">The unsupported contract declaration.</param>
+    /// <param name="diagnostic">Text identifying the rejected shape.</param>
+    [Theory]
+    [InlineData("[System.Flags] public enum Bad { A = 1, B = 2 }", "Flags enum")]
+    [InlineData("public class Bad { [System.Text.Json.Serialization.JsonPropertyName(\"x\")] public int A { get; set; } [System.Text.Json.Serialization.JsonPropertyName(\"x\")] public int B { get; set; } }", "Conflicting JSON property")]
+    [InlineData("public class Bad { [System.Text.Json.Serialization.JsonExtensionData] public System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement> Extra { get; set; } = new(); }", "Custom JSON handling")]
+    [InlineData("[System.Text.Json.Serialization.JsonNumberHandling(System.Text.Json.Serialization.JsonNumberHandling.WriteAsString)] public class Bad { public int Value { get; set; } }", "Unsupported JsonNumberHandling")]
+    [InlineData("public class Bad { [System.Text.Json.Serialization.JsonNumberHandling(System.Text.Json.Serialization.JsonNumberHandling.WriteAsString)] public int Value { get; set; } }", "Unsupported JsonNumberHandling")]
+    [InlineData("[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<Bad>))] public enum Bad { A, B }", "Custom JSON converter on enum")]
+    public async Task UnsupportedJsonShapesProduceDiagnostics(string declaration, string diagnostic)
+    {
+        var fixture = await Generate($"using Sharpite; {declaration} public static class Api {{ [JsFunction] public static Bad Echo(Bad value) => value; }}");
+        Assert.NotEqual(0, fixture.Result.ExitCode);
+        Assert.Contains(diagnostic, fixture.Result.Output);
+    }
+
     /// <summary>Proves the repository build rejects undocumented public API and accepts a documented type.</summary>
     [Fact]
     public async Task MissingXmlDocumentationIsAnError()
@@ -183,6 +307,7 @@ public sealed class GeneratorTests
         var token = TestContext.Current.CancellationToken;
         var source = Path.Combine(path, "Api.cs");
         await File.WriteAllTextAsync(Path.Combine(path, "Docs.csproj"), """<Project Sdk="Microsoft.NET.Sdk" />""", token);
+        await File.WriteAllTextAsync(Path.Combine(path, "NuGet.Config"), "<configuration><packageSources><clear /></packageSources></configuration>", token);
         await File.WriteAllTextAsync(source, "public sealed class Undocumented { }", token);
         var invalid = await Run("dotnet", path, "build", "Docs.csproj", "-p:UseSharedCompilation=false");
         Assert.NotEqual(0, invalid.ExitCode);
@@ -210,6 +335,7 @@ public sealed class GeneratorTests
     {
         var path = Path.Combine(Root, "tests", "Generator", "obj", "fixture-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
+        await File.WriteAllTextAsync(Path.Combine(path, "NuGet.Config"), "<configuration><packageSources><clear /></packageSources></configuration>");
         var sourcePath = Path.Combine(path, "Contract.cs");
         await File.WriteAllTextAsync(sourcePath, source);
         await File.WriteAllLinesAsync(Path.Combine(path, "sources.txt"), [sourcePath]);

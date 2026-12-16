@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -43,7 +44,17 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     /// <param name="name">Window name.</param>
     /// <returns>The open window.</returns>
     /// <exception cref="InvalidOperationException">No open window has that name.</exception>
-    public Window GetWindow(string name) => windows.Values.First(w => w.Name == name);
+    public Window GetWindow(string name) => TryGetWindow(name, out var window) ? window
+        : throw new InvalidOperationException($"No open window named '{name}'.");
+    /// <summary>Looks up a window that may already have closed.</summary>
+    /// <param name="name">Window name.</param>
+    /// <param name="window">The open window, or <see langword="null"/> when it is absent.</param>
+    /// <returns>Whether a window with that name is open.</returns>
+    public bool TryGetWindow(string name, [NotNullWhen(true)] out Window? window)
+    {
+        window = windows.Values.FirstOrDefault(w => w.Name == name);
+        return window is not null;
+    }
     /// <summary>Occurs when a window finishes navigating to its current document.</summary>
     public event Action<Window>? WindowReady;
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
@@ -154,14 +165,32 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
         return Create(options);
     }
 
-    private Window Create(WindowOptions options)
+    private Window Create(WindowOptions options) =>
+        Create(options, static window => window.Create(), Native.sp_menu, Native.sp_close);
+
+    internal Window Create(WindowOptions options, Action<Window> open, Func<int, string, int> attachMenu, Action<int> close)
     {
-        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory);
+        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, assets?.DevServer);
+        // Creation can call back into the host synchronously.
         windows[window.Id] = window;
-        window.Create();
-        if (options.Items is { } menu && Native.sp_menu(window.Id, menu.Labels) == 0)
-            throw new InvalidOperationException("Could not attach the window menu.");
-        return window;
+        var opened = false;
+        try
+        {
+            open(window);
+            opened = true;
+            if (options.Items is { } menu && attachMenu(window.Id, menu.Labels) == 0)
+                throw new InvalidOperationException("Could not attach the window menu.");
+            return window;
+        }
+        catch
+        {
+            if (windows.TryRemove(window.Id, out _))
+            {
+                window.EndDocument();
+                if (opened) close(window.Id);
+            }
+            throw;
+        }
     }
 
     /// <summary>Runs an action on the UI thread, immediately when already on it or by posting it otherwise.</summary>
@@ -251,11 +280,18 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
         if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
         switch (kind)
         {
-            case 2: return window.Navigate(value) ? 0 : 1;
+            case 2: return window.CanNavigate(value) ? 0 : 1;
+            case 11: window.Committed(value); break;
+            case 14: window.MaximizeHover(value); break;
+            case 12 or 13:
+                Console.Error.WriteLine($"Sharpite ({window.Name}): {value}");
+                window.NavigationFailed(provisional: kind == 13);
+                if (window.LoadFailed) Post(() => { if (window.LoadFailed) Native.sp_close(id); });
+                break;
             case 3: window.Loaded(value); break;
             case 4: window.Receive(value, source); break;
             case 5:
-                if (!quitting && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
+                if (!quitting && !window.LoadFailed && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
                 {
                     window.Hide();
                     return 1;
@@ -264,9 +300,14 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
             case 6:
                 windows.TryRemove(id, out _);
                 window.EndDocument();
-                if (windows.Count == 0 && !quitting) Quit();
+                if (windows.IsEmpty && !quitting)
+                {
+                    if (window.LoadFailed) Environment.ExitCode = 1;
+                    Quit();
+                }
                 break;
             case 8:
+                window.EndDocument();
                 Console.Error.WriteLine($"Sharpite ({window.Name}): {value}");
                 Environment.ExitCode = 1;
                 Quit();
@@ -311,10 +352,10 @@ public sealed class SharpiteApp : IDisposable, IAsyncDisposable
     /// <returns>A task representing disposal.</returns>
     public async ValueTask DisposeAsync()
     {
+        await using var provider = services.ConfigureAwait(false);
+        using var lifetime = stopped;
+        using var store = assets;
         await Task.WhenAll(disposals).ConfigureAwait(false);
-        assets?.Dispose();
-        stopped.Dispose();
-        await services.DisposeAsync().ConfigureAwait(false);
     }
     /// <summary>Disposes retired document scopes, assets, and the root service provider.</summary>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();

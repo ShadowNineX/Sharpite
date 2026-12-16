@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "paths": { "/sharpite/bindings.js": ["../obj/Sharpite/types/bindings.d.ts"] }
+  },
+  "include": ["main.js"]
+}

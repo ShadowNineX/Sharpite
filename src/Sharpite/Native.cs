@@ -11,7 +11,10 @@ internal static unsafe partial class Native
     internal static partial int sp_init(delegate* unmanaged<int, int, byte*, byte*, int> events,
         delegate* unmanaged<int, byte*, nint, delegate* unmanaged<nint, int, byte*, byte*, int, void>, void> assets);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_create(int id, string title, int width, int height, string url, string initJs);
+    internal static partial int sp_create_window(int id, string title, int width, int height, string url,
+        string initJs, int transparent, int borderless);
+    [LibraryImport(Library)] internal static partial void sp_window_action(int id, WindowAction action);
+    [LibraryImport(Library)] internal static partial void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_send(int id, string message);
     [LibraryImport(Library)] internal static partial void sp_run();

@@ -5,12 +5,19 @@
     <Version>0.1.0</Version>
     <PackageType>Template</PackageType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <_ViteArchive>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'sharpite-vite.tgz'))</_ViteArchive>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="**/*" />
     <Content Include="content/**/*" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/dist/**" Pack="true" PackagePath="content/" />
+    <None Include="$(_ViteArchive)" Pack="true" PackagePath="content/vite/frontend/vendor/sharpite-vite.tgz" />
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
+  <Target Name="PackVitePlugin" BeforeTargets="_GetPackageFiles">
+    <Error Condition="!Exists('../web/vite/dist/dev.js')" Text="Build the Sharpite Vite plugin first with 'bun run --cwd web build'." />
+    <MakeDir Directories="$(BaseIntermediateOutputPath)" />
+    <Exec WorkingDirectory="../web/vite" Command="bun pm pack --quiet --ignore-scripts --filename &quot;$(_ViteArchive)&quot;" />
+  </Target>
 </Project>

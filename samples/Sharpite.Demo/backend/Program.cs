@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 
 var builder = SharpiteApp.CreateBuilder(args)
-    .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770))
+    .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).Borderless(args.Contains("--borderless")))
     .Expose<IDemoService>();
+if (args.Contains("--transparent"))
+    builder.MainWindow(window => window.TransparentBackground().Navigate("/?transparent"));
 builder.Services.AddSingleton<DemoService>();
 builder.Services.AddSingleton<IDemoService>(sp => sp.GetRequiredService<DemoService>());
 
@@ -71,14 +73,19 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         {
             if (Environment.GetCommandLineArgs().Contains("--two-windows"))
             {
-                app.Dispatch(() => app.OpenWindow("preview", window =>
-                    window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview")));
+                app.Dispatch(() =>
+                {
+                    app.OpenWindow("transient", window => window.Navigate("/?transient")).Close();
+                    app.OpenWindow("preview", window =>
+                        window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview"));
+                });
                 return;
             }
         }
         else if (value == "preview" && Environment.GetCommandLineArgs().Contains("--two-windows"))
         {
             var preview = app.GetWindow("preview");
+            await WaitForTransientCloseAsync();
             await app.BroadcastAsync(new Pulse("All"));
             await preview.EmitAsync(new Pulse("Preview"));
             var states = await Task.WhenAll(
@@ -91,6 +98,16 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         Console.WriteLine("PASS: native webview, generated C# call, broadcast and typed frontend request");
         Environment.ExitCode = 0;
         app.Quit();
+    }
+
+    private async Task WaitForTransientCloseAsync()
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (!app.TryGetWindow("transient", out _)) return;
+            await Task.Delay(25);
+        }
+        throw new TimeoutException("The startup window did not close.");
     }
 }
 

@@ -17,7 +17,7 @@
   },
   "sources": [
     { "source": "./html/", "target": "./", "condition": "(frontend == \"html\")" },
-    { "source": "./vite/", "target": "./", "condition": "(frontend == \"vite\")" },
+    { "source": "./vite/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"vite\")" },
     { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" }
   ],
   "primaryOutputs": [{ "path": "StarterProject.csproj" }]

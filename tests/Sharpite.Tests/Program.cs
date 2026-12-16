@@ -16,6 +16,7 @@ public sealed class ManagedRuntimeTests
         GeneratedBindings.Method("test.service.read", typeof(Service), false, (sp, args, ct) => ValueTask.FromResult(JsonSerializer.SerializeToElement(sp.GetRequiredService<Service>().Value)));
         GeneratedBindings.Method("test.explicit", null, true, (sp, args, ct) => ValueTask.FromResult(JsonSerializer.SerializeToElement("explicit")));
         GeneratedBindings.Method("test.scope", typeof(DisposableService), false, (sp, args, ct) => { _ = sp.GetRequiredService<DisposableService>(); return ValueTask.FromResult(Json("null")); });
+        GeneratedBindings.Method("test.cancel", null, true, (sp, _, token) => sp.GetRequiredService<CancellationProbe>().RunAsync(token));
         GeneratedBindings.Event<TestEvent>("test.event", Info<TestEvent>());
         GeneratedBindings.Request<TestRequest, string>("test.request", Info<TestRequest>(), Info<string>());
     }
@@ -33,11 +34,13 @@ public sealed class ManagedRuntimeTests
         }
         return result;
     }
-    static (Document Doc, ConcurrentQueue<Envelope> Sent) Create(IServiceProvider services, IReadOnlySet<Type> exposed, IReadOnlySet<string>? grants = null)
+    static (Document Doc, ConcurrentQueue<Envelope> Sent) Create(IServiceProvider services, IReadOnlySet<Type> exposed,
+        IReadOnlySet<string>? grants = null, TimeProvider? clock = null)
     {
         var sent = new ConcurrentQueue<Envelope>();
         var actions = DispatchQueues.GetValue(sent, _ => new());
-        return (new Document(services, exposed, grants, "doc-1", action => actions.Enqueue(action), json => sent.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!)), sent);
+        return (new Document(services, exposed, grants, "doc-1", action => actions.Enqueue(action),
+            json => sent.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), clock), sent);
     }
     /// <summary>Checks explicit exports, DI exposure and per-origin grants.</summary>
     [Fact]
@@ -86,6 +89,21 @@ public sealed class ManagedRuntimeTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => second.RequestAsync(new TestRequest(5), TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
         await first.EndAsync(); await second.EndAsync();
     }
+    /// <summary>An invalid deadline must not start a frontend handler with side effects.</summary>
+    [Fact]
+    public async Task InvalidDeadlineDoesNotSend()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var (doc, sent) = Create(services, new HashSet<Type>());
+        var token = TestContext.Current.CancellationToken;
+        var request = new TestRequest(1);
+        foreach (var timeout in new[] { TimeSpan.FromMilliseconds(-2), TimeSpan.MaxValue })
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => doc.RequestAsync(request, timeout, token));
+        await Assert.ThrowsAsync<TimeoutException>(() => doc.RequestAsync(request, TimeSpan.Zero, token));
+        Assert.Empty(sent);
+        await doc.EndAsync();
+    }
+
     /// <summary>Checks that retiring a document cancels work and disposes its scope.</summary>
     [Fact]
     public async Task DocumentRetirement()
@@ -101,6 +119,37 @@ public sealed class ManagedRuntimeTests
         doc.Emit(new TestEvent("late")); Assert.True(sent.IsEmpty, "retired document sent a stale message");
         await services.DisposeAsync();
     }
+    /// <summary>Retirement waits for a running cancellation callback before disposing its scope.</summary>
+    /// <param name="deadline">Whether to expire the deadline instead of sending cancellation.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetirementWaitsForCancellationCallbacks(bool deadline)
+    {
+        var probe = new CancellationProbe();
+        var clock = new ManualDeadline();
+        await using var services = new ServiceCollection().AddScoped(_ => probe).BuildServiceProvider();
+        var (doc, sent) = Create(services, new HashSet<Type>(), clock: clock);
+        var token = TestContext.Current.CancellationToken;
+        doc.Receive(new("invoke", "test.cancel", 10, Json("[]")));
+        await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        doc.Receive(new("cancel", "test.explicit", 10));
+        Assert.False(probe.Token.IsCancellationRequested);
+        if (deadline) clock.Expire();
+        else doc.Receive(new("cancel", "test.cancel", 10));
+        try
+        {
+            Assert.Equal("cancelled", (await Next(sent)).Error);
+            var retirement = doc.EndAsync();
+            Assert.False(retirement.IsCompleted);
+            Assert.False(probe.Disposed);
+            probe.Release.Set();
+            await retirement.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.True(probe.Disposed);
+        }
+        finally { probe.Release.Set(); }
+    }
+
     /// <summary>Checks embedded and external asset delivery and validation.</summary>
     [Fact]
     public Task AssetDelivery()
@@ -109,7 +158,7 @@ public sealed class ManagedRuntimeTests
         using (var zip = new ZipArchive(zipBytes, ZipArchiveMode.Create, true))
         { foreach (var (name, text) in new[] { ("index.html", "shell"), ("dir/index.html", "nested"), ("app.js", "script") }) { using var writer = new StreamWriter(zip.CreateEntry(name).Open()); writer.Write(text); } }
         zipBytes.Position = 0;
-        using var assets = new AssetStore(zipBytes, "", "Embedded", "v1", true, false);
+        using var assets = new AssetStore(zipBytes, "", "Embedded", "v1", true);
         Asset Get(string p) => assets.Serve(new Uri("https://sharpite.localhost/" + p));
         Assert.True(Encoding.UTF8.GetString(Get("").Bytes) == "shell", "root index missing");
         Assert.True(Get("app.js?x=1").Mime == "text/javascript", "query must not affect asset lookup");
@@ -122,10 +171,10 @@ public sealed class ManagedRuntimeTests
             var dir = Path.Combine(root, "frontend"); Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "index.html"), "external");
             File.WriteAllText(Path.Combine(dir, AssetStore.IndexFile), "v1\nindex.html\n");
-            using var external = new AssetStore(null, root, "External", "v1", false, false);
+            using var external = new AssetStore(null, root, "External", "v1", false);
             Assert.True(Encoding.UTF8.GetString(external.Read("index.html")!) == "external", "external asset not served");
             Assert.True(external.Read("../index.html") is null, "external traversal accepted");
-            Assert.Throws<InvalidDataException>(() => new AssetStore(null, root, "External", "v2", false, false));
+            Assert.Throws<InvalidDataException>(() => new AssetStore(null, root, "External", "v2", false));
         }
         finally { Directory.Delete(root, true); }
         return Task.CompletedTask;
@@ -180,11 +229,43 @@ public sealed class ManagedRuntimeTests
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
         { using var writer = new StreamWriter(zip.CreateEntry("index.html").Open()); writer.Write("ok"); }
         bytes.Position = 0;
-        using var assets = new AssetStore(bytes, "", "Embedded", "v1", false, false);
+        using var assets = new AssetStore(bytes, "", "Embedded", "v1", false);
         Assert.Null(assets.Read(path));
     }
 }
 sealed class Service { public string Value => "scoped"; }
 sealed class DisposableService : IDisposable { public static bool Disposed; public void Dispose() => Disposed = true; }
+sealed class ManualDeadline : TimeProvider
+{
+    public Action Expire { get; private set; } = null!;
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), dueTime);
+        Expire = () => callback(state);
+        return System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+}
+sealed class CancellationProbe : IDisposable
+{
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public ManualResetEventSlim Release { get; } = new();
+    public CancellationToken Token { get; private set; }
+    public bool Disposed { get; private set; }
+
+    public async ValueTask<JsonElement> RunAsync(CancellationToken token)
+    {
+        Token = token;
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        token.Register(() =>
+        {
+            cancelled.TrySetCanceled(token);
+            Release.Wait(TimeSpan.FromSeconds(10));
+        });
+        Started.SetResult();
+        await cancelled.Task;
+        return default;
+    }
+    public void Dispose() => Disposed = true;
+}
 sealed record TestEvent(string Value) : IEvent;
 sealed record TestRequest(int Value) : IRequest<string>;

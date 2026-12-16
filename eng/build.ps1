@@ -34,7 +34,7 @@ try {
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo') {
             dotnet run --project "samples/$app" --no-build -- --smoke
         }
-        dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --two-windows
+        dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --two-windows --transparent --borderless
     }
 
     if ($Pack) {

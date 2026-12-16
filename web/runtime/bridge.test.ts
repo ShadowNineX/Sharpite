@@ -13,6 +13,7 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'event', id: 0, data: [1, 2] },
     { ...call, kind: 'razor', id: 0, name: '', data: 'ipc' },
     { ...call, kind: 'navigate', id: 0, name: '', data: '/settings' },
+    { ...call, kind: 'maximize-hover', id: 0, name: 'enter' },
   ])('accepts a valid $kind envelope', message => {
     expect(readHostMessage(JSON.stringify(message))).toEqual(message);
   });
@@ -29,6 +30,7 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'event', id: 0, documentId: '', data: 1 },
     { ...call, kind: 'navigate', name: '', id: 0, data: 1 },
     { ...call, kind: 'razor', name: '', id: 0, data: {} },
+    { ...call, kind: 'maximize-hover', id: 0, name: 'click' },
     { ...call, kind: 'unexpected', data: true },
   ])('ignores malformed $kind envelopes', message => {
     expect(readHostMessage(JSON.stringify(message))).toBeUndefined();
@@ -44,25 +46,119 @@ describe('TypeBox host protocol', () => {
 // Exercise the exact classic script embedded in the .NET assembly without a DOM dependency.
 const bundle = readFileSync(new URL('../dist/runtime/bridge.js', import.meta.url), 'utf8');
 
-function createBridge() {
+function createBridge(razor = false) {
   const postMessage = vi.fn<(text: string) => void>();
   const window = { chrome: { webview: { postMessage } }, get top() { return this; } };
+  const reload = vi.fn();
+  let pageShow!: (event: { persisted: boolean }) => void;
   const context = {
     window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder,
-    SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false,
+    addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
+    location: { reload },
+    SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: razor, SHARPITE_BORDERLESS: false,
   };
   runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
   const bridge = context as typeof context & {
-    __sharpite: { invoke(name: string, args: unknown[]): Promise<unknown> };
+    __sharpite: {
+      invoke(name: string, args: unknown[]): Promise<unknown>;
+      on(name: string, handler: () => void): () => void;
+      handle(name: string, handler: () => unknown): () => void;
+    };
     __sharpiteReceive(text: unknown): void;
   };
   const result = bridge.__sharpite.invoke('greet', ['Ada']);
   const invocation = JSON.parse(postMessage.mock.lastCall![0]);
   const reply = { name: invocation.name, id: invocation.id, documentId: invocation.documentId, kind: 'reply' };
-  return { receive: bridge.__sharpiteReceive, reply, result };
+  return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload };
 }
 
 describe('bundled webview bridge', () => {
+  it('only enables custom title bar actions for opted-in windows and trusted input', () => {
+    class Element {
+      constructor(readonly control = "drag", readonly interactive = false) {}
+      getAttribute() { return null; }
+      hasAttribute() { return false; }
+      matches(selector: string) { return selector.includes("button") && this.interactive; }
+    }
+    const listeners = new Map<string, (event: unknown) => void>();
+    const messages: string[] = [];
+    const postMessage = (text: string) => {
+      const { kind, name } = JSON.parse(text);
+      if (kind === 'window') messages.push(name);
+    };
+    const start = (borderless: boolean) => {
+      const window = { chrome: { webview: { postMessage } }, get top() { return this; } };
+      runInNewContext(bundle, {
+        window, crypto, Element, TextEncoder, TextDecoder,
+        getComputedStyle: (element: Element) => ({ getPropertyValue: () => element.control }),
+        addEventListener: (name: string, handler: (event: unknown) => void) => listeners.set(name, handler),
+        SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: borderless,
+      });
+    };
+    start(false);
+    expect(listeners.has('mousedown')).toBe(false);
+    expect(listeners.has('click')).toBe(false);
+    start(true);
+    const input = { target: new Element(), button: 0, isTrusted: true, preventDefault: vi.fn() };
+    const down = listeners.get('mousedown')!;
+    const click = listeners.get('click')!;
+    down({ ...input, target: new Element("none", true) });
+    down({ ...input, target: new Element("drag", true) });
+    down({ ...input, target: new Element("no-drag") });
+    down({ ...input, target: new Element('minimize') });
+    down({ ...input, button: 2 });
+    click({ ...input, target: new Element('close'), isTrusted: false });
+    click({ ...input, target: new Element('quit') });
+    expect(messages).toEqual([]);
+    down(input);
+    down({ ...input, detail: 2 });
+    const actions = ['minimize', 'maximize', 'restore', 'toggle-maximize', 'close'];
+    for (const action of actions) click({ ...input, target: new Element(action) });
+    expect(messages).toEqual(['drag', 'toggle-maximize', ...actions]);
+  });
+
+  it('scales the Snap target, clears it under a modal and restores the current action', () => {
+    const listeners = new Map<string, () => void>();
+    const regions: unknown[] = [];
+    const postMessage = (text: string) => {
+      const { name, data } = JSON.parse(text);
+      if (name === 'maximize-region') regions.push(data);
+    };
+    const window = { devicePixelRatio: 2, chrome: { webview: { postMessage } }, get top() { return this; } };
+    const button = {
+      isConnected: true, control: 'toggle-maximize',
+      getAttribute: () => null, hasAttribute: () => false, matches: () => false, closest: () => null,
+      setAttribute: vi.fn(), removeAttribute: vi.fn(), querySelectorAll: () => [],
+      contains: (element: unknown): boolean => element === button,
+      getBoundingClientRect: () => ({ left: 15, top: 5, right: 65, bottom: 45, width: 50, height: 40 }),
+    };
+    let covered = false;
+    runInNewContext(bundle, {
+      window, crypto, TextEncoder, TextDecoder,
+      document: {
+        documentElement: button, createElement: () => ({}),
+        elementFromPoint: () => covered ? {} : button,
+      },
+      getComputedStyle: () => ({ getPropertyValue: () => button.control }),
+      addEventListener: (name: string, handler: () => void) => listeners.set(name, handler),
+      requestAnimationFrame: (refresh: () => void) => refresh(),
+      ResizeObserver: class { observe() {} unobserve() {} },
+      MutationObserver: class { observe() {} },
+      SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: true,
+    });
+    listeners.get('DOMContentLoaded')!();
+    listeners.get('scroll')!();
+    covered = true;
+    listeners.get('toggle')!();
+    button.control = 'maximize';
+    covered = false;
+    listeners.get('toggle')!();
+    button.isConnected = false;
+    listeners.get('resize')!();
+    const rectangle = { left: 30, top: 10, right: 130, bottom: 90 };
+    expect(regions).toEqual([{ ...rectangle, toggle: true }, undefined, { ...rectangle, toggle: false }, undefined]);
+  });
+
   it('retains the pending call until a valid reply matches the document, name and ID', async () => {
     const { receive, reply, result } = createBridge();
     receive('bad json');
@@ -78,5 +174,49 @@ describe('bundled webview bridge', () => {
     const { receive, reply, result } = createBridge();
     receive(JSON.stringify({ ...reply, error: 'forbidden' }));
     await expect(result).rejects.toThrow('forbidden');
+  });
+
+  it('reconnects a cached page and restores only active subscriptions', async () => {
+    const { client, result, reply, pageShow, receive, postMessage } = createBridge();
+    const handler = vi.fn();
+    client.on('pulse', handler);
+    client.on('removed', handler)();
+    postMessage.mockClear();
+    pageShow({ persisted: false });
+    expect(postMessage).not.toHaveBeenCalled();
+    pageShow({ persisted: true });
+    await expect(result).rejects.toThrow('document_replaced');
+    const messages = postMessage.mock.calls.map(([text]) => JSON.parse(text));
+    expect(messages.map(m => [m.kind, m.name])).toEqual([['hello', ''], ['subscribe', 'pulse']]);
+    const current = messages[0].documentId;
+    expect(current).not.toBe(reply.documentId);
+    expect(messages[1].documentId).toBe(current);
+    const pulse = { kind: 'event', name: 'pulse', id: 0, data: 'active' };
+    receive(JSON.stringify({ ...pulse, documentId: reply.documentId }));
+    receive(JSON.stringify({ ...pulse, documentId: current }));
+    expect(handler).toHaveBeenCalledExactlyOnceWith('active');
+  });
+
+  it('drops asynchronous results belonging to a previous session', async () => {
+    const { client, receive, reply, result, pageShow, postMessage } = createBridge();
+    let finish!: (value: string) => void;
+    const work = new Promise<string>(resolve => { finish = resolve; });
+    client.handle('read', () => work);
+    receive(JSON.stringify({ ...reply, kind: 'request', name: 'read', data: null }));
+    await Promise.resolve();
+    pageShow({ persisted: true });
+    await expect(result).rejects.toThrow('document_replaced');
+    postMessage.mockClear();
+    finish('old');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('reloads a cached Razor page so the component tree is rebuilt', async () => {
+    const { pageShow, reload, receive, reply, result } = createBridge(true);
+    receive(JSON.stringify({ ...reply, data: null }));
+    await result;
+    pageShow({ persisted: true });
+    expect(reload).toHaveBeenCalledOnce();
   });
 });

@@ -14,6 +14,7 @@ typedef struct {
   GtkWidget *menu;
   WebKitWebView *view;
   gboolean ready;
+  gboolean load_failed;
   gboolean privileged;
   char *origin;
 } Window;
@@ -141,12 +142,37 @@ static gboolean policy(WebKitWebView *v, WebKitPolicyDecision *decision,
 }
 static void load(WebKitWebView *v, WebKitLoadEvent e, gpointer data) {
   Window *w = data;
-  if (e == WEBKIT_LOAD_STARTED)
+  if (e == WEBKIT_LOAD_STARTED) {
+    w->load_failed = FALSE;
+  }
+  if (e == WEBKIT_LOAD_COMMITTED) {
     w->ready = FALSE;
-  if (e == WEBKIT_LOAD_FINISHED) {
+    emit(w->id, SP_COMMITTED, webkit_web_view_get_uri(v), NULL);
+  }
+  if (e == WEBKIT_LOAD_FINISHED && !w->load_failed) {
     w->ready = TRUE;
     emit(w->id, SP_READY, webkit_web_view_get_uri(v), NULL);
   }
+}
+static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event,
+                            const gchar *uri, GError *error, gpointer data) {
+  (void)view; (void)uri;
+  Window *w = data;
+  w->load_failed = TRUE;
+  if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) &&
+      !g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
+    emit(w->id, event == WEBKIT_LOAD_COMMITTED ? SP_LOAD_FAILED : SP_PROVISIONAL_FAILED,
+         error->message, NULL);
+  // Suppress WebKit's default error page so a provisional failure keeps the old document.
+  return TRUE;
+}
+static void process_terminated(WebKitWebView *view,
+                               WebKitWebProcessTerminationReason reason,
+                               gpointer data) {
+  (void)view; (void)reason;
+  Window *w = data;
+  w->ready = FALSE;
+  if (!quitting) emit(w->id, SP_ERROR, "WebKit web process terminated", NULL);
 }
 SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || !gtk_init_check(NULL, NULL))
@@ -158,8 +184,18 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
                                          "sharpite", scheme, NULL, NULL);
   return 1;
 }
-SP int sp_create(int id, const char *title, int width, int height,
-                 const char *url, const char *init_js) {
+static gboolean clear_window(GtkWidget *widget, cairo_t *cr, gpointer data) {
+  (void)widget; (void)data;
+  cairo_save(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0, 0, 0, 0);
+  cairo_paint(cr);
+  cairo_restore(cr);
+  return FALSE;
+}
+SP int sp_create_window(int id, const char *title, int width, int height,
+                        const char *url, const char *init_js, int transparent,
+                        int borderless) {
   if (!windows || id <= 0 || lookup(id) || !url)
     return 0;
   Window *w = g_new0(Window, 1);
@@ -171,6 +207,15 @@ SP int sp_create(int id, const char *title, int width, int height,
     w->privileged = TRUE;
   }
   w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  if (borderless)
+    gtk_window_set_decorated(GTK_WINDOW(w->window), FALSE);
+  if (transparent) {
+    GdkScreen *screen = gtk_widget_get_screen(w->window);
+    GdkVisual *visual = gdk_screen_get_rgba_visual(screen);
+    if (visual) gtk_widget_set_visual(w->window, visual);
+    gtk_widget_set_app_paintable(w->window, TRUE);
+    g_signal_connect(w->window, "draw", G_CALLBACK(clear_window), NULL);
+  }
   WebKitUserContentManager *m = webkit_user_content_manager_new();
   if (w->privileged) {
     webkit_user_content_manager_register_script_message_handler(m, "sharpite");
@@ -186,6 +231,10 @@ SP int sp_create(int id, const char *title, int width, int height,
   }
   w->view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(m));
   g_object_unref(m);
+  if (transparent) {
+    GdkRGBA clear = {0, 0, 0, 0};
+    webkit_web_view_set_background_color(w->view, &clear);
+  }
   g_object_set_data(G_OBJECT(w->view), "sharpite-window", w);
   gtk_window_set_title(GTK_WINDOW(w->window), title ? title : "");
   gtk_window_set_default_size(GTK_WINDOW(w->window), width, height);
@@ -196,6 +245,8 @@ SP int sp_create(int id, const char *title, int width, int height,
   g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
   g_signal_connect(w->view, "decide-policy", G_CALLBACK(policy), w);
   g_signal_connect(w->view, "load-changed", G_CALLBACK(load), w);
+  g_signal_connect(w->view, "load-failed", G_CALLBACK(load_failed), w);
+  g_signal_connect(w->view, "web-process-terminated", G_CALLBACK(process_terminated), w);
   g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
   gtk_widget_show_all(w->window);
   webkit_web_view_load_uri(w->view, url);
@@ -263,6 +314,37 @@ SP void sp_close(int id) {
   Window *w = lookup(id);
   if (w)
     gtk_window_close(GTK_WINDOW(w->window));
+}
+SP void sp_window_action(int id, int action) {
+  Window *w = lookup(id);
+  if (!w || quitting) return;
+  GtkWindow *window = GTK_WINDOW(w->window);
+  switch (action) {
+  case SP_DRAG: {
+    GdkWindow *surface = gtk_widget_get_window(w->window);
+    GdkDisplay *display = gtk_widget_get_display(w->window);
+    GdkSeat *seat = gdk_display_get_default_seat(display);
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!surface || !pointer) break;
+    GdkWindow *under_pointer = gdk_device_get_window_at_position(pointer, NULL, NULL);
+    if (!under_pointer || gdk_window_get_toplevel(under_pointer) != surface) break;
+    GdkModifierType state = 0;
+    gdk_device_get_state(pointer, surface, NULL, &state);
+    if (!(state & GDK_BUTTON1_MASK)) break;
+    gint x = 0, y = 0;
+    gdk_device_get_position(pointer, NULL, &x, &y);
+    gtk_window_begin_move_drag(window, 1, x, y, gtk_get_current_event_time());
+    break;
+  }
+  case SP_MINIMIZE: gtk_window_iconify(window); break;
+  case SP_MAXIMIZE: gtk_window_maximize(window); break;
+  case SP_RESTORE: gtk_window_deiconify(window); gtk_window_unmaximize(window); break;
+  case SP_TOGGLE_MAXIMIZE:
+    if (gtk_window_is_maximized(window)) gtk_window_unmaximize(window);
+    else gtk_window_maximize(window);
+    break;
+  default: break;
+  }
 }
 SP void sp_reload(int id) {
   Window *w = lookup(id);

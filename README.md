@@ -17,6 +17,26 @@ dotnet run --project samples/Sharpite.RazorDemo
 
 Run one demo at a time. The HTML demo can stay in the tray when closed. Use **Exit demo** or launch with `-- --no-tray` to quit on close. A packaged HTML or Razor app does not need Bun or Node.js for its normal build or launch.
 
+Try a [custom title bar and translucent background](docs/development.md#custom-windows) on Windows or Linux.
+
+```powershell
+dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray
+```
+
+## Start a project
+
+The [development guide](docs/development.md) walks through installing the local preview, creating an app, refreshing editor bindings and customizing windows. After installing the template, choose `html`, `vite` or `razor`. From the checkout, use the local preview feed for the first restore.
+
+```powershell
+$feed = (Resolve-Path ./artifacts/packages).Path
+dotnet new sharpite -n MyApp --frontend html -o ../MyApp
+Set-Location ../MyApp
+dotnet restore --source $feed --source https://api.nuget.org/v3/index.json
+dotnet run --no-restore
+```
+
+`sharpite dev` starts the same Debug workflow. Run `sharpite bindings` to refresh IntelliSense without opening a window. The Vite starter includes its matching plugin. Run `bun install --cwd frontend` once for that starter.
+
 ## Expose a C# method
 
 ```csharp
@@ -42,7 +62,7 @@ import { greet } from '/sharpite/bindings.js';
 document.querySelector('output').textContent = await greet('Alex');
 ```
 
-For Vite, import from `@sharpite/bindings`. For services, register with `builder.Services` and opt in with `builder.Expose<IMyService>()`. The [desktop example](samples/Sharpite.Demo/backend/Program.cs) also demonstrates events, frontend requests, dialogs and a custom tray menu.
+For Vite, import from `@sharpite/bindings`. Use `builder.Expose<IMyService, MyService>()` to register and expose a service in one call. For an existing registration, use `builder.Expose<IMyService>()`. The [desktop example](samples/Sharpite.Demo/backend/Program.cs) also demonstrates events, frontend requests, dialogs and a custom tray menu.
 
 ## Check the build
 

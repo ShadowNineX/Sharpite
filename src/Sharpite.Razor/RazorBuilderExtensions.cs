@@ -68,8 +68,8 @@ internal sealed class RazorComponentHost : WebViewManager, IComponentHost
         _ => null
     };
 
-    protected override void SendMessage(string message) => window.SendComponentMessage(message);
-    protected override void NavigateCore(Uri absoluteUri) => window.NavigateComponent(absoluteUri);
+    protected override void SendMessage(string message) => window.SendComponentMessage(this, message);
+    protected override void NavigateCore(Uri absoluteUri) => window.NavigateComponent(this, absoluteUri);
 
     private static byte[] LoadScript()
     {

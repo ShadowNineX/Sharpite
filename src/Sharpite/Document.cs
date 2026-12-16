@@ -9,24 +9,60 @@ namespace Sharpite;
 internal sealed record Envelope(string Kind, string Name = "", long Id = 0, JsonElement? Data = null,
     string? Error = null, string? DocumentId = null, string? Secret = null);
 
+internal readonly record struct MaximizeRegion(int Left, int Top, int Right, int Bottom, bool Toggle);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Envelope))]
+[JsonSerializable(typeof(MaximizeRegion))]
 [JsonSerializable(typeof(string))]
 internal partial class BridgeJson : JsonSerializerContext;
 
 /// <summary>One document owns one permission set, DI scope and correlation namespace.</summary>
 internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exposed,
-    IReadOnlySet<string>? grants, string id, Action<Action> post, Action<string> send)
+    IReadOnlySet<string>? grants, string id, Action<Action> post, Action<string> send, TimeProvider? clock = null)
 {
     private readonly AsyncServiceScope scope = services.CreateAsyncScope();
-    private readonly Dictionary<long, (CancellationTokenSource Source, Task Completion)> calls = [];
+    private readonly Dictionary<long, Invocation> calls = [];
+    private readonly List<Task> finishing = [];
     private readonly ConcurrentDictionary<long, (string Name, TaskCompletionSource<JsonElement> Reply)> requests = [];
     private readonly HashSet<string> subscriptions = new(StringComparer.Ordinal);
     private long nextRequest;
     private bool ended;
     internal string Id => id;
     private bool Allowed(string name) => !ended && (grants is null || grants.Contains(name));
+
+    private sealed class Invocation
+    {
+        private readonly ITimer deadline;
+        private readonly CancellationTokenSource source = new();
+        private readonly Task completion;
+        private Task? cancellation;
+        internal string Name { get; }
+
+        internal Invocation(string name, Func<CancellationToken, Task> invoke, TimeProvider clock)
+        {
+            Name = name;
+            deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this,
+                TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan);
+            completion = Task.Run(() => invoke(source.Token));
+        }
+
+        internal void Cancel()
+        {
+            // The deadline and an explicit cancellation can arrive concurrently.
+            lock (source) cancellation ??= source.CancelAsync();
+        }
+
+        internal async Task FinishAsync()
+        {
+            using (source)
+            {
+                await deadline.DisposeAsync().ConfigureAwait(false);
+                await Task.WhenAll(completion, cancellation ?? Task.CompletedTask).ConfigureAwait(false);
+            }
+        }
+    }
 
     internal void Send(Envelope message)
     {
@@ -48,7 +84,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             case "subscribe" when GeneratedBindings.IsEvent(name): subscriptions.Add(name); break;
             case "unsubscribe": subscriptions.Remove(name); break;
             case "cancel":
-                if (calls.TryGetValue(key, out var call)) _ = call.Source.CancelAsync();
+                if (calls.TryGetValue(key, out var call) && call.Name == name) call.Cancel();
                 break;
             case "invoke":
                 if (key <= 0 || calls.ContainsKey(key)) break;
@@ -58,9 +94,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                     Send(new("reply", name, key, Error: "invalid_call"));
                     return;
                 }
-                var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                var operation = Task.Run(() => InvokeAsync(target, args, key, name, cancellation.Token));
-                calls.Add(key, (cancellation, operation));
+                calls.Add(key, new(name, token => InvokeAsync(target, args, key, name, token), clock ?? TimeProvider.System));
                 break;
             case "result" or "failure":
                 if (!requests.TryGetValue(key, out var pending) || pending.Name != name) break;
@@ -89,7 +123,10 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
         post(() =>
         {
-            if (calls.Remove(key, out var call)) call.Source.Dispose();
+            if (!calls.Remove(key, out var call)) return;
+            var cleanup = call.FinishAsync();
+            finishing.RemoveAll(task => task.IsCompletedSuccessfully);
+            if (!cleanup.IsCompletedSuccessfully) finishing.Add(cleanup);
             if (Allowed(name)) Send(reply);
         });
     }
@@ -104,6 +141,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     internal async Task<TResult> RequestAsync<TResult>(IRequest<TResult> request, TimeSpan timeout, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
+        if (timeout != Timeout.InfiniteTimeSpan && (timeout < TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1))
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        if (timeout == TimeSpan.Zero) throw new TimeoutException();
         var binding = GeneratedBindings.Get(request.GetType());
         if (!Allowed(binding.Name)) throw new UnauthorizedAccessException("Request denied.");
         if (requests.Count >= 256) throw new InvalidOperationException("Too many pending requests.");
@@ -127,9 +167,8 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         foreach (var (Name, Reply) in requests.Values) Reply.TrySetCanceled();
         var active = calls.Values.ToArray();
         calls.Clear();
-        foreach (var (Source, Completion) in active) _ = Source.CancelAsync();
-        await Task.WhenAll(active.Select(c => c.Completion)).ConfigureAwait(false);
-        foreach (var (Source, Completion) in active) Source.Dispose();
-        await scope.DisposeAsync().ConfigureAwait(false);
+        await using var lifetime = scope.ConfigureAwait(false);
+        foreach (var call in active) call.Cancel();
+        await Task.WhenAll(finishing.Concat(active.Select(call => call.FinishAsync()))).ConfigureAwait(false);
     }
 }
