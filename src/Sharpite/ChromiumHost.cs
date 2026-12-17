@@ -20,53 +20,6 @@ internal partial class ChromiumJson : JsonSerializerContext;
 
 internal sealed record ChromiumWindow(string Parent, int Width, int Height, string Url, string Profile, bool Remote, string[] Origins);
 
-// Must match native/chromium/transport.hpp. Events 3 through 19 reuse the desktop ABI.
-internal enum BrowserCommand
-{
-    Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19,
-    Open = 100, Asset, Resize, Close, Send, Reload, Zoom, Back, Forward, Print, Inspect, Clear, History, Fatal
-}
-
-internal readonly record struct BrowserPacket(BrowserCommand Command, int WindowId, int Number, string Text, byte[] Data)
-{
-    internal const int MaxText = 4 * 1024 * 1024;
-    internal const int MaxAsset = 64 * 1024 * 1024;
-    private static void CheckLengths(int first, int second)
-    {
-        if (first is < 0 or > MaxText || second is < 0 or > MaxAsset)
-            throw new InvalidDataException("Invalid Chromium message length.");
-    }
-
-    internal static BrowserPacket Read(BinaryReader reader)
-    {
-        var command = (BrowserCommand)reader.ReadInt32();
-        var id = reader.ReadInt32();
-        var number = reader.ReadInt32();
-        var first = reader.ReadInt32();
-        var second = reader.ReadInt32();
-        CheckLengths(first, second);
-        var text = new byte[first];
-        var data = new byte[second];
-        reader.BaseStream.ReadExactly(text);
-        reader.BaseStream.ReadExactly(data);
-        return new(command, id, number, Encoding.UTF8.GetString(text), data);
-    }
-
-    internal void Write(BinaryWriter writer)
-    {
-        var text = Encoding.UTF8.GetBytes(Text);
-        CheckLengths(text.Length, Data.Length);
-        writer.Write((int)Command);
-        writer.Write(WindowId);
-        writer.Write(Number);
-        writer.Write(text.Length);
-        writer.Write(Data.Length);
-        writer.Write(text);
-        writer.Write(Data);
-        writer.Flush();
-    }
-}
-
 internal sealed class ChromiumHost : IDisposable
 {
     private readonly SharpiteApp app;
@@ -295,56 +248,5 @@ internal sealed class ChromiumHost : IDisposable
         }
         Task.WaitAll([reader, writer], TimeSpan.FromSeconds(2));
         browser.Dispose();
-    }
-}
-
-public sealed partial class SharpiteApp
-{
-    internal ChromiumHost? Chromium { get; private set; }
-
-    internal void HandleBrowserPacket(BrowserPacket packet)
-    {
-        var (command, id, number, text, data) = packet;
-        if (Diagnostics.Enabled && command != BrowserCommand.Message)
-            Console.WriteLine($"Sharpite Chromium {id} {command} {number}");
-        switch (command)
-        {
-            case BrowserCommand.Open:
-                Chromium!.Attached(id);
-                break;
-            case BrowserCommand.Close:
-                Chromium!.Detached(id);
-                break;
-            case BrowserCommand.Asset:
-                var asset = Asset.Missing;
-                if (windows.TryGetValue(id, out var window) && Uri.TryCreate(text, UriKind.Absolute, out var uri))
-                {
-                    try { asset = window.Serve(uri); }
-                    catch (Exception ex) { Report(new("asset", ex.Message, window.Name, ex)); }
-                }
-                if (asset.Bytes.Length > BrowserPacket.MaxAsset)
-                {
-                    Report(new("chromium", "A bundled resource exceeds the 64 MiB request limit.", window?.Name));
-                    asset = Asset.Missing;
-                }
-                Chromium!.Send(BrowserCommand.Asset, id, number, asset.Status == 200 ? asset.Mime : "", asset.Bytes);
-                break;
-            case BrowserCommand.History:
-                if (windows.TryGetValue(id, out var target)) target.SetBrowserHistory(number);
-                break;
-            case BrowserCommand.Ready or BrowserCommand.Message or BrowserCommand.Committed or
-                BrowserCommand.Failed or BrowserCommand.Provisional or BrowserCommand.Lost:
-                if (command == BrowserCommand.Failed) Chromium!.Attached(id, success: false);
-                // Match the native OnEvent boundary. App callbacks can throw
-                // without invalidating the browser transport or other windows.
-                try { HandleEvent(id, (int)command, text, Encoding.UTF8.GetString(data)); }
-                catch (Exception error)
-                {
-                    Report(new($"callback {(int)command}", error.Message, windows.GetValueOrDefault(id)?.Name, error));
-                }
-                break;
-            default:
-                throw new InvalidDataException(command == BrowserCommand.Fatal ? text : "Unexpected Chromium command.");
-        }
     }
 }

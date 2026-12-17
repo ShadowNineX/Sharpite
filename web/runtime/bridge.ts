@@ -1,5 +1,5 @@
-import { readHostMessage } from './protocol.js';
-import { installWindowControls } from './window.js';
+import { readHostMessage } from './protocol';
+import { installWindowControls } from './window';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
@@ -42,7 +42,7 @@ interface PendingCall {
   const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   let documentId = newDocumentId();
   const pending = new Map<number, PendingCall>();
-  const subscriptions = new Map<string, Set<Callback>>();
+  const subscriptions = new Map<string, Map<Callback, symbol>>();
   const requests = new Map<string, Callback>();
   let nextId = 0;
   let razor: ((value: string) => void) | undefined;
@@ -69,7 +69,11 @@ interface PendingCall {
       if ("error" in message) call.reject(new Error(message.error));
       else call.resolve(message.data);
     } else if (kind === "event") {
-      for (const fn of subscriptions.get(name) || []) {
+      // Listeners registered while dispatching start with the next event.
+      const listeners = subscriptions.get(name);
+      if (!listeners) return;
+      for (const [fn, registration] of [...listeners]) {
+        if (listeners.get(fn) !== registration) continue;
         try { fn(message.data); } catch (e) { console.error(e); }
       }
     } else if (kind === "request") {
@@ -86,7 +90,27 @@ interface PendingCall {
     else if (kind === "navigate") location.assign(message.data);
   };
   Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
-  pipe.addEventListener?.("message", e => receive(e.data));
+  // This is the WebView2 host channel, never window.postMessage. The native
+  // host validates the main-frame origin and receive checks the document ID.
+  pipe.addEventListener?.("message", e => receive(e.data)); // sonda-ignore: js/postmessage-origin
+  const on = (name: string, fn: Callback) => {
+    let list = subscriptions.get(name);
+    if (!list) {
+      list = new Map();
+      subscriptions.set(name, list);
+      post("subscribe", name);
+    }
+    const registration = list.get(fn) ?? Symbol();
+    list.set(fn, registration);
+    return () => {
+      if (list.get(fn) !== registration) return;
+      list.delete(fn);
+      if (!list.size) {
+        subscriptions.delete(name);
+        post("unsubscribe", name);
+      }
+    };
+  };
   Object.defineProperty(globalThis, "__sharpite", { value: Object.freeze({
     invoke(name: string, args: unknown[]) {
       return new Promise((resolve, reject) => {
@@ -103,19 +127,13 @@ interface PendingCall {
         catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
       });
     },
-    on(name: string, fn: Callback) {
-      if (!subscriptions.has(name)) {
-        subscriptions.set(name, new Set());
-        post("subscribe", name);
-      }
-      const list = subscriptions.get(name)!;
-      list.add(fn);
-      return () => {
-        if (list.delete(fn) && !list.size) {
-          subscriptions.delete(name);
-          post("unsubscribe", name);
-        }
-      };
+    on,
+    once(name: string, fn: Callback) {
+      const off = on(name, data => {
+        off();
+        return fn(data);
+      });
+      return off;
     },
     handle(name: string, fn: Callback) {
       if (requests.has(name)) throw new Error("duplicate_handler");

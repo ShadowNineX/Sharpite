@@ -19,7 +19,7 @@
     <ApplicationIcon Condition="'$(SharpiteIcon)' != '' and '$(ApplicationIcon)' == ''
         and '$(Win32Resource)' == ''">$(SharpiteIcon)</ApplicationIcon>
     <ApplicationIcon Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
-        and '$(ApplicationIcon)' == '' and '$(Win32Resource)' == ''">$(MSBuildThisFileDirectory)dotnet.ico</ApplicationIcon>
+        and '$(ApplicationIcon)' == '' and '$(Win32Resource)' == ''">$(MSBuildThisFileDirectory)sharpite.ico</ApplicationIcon>
     <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
     <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationManifest)' == '' and '$(Win32Resource)' == '' and '$(NoWin32Manifest)' != 'true'">$(MSBuildThisFileDirectory)Sharpite.manifest</ApplicationManifest>
@@ -84,10 +84,13 @@
     <Message Importance="High" Condition="'$(SharpiteBindingsOnly)' == 'true'" Text="Sharpite bindings written to $(BaseIntermediateOutputPath)Sharpite/types/bindings.d.ts" />
   </Target>
 
+  <Target Name="CheckSharpiteRazorAot" BeforeTargets="SharpiteGenerate"
+          Condition="('$(SharpiteFrontend)' == 'Razor' or '$(_SharpiteUsesRazor)' == 'true') and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'">
+    <Warning Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor and Razor Interop apps with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
+  </Target>
+
   <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
           DependsOnTargets="SharpiteBindings" Condition="'$(DesignTimeBuild)' != 'true'">
-    <Warning Condition="'$(SharpiteFrontend)' == 'Razor' and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'"
-             Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
     <PropertyGroup>
       <_SpDebug>false</_SpDebug>
       <_SpDebug Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">true</_SpDebug>
@@ -110,7 +113,7 @@
     <!-- GTK and AppKit need image data rather than a PE icon resource. -->
     <ItemGroup Condition="!$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'">
       <EmbeddedResource Include="$(ApplicationIcon)" Condition="'$(ApplicationIcon)' != ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
-      <EmbeddedResource Include="$(MSBuildThisFileDirectory)dotnet.png" Condition="'$(ApplicationIcon)' == ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
+      <EmbeddedResource Include="$(MSBuildThisFileDirectory)sharpite.png" Condition="'$(ApplicationIcon)' == ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
     </ItemGroup>
     <ReadLinesFromFile File="$(_SpOut)/external/.sharpite-assets" Condition="'$(SharpiteAssetMode)' == 'External'">
       <Output TaskParameter="Lines" ItemName="_SpExternalFiles" />

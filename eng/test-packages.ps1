@@ -1,10 +1,23 @@
 # Run in a separate process to isolate the template engine and NuGet package cache.
+param(
+    [string] $Packages = "$PSScriptRoot/../artifacts/packages",
+    [string] $Version
+)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$packages = "$root/artifacts/packages"
-$test = "$root/artifacts/consumers/$([Guid]::NewGuid().ToString('N'))"
+$packages = (Resolve-Path -LiteralPath $Packages).Path
+$test = "$(Split-Path $packages -Parent)/consumers/$([Guid]::NewGuid().ToString('N'))"
 $cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$HOME/.nuget/packages" }
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+if (!$Version) {
+    $Version = dotnet msbuild "$root/templates/Sharpite.Templates.csproj" -p:Configuration=Release -getProperty:PackageVersion -nologo |
+        Select-Object -Last 1
+}
+foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates') {
+    if (!(Test-Path -LiteralPath "$packages/$id.$Version.nupkg")) { throw "Missing $id.$Version.nupkg in $packages." }
+}
 $env:DOTNET_CLI_HOME = "$test/home"
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
@@ -13,57 +26,97 @@ New-Item -ItemType Directory -Path $test | Out-Null
 Set-Content "$test/Directory.Build.props" '<Project />'
 $feed = [Security.SecurityElement]::Escape($packages)
 $fallback = [Security.SecurityElement]::Escape($cache)
-Set-Content "$test/NuGet.Config" "<configuration><packageSources><clear /><add key='preview' value='$feed' /><add key='cache' value='$fallback' /></packageSources></configuration>"
-$templates = Get-Item "$packages/Sharpite.Templates.*.nupkg"
-$framework = Get-Item "$packages/Sharpite.[0-9]*.nupkg"
+Set-Content "$test/NuGet.Config" @"
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="preview" value="$feed" />
+    <add key="cache" value="$fallback" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="preview"><package pattern="Sharpite" /><package pattern="Sharpite.*" /></packageSource>
+    <packageSource key="cache"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+"@
+$templates = Get-Item -LiteralPath "$packages/Sharpite.Templates.$Version.nupkg"
+$framework = Get-Item -LiteralPath "$packages/Sharpite.$Version.nupkg"
 $archive = [IO.Compression.ZipFile]::OpenRead($framework.FullName)
 try {
     if ($archive.Entries.FullName -match '(^|/)Microsoft\.CodeAnalysis[^/]*\.dll$') {
         throw 'Packaging SDK-specific Roslyn binaries prevents using this package on other platforms.'
     }
-    foreach ($asset in 'build/dotnet.ico', 'build/dotnet.png') {
+    foreach ($asset in 'build/sharpite.ico', 'build/sharpite.png') {
         if (!$archive.GetEntry($asset)) { throw "Missing default app icon $asset in the framework package." }
     }
 } finally {
     $archive.Dispose()
 }
 dotnet new install $templates.FullName
-dotnet tool install Sharpite.Cli --tool-path "$test/tools" --configfile "$test/NuGet.Config"
+dotnet new list sharpite --language 'C#'
+dotnet new sharpite --help
+dotnet new sharpite --dry-run --no-restore --no-update-check -n DryRun -o "$test/DryRun"
+if (Test-Path "$test/DryRun/DryRun.csproj") { throw 'Dry run wrote a project.' }
+dotnet tool install Sharpite.Cli --version $Version --tool-path "$test/tools" --configfile "$test/NuGet.Config"
 $cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
 & $cli --help
 & $cli doctor
-foreach ($frontend in 'html', 'razor', 'vite') {
-    $project = "$test/Example$frontend"
-    dotnet new sharpite -n "Example$frontend" -o $project --frontend $frontend --no-update-check
+foreach ($frontend in 'html', 'razor', 'vite', 'razor-interop') {
+    $appName = "Example" + $frontend.Replace('-', '')
+    $project = "$test/$appName"
+    if ($frontend -eq 'html') {
+        dotnet new sharpite -n "$appName" -o $project --no-update-check
+        if (!(Test-Path "$project/obj/project.assets.json")) { throw 'Default starter did not restore.' }
+    } else {
+        dotnet new sharpite -n "$appName" -o $project --frontend $frontend --no-restore --no-update-check
+        if (Test-Path "$project/obj/project.assets.json") { throw "$frontend ignored --no-restore." }
+    }
+    $definition = [xml](Get-Content "$project/$appName.csproj" -Raw)
+    $expected = if ($frontend -eq 'razor-interop') { 'Vite' } else { $frontend }
+    if ($definition.Project.PropertyGroup.SharpiteFrontend -ne $expected) { throw "Wrong frontend for $frontend." }
+    foreach ($reference in $definition.Project.ItemGroup.PackageReference) {
+        if ($reference.Version -ne $Version) { throw "Expected $($reference.Include) $Version in the $frontend template." }
+    }
     if (Test-Path "$project/wwwroot") { throw 'Unexpected wwwroot in project.' }
     & $cli bindings --project $project
     if (!(Test-Path "$project/obj/Sharpite/types/bindings.d.ts")) { throw "Missing $frontend declarations." }
-    if ($frontend -eq 'vite') {
+    if ($frontend -in 'vite', 'razor-interop') {
         bun install --cwd "$project/frontend" --ignore-scripts
         if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
+        bun run --cwd "$project/frontend" check
     }
-    dotnet build $project --no-restore -p:UseSharedCompilation=false
+    $aot = dotnet msbuild $project -t:CheckSharpiteRazorAot -p:PublishAot=true -p:_IsPublishing=true -nologo
+    if ([bool]($aot -match 'SHARPITE001') -ne ($frontend -in 'razor', 'razor-interop')) {
+        throw "Unexpected Razor Native AOT diagnostic for $frontend. $aot"
+    }
+    dotnet build $project --no-restore -p:UseSharedCompilation=false -warnaserror
+    dotnet build $project --no-restore -p:UseSharedCompilation=false -warnaserror -c Release
     if ($IsWindows) {
         $session = dotnet msbuild $project -t:ComputeRunArguments -getProperty:RunArguments -nologo
         $dllSession = dotnet msbuild $project -t:ComputeRunArguments -getProperty:RunArguments -nologo -p:UseAppHost=false
-        if ($session -notlike "*Example$frontend.exe*" -or $dllSession -notlike "*Example$frontend.dll*") {
+        if ($session -notlike "*$appName.exe*" -or $dllSession -notlike "*$appName.dll*") {
             throw "The $frontend dev session did not honor UseAppHost."
         }
         $manifest = dotnet msbuild $project -getProperty:ApplicationManifest -nologo
         if (!$manifest -or !(Test-Path -LiteralPath $manifest -PathType Leaf)) {
             throw "Missing $frontend Windows application manifest in the installed package."
         }
-        $icon = [Drawing.Icon]::ExtractAssociatedIcon("$project/bin/Debug/net11.0/Example$frontend.exe")
+        $icon = [Drawing.Icon]::ExtractAssociatedIcon("$project/bin/Debug/net11.0/$appName.exe")
         try {
             $bitmap = $icon.ToBitmap()
             try {
-                if ($bitmap.GetPixel(1, 1).Name -ne 'ff512bd4') { throw "Missing .NET icon in the $frontend executable." }
+                $center = [int]($bitmap.Width / 2)
+                if ($bitmap.GetPixel(0, 0).A -ne 0 -or
+                    $bitmap.GetPixel($center, [int]($bitmap.Height / 5)).Name -ne 'ff27d1b0' -or
+                    $bitmap.GetPixel($center, $center).Name -ne 'ff00866e') {
+                    throw "Missing Sharpite icon in the $frontend executable."
+                }
             } finally { $bitmap.Dispose() }
         } finally { $icon.Dispose() }
     }
     if ($frontend -eq 'html') {
         # Set the property before the package targets import, just as an app would.
-        Copy-Item "$root/src/Sharpite.Build/dotnet.ico" "$project/custom.ico"
+        Copy-Item "$root/src/Sharpite.Build/sharpite.ico" "$project/custom.ico"
         Set-Content "$project/Directory.Build.props" '<Project><PropertyGroup><ApplicationIcon>custom.ico</ApplicationIcon></PropertyGroup></Project>'
         $override = dotnet msbuild $project -getProperty:ApplicationIcon -nologo
         if ($override -ne 'custom.ico') {
@@ -72,6 +125,6 @@ foreach ($frontend in 'html', 'razor', 'vite') {
     }
     $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
     if (!(Test-Path "$project/bin/Debug/net11.0/runtimes/$rid/native/*sharpite_native.*")) { throw "Missing $rid adapter." }
-    if ($frontend -eq 'vite') { node "$project/frontend/node_modules/typescript/bin/tsc" -p "$project/frontend" }
     if ($frontend -eq 'html') { node "$root/web/node_modules/typescript/bin/tsc" -p "$project/frontend/jsconfig.json" }
+    Write-Host "PASS: $frontend starter generated bindings and built in Debug and Release with Sharpite $Version."
 }

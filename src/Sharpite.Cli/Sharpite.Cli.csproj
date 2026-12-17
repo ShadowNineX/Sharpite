@@ -4,9 +4,12 @@
     <ShouldBeValidatedAsExecutableReference>false</ShouldBeValidatedAsExecutableReference>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sharpite</ToolCommandName>
-    <Description>Development runner for Sharpite desktop projects.</Description>
+    <Title>Sharpite CLI</Title>
+    <Description>Run a Sharpite desktop app with file watching and Vite HMR, generate TypeScript bindings and diagnose project prerequisites.</Description>
+    <PackageTags>$(PackageTags);dotnet-tool;cli;vite</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="3.0.0" />
     <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
   </ItemGroup>
 </Project>

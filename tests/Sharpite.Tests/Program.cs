@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 using Xunit;
 
+namespace Sharpite.Tests;
+
 /// <summary>Exercises the managed host without starting a native UI.</summary>
 public sealed class ManagedRuntimeTests
 {

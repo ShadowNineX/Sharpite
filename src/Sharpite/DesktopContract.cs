@@ -24,6 +24,11 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal static readonly DesktopMethod[] All =
     [
         new("app.getInfo", Result: "AppInfo"),
+        new("app.show"), new("app.hide"), new("app.quit"),
+        new("windows.list", Result: "string[]"),
+        new("windows.open", "name: string, page: string, title: string, width: number, height: number"),
+        new("windows.focus", "name: string", "boolean"),
+        new("windows.close", "name: string", "boolean"),
         new("paths.get", Result: "DesktopPaths"),
         new("screen.getDisplays", Result: "DisplayInfo[]"),
         new("window.getState", Result: "WindowState"),

@@ -1,0 +1,92 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Sharpite.Generator.SymbolMetadata;
+using static Sharpite.Generator.JavaScriptNames;
+
+namespace Sharpite.Generator;
+
+internal static class ContractReader
+{
+    internal static BindingContract Read(CSharpCompilation compilation)
+    {
+        var framework = compilation.SourceModule.ReferencedAssemblySymbols
+            .SingleOrDefault(assembly => assembly.Identity.Name == "Sharpite")
+            ?? throw new InvalidOperationException("The Sharpite framework reference is required.");
+        var builderType = framework.GetTypeByMetadataName("Sharpite.SharpiteBuilder")
+            ?? throw new InvalidOperationException("The Sharpite builder type is missing.");
+        var eventType = framework.GetTypeByMetadataName("Sharpite.IEvent");
+        var requestType = framework.GetTypeByMetadataName("Sharpite.IRequest`1");
+        var methods = new List<ExportedMethod>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var messages = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            var root = tree.GetRoot();
+            foreach (var declaration in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+                if (model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type &&
+                    type.DeclaredAccessibility == Accessibility.Public &&
+                    type.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, eventType) ||
+                        SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, requestType)))
+                {
+                    messages.Add(type);
+                }
+            foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (model.GetSymbolInfo(inv).Symbol is not IMethodSymbol method ||
+                    method.Name != "Expose" || method.Arity is not (1 or 2) ||
+                    !SymbolEqualityComparer.Default.Equals(method.ContainingType, builderType) ||
+                    method.TypeArguments[0] is not INamedTypeSymbol type || !seen.Add(type))
+                {
+                    continue;
+                }
+
+                var prefix = GetAttribute(type, "JsNameAttribute")?.ConstructorArguments.FirstOrDefault().Value as string
+                    ?? Camel(type.Name.StartsWith('I') && type.Name.Length > 1 && char.IsUpper(type.Name[1])
+                        ? type.Name[1..] : type.Name);
+                foreach (var member in ExposedMethods(type))
+                {
+                    methods.Add(new(member, type, prefix + "." + ExportName(member), false));
+                }
+            }
+            foreach (var decl in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+                if (model.GetDeclaredSymbol(decl) is IMethodSymbol m && Has(m, "JsFunctionAttribute"))
+                    methods.Add(new(m, m.IsStatic ? null : m.ContainingType, ExportName(m), true));
+        }
+
+        return new(framework, requestType, methods, messages);
+    }
+
+    private static IEnumerable<IMethodSymbol> ExposedMethods(INamedTypeSymbol type)
+    {
+        var candidates = new List<IMethodSymbol>();
+        if (type.TypeKind == TypeKind.Interface)
+        {
+            candidates.AddRange(type.GetMembers().OfType<IMethodSymbol>());
+            candidates.AddRange(type.AllInterfaces.SelectMany(i => i.GetMembers().OfType<IMethodSymbol>()));
+        }
+        else
+        {
+            var hiddenNames = new HashSet<string>(StringComparer.Ordinal);
+            for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+            {
+                var members = current.GetMembers().OfType<IMethodSymbol>().ToArray();
+                candidates.AddRange(members.Where(member => !hiddenNames.Contains(member.Name)));
+                hiddenNames.UnionWith(current.GetMembers().Select(member => member.Name));
+            }
+        }
+
+        var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        return candidates.Where(method => seen.Add(method) && method.MethodKind == MethodKind.Ordinary &&
+            method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !Has(method, "JsIgnoreAttribute"));
+    }
+
+    private static string ExportName(IMethodSymbol method)
+    {
+        var attribute = GetAttribute(method, "JsNameAttribute") ?? GetAttribute(method, "JsFunctionAttribute");
+        return attribute?.ConstructorArguments.FirstOrDefault().Value as string
+            ?? Camel(method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name[..^5] : method.Name);
+    }
+}

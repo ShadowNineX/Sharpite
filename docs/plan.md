@@ -33,7 +33,7 @@ Start here for the product decisions. The [implementation status](implementation
 
 ### End goal — Full framework
 
-The full framework includes everything in v1. The first previews of [bundled Chromium](chromium.md) and [mixed components](mixed.md) are available for testing alongside the system backend.
+The full framework includes everything in v1. The first previews of [bundled Chromium](chromium.md) and [Razor Interop](razor-interop.md) are available for testing alongside the system backend.
 
 - Let developers select a `Chromium` backend that bundles the engine with the app. Keep `System` as the default.
 - Let interactive Razor components embed React, Vue, and Svelte components.
@@ -348,4 +348,4 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 ## Open questions
 
 - The [roadmap](roadmap.md) tracks three engineering questions. Can each system webview verify a message sender? What needs to change for Razor to run under Native AOT? Can IDE debuggers attach to the app through the CLI handoff?
-- The mixed preview uses explicit Razor exports and typed component adapters. Should component prop declarations also be generated from Razor parameters?
+- The Razor Interop preview uses explicit Razor exports and typed component adapters. Should component prop declarations also be generated from Razor parameters?

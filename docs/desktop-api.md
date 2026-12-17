@@ -2,7 +2,7 @@
 
 [Developer guide](development.md) · [Window styling](development.md#custom-windows) · [Review notes](desktop-review.md)
 
-Sharpite exposes desktop features in C# through `SharpiteApp` and `Window`. A local HTML, Vite or Razor document can also use a generated `desktop` client. The client always targets the window that made the call.
+Sharpite exposes desktop features in C# through `SharpiteApp` and `Window`. A local HTML, Vite or Razor document can also use a generated `desktop` client. Calls use the permissions of the window that made the request. Window controls target that window. The separate `WindowManagement` and `AppLifecycle` grants let a page manage other windows or the entire app.
 
 ## Give a page the capabilities it needs
 
@@ -44,7 +44,7 @@ Each window starts with `DesktopAccess.None`. Calls to `AllowDesktop` accumulate
 
 ## API reference
 
-All JS methods below return promises except `onChanged`, which returns an unsubscribe function. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
+Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
 
 | Grant | JavaScript and TypeScript | C# |
 | --- | --- | --- |
@@ -66,6 +66,9 @@ All JS methods below return promises except `onChanged`, which returns an unsubs
 | `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows creates a temporary notification icon when the app has no configured tray. |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
+| `AppLifecycle` | `app.show()`, `app.hide()`, `app.quit()` | `app.Show()`, `app.Hide()`, `app.Quit()` affect the whole application. |
+| `WindowManagement` | `windows.list()`, `windows.focus(name)`, `windows.close(name)` | `app.ListWindowNames()`, `app.FocusWindow(name)`, `app.CloseWindow(name)` address local windows only. |
+| `WindowManagement` | `windows.open(name, page, title, width, height)` | `app.OpenLocalWindow(...)` on the UI thread or `await app.OpenLocalWindowAsync(...)` from any thread opens a [display-only viewer](#managing-local-windows). |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
 
 ### Notification feedback
@@ -144,7 +147,7 @@ Local development sessions report script errors and unhandled rejections. Use `b
 
 Configure initial placement with `Position(x, y)` or `Center()`. The last call wins. Other initial options include `MinSize`, `MaxSize`, `AlwaysOnTop`, `Resizable`, `Fullscreen`, `Borderless` and `TransparentBackground`. A window that can hide itself needs a way to show itself again, such as a tray menu.
 
-C# owns application lifetime. Use `app.Windows` for a snapshot of open windows, `app.OpenWindowAsync` from a worker thread and `app.OpenWindow` on the UI thread. The window can still be loading when the method returns. Register `app.WindowReady` before opening a window. A close handler can veto the request synchronously.
+Use `app.Windows` for a snapshot of all open windows, `app.OpenWindowAsync` from a worker thread and `app.OpenWindow` on the UI thread. The window can still be loading when the method returns. Register `app.WindowReady` before opening a window. A close handler can veto the request synchronously.
 
 ```csharp
 var editor = await app.OpenWindowAsync("editor", w => w.Title("Notes").Size(860, 600));
@@ -153,6 +156,35 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 ```
 
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
+
+### Managing local windows
+
+Give a trusted page `WindowManagement` to open a local HTML viewer or manage other local windows by name. Add `AppLifecycle` separately if the page should be able to hide or show **all** windows, including remote windows, or call `app.quit()` directly. Closing the last window through `windows.close()` can also end the app under its normal close policy. Neither `AppInfo` nor the single-window `Window` grant enables these operations.
+
+```csharp
+builder.UseTray().MainWindow(w => w.AllowDesktop(
+    DesktopAccess.WindowManagement | DesktopAccess.AppLifecycle));
+```
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+document.querySelector('#show-preview')?.addEventListener('click', async () => {
+  if (await desktop.windows.focus('preview')) return;
+  await desktop.windows.open('preview', '/#/preview', 'Preview', 800, 600);
+});
+
+document.querySelector('#close-preview')?.addEventListener('click', async () => {
+  await desktop.windows.close('preview');
+});
+```
+
+In C#, `await app.OpenLocalWindowAsync("preview", "/#/preview", "Preview", 800, 600)` returns the new `Window`. The JavaScript promise resolves without a value when the host creates the window. Render the preview route using ordinary HTML and browser APIs. The viewer has no Sharpite bridge, exposed C# services, desktop grants or Razor renderer. Use the C# `OpenWindow` APIs above for trusted, host-connected pages. Use only trusted app content in viewers. A viewer shares the app origin and can share browser storage, service workers and messaging channels with windows in the same profile. Removing the host bridge does not isolate untrusted scripts.
+
+- Use a unique name of 1–64 ASCII letters, digits, hyphens or underscores starting with a letter or digit. The builder reserves `main` and every configured window name even after closure.
+- Use `/` or a root-relative `.html` or `.htm` asset, optionally with a hash route. Vite development accepts only `/` and `/index.html` plus an optional hash route. URLs, query strings, encoded paths, traversal and development source paths are rejected.
+- Use a nonblank title of up to 256 characters without control characters and dimensions of 1–8192 logical pixels.
+- `list()` includes hidden local windows in creation order. `focus()` shows the matching window. Both `focus()` and `close()` return false for absent or remote windows. True means the host found a matching local window. Close handlers and tray behavior still apply.
 
 ## Platform details
 

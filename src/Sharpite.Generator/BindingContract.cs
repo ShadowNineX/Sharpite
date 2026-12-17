@@ -1,0 +1,25 @@
+using Microsoft.CodeAnalysis;
+
+namespace Sharpite.Generator;
+
+internal sealed record BindingContract(
+    IAssemblySymbol Framework,
+    INamedTypeSymbol? RequestType,
+    IReadOnlyList<ExportedMethod> Methods,
+    IReadOnlyCollection<INamedTypeSymbol> Messages);
+
+internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Service, string Name, bool Explicit)
+{
+    // Cancellation comes from the host. It cannot consume a JavaScript argument.
+    internal static bool IsCancellationToken(IParameterSymbol parameter) =>
+        parameter.Type.ToDisplayString() == "System.Threading.CancellationToken";
+
+    internal IParameterSymbol[] Parameters { get; } = Method.Parameters.Where(p => !IsCancellationToken(p)).ToArray();
+
+    internal bool IsAsync { get; } = Method.ReturnType is INamedTypeSymbol type &&
+        type.ContainingNamespace.ToDisplayString() == "System.Threading.Tasks" && type.Name is "Task" or "ValueTask";
+
+    internal ITypeSymbol? Result => IsAsync
+        ? ((INamedTypeSymbol)Method.ReturnType).TypeArguments.FirstOrDefault()
+        : Method.ReturnsVoid ? null : Method.ReturnType;
+}

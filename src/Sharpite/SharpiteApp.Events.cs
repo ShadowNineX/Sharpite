@@ -1,0 +1,104 @@
+namespace Sharpite;
+
+public sealed partial class SharpiteApp
+{
+    internal int HandleEvent(int id, int kind, string value, string source)
+    {
+        if (kind == 1)
+        {
+            while (running && !quitting && queue.TryDequeue(out var work))
+            {
+                try { work(); }
+                catch (Exception ex) { Report(new("callback", ex.Message, Exception: ex)); }
+            }
+            return 0;
+        }
+        if (kind == 10)
+        {
+            trayActive = builder.Tray is not null;
+            return 0;
+        }
+        if (kind == 9)
+        {
+            trayActive = false;
+            if (builder.Tray is not null) Post(RestoreMainWindow);
+            return 0;
+        }
+        if (kind == 7 && int.TryParse(value, out var index))
+        {
+            var menu = id == 0 ? builder.Tray?.Items : windows.GetValueOrDefault(id)?.Options.Items;
+            Post(() => menu?.Click(index, this, () =>
+            {
+                if (id == 0 && builder.Tray is { } tray)
+                    trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) != 0;
+                else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
+            }));
+            return 0;
+        }
+        if (kind == 21) { ReceiveOpenUrl(value); return 0; }
+        if (kind == 16 && value is "dark" or "light")
+        {
+            Broadcast("theme.changed", value);
+            ThemeChanged?.Invoke(value == "dark" ? SystemTheme.Dark : SystemTheme.Light);
+            return 0;
+        }
+        if (kind == 18 && int.TryParse(value, out var hotkey))
+        {
+            Post(() => shortcuts.GetValueOrDefault(hotkey)?.Invoke());
+            return 0;
+        }
+        if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
+        switch (kind)
+        {
+            case 2: return window.CanNavigate(value) ? 0 : 1;
+            case 11: window.Committed(value); break;
+            case 14: window.MaximizeHover(value); break;
+            case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
+            case 17: window.FileDrop(value); break;
+            case 19: RendererLost(window, value); break;
+            case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
+            case 12 or 13:
+                Report(new("navigation", value, window.Name));
+                window.NavigationFailed(provisional: kind == 13);
+                if (window.LoadFailed) Post(() => { if (window.LoadFailed) Native.sp_close(id); });
+                break;
+            case 3: window.Loaded(value); break;
+            case 4: window.Receive(value, source); break;
+            case 5:
+                if (quitting || Chromium?.IsDetached(id) == true) break;
+                if (Chromium?.DeferClose(id) == true) return 1;
+                var canCancel = !restarting.Contains(id) && !window.LoadFailed;
+                if (canCancel && window.CancelClose()) return 1;
+                window.PersistOnClose();
+                if (!quitting && canCancel && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
+                {
+                    window.Hide();
+                    return 1;
+                }
+                if (Chromium?.BeginClose(id) == true) return 1;
+                break;
+            case 6:
+                Chromium?.Close(id);
+                windows.TryRemove(id, out _);
+                window.EndDocument();
+                try { window.RaiseClosed(); }
+                finally
+                {
+                    if (restarting.Remove(id)) Post(() => Recreate(window.Options));
+                    else if (windows.IsEmpty && !quitting)
+                    {
+                        if (window.LoadFailed) Environment.ExitCode = 1;
+                        Quit();
+                    }
+                }
+                break;
+            case 8:
+                window.EndDocument();
+                Report(new("native", value, window.Name));
+                Environment.ExitCode = 1;
+                Quit();
+                break;
+        }
+        return 0;
+    }
+}

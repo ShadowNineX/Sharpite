@@ -8,6 +8,31 @@ permissions:
   contents: read
 
 jobs:
+  documentation:
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+  quality:
+    name: Sonda quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Scan source and enforce the quality gate
+        run: bash eng/quality.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sonda-report
+          path: artifacts/sonda/report.json
+          if-no-files-found: error
+          retention-days: 7
+
   macos-native:
     name: macOS native adapter
     runs-on: macos-latest
@@ -19,10 +44,20 @@ jobs:
       - name: Compile the system adapter for Apple Silicon and Intel
         run: |
           for arch in arm64 x86_64; do
+            rid=osx-arm64
+            if [ "$arch" = x86_64 ]; then rid=osx-x64; fi
+            mkdir -p "artifacts/native/$rid"
+            lib="artifacts/native/$rid/libsharpite_native.dylib"
             clang -arch "$arch" -fobjc-arc -dynamiclib -fvisibility=hidden native/macos/sharpite.m \
-              -framework Cocoa -framework WebKit -framework UserNotifications -o "libsharpite_native-$arch.dylib"
-            nm -gU "libsharpite_native-$arch.dylib" | grep ' _sp_abi_version$'
+              -framework Cocoa -framework WebKit -framework UserNotifications -o "$lib"
+            nm -gU "$lib" | grep ' _sp_abi_version$'
           done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-macOS
+          path: artifacts/native/*/*.dylib
+          if-no-files-found: error
+          retention-days: 1
 
   desktop:
     name: ${{ matrix.os }}
@@ -88,3 +123,90 @@ jobs:
         run: |
           sh eng/build-chromium.sh
           bash eng/test-chromium-ubuntu.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ runner.os }}
+          path: |
+            artifacts/native/*/*.dll
+            artifacts/native/*/*.so
+            artifacts/native/*/*.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  packages:
+    name: Assemble NuGet packages
+    needs: [macos-native, desktop, quality, documentation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: artifacts/native
+          merge-multiple: true
+      - name: Build and verify the four-platform release candidate
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          ./eng/pack.ps1 -RequireAllRuntimes
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sharpite-nuget
+          path: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  consumers:
+    name: Install assembled packages on ${{ matrix.os }}
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install WebKitGTK for doctor
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: sharpite-nuget
+          path: artifacts/packages
+      - name: Restore prerequisites and test the exact distribution packages
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun install --cwd web --frozen-lockfile
+          dotnet restore Sharpite.slnx -m:1
+          pwsh -NoProfile -File ./eng/test-packages.ps1

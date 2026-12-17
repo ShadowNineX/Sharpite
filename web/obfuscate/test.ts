@@ -3,8 +3,8 @@ import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import obfuscate from './index.js';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import obfuscate from './index.ts';
 
 const source = `
 export const publicName = 'exported';
@@ -43,11 +43,17 @@ describe('obfuscate', () => {
   });
 });
 
+async function createFixtureDirectory() {
+  const directory = await mkdtempDisposable(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
+  onTestFinished(() => directory.remove());
+  return directory.path;
+}
+
 describe('obfuscation CLI', () => {
   it('writes an executable module and preserves the input file', async () => {
-    await using dir = await mkdtempDisposable(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
-    const input = path.join(dir.path, 'input.js');
-    const output = path.join(dir.path, 'output.js');
+    const dir = await createFixtureDirectory();
+    const input = path.join(dir, 'input.js');
+    const output = path.join(dir, 'output.js');
     await writeFile(input, source);
     const run = spawnSync(process.execPath, [cli, input, output], { encoding: 'utf8' });
     expect(run.status, run.stderr).toBe(0);
@@ -62,10 +68,10 @@ describe('obfuscation CLI', () => {
   });
 
   it('explains how to fix a missing TypeScript dependency', async () => {
-    await using dir = await mkdtempDisposable(path.join(os.tmpdir(), 'sharpite-obfuscate-'));
-    await writeFile(path.join(dir.path, 'input.js'), source);
+    const dir = await createFixtureDirectory();
+    await writeFile(path.join(dir, 'input.js'), source);
     const run = spawnSync(process.execPath, [cli, 'input.js', 'output.js'], {
-      cwd: dir.path,
+      cwd: dir,
       encoding: 'utf8',
     });
     expect(run.status).toBe(1);

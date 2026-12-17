@@ -18,7 +18,8 @@ internal struct NativeWindowInfo
         Fullscreen, Topmost, Resizable, Zoom, CanBack, CanForward;
 }
 
-internal static unsafe partial class Native
+// The native dialog and clipboard callbacks pass borrowed buffers via C function pointers.
+internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_control(int id, WindowControl command, int a, int b, string text);

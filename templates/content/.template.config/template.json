@@ -1,24 +1,55 @@
 {
-  "$schema": "http://json.schemastore.org/template",
+  "$schema": "https://json.schemastore.org/template",
   "author": "Sharpite",
   "identity": "Sharpite.Templates.App",
   "name": "Sharpite desktop app",
   "shortName": "sharpite",
-  "description": "A desktop app with HTML, Vite, or Razor frontend.",
-  "classifications": ["Desktop", "Web"],
+  "description": "Build a cross-platform .NET 11 desktop app with C# and HTML, Vite, Razor, or Razor Interop.",
+  "classifications": ["Desktop", "Web", "HTML", "Vite", "Razor", "Sharpite"],
   "tags": { "language": "C#", "type": "project" },
   "sourceName": "StarterProject",
   "defaultName": "SharpiteApp",
+  "preferNameDirectory": true,
+  "constraints": {
+    "sdk": { "type": "sdk-version", "args": "[11.0.100,)" }
+  },
   "symbols": {
     "frontend": {
-      "type": "parameter", "datatype": "choice", "displayName": "Frontend", "description": "Choose the frontend technology.", "defaultValue": "html",
-      "choices": [ { "choice": "html", "description": "Plain HTML and JavaScript" }, { "choice": "vite", "description": "Vite and TypeScript" }, { "choice": "razor", "description": "Interactive Razor components" } ]
+      "type": "parameter",
+      "datatype": "choice",
+      "displayName": "Frontend",
+      "description": "Select the frontend for the desktop window.",
+      "defaultValue": "html",
+      "choices": [
+        { "choice": "html", "displayName": "HTML", "description": "Plain HTML and JavaScript" },
+        { "choice": "vite", "displayName": "Vite", "description": "Vite and TypeScript with generated C# bindings" },
+        { "choice": "razor", "displayName": "Razor", "description": "Interactive Razor components" },
+        { "choice": "razor-interop", "displayName": "Razor Interop", "description": "Razor with React, Vue and Svelte via Vite" }
+      ]
+    },
+    "skipRestore": {
+      "type": "parameter",
+      "datatype": "bool",
+      "displayName": "Skip restore",
+      "description": "Skip the automatic restore of NuGet packages.",
+      "defaultValue": "false"
     }
   },
   "sources": [
     { "source": "./html/", "target": "./", "condition": "(frontend == \"html\")" },
     { "source": "./vite/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"vite\")" },
-    { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" }
+    { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" },
+    { "source": "./razor-interop/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"razor-interop\")" }
   ],
-  "primaryOutputs": [{ "path": "StarterProject.csproj" }]
+  "primaryOutputs": [{ "path": "StarterProject.csproj" }],
+  "postActions": [
+    {
+      "id": "restore",
+      "condition": "(!skipRestore)",
+      "description": "Restore NuGet packages.",
+      "manualInstructions": [{ "text": "Run 'dotnet restore' in the project directory." }],
+      "actionId": "210D431B-A78B-4D2F-B762-4ED3E3EA9025",
+      "continueOnError": true
+    }
+  ]
 }

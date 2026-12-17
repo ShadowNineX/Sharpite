@@ -46,7 +46,11 @@ public enum DesktopAccess
     /// <summary>Inspect or change the current user's sign-in shortcut on Windows.</summary>
     Startup = 1 << 18,
     /// <summary>Save and reset remembered window placement.</summary>
-    WindowState = 1 << 19
+    WindowState = 1 << 19,
+    /// <summary>Show or hide all app windows and request application shutdown.</summary>
+    AppLifecycle = 1 << 20,
+    /// <summary>List, focus and close named local windows and open display-only local pages.</summary>
+    WindowManagement = 1 << 21
 }
 
 internal static class DesktopInput
@@ -88,6 +92,31 @@ internal static class DesktopInput
 
 public sealed partial class WindowOptions
 {
+    internal bool DisplayOnly { get; private set; }
+
+    internal void ConfigureViewer(string page, string title, int width, int height, bool vite)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(page);
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        if (title.Length > 256 || title.Any(char.IsControl))
+            throw new ArgumentException("Supply a title of at most 256 characters without control characters.", nameof(title));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(width, 8192);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(height, 8192);
+        if (page.Length > 2048 || !page.StartsWith('/') || page.Contains("//", StringComparison.Ordinal) ||
+            page.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('/' or '-' or '_' or '.' or '#')))
+            throw new ArgumentException("Supply a root-relative HTML path with an optional hash route.", nameof(page));
+
+        var path = page.Split('#', 2)[0];
+        if (path is not ("/" or "/index.html") && (vite || !FrontendFiles.IsAsset(path[1..]) ||
+            path.StartsWith("/src/", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/_framework/", StringComparison.OrdinalIgnoreCase) ||
+            Asset.ContentType(path) != "text/html"))
+            throw new ArgumentException("Supply a local HTML page. Vite accepts only / and /index.html.", nameof(page));
+
+        Title(title).Size(width, height).Navigate(page);
+        DisplayOnly = true;
+    }
+
     internal DesktopAccess Access;
     internal (int Width, int Height) Minimum, Maximum;
     internal (int X, int Y)? Origin;

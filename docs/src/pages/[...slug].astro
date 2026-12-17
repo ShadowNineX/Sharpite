@@ -1,0 +1,108 @@
+---
+import Icon from '../components/Icon.astro';
+import { base, guides, href, repository, sections, siteLinks } from '../guides';
+import '../styles.css';
+
+export function getStaticPaths() {
+  return guides.map(({ slug }, index) => ({
+    params: { slug: slug === 'index' ? undefined : slug },
+    props: { index }
+  }));
+}
+
+const { index } = Astro.props;
+const guide = guides[index];
+const prev = guides[index - 1];
+const next = guides[index + 1];
+const outline = guide.headings.filter(h => h.depth === 2);
+const content = siteLinks(await guide.file.compiledContent());
+const description = content.match(/<p>([^<][\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '').slice(0, 170);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description ?? guide.title} />
+    <title>{guide.title} · Sharpite Docs</title>
+    <link rel="icon" href={base + '/favicon.png'} type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href={base + '/apple-touch-icon.png'} sizes="180x180" />
+    <link rel="icon" href={base + '/sharpite.svg'} type="image/svg+xml" />
+    <script is:inline>
+      try {
+        const mode = localStorage.getItem('sharpite-theme');
+        if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <header>
+      <div class="frame bar">
+        <button id="menu" class="icon" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navigation">
+          <Icon name="menu" /><Icon name="close" />
+        </button>
+        <a class="brand" href={href('index')} aria-label="Sharpite documentation home">
+          <img width="30" height="30" src={base + '/sharpite.svg'} alt="" />
+          Sharpite <span>Docs</span>
+        </a>
+        <button id="search" aria-label="Search documentation" aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog">
+          <Icon name="search" /><span>Search docs</span><kbd>Ctrl K</kbd>
+        </button>
+        <a class="source" href={repository}>GitHub <Icon name="outside" /></a>
+        <button class="icon" id="theme" aria-label="Toggle dark mode">
+          <Icon name="sun" /><Icon name="moon" />
+        </button>
+      </div>
+    </header>
+    <div class="frame layout">
+      <nav id="navigation" aria-label="Documentation">
+        {outline.length > 0 && (
+          <details class="compact-outline">
+            <summary>On this page</summary>
+            <ul>{outline.map(h => <li><a href={'#' + h.slug}>{h.text}</a></li>)}</ul>
+          </details>
+        )}
+        {sections.map(({ name, pages }) => (
+          <section>
+            <h2>{name}</h2>
+            <ul>{pages.map(page => (
+              <li><a href={page.url} aria-current={page === guide ? 'page' : undefined}>{page.label}</a></li>
+            ))}</ul>
+          </section>
+        ))}
+      </nav>
+      <main id="content" tabindex="-1">
+        <article set:html={content} />
+        <footer>
+          <a class="source" href={repository + '/blob/main/docs/' + guide.slug + '.md'}>View source <Icon name="outside" /></a>
+          <nav class="step" aria-label="Adjacent pages">
+            {prev && <a rel="prev" href={prev.url}><Icon name="arrow" /> {prev.label}</a>}
+            {next && <a rel="next" href={next.url}>{next.label} <Icon name="arrow" /></a>}
+          </nav>
+        </footer>
+      </main>
+      {outline.length > 0 && (
+        <nav class="outline" aria-label="On this page">
+          <h2>On this page</h2>
+          <ul>{outline.map(h => <li><a href={'#' + h.slug}>{h.text}</a></li>)}</ul>
+        </nav>
+      )}
+    </div>
+    <dialog aria-label="Search documentation" data-index={base + '/search.json'}>
+      <div class="search-bar">
+        <Icon name="search" />
+        <input type="search" aria-label="Search documentation" autocomplete="off" placeholder="Search guides and APIs" />
+        <button class="icon" aria-label="Close search"><Icon name="close" /></button>
+      </div>
+      <p role="status"></p>
+      <ul></ul>
+    </dialog>
+    <template id="copy">
+      <button><Icon name="copy" /><Icon name="check" /><span aria-live="polite">Copy</span></button>
+    </template>
+    <script>
+      import '../client';
+    </script>
+  </body>
+</html>

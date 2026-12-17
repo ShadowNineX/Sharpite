@@ -7,6 +7,6 @@
     <SharpiteFrontend>Html</SharpiteFrontend>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sharpite" Version="0.1.0" />
+    <PackageReference Include="Sharpite" Version="$(VersionPrefix)" />
   </ItemGroup>
 </Project>

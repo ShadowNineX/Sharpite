@@ -1,10 +1,93 @@
 using System.Text.Json;
-using Sharpite;
 using Xunit;
+
+namespace Sharpite.Tests;
 
 /// <summary>Exercises the desktop capability boundary without opening windows or reading the clipboard.</summary>
 public sealed class DesktopTests
 {
+    /// <summary>A viewer does not inject a bridge, permit desktop calls or create a Razor host, even during development.</summary>
+    [Theory]
+    [InlineData("/guide/intro.htm#usage", false)]
+    [InlineData("/preview.html", false)]
+    [InlineData("/index.html#preview", true)]
+    [InlineData("/#/preview", true)]
+    public async Task LocalViewersHaveNoHostAccess(string page, bool vite)
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("preview");
+        options.ConfigureViewer(page, "Preview", 640, 480, vite);
+        Assert.Equal((page, "Preview", 640, 480), (options.Page, options.Caption, options.Width, options.Height));
+        Assert.Null(options.Remote);
+        Assert.Equal(DesktopAccess.None, options.Access);
+        Assert.Empty(options.Grants);
+        // Even a later grant cannot turn a viewer into a host-connected page.
+        options.AllowDesktop(Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b));
+        var viewer = new Window(app, 1, options, _ => throw new InvalidOperationException("Unexpected Razor host"),
+            vite ? new Uri("http://127.0.0.1:4173/") : null);
+        var (script, origins) = viewer.BuildBridge();
+        Assert.Empty(script);
+        Assert.Empty(origins);
+        var url = new Uri(viewer.BaseUri, page).AbsoluteUri;
+        Assert.True(viewer.CanNavigate(url));
+        Assert.False(viewer.CanNavigate("https://example.org/"));
+        Assert.False(viewer.CanNavigate(new Uri(viewer.BaseUri, "/@fs/path/index.html").AbsoluteUri));
+        Assert.False(viewer.CanNavigate(new Uri(viewer.BaseUri, "/src/secret.html").AbsoluteUri));
+        Assert.False(viewer.CanNavigate(new Uri(viewer.BaseUri, "/index.html?raw").AbsoluteUri));
+        viewer.Committed(url);
+        var document = new Document(app.Services, app.Exports, null, "viewer", _ => { }, _ => { }, owner: viewer);
+        try
+        {
+            foreach (var method in DesktopMethod.All) Assert.Null(viewer.ResolveDesktop(method.WireName, document));
+            foreach (var item in DesktopMethod.Events) Assert.False(viewer.PermitsEvent(DesktopMethod.Prefix + item.Name));
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Viewer pages must be local HTML entries and cannot point to source files or development endpoints.</summary>
+    [Theory]
+    [InlineData("https://example.org/index.html")]
+    [InlineData("//example.org/index.html")]
+    [InlineData("file:///C:/test.html")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("index.html")]
+    [InlineData("/../index.html")]
+    [InlineData("/assets/./index.html")]
+    [InlineData("/%2e%2e/index.html")]
+    [InlineData(@"/assets\index.html")]
+    [InlineData("/dist/index.html")]
+    [InlineData("/src/index.html")]
+    [InlineData("/_framework/index.html")]
+    [InlineData("/node_modules/index.html")]
+    [InlineData("/sharpite/index.html")]
+    [InlineData("/@fs/absolute/index.html")]
+    [InlineData("/@vite/client")]
+    [InlineData("/index.html?raw")]
+    [InlineData("/index.html?import")]
+    [InlineData("/script.js")]
+    [InlineData("/page\0.html")]
+    public void RejectsNonViewerPages(string page)
+    {
+        var options = new WindowOptions("viewer");
+        foreach (var vite in new[] { false, true })
+            Assert.Throws<ArgumentException>(() => options.ConfigureViewer(page, "Preview", 640, 480, vite));
+    }
+
+    /// <summary>Vite only opens the app entry, and captions and logical dimensions are bounded.</summary>
+    [Fact]
+    public void ValidatesViewerConfiguration()
+    {
+        var options = new WindowOptions("viewer");
+        Assert.Throws<ArgumentException>(() => options.ConfigureViewer("/preview.html", "Preview", 640, 480, true));
+        Assert.Throws<ArgumentException>(() => options.ConfigureViewer("/", " ", 640, 480, false));
+        Assert.Throws<ArgumentException>(() => options.ConfigureViewer("/", "a\nb", 640, 480, false));
+        Assert.Throws<ArgumentException>(() => options.ConfigureViewer("/", new string('a', 257), 640, 480, false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ConfigureViewer("/", "Preview", 0, 480, false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ConfigureViewer("/", "Preview", 640, 8193, false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ConfigureViewer("/", "Preview", 8193, 480, false));
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ConfigureViewer("/", "Preview", 640, -1, false));
+    }
+
     /// <summary>Desktop bindings require a local caller and an explicit per-window grant.</summary>
     [Fact]
     public async Task GrantsStayWithTheCallingWindow()

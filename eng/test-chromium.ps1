@@ -31,7 +31,7 @@ try {
     $files = Get-ChildItem $stage -File -Recurse
     $size = ($files | Measure-Object Length -Sum).Sum
     Write-Host "Staged $rid Chromium bundle contains $($files.Count) files and $size bytes."
-    foreach ($sample in 'Sharpite.Demo', 'Sharpite.RazorDemo', 'Sharpite.ViteDemo', 'Sharpite.MixedDemo') {
+    foreach ($sample in 'Sharpite.Demo', 'Sharpite.RazorDemo', 'Sharpite.ViteDemo', 'Sharpite.RazorInteropDemo') {
         $publish = "artifacts/chromium-tests/$sample"
         dotnet publish "samples/$sample" -c Release -o $publish -p:SharpiteBundleChromium=true -m:1
         foreach ($file in $files) {
@@ -47,7 +47,7 @@ try {
         }
     }
 
-    $assets = 'samples/Sharpite.MixedDemo/obj/Release/net11.0/sharpite/vite/assets'
+    $assets = 'samples/Sharpite.RazorInteropDemo/obj/Release/net11.0/sharpite/vite/assets'
     if (Select-String -Quiet -SimpleMatch '/__probe/redirect' -Path "$assets/*.js") {
         throw 'The navigation fixture was bundled with the production frontend.'
     }
@@ -60,7 +60,7 @@ try {
     $previous = $env:SHARPITE_TEST_NAVIGATION
     try {
         $env:SHARPITE_TEST_NAVIGATION = '1'
-        dotnet run --project samples/Sharpite.MixedDemo -p:SharpiteBundleChromium=true -- --chromium --smoke --check-navigation
+        dotnet run --project samples/Sharpite.RazorInteropDemo -p:SharpiteBundleChromium=true -- --chromium --smoke --check-navigation
     } finally { $env:SHARPITE_TEST_NAVIGATION = $previous }
 } finally {
     Pop-Location

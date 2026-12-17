@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $IsWindows) { throw 'This test requires Windows.' }
 $adapterPath = (Resolve-Path -LiteralPath $Adapter).Path
-$iconPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../src/Sharpite.Build/dotnet.ico')).Path
+$iconPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../src/Sharpite.Build/sharpite.ico')).Path
 
 Add-Type -TypeDefinition @'
 using System;

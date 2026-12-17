@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sharpite viewer</title>
+<p>This local preview has no access to the host.</p>
+<script type="module">
+  if (location.hash === "#check") {
+    const channel = new BroadcastChannel("sharpite-viewer-check");
+    const hasBridge = window.__sharpite || window.__sharpitePost || window.__sharpiteReceive;
+    channel.postMessage(hasBridge ? "leaked" : "no-bridge");
+    // A viewer may change its hash but must stay on the original page.
+    setTimeout(() => location.assign("/index.html"), 50);
+    setTimeout(() => channel.postMessage("stayed"), 600);
+  }
+</script>
+</html>

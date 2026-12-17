@@ -28,12 +28,17 @@ class Inspector final : public CefClient {
 
 constexpr char local_origin[] = "https://sharpite.localhost/";
 
+std::string WithoutFragment(const CefString& url) {
+  auto value = url.ToString();
+  return value.substr(0, value.find('#'));
+}
+
 class Client final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
                      public CefRequestHandler, public CefResourceRequestHandler {
  public:
   Client(int id, CefRefPtr<CefDictionaryValue> options, uintptr_t parent)
     : id_(id), parent_(parent), remote_(options->GetBool("remote")), origin_(Origin(options->GetString("url"))),
-      allowed_(renderer::Origins(options)) {}
+      allowed_(renderer::Origins(options)), entry_(WithoutFragment(options->GetString("url"))) {}
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -42,7 +47,12 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
   bool Allowed(const CefString& url) const {
     CefURLParts parts;
     if (!CefParseURL(url, parts)) return false;
-    if (!remote_) return !origin_.empty() && CefString(&parts.origin) == origin_;
+    if (!remote_) {
+      // Local viewers have no bridge origins. Only the initial HTML document
+      // and its hash routes may navigate, including on the Vite dev server.
+      if (origin_.empty() || CefString(&parts.origin) != origin_) return false;
+      return !allowed_.empty() || WithoutFragment(url) == entry_;
+    }
     return CefString(&parts.scheme) == "https" && !CefString(&parts.host).empty() &&
            CefString(&parts.host) != "sharpite.localhost";
   }
@@ -127,7 +137,8 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
       return;
     }
 #endif
-    wire::Emit(wire::Open, id_);
+    // Older helpers did not enforce local viewer navigation restrictions.
+    wire::Emit(wire::Open, id_, "sharpite-browser/1");
     auto pending = opening.extract(id_);
     if (stopping) {
       browser->GetHost()->CloseBrowser(true);
@@ -151,6 +162,7 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
   const bool remote_;
   const std::string origin_;
   const std::set<std::string> allowed_;
+  const std::string entry_;
   IMPLEMENT_REFCOUNTING(Client);
 };
 

@@ -4,6 +4,8 @@ Sharpite uses the system webview by default. Choose Chromium when shipping a par
 
 ## Run it from source
 
+Rebuild and restage the helper whenever you update Sharpite. Older helpers lack the local viewer navigation checks. The host rejects their unversioned startup response.
+
 Build the [normal desktop prerequisites](../README.md#run-the-demos-from-source) first. Use a graphical session on the target architecture. The first Chromium build downloads the pinned [CEF minimal distribution](https://cef-builds.spotifycdn.com/index.html), verifies its SHA-256 digest and compiles the helper and C++ wrapper. Incremental builds reuse the SDK in `artifacts/cef`.
 
 | Target | Additional requirements | Build command |
@@ -16,10 +18,10 @@ On Ubuntu 24.04 the additional packages are `cmake ninja-build binutils libnss3 
 ```sh
 pwsh ./eng/build.ps1
 # Run the platform build command above, then launch a demo.
-dotnet run --project samples/Sharpite.MixedDemo -p:SharpiteBundleChromium=true -- --chromium
+dotnet run --project samples/Sharpite.RazorInteropDemo -p:SharpiteBundleChromium=true -- --chromium
 ```
 
-All four demos accept `--chromium`. The mixed demo exercises [Razor with React, Vue and Svelte](mixed.md) through the Vite development server. To exercise published builds and development startup, run `pwsh ./eng/test-chromium.ps1` after both build steps.
+All four demos accept `--chromium`. The Razor Interop demo exercises [Razor with React, Vue and Svelte](razor-interop.md) through the Vite development server. To exercise published builds and development startup, run `pwsh ./eng/test-chromium.ps1` after both build steps.
 
 ## Configure an application
 
@@ -61,6 +63,6 @@ Use separate publish directories for System and Chromium. MSBuild reports `SHARP
 
 ## Distribution and maintenance
 
-The tested CEF 156.0.35 bundles occupy about 435 MB on Windows and 391 MB on Linux, uncompressed. The Linux build strips debug symbols only from the staged shared library. The original verified SDK stays intact. A Windows mixed demo smoke run took about 1.6 seconds from launch through six interactive checks and exit. This timing covers the whole local test, including shutdown.
+The tested CEF 156.0.35 bundles occupy about 435 MB on Windows and 391 MB on Linux, uncompressed. The Linux build strips debug symbols only from the staged shared library. The original verified SDK stays intact. A Windows Razor Interop demo smoke run took about 1.6 seconds from launch through six interactive checks and exit. This timing covers the whole local test, including shutdown.
 
 Applications that ship Chromium own their engine updates. Review upstream CEF and Chromium security releases, update the version and both digests together in [CMakeLists.txt](../native/chromium/CMakeLists.txt), rebuild the two bundles in clean staging directories and rerun the desktop and Chromium suites. Verify the notices and update the application distribution before shipping. The helper and its matching CEF libraries must be upgraded together.

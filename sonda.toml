@@ -1,0 +1,2 @@
+[scan]
+exclude = ["**/node_modules/**", "**/dist/**", "**/bin/**", "**/obj/**", "**/.astro/**", "artifacts/**", "**/vendor/**", "**/*.min.js"]

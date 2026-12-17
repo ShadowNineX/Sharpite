@@ -7,6 +7,8 @@ sharpite doctor
 sharpite dev
 ```
 
+The CLI uses System.CommandLine. Run `sharpite --help` for the command list, `sharpite bindings --help` for command options or `sharpite --version` for the installed version. The `dev` command forwards SDK arguments to `dotnet run`. Pass application arguments after `--` to preserve flags such as `--help`.
+
 Use `--project` with a directory containing one C# project or a specific `.csproj` file. Quote paths and app arguments that contain spaces.
 
 ```sh
@@ -62,7 +64,7 @@ Set `SharpiteIcon` in the project before any explicit import of `Sharpite.target
 </PropertyGroup>
 ```
 
-An explicit SDK `ApplicationIcon` or `Win32Resource` takes precedence. Without a custom icon, Sharpite uses the .NET logo. Rebuild the app to update its executable icon.
+An explicit SDK `ApplicationIcon` or `Win32Resource` takes precedence. Without a custom icon, Sharpite uses its green S logo. Rebuild the app to update its executable icon.
 
 ## Run the regression checks
 

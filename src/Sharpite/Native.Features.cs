@@ -4,7 +4,7 @@ namespace Sharpite;
 
 internal enum Feature { Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData }
 
-internal static unsafe partial class Native
+internal static partial class Native
 {
     internal const int AbiVersion = 2;
 

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Sharpite;
 
 // See native/include/sharpite.hpp. The desktop targets all use the platform's 64-bit C calling convention.
-internal static unsafe partial class Native
+internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     private const string Library = "sharpite_native";
 

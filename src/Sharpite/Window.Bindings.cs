@@ -14,7 +14,7 @@ public sealed partial class Window
     private static readonly Dictionary<string, DesktopMethod> DesktopMethods =
         DesktopMethod.All.ToDictionary(method => method.WireName, StringComparer.Ordinal);
 
-    internal bool Permits(DesktopAccess capability) => Options.Remote is null &&
+    internal bool Permits(DesktopAccess capability) => Options.Remote is null && !Options.DisplayOnly &&
         capability != DesktopAccess.None && (Options.Access & capability) == capability;
 
     internal bool PermitsEvent(string name) => DesktopMethod.Events.Any(e =>
@@ -22,7 +22,9 @@ public sealed partial class Window
 
     private static DesktopAccess Capability(string group, string name) => group switch
         {
-            "app" => DesktopAccess.AppInfo,
+            "app" when name == "app.getInfo" => DesktopAccess.AppInfo,
+            "app" when name is "app.show" or "app.hide" or "app.quit" => DesktopAccess.AppLifecycle,
+            "windows" => DesktopAccess.WindowManagement,
             "paths" => DesktopAccess.Paths,
             "screen" => DesktopAccess.Displays,
             "window" => DesktopAccess.Window,
@@ -74,6 +76,13 @@ public sealed partial class Window
         switch (method)
         {
             case "app.getInfo": return JsonSerializer.SerializeToElement(app.Info, DesktopJson.Default.AppInfo);
+            case "app.show": app.Show(); break;
+            case "app.hide": app.Hide(); break;
+            case "app.quit": app.Quit(); break;
+            case "windows.list": return JsonSerializer.SerializeToElement(app.ListWindowNames(), BridgeJson.Default.StringArray);
+            case "windows.open": app.OpenLocalWindow(Text(), Text(1), Text(2), Number(3), Number(4)); break;
+            case "windows.focus": return Boolean(app.FocusWindow(Text()));
+            case "windows.close": return Boolean(app.CloseWindow(Text()));
             case "paths.get": return JsonSerializer.SerializeToElement(app.Paths, DesktopJson.Default.DesktopPaths);
             case "screen.getDisplays": return JsonSerializer.SerializeToElement(Native.Displays(Id), DesktopJson.Default.DisplayInfoArray);
             case "window.getState": return JsonSerializer.SerializeToElement(Inspect(), BridgeJson.Default.WindowState);

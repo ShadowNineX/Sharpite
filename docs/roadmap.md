@@ -95,7 +95,7 @@ Steps 4 and 5 can proceed together. Start the Razor and AOT experiments in step 
 
 **Build.** Add the Vite template and `@sharpite/vite`. Resolve the generated client and declarations, bind the development server to the current session, and invalidate changed imports. Stage only production assets on publish. Keep the HTML template independent.
 
-**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. The [mixed demo](mixed.md) also tests embedding in both directions.
+**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. The [Razor Interop demo](razor-interop.md) also tests embedding in both directions.
 
 **Exit check.** Verify module updates, fallback reloads, C# contract changes and type checking. An occupied port or exited server must never grant bindings to another listener. Restart the C# host twice and check that one Vite server remains. Stop the session and verify cleanup. Launch the published app with the network disconnected and no Node.js runtime.
 
@@ -170,7 +170,7 @@ Keep the following work separate from the desktop v1 release. Each row gives the
 | Work | Prerequisite | First proof |
 | --- | --- | --- |
 | [Bundled Chromium](chromium.md) | Native shell, verified CEF runtime, separate helper | Windows and Linux x64 preview runs the four demos, including Vite development and published output. Qualify remote navigation, platform-specific controls and macOS distribution. |
-| [Mixed frameworks](mixed.md) | Interactive Razor and Vite hosts | All six combinations exercise typed props, callbacks, updates and remounts. Next, qualify complex forms, framework-specific HMR and automated component type generation. |
+| [Razor Interop](razor-interop.md) | Interactive Razor and Vite hosts | All six combinations exercise typed props, callbacks, updates and remounts. Next, qualify complex forms, framework-specific HMR and automated component type generation. |
 | Desktop installers | Verified per-RID publish output | Package, sign and test a clean install, upgrade and removal per OS. Record native prerequisites and data preservation. |
 | Automatic updates | Signed release artifacts and a versioning policy | Verify update metadata and artifacts, reject a damaged package, interrupt an update, and demonstrate recovery to a working version. |
 | Android | Portable contracts and document lifetime separate from desktop UI | Enable an optional Android target in the same project, reuse the page and service, handle activity recreation and test [WebView sender identity](https://developer.android.com/reference/androidx/webkit/WebViewCompat.WebMessageListener). Desktop builds must still work without the mobile workload. |

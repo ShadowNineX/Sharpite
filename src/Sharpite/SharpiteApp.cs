@@ -1,9 +1,6 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.ExceptionServices;
-using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Sharpite;
@@ -42,25 +39,6 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         new() { Arguments = args?.ToArray() ?? Environment.GetCommandLineArgs().Skip(1).ToArray() };
     /// <summary>Gets the root service provider. Resolve scoped services from a scope rather than this provider.</summary>
     public IServiceProvider Services => services;
-    /// <summary>Gets the open main window.</summary>
-    public Window MainWindow => GetWindow("main");
-    /// <summary>Finds an open window by name.</summary>
-    /// <param name="name">Window name.</param>
-    /// <returns>The open window.</returns>
-    /// <exception cref="InvalidOperationException">No open window has that name.</exception>
-    public Window GetWindow(string name) => TryGetWindow(name, out var window) ? window
-        : throw new InvalidOperationException($"No open window named '{name}'.");
-    /// <summary>Looks up a window that may already have closed.</summary>
-    /// <param name="name">Window name.</param>
-    /// <param name="window">The open window, or <see langword="null"/> when it is absent.</param>
-    /// <returns>Whether a window with that name is open.</returns>
-    public bool TryGetWindow(string name, [NotNullWhen(true)] out Window? window)
-    {
-        window = windows.Values.FirstOrDefault(w => w.Name == name);
-        return window is not null;
-    }
-    /// <summary>Occurs when a window finishes navigating to its current document.</summary>
-    public event Action<Window>? WindowReady;
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
     internal IReadOnlySet<Type> Exports => builder.Exports;
     internal bool IsUiThread => Environment.CurrentManagedThreadId == uiThread;
@@ -122,7 +100,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         RunDesktop();
     }
 
-    private unsafe void RunDesktop()
+    private void RunDesktop()
     {
         if (Interlocked.CompareExchange(ref current, this, null) is not null)
             throw new InvalidOperationException("Only one desktop host may run per process.");
@@ -131,11 +109,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load();
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
-            if (Native.sp_init(&OnEvent, &OnAsset) == 0)
+            if (NativeCallbacks.Initialize() == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             running = true;
             if (browser is not null) Chromium = new(this, browser);
-            SetAppIcon();
+            NativeCallbacks.SetAppIcon();
             if (builder.IconPath is { } icon && Native.sp_app_icon_file(icon) == 0)
                 throw new InvalidOperationException($"Could not load application icon '{icon}'.");
             foreach (var shortcut in builder.Shortcuts)
@@ -171,22 +149,6 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         }
     }
 
-    private static unsafe void SetAppIcon()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            // With UseAppHost=false the icon belongs to the entry DLL.
-            Native.sp_app_icon(Environment.GetCommandLineArgs()[0], null, 0);
-            return;
-        }
-
-        using var icon = Assembly.GetEntryAssembly()!.GetManifestResourceStream("Sharpite.Icon");
-        if (icon is null) return;
-        var image = new byte[checked((int)icon.Length)];
-        icon.ReadExactly(image);
-        fixed (byte* bytes = image) Native.sp_app_icon(null, bytes, image.Length);
-    }
-
     private void Watch(string path)
     {
         reload = new Timer(_ => Post(() =>
@@ -206,112 +168,6 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         watcher.Deleted += OnChange;
         watcher.EnableRaisingEvents = true;
     }
-
-    /// <summary>Opens a named window while the event loop is running.</summary>
-    /// <param name="name">Unique name of the new window.</param>
-    /// <param name="configure">Initial window configuration.</param>
-    /// <returns>The new window.</returns>
-    /// <exception cref="InvalidOperationException">The app is not running or the caller is not on the UI thread.</exception>
-    /// <exception cref="ArgumentException">A window with the same name is already open.</exception>
-    public Window OpenWindow(string name, Action<WindowOptions> configure)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (!IsUiThread || !running || quitting) throw new InvalidOperationException("Open windows on the running UI thread via Dispatch.");
-        if (windows.Values.Any(w => w.Name == name)) throw new ArgumentException("Window already open.", nameof(name));
-        var options = new WindowOptions(name);
-        configure(options);
-        return Create(options);
-    }
-
-    private Window Create(WindowOptions options) =>
-        Create(options, static window => window.CreateShell(), Native.sp_menu, Native.sp_close);
-
-    internal Window Create(WindowOptions options, Func<Window, Action?> createShell, Func<int, string, int> attachMenu, Action<int> close)
-    {
-        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, assets?.DevServer);
-        // Creation can call back into the host synchronously.
-        windows[window.Id] = window;
-        var opened = false;
-        try
-        {
-            var attachBrowser = createShell(window);
-            opened = true;
-            if (options.Items is { } menu && attachMenu(window.Id, menu.Labels) == 0)
-                throw new InvalidOperationException("Could not attach the window menu.");
-            window.ApplyOptions();
-            attachBrowser?.Invoke();
-            return window;
-        }
-        catch
-        {
-            if (windows.TryRemove(window.Id, out _))
-            {
-                window.EndDocument();
-                if (opened) close(window.Id);
-            }
-            throw;
-        }
-    }
-
-    /// <summary>Runs an action on the UI thread, immediately when already on it or by posting it otherwise.</summary>
-    /// <param name="action">Work to perform on the UI thread.</param>
-    /// <remarks>Posted work is not run after the event loop has stopped.</remarks>
-    public void Dispatch(Action action)
-    {
-        if (IsUiThread && running && !quitting) action();
-        else Post(action);
-    }
-
-    internal void Post(Action action)
-    {
-        if (!running || quitting) return;
-        queue.Enqueue(action);
-        Native.sp_wake();
-    }
-
-    /// <summary>Emits an event to all open windows whose documents are subscribed and permitted to receive it.</summary>
-    /// <typeparam name="T">Generated event payload type.</typeparam>
-    /// <param name="payload">Event data.</param>
-    /// <returns>A task that completes after dispatching the event to the windows.</returns>
-    public Task BroadcastAsync<T>(T payload) where T : IEvent =>
-        DispatchAsync(() => { foreach (var window in windows.Values) window.Emit(payload); });
-
-    internal Task DispatchAsync(Action action)
-    {
-        if (!running || quitting) return Task.FromException(new InvalidOperationException("App is not running."));
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatch(() =>
-        {
-            try { action(); done.TrySetResult(); }
-            catch (Exception e) { done.TrySetException(e); }
-        });
-        // A quit can win the race between queuing this work and pumping it.
-        // Do not leave an exported service waiting on a stopped event loop.
-        return done.Task.WaitAsync(stopped.Token);
-    }
-
-    internal async Task<T> OnUiAsync<T>(Func<T> read)
-    {
-        T value = default!;
-        await DispatchAsync(() => value = read()).ConfigureAwait(false);
-        return value;
-    }
-
-    /// <summary>Requests a desktop notification.</summary>
-    /// <param name="title">Notification title.</param>
-    /// <param name="message">Notification body.</param>
-    /// <remarks>Use <see cref="NotifyAsync"/> to check the submission result.</remarks>
-    public void Notify(string title, string message) => Dispatch(() => SubmitNotification(title, message));
-
-    /// <summary>Submits a notification on the UI thread and reports the desktop host's response.</summary>
-    /// <param name="title">Notification title.</param>
-    /// <param name="message">Notification body.</param>
-    /// <returns>The submission result. A successful submission does not guarantee a visible banner.</returns>
-    public Task<NotificationResult> NotifyAsync(string title, string message) =>
-        OnUiAsync(() => SubmitNotification(title, message));
-
-    internal NotificationResult SubmitNotification(string title, string message) =>
-        Native.sp_notify(DesktopInput.Text(title), DesktopInput.Text(message));
 
     /// <summary>Posts a request to stop the host and close its windows.</summary>
     public void Quit() => Post(() =>
@@ -345,138 +201,6 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     {
         if (!disposal.IsCompletedSuccessfully) disposals.Add(disposal);
         disposals.RemoveAll(task => task.IsCompletedSuccessfully);
-    }
-
-    internal int HandleEvent(int id, int kind, string value, string source)
-    {
-        if (kind == 1)
-        {
-            while (running && !quitting && queue.TryDequeue(out var work))
-            {
-                try { work(); }
-                catch (Exception ex) { Report(new("callback", ex.Message, Exception: ex)); }
-            }
-            return 0;
-        }
-        if (kind == 10)
-        {
-            trayActive = builder.Tray is not null;
-            return 0;
-        }
-        if (kind == 9)
-        {
-            trayActive = false;
-            if (builder.Tray is not null) Post(RestoreMainWindow);
-            return 0;
-        }
-        if (kind == 7 && int.TryParse(value, out var index))
-        {
-            var menu = id == 0 ? builder.Tray?.Items : windows.GetValueOrDefault(id)?.Options.Items;
-            Post(() => menu?.Click(index, this, () =>
-            {
-                if (id == 0 && builder.Tray is { } tray)
-                    trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) != 0;
-                else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
-            }));
-            return 0;
-        }
-        if (kind == 21) { ReceiveOpenUrl(value); return 0; }
-        if (kind == 16 && value is "dark" or "light")
-        {
-            Broadcast("theme.changed", value);
-            ThemeChanged?.Invoke(value == "dark" ? SystemTheme.Dark : SystemTheme.Light);
-            return 0;
-        }
-        if (kind == 18 && int.TryParse(value, out var hotkey))
-        {
-            Post(() => shortcuts.GetValueOrDefault(hotkey)?.Invoke());
-            return 0;
-        }
-        if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
-        switch (kind)
-        {
-            case 2: return window.CanNavigate(value) ? 0 : 1;
-            case 11: window.Committed(value); break;
-            case 14: window.MaximizeHover(value); break;
-            case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
-            case 17: window.FileDrop(value); break;
-            case 19: RendererLost(window, value); break;
-            case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
-            case 12 or 13:
-                Report(new("navigation", value, window.Name));
-                window.NavigationFailed(provisional: kind == 13);
-                if (window.LoadFailed) Post(() => { if (window.LoadFailed) Native.sp_close(id); });
-                break;
-            case 3: window.Loaded(value); break;
-            case 4: window.Receive(value, source); break;
-            case 5:
-                if (quitting || Chromium?.IsDetached(id) == true) break;
-                if (Chromium?.DeferClose(id) == true) return 1;
-                var canCancel = !restarting.Contains(id) && !window.LoadFailed;
-                if (canCancel && window.CancelClose()) return 1;
-                window.PersistOnClose();
-                if (!quitting && canCancel && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
-                {
-                    window.Hide();
-                    return 1;
-                }
-                if (Chromium?.BeginClose(id) == true) return 1;
-                break;
-            case 6:
-                Chromium?.Close(id);
-                windows.TryRemove(id, out _);
-                window.EndDocument();
-                try { window.RaiseClosed(); }
-                finally
-                {
-                    if (restarting.Remove(id)) Post(() => Recreate(window.Options));
-                    else if (windows.IsEmpty && !quitting)
-                    {
-                        if (window.LoadFailed) Environment.ExitCode = 1;
-                        Quit();
-                    }
-                }
-                break;
-            case 8:
-                window.EndDocument();
-                Report(new("native", value, window.Name));
-                Environment.ExitCode = 1;
-                Quit();
-                break;
-        }
-        return 0;
-    }
-
-    [UnmanagedCallersOnly]
-    private static unsafe int OnEvent(int id, int kind, byte* value, byte* source)
-    {
-        try
-        {
-            return current!.HandleEvent(id, kind, Marshal.PtrToStringUTF8((nint)value) ?? "",
-                Marshal.PtrToStringUTF8((nint)source) ?? "");
-        }
-        catch (Exception error)
-        {
-            current?.Report(new($"callback {kind}", error.Message, Exception: error));
-            return kind == 2 ? 1 : 0;
-        }
-    }
-
-    [UnmanagedCallersOnly]
-    private static unsafe void OnAsset(int id, byte* url, nint context,
-        delegate* unmanaged<nint, int, byte*, byte*, int, void> reply)
-    {
-        var result = Asset.Missing;
-        try
-        {
-            if (current!.windows.TryGetValue(id, out var window) &&
-                Uri.TryCreate(Marshal.PtrToStringUTF8((nint)url), UriKind.Absolute, out var uri))
-                result = window.Serve(uri);
-        }
-        catch (Exception error) { Console.Error.WriteLine($"Sharpite asset failed: {error.Message}"); }
-        fixed (byte* mime = Encoding.UTF8.GetBytes(result.Mime + "\0"))
-        fixed (byte* bytes = result.Bytes)
-            reply(context, result.Status, mime, bytes, result.Bytes.Length);
     }
 
     /// <summary>Asynchronously disposes retired document scopes, assets, and the root service provider.</summary>

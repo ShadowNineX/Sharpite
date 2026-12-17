@@ -4,12 +4,13 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "rewriteRelativeImportExtensions": true,
     "rootDir": ".",
     "outDir": "dist",
     "declaration": true,
     "noEmitOnError": true,
     "types": ["node"]
   },
-  "include": ["obfuscate/*.ts", "vite/*.ts", "mixed/*.ts", "runtime/*.test.ts", "stage.ts", "vitest.config.ts"],
+  "include": ["obfuscate/*.ts", "vite/*.ts", "razor-interop/*.ts", "runtime/*.test.ts", "stage.ts", "vitest.config.ts"],
   "exclude": ["**/dist/**", "**/node_modules/**"]
 }

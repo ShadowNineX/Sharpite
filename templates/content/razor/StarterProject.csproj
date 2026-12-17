@@ -7,7 +7,7 @@
     <SharpiteFrontend>Razor</SharpiteFrontend>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Sharpite" Version="0.1.0" />
-    <PackageReference Include="Sharpite.Razor" Version="0.1.0" />
+    <PackageReference Include="Sharpite" Version="$(VersionPrefix)" />
+    <PackageReference Include="Sharpite.Razor" Version="$(VersionPrefix)" />
   </ItemGroup>
 </Project>

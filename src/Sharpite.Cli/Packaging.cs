@@ -6,9 +6,10 @@ using System.Text.RegularExpressions;
 
 namespace Sharpite.Cli;
 
-internal static class Packaging
+/// <summary>Builds and packages frontend assets for MSBuild.</summary>
+internal sealed class Packaging(ProcessRunner processes)
 {
-    internal static async Task CreateAsync(string[] args, CancellationToken token)
+    internal async Task CreateAsync(string[] args, CancellationToken token)
     {
         if (args is not [var project, var output, var frontend, var mode, var spa, var debug,
             var obfuscate, var minify, var provider]) throw new ArgumentException("Expected asset build options.");
@@ -22,7 +23,7 @@ internal static class Packaging
         {
             var bin = Path.Combine(root, "node_modules", "vite", "bin", "vite.js");
             if (!File.Exists(bin)) throw new FileNotFoundException("Run bun install inside frontend/ to install Vite.");
-            var build = new ProcessStartInfo("node", [bin, "build"]) { WorkingDirectory = root };
+            var build = new ProcessStartInfo(processes.Node, [bin, "build"]) { WorkingDirectory = root };
             // Use an isolated output directory. Never clear or merge with the developer's existing dist folder.
             source = Path.Combine(output, "vite");
             build.ArgumentList.Add("--outDir");
@@ -31,7 +32,7 @@ internal static class Packaging
             build.Environment["SHARPITE_BINDINGS"] = output;
             build.Environment["SHARPITE_OBFUSCATE"] = obfuscate;
             build.Environment["SHARPITE_OBFUSCATOR_MODULE"] = provider;
-            if (await Program.RunAsync(build, token) != 0) throw new InvalidOperationException("Vite build failed.");
+            if (await processes.RunAsync(build, token) != 0) throw new InvalidOperationException("Vite build failed.");
         }
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException($"Missing frontend directory {source}.");
         foreach (var path in Inputs(source))
@@ -45,7 +46,7 @@ internal static class Packaging
                 var tool = Path.Combine(Path.GetDirectoryName(provider)!, "transform.js");
                 var transformed = Path.Combine(output, "obfuscated", key);
                 Directory.CreateDirectory(Path.GetDirectoryName(transformed)!);
-                if (await Program.RunAsync(new("node", [tool, path, transformed]) { WorkingDirectory = root }, token) != 0)
+                if (await processes.RunAsync(new(processes.Node, [tool, path, transformed]) { WorkingDirectory = root }, token) != 0)
                     throw new InvalidOperationException("Obfuscation failed. Check the optional TypeScript installation in frontend/.");
                 bytes = File.ReadAllBytes(transformed);
             }
@@ -54,7 +55,8 @@ internal static class Packaging
                 // Keep text nodes, CSS strings, preformatted blocks and inline scripts intact.
                 var text = Encoding.UTF8.GetString(bytes).Trim();
                 if (extension == ".html")
-                    text = Regex.Replace(text, @"(?i)(</?(?:html|head|body)\b[^>]*>)\s+(?=<)", "$1");
+                    text = Regex.Replace(text, @"(?i)(</?(?:html|head|body)\b[^>]*>)\s+(?=<)", "$1",
+                        RegexOptions.None, TimeSpan.FromSeconds(1));
                 bytes = Encoding.UTF8.GetBytes(text);
             }
             files.Add(key, bytes);

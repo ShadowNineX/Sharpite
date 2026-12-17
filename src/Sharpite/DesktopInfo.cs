@@ -91,7 +91,8 @@ public sealed partial class Window
     public Task<DisplayInfo[]> GetDisplaysAsync() => app.OnUiAsync(() => Native.Displays(Id));
 }
 
-internal static unsafe partial class Native
+// Native display enumeration supplies a monitor struct valid only during the callback.
+internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo

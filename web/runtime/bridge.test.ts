@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { readHostMessage } from './protocol.js';
+import { readHostMessage } from './protocol.ts';
 
 const call = { documentId: 'document-1', name: 'greet', id: 1 };
 
@@ -62,6 +62,7 @@ function createBridge(razor = false) {
     __sharpite: {
       invoke(name: string, args: unknown[]): Promise<unknown>;
       on(name: string, handler: () => void): () => void;
+      once(name: string, handler: (data: unknown) => void): () => void;
       handle(name: string, handler: () => unknown): () => void;
     };
     __sharpiteReceive(text: unknown): void;
@@ -104,6 +105,57 @@ describe('Chromium transport', () => {
 });
 
 describe('bundled webview bridge', () => {
+  it('unsubscribes a one-shot handler before a reentrant event and supports early cancellation', async () => {
+    const { client, receive, reply, result, postMessage } = createBridge();
+    const fire = () => receive(JSON.stringify({ kind: 'event', name: 'pulse', id: 0, documentId: reply.documentId, data: 7 }));
+    const cancelled = vi.fn();
+    const first = vi.fn(() => fire());
+    const off = client.once('pulse', first);
+    client.once('pulse', cancelled)();
+    fire();
+    fire();
+    off();
+    expect(first).toHaveBeenCalledExactlyOnceWith(7);
+    expect(cancelled).not.toHaveBeenCalled();
+    const kinds = postMessage.mock.calls.map(([value]) => JSON.parse(value)).filter(m => m.name === 'pulse');
+    expect(kinds.map(m => m.kind)).toEqual(['subscribe', 'unsubscribe']);
+    receive(JSON.stringify({ ...reply, data: 'ok' }));
+    await result;
+  });
+
+  it('keeps re-registered callbacks independent of a previous dispatch and unsubscribe', async () => {
+    const { client, receive, reply, result } = createBridge();
+    const fire = () => receive(JSON.stringify({ kind: 'event', name: 'pulse', id: 0, documentId: reply.documentId, data: 1 }));
+    const callback = vi.fn();
+    client.once('pulse', () => {
+      stop();
+      client.on('pulse', callback);
+    });
+    client.on('pulse', vi.fn());
+    const stop = client.on('pulse', callback);
+    fire();
+    expect(callback).not.toHaveBeenCalled();
+    stop();
+    fire();
+    expect(callback).toHaveBeenCalledExactlyOnceWith(1);
+    receive(JSON.stringify({ ...reply, data: 'ok' }));
+    await result;
+  });
+
+  it('starts newly registered listeners with the following event', async () => {
+    const { client, receive, reply, result } = createBridge();
+    const fire = () => receive(JSON.stringify({ kind: 'event', name: 'pulse', id: 0, documentId: reply.documentId, data: 1 }));
+    const later = vi.fn();
+    const off = client.on('pulse', () => client.on('pulse', later));
+    fire();
+    expect(later).not.toHaveBeenCalled();
+    off();
+    fire();
+    expect(later).toHaveBeenCalledOnce();
+    receive(JSON.stringify({ ...reply, data: 'ok' }));
+    await result;
+  });
+
   it('reports bounded local errors with a source position and excludes URL parameters', () => {
     const handlers = new Map<string, (event: unknown) => void>();
     const messages: { kind: string; data?: string }[] = [];

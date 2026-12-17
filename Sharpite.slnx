@@ -10,7 +10,7 @@
   </Folder>
   <Folder Name="/Samples/">
     <Project Path="samples/Sharpite.Demo/Sharpite.Demo.csproj" />
-    <Project Path="samples/Sharpite.MixedDemo/Sharpite.MixedDemo.csproj" />
+    <Project Path="samples/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo.csproj" />
     <Project Path="samples/Sharpite.RazorDemo/Sharpite.RazorDemo.csproj" />
     <Project Path="samples/Sharpite.ViteDemo/Sharpite.ViteDemo.csproj" />
   </Folder>

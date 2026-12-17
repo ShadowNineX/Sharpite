@@ -1,92 +1,39 @@
-# Sharpite
+# <img src="https://raw.githubusercontent.com/ShadowNineX/Sharpite/main/src/Sharpite.Build/sharpite.png" width="40" alt=""> Sharpite
 
-Build a desktop app in one .NET 11 project with a C# backend and a plain HTML, Vite or interactive Razor frontend. Sharpite defaults to the system webview, offers [bundled Chromium](docs/chromium.md) on Windows and Linux x64, and generates JavaScript clients and TypeScript declarations from C#.
+[![Desktop CI](https://github.com/ShadowNineX/Sharpite/actions/workflows/desktop.yml/badge.svg)](https://github.com/ShadowNineX/Sharpite/actions/workflows/desktop.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-148468)](https://github.com/ShadowNineX/Sharpite/blob/main/LICENSE)
 
-**Development preview.** The packages are built locally. See the [implementation status](docs/implementation.md) for verified platforms and limits, and the [plan](docs/plan.md) for the release goals.
+Build desktop apps with **C# and the web** in one .NET 11 project. Use HTML, Vite or interactive Razor. Sharpite generates JavaScript clients and TypeScript declarations from your C# methods.
 
-## Run the demos from source
-
-Install the .NET 11 SDK, Bun 1.4.5, Node.js 24 and PowerShell 7. On Windows x64, install Visual Studio C++ build tools with a Windows SDK and the WebView2 Evergreen runtime. On Ubuntu x64, install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`. On macOS, install the Xcode command line tools.
-
-```powershell
-pwsh ./eng/build.ps1
-dotnet run --project samples/Sharpite.Demo
-dotnet run --project samples/Sharpite.ViteDemo
-dotnet run --project samples/Sharpite.RazorDemo
-dotnet run --project samples/Sharpite.MixedDemo
-```
-
-The [mixed demo](docs/mixed.md) mounts React, Vue and Svelte components inside Razor and Razor components inside each framework. The [Chromium guide](docs/chromium.md) explains how to run any demo with the bundled engine.
-
-Run one demo at a time. The HTML demo can stay in the tray when closed. Use **Exit demo** or launch with `-- --no-tray` to quit on close. A packaged HTML or Razor app does not need Bun or Node.js for its normal build or launch.
-
-Try a [custom title bar and translucent background](docs/development.md#custom-windows) on Windows or Linux.
-
-```powershell
-dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray
-```
-
-## Use desktop APIs
-
-The [desktop API guide](docs/desktop-api.md) covers window controls, state events, displays, webview zoom and history, native dialogs, clipboard text, standard paths, notifications and opening links. C# can use these APIs directly. Grant each local page the features it needs.
-
-```csharp
-builder.MainWindow(w => w.Title("Editor").MinSize(560, 400).Center()
-    .AllowDesktop(DesktopAccess.Window | DesktopAccess.Dialogs));
-```
-
-```js
-import { desktop } from "/sharpite/bindings.js";
-
-const folder = await desktop.dialogs.pickFolder();
-if (folder !== null) await desktop.window.setTitle(folder);
-```
-
-## Start a project
-
-The [development guide](docs/development.md) walks through installing the local preview, creating an app, refreshing editor bindings and customizing windows. After installing the template, choose `html`, `vite` or `razor`. From the checkout, use the local preview feed for the first restore.
-
-```powershell
-$feed = (Resolve-Path ./artifacts/packages).Path
-dotnet new sharpite -n MyApp --frontend html -o ../MyApp
-Set-Location ../MyApp
-dotnet restore --source $feed --source https://api.nuget.org/v3/index.json
-dotnet run --no-restore
-```
-
-`sharpite dev` starts the same Debug workflow. Run `sharpite bindings` to refresh IntelliSense without opening a window. The Vite starter includes its matching plugin. Run `bun install --cwd frontend` once for that starter.
-
-## Expose a C# method
+[Documentation](https://shadowninex.github.io/Sharpite/) · [Templates](https://shadowninex.github.io/Sharpite/nuget/) · [Desktop APIs](https://shadowninex.github.io/Sharpite/desktop-api/) · [Examples](https://github.com/ShadowNineX/Sharpite/tree/main/samples)
 
 ```csharp
 using Sharpite;
 
-var builder = SharpiteApp.CreateBuilder(args)
-    .MainWindow(window => window.Title("Greeter").Size(900, 600));
+using var app = SharpiteApp.CreateBuilder(args)
+    .MainWindow(window => window.Title("Notes").Size(960, 640))
+    .Build();
 
-using var app = builder.Build();
 app.Run();
-
-internal static class Greetings
-{
-    [JsFunction]
-    public static string Greet(string name) => $"Hello, {name}!";
-}
 ```
 
-Call it from a module in `frontend/`.
+- **Native windows.** Use the system webview by default or [bundle Chromium](https://shadowninex.github.io/Sharpite/chromium/) on Windows and Linux x64.
+- **Typed communication.** Call C# from JavaScript, request values from the page and subscribe to events. Grant each window just the desktop access it needs.
+- **Razor Interop.** Mount [React, Vue or Svelte in Razor](https://shadowninex.github.io/Sharpite/razor-interop/) and Razor components inside each framework.
 
-```js
-import { greet } from '/sharpite/bindings.js';
-document.querySelector('output').textContent = await greet('Alex');
-```
+## Run the demos from source
 
-For Vite, import from `@sharpite/bindings`. Use `builder.Expose<IMyService, MyService>()` to register and expose a service in one call. For an existing registration, use `builder.Expose<IMyService>()`. The [desktop example](samples/Sharpite.Demo/backend/Program.cs) also demonstrates events, frontend requests, dialogs and a custom tray menu.
-
-## Check the build
+Sharpite is in development preview. Install the [build prerequisites](https://shadowninex.github.io/Sharpite/building/) and run these commands from the checkout.
 
 ```powershell
-pwsh ./eng/build.ps1 -Test -Pack
+pwsh ./eng/build.ps1
+dotnet run --project samples/Sharpite.Demo -- --no-tray
 ```
 
-The test pass includes xUnit v3, TypeScript checks and self-closing native windows. Linux needs a graphical session or Xvfb with D-Bus. Local packages go to `artifacts/packages/` and contain only the native adapters built in `artifacts/native/`. Native AOT, external assets and JavaScript obfuscation are opt-in publish choices. Read the [build and packaging notes](docs/implementation.md) before distributing an app.
+Try `Sharpite.ViteDemo`, `Sharpite.RazorDemo` or `Sharpite.RazorInteropDemo` in the same folder. To start your own project, [install the local templates](https://shadowninex.github.io/Sharpite/development/).
+
+Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tested. See the [test matrix](https://shadowninex.github.io/Sharpite/testing/) for platform limits.
+
+## License
+
+[MIT](https://github.com/ShadowNineX/Sharpite/blob/main/LICENSE) · [Third-party notices](https://github.com/ShadowNineX/Sharpite/blob/main/THIRD-PARTY-NOTICES.md)

@@ -2,13 +2,15 @@
 
 ## Install the local preview
 
-Start with the [repository prerequisites](../README.md#run-the-demos-from-source). These commands build the packages, install the template for your .NET CLI and put the optional Sharpite tool under `artifacts/tools`. Run them in PowerShell from the checkout.
+Start with the [repository prerequisites](building.md#prerequisites). These commands build the packages, install the template for your .NET CLI and put the optional Sharpite tool under `artifacts/tools`. Run them in PowerShell from the checkout.
 
 ```powershell
 pwsh ./eng/build.ps1 -Pack
 $feed = (Resolve-Path ./artifacts/packages).Path
+$config = (Resolve-Path ./eng/preview.config).Path
+$env:NUGET_PACKAGES = Join-Path $feed "../cache-$([guid]::NewGuid().ToString('N'))"
 dotnet new install "$feed/Sharpite.Templates.0.1.0.nupkg"
-dotnet tool install Sharpite.Cli --add-source $feed --tool-path ./artifacts/tools
+dotnet tool install Sharpite.Cli --version 0.1.0 --configfile $config --tool-path ./artifacts/tools
 $tools = (Resolve-Path ./artifacts/tools).Path
 $env:PATH = "$tools$([IO.Path]::PathSeparator)$env:PATH"
 ```
@@ -16,19 +18,22 @@ $env:PATH = "$tools$([IO.Path]::PathSeparator)$env:PATH"
 Create the app in its own folder. The restore below points this project at the local preview and NuGet.org. If you rebuild the preview under the same package version, use a fresh package cache to test the new binaries.
 
 ```powershell
-dotnet new sharpite -n MyApp --frontend html -o ../MyApp
+dotnet new sharpite -n MyApp --frontend html --no-restore -o ../MyApp
 Set-Location ../MyApp
-dotnet restore --source $feed --source https://api.nuget.org/v3/index.json
+Copy-Item $config ./NuGet.Config
+dotnet nuget update source preview --source $feed --configfile ./NuGet.Config
+dotnet restore --configfile ./NuGet.Config
 dotnet run --no-restore
 ```
 
-For repeated development outside the checkout, add the local feed to the project's NuGet configuration. Keep the local packages available while the preview is unpublished.
+The [preview configuration](../eng/preview.config) resolves Sharpite packages only from the local feed and other dependencies from NuGet.org. Use a fresh cache when rebuilding the same version. The copied configuration contains your local path. Keep it out of shared commits.
 
 | Starter | First edit | Setup |
 | --- | --- | --- |
 | `html` | Change `frontend/main.js` and save to reload. | No Node.js or Bun required by the app. |
 | `vite` | Change `frontend/src/main.ts` to try hot module replacement. | Use `--frontend vite`, then `bun install --cwd frontend` before launching. Keep `frontend/vendor/sharpite-vite.tgz` under version control. |
 | `razor` | Edit the counter in `frontend/App.razor`. | Use `--frontend razor`. Publish a managed app. |
+| `razor-interop` | Edit the Razor parent in `backend/App.razor` or a framework component in `frontend/src/`. | Use `--frontend razor-interop`, then `bun install --cwd frontend`. Keep both plugin archives in `frontend/vendor/`. |
 
 ## Daily development
 
@@ -71,9 +76,22 @@ import { greeter } from '/sharpite/bindings.js';
 console.log(await greeter.greet('Alex'));
 ```
 
+## Typed events
+
+Define an event as a C# record implementing `IEvent`. For example, the demo emits `new Pulse("Tray")` from C#. JavaScript receives a typed payload with a `source` property.
+
+```ts
+import { events } from '@sharpite/bindings';
+
+const stop = events.pulse.on(({ source }) => console.log(source));
+const cancelNext = events.pulse.once(({ source }) => console.log('First pulse', source));
+```
+
+Call `stop()` when the component unmounts. The one-shot listener removes itself before your callback runs. Call `cancelNext()` to cancel it early.
+
 ## App icon
 
-Sharpite uses the purple [.NET logo](https://github.com/dotnet/brand/tree/91845f6ddf2123b3bb1bfd1b6a386d9ce02b43aa/logo) by default. To use your own icon, put a multi-size `.ico` file in the project and set `ApplicationIcon` in your `.csproj` before any explicit import of `Sharpite.targets`.
+The green Sharpite icon is the default for new apps. To use your own icon, put a multi-size `.ico` file in the project and set `ApplicationIcon` in your `.csproj` before any explicit import of `Sharpite.targets`.
 
 ```xml
 <PropertyGroup>

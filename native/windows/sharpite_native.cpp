@@ -1600,8 +1600,9 @@ void sp_quit() {
 void sp_show(int id) {
   auto i = windows.find(id);
   if (i != windows.end()) {
-    ShowWindow(i->second->hwnd, SW_RESTORE);
-    SetForegroundWindow(i->second->hwnd);
+    auto hwnd = i->second->hwnd;
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(hwnd);
   }
 }
 void sp_hide(int id) {

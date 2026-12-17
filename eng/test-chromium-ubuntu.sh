@@ -15,8 +15,8 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
   {
     echo 'abi <abi/4.0>,'
     echo 'include <tunables/global>'
-    for folder in artifacts/chromium-tests/{Sharpite.Demo,Sharpite.RazorDemo,Sharpite.ViteDemo,Sharpite.MixedDemo,demo-aot} \
-                  samples/Sharpite.MixedDemo/bin/Debug/net11.0; do
+    for folder in artifacts/chromium-tests/{Sharpite.Demo,Sharpite.RazorDemo,Sharpite.ViteDemo,Sharpite.RazorInteropDemo,demo-aot} \
+                  samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0; do
       printf '"%s/%s/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$folder"
     done
   } > "$policy"

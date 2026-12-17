@@ -9,12 +9,13 @@ $Cli = (Resolve-Path $Cli).Path
 $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 $env:DOTNET_NOLOGO = '1'
 
-function Assert-SharpiteCommand([int] $Expected, [string[]] $Arguments, [string] $Pattern) {
+function Assert-SharpiteCommand([int] $Expected, [string[]] $Arguments, [string] $Pattern, [string] $Forbidden) {
     $PSNativeCommandUseErrorActionPreference = $false
     $output = (dotnet $Cli @Arguments 2>&1 | Out-String)
     if ($LASTEXITCODE -ne $Expected -or $output -notmatch $Pattern) {
         throw "sharpite $Arguments returned $LASTEXITCODE, expected $Expected matching '$Pattern'. $output"
     }
+    if ($Forbidden -and $output -match $Forbidden) { throw "sharpite $Arguments exposed a private command. $output" }
 }
 
 function Start-SharpiteCommand([string[]] $Arguments) {
@@ -63,6 +64,17 @@ Set-Content $project @"
 
 Push-Location $root
 try {
+    Assert-SharpiteCommand 0 @() 'html, vite, razor or razor-interop' '(?m)^\s*(assets|session)\b'
+    Assert-SharpiteCommand 0 @('help') 'sharpite \[command\]'
+    Assert-SharpiteCommand 0 @('--version') '\d+\.\d+\.\d+'
+    Assert-SharpiteCommand 0 @('dev','--help') '(?s)--project.*--configuration.*--no-build'
+    Assert-SharpiteCommand 0 @('bindings','-h') '(?s)--project.*--watch'
+    Assert-SharpiteCommand 0 @('doctor','--help') '--project'
+    Assert-SharpiteCommand 2 @('unknown') 'invalid arguments'
+    Assert-SharpiteCommand 2 @('doctor','--watch') '--watch'
+    Assert-SharpiteCommand 2 @('bindings','--project') '--project'
+    Assert-SharpiteCommand 2 @('dev','-c') '--configuration|-c'
+    Assert-SharpiteCommand 2 @('session','missing') 'invalid arguments'
     Assert-SharpiteCommand 0 @('doctor') '\[ok\] (WebView2|WebKitGTK|WKWebView)'
     Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.Demo') 'frontend: Html'
     Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.RazorDemo') 'frontend: Razor'
@@ -130,17 +142,19 @@ try {
   </PropertyGroup>
 </Project>
 "@
-    Copy-Item "$root/src/Sharpite.Build/dotnet.ico" "$test/custom.ico"
+    Copy-Item "$root/src/Sharpite.Build/sharpite.ico" "$test/custom.ico"
     Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "waiting"; }'
     Set-Content "$test/Program.cs" @'
 using System;
-if (args is not ["with spaces"] || Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") is null) return 3;
+if (args is not ["with spaces", "--help", "--version", "--project", "app path", "--", "-c"] ||
+    Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") is null) return 3;
 Console.WriteLine("Ready: " + Api.Revised());
 if (Api.Revised() == "waiting") await System.Threading.Tasks.Task.Delay(-1);
 return 17;
 '@
     dotnet build $project --no-restore --nologo
-    $session = Start-SharpiteCommand @('dev', '--project', $project, '--no-build', '--', 'with spaces')
+    $session = Start-SharpiteCommand @('dev', '--project', $project, '--no-build', '-c', 'Debug',
+        '--', 'with spaces', '--help', '--version', '--project', 'app path', '--', '-c')
     try {
         $errors = $session.StandardError.ReadToEndAsync()
         [void] (Wait-SharpiteOutput $session 'Ready: waiting')

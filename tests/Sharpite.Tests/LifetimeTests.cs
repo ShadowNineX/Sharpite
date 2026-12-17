@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 using Xunit;
 
+namespace Sharpite.Tests;
+
 /// <summary>Checks host ownership when navigation or startup is interrupted.</summary>
 public sealed class LifetimeTests
 {

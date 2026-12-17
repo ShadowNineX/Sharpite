@@ -1,0 +1,133 @@
+using System.Text.Json;
+using Xunit;
+
+namespace Sharpite.Tests;
+
+/// <summary>Checks every desktop wire name at the managed permission and validation boundaries.</summary>
+public sealed class DesktopContractTests
+{
+    private static readonly DesktopAccess All = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
+
+    /// <summary>A single capability must expose precisely its own methods and subscriptions.</summary>
+    /// <param name="access">The window's only capability.</param>
+    /// <param name="group">The JavaScript namespace associated with this capability.</param>
+    [Theory]
+    [InlineData(DesktopAccess.Window, "window")]
+    [InlineData(DesktopAccess.WebView, "webView")]
+    [InlineData(DesktopAccess.Dialogs, "dialogs")]
+    [InlineData(DesktopAccess.ClipboardRead, "clipboard")]
+    [InlineData(DesktopAccess.ClipboardWrite, "clipboard")]
+    [InlineData(DesktopAccess.Browser, "browser")]
+    [InlineData(DesktopAccess.Notifications, "notifications")]
+    [InlineData(DesktopAccess.AppInfo, "app")]
+    [InlineData(DesktopAccess.AppLifecycle, "app")]
+    [InlineData(DesktopAccess.WindowManagement, "windows")]
+    [InlineData(DesktopAccess.Paths, "paths")]
+    [InlineData(DesktopAccess.Displays, "screen")]
+    [InlineData(DesktopAccess.Theme, "theme")]
+    [InlineData(DesktopAccess.FileDrops, "files")]
+    [InlineData(DesktopAccess.Activation, "activation")]
+    [InlineData(DesktopAccess.Shortcuts, "shortcuts")]
+    [InlineData(DesktopAccess.Menus, "menus")]
+    [InlineData(DesktopAccess.Taskbar, "taskbar")]
+    [InlineData(DesktopAccess.WebViewData, "storage")]
+    [InlineData(DesktopAccess.DevTools, "devTools")]
+    [InlineData(DesktopAccess.Startup, "startup")]
+    [InlineData(DesktopAccess.WindowState, "windowState")]
+    public async Task SinglePermissionIsIsolatedAcrossTheEntireContract(DesktopAccess access, string group)
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var owner = new Window(app, 1, new WindowOptions("local").AllowDesktop(access), null, null);
+        var document = new Document(app.Services, app.Exports, null, "local", _ => { }, _ => { }, owner: owner);
+        try
+        {
+            var methods = DesktopMethod.All.Where(m => m.Group == group).ToArray();
+            Assert.NotEmpty(methods);
+            var expected = access switch
+            {
+                DesktopAccess.AppInfo => ["desktop:app.getInfo"],
+                DesktopAccess.AppLifecycle => ["desktop:app.show", "desktop:app.hide", "desktop:app.quit"],
+                DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
+                DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
+                _ => methods.Select(m => m.WireName).ToArray()
+            };
+            var actual = DesktopMethod.All.Where(m => owner.ResolveDesktop(m.WireName, document) is not null);
+            Assert.Equal(expected.Order(), actual.Select(m => m.WireName).Order());
+            foreach (var item in DesktopMethod.Events)
+            {
+                var route = DesktopMethod.Prefix + item.Name;
+                document.Receive(new("subscribe", route));
+                Assert.Equal(item.Name.StartsWith(group + ".", StringComparison.Ordinal), document.Observes(route));
+                document.Receive(new("unsubscribe", route));
+                Assert.False(document.Observes(route));
+            }
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Every reserved name stays forbidden by default and even under explicit remote origin grants.</summary>
+    /// <param name="remote">Whether the caller is a remote page with every wire name listed in its grants.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeniedCallsReturnCorrelatedErrorsAndCannotSubscribe(bool remote)
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("viewer");
+        var names = DesktopMethod.All.Select(method => method.WireName)
+            .Concat(DesktopMethod.Events.Select(e => DesktopMethod.Prefix + e.Name)).ToHashSet(StringComparer.Ordinal);
+        if (remote)
+            options.Navigate("https://example.invalid").AllowDesktop(All).AllowOrigin("https://example.invalid", [.. names]);
+        var owner = new Window(app, 1, options, null, null);
+        var replies = new Queue<Envelope>();
+        var document = new Document(app.Services, app.Exports, remote ? names : null, "viewer", _ => { },
+            json => replies.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), owner: owner);
+        try
+        {
+            long id = 0;
+            foreach (var route in names)
+            {
+                document.Receive(new("subscribe", route));
+                Assert.False(document.Observes(route));
+                document.Receive(new("invoke", route, ++id, JsonElement.Parse("[]")));
+                var reply = Assert.Single(replies);
+                Assert.Equal(("reply", route, id, "viewer", "forbidden"),
+                    (reply.Kind, reply.Name, reply.Id, reply.DocumentId, reply.Error));
+                Assert.Null(reply.Data);
+                replies.Clear();
+            }
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Malformed invocations must be rejected before the host schedules any native work.</summary>
+    [Fact]
+    public async Task EveryMethodRejectsMissingExtraAndNonArrayArguments()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All), null, null);
+        var replies = new List<Envelope>();
+        var document = new Document(app.Services, app.Exports, null, "editor", _ => { },
+            json => replies.Add(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), owner: owner);
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            long id = 0;
+            foreach (var method in DesktopMethod.All)
+            {
+                document.Receive(new("invoke", method.WireName, ++id, JsonElement.Parse("{}")));
+                var reply = Assert.Single(replies);
+                Assert.Equal((method.WireName, id, "invalid_call"), (reply.Name, reply.Id, reply.Error));
+                replies.Clear();
+
+                var export = Assert.IsType<Export>(owner.ResolveDesktop(method.WireName, document));
+                foreach (var count in new[] { method.Arity - 1, method.Arity + 1 }.Where(n => n >= 0))
+                {
+                    var args = JsonSerializer.SerializeToElement(new int[count]);
+                    await Assert.ThrowsAsync<ArgumentException>(() => export.Invoke(app.Services, args, token).AsTask());
+                }
+            }
+        }
+        finally { await document.EndAsync(); }
+    }
+}

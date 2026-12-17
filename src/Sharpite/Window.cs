@@ -51,17 +51,15 @@ public sealed partial class Window
         Id = id;
         Options = options;
         razor = new(app.Dispatch, message => document?.Send(message));
-        this.components = options.Remote is null ? components : null;
+        this.components = options.Remote is null && !options.DisplayOnly ? components : null;
         BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
             ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
 
-    internal Action? CreateShell()
+    internal (string Script, string[] Origins) BuildBridge()
     {
-        if (app.Chromium is not null && Options.Transparent)
-            throw new PlatformNotSupportedException("Transparent windows require the System backend.");
-        var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
-        var origins = Options.Remote is null ? [BaseUri.GetLeftPart(UriPartial.Authority)] :
+        if (Options.DisplayOnly) return ("", []);
+        string[] origins = Options.Remote is null ? [BaseUri.GetLeftPart(UriPartial.Authority)] :
             Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux() || app.Chromium is not null)
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
         using var js = new StreamReader(typeof(Window).Assembly.GetManifestResourceStream("Sharpite.Bridge")!);
@@ -71,6 +69,15 @@ public sealed partial class Window
             .Replace("SHARPITE_BORDERLESS", Options.Frameless && Options.Remote is null ? "true" : "false")
             .Replace("SHARPITE_TRACE", app.FrontendDiagnostics && Options.Remote is null ? "true" : "false")
             .Replace("%%secret%%", secret).Replace("SHARPITE_RAZOR", components is null ? "false" : "true");
+        return (script, origins);
+    }
+
+    internal Action? CreateShell()
+    {
+        if (app.Chromium is not null && Options.Transparent)
+            throw new PlatformNotSupportedException("Transparent windows require the System backend.");
+        var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
+        var (script, origins) = BuildBridge();
         if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
             Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey) == 0)
             throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
@@ -84,6 +91,8 @@ public sealed partial class Window
 
     private bool Permitted(Uri uri) => Options.Remote is null
         ? uri.Scheme == BaseUri.Scheme && WebOrigin.Matches(uri, BaseUri)
+            && (!Options.DisplayOnly || uri.UserInfo.Length == 0 &&
+                uri.PathAndQuery == new Uri(BaseUri, Options.Page).AbsolutePath)
         : uri.Scheme == "https" && uri.Host.Length > 0 && uri.Host != "sharpite.localhost";
 
     internal void Committed(string url)
@@ -154,7 +163,7 @@ public sealed partial class Window
 
     internal void Receive(string text, string source)
     {
-        if (location is null || text.Length > 2_000_000 ||
+        if (Options.DisplayOnly || location is null || text.Length > 2_000_000 ||
             !Uri.TryCreate(source, UriKind.Absolute, out var uri) || !WebOrigin.Matches(uri, location)) return;
         HashSet<string>? grants = null;
         if (Options.Remote is not null && ((OperatingSystem.IsLinux() && app.Chromium is null) ||

@@ -6,7 +6,7 @@ using Xunit;
 namespace Sharpite.Generator.Tests;
 
 /// <summary>Exercises generated contracts against the real framework and frontend tools.</summary>
-public sealed class GeneratorTests
+public sealed partial class GeneratorTests
 {
     private const string Contract = """
         #nullable enable
@@ -144,7 +144,7 @@ public sealed class GeneratorTests
         Assert.Contains("   * @returns The selected theme.", declarations);
         Assert.DoesNotContain("onlyImplementation", declarations);
         Assert.DoesNotContain("secret", declarations, StringComparison.OrdinalIgnoreCase);
-        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "package.json"), "{\"type\":\"module\"}", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "package.json"), """{"type":"module","imports":{"#bindings":"./bindings.js"}}""", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mjs"), """
             import assert from 'node:assert/strict';
             globalThis.__sharpite = { invoke: (name, args) => [name, args], on: (name, callback) => [name, callback], handle: (name, callback) => [name, callback] };
@@ -159,12 +159,20 @@ public sealed class GeneratorTests
             assert.deepEqual(client.greet('Alex'), ['greet', ['Alex']]);
             assert.deepEqual(client.themeSettings.theme(), ['themeSettings.theme', []]);
             assert.equal(client.events.progress.on(() => {})[0], 'progress');
+            const progress = () => {};
+            const unsubscribe = () => {};
+            globalThis.__sharpite.once = (name, callback) => {
+              assert.equal(name, 'progress');
+              assert.equal(callback, progress);
+              return unsubscribe;
+            };
+            assert.equal(client.events.progress.once(progress), unsubscribe);
             assert.equal(client.requests.getText.handle(() => {})[0], 'getText');
             """, TestContext.Current.CancellationToken);
         var js = await Run("node", fixture.Path, "check.mjs");
         Assert.True(js.ExitCode == 0, js.Output);
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
-            import { desktop, greet, files, themeSettings, events, requests, type WindowState } from './bindings.js';
+            import { desktop, greet, files, themeSettings, events, requests, type WindowState } from '#bindings';
             const state: Promise<WindowState> = desktop.window.getState();
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());
@@ -193,6 +201,10 @@ public sealed class GeneratorTests
             const name: Promise<string> = greet('Alex');
             const theme: Promise<{name: string; size: number}> = themeSettings.theme();
             events.progress.on(p => p.percent.toFixed());
+            const cancel: () => void = events.progress.once(p => p.percent.toFixed());
+            cancel();
+            // @ts-expect-error The same numeric payload applies to one-time subscriptions.
+            events.progress.once(p => p.percent.toUpperCase());
             requests.getText.handle(() => 'hello');
             // @ts-expect-error Arguments must match the generated declaration.
             greet(123);

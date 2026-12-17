@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import obfuscate from './index.js';
+import obfuscate from './index.ts';
 
 const [input, output, ...extra] = process.argv.slice(2);
 if (!input || !output || extra.length || path.resolve(input) === path.resolve(output)) {

@@ -1,6 +1,8 @@
 using Sharpite;
 using Xunit;
 
+namespace Sharpite.Tests;
+
 /// <summary>Validates activation frames, URI selection and single-instance ownership.</summary>
 public sealed class ActivationTests
 {

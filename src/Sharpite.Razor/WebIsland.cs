@@ -19,7 +19,7 @@ public sealed class WebIsland<TProps, TEvent> : ComponentBase, IAsyncDisposable
 
     [Inject] private IJSRuntime JS { get; set; } = null!;
 
-    /// <summary>Gets or sets the component name registered with startMixed.</summary>
+    /// <summary>Gets or sets the component name registered with startRazorInterop.</summary>
     [Parameter, EditorRequired] public string Name { get; set; } = "";
 
     /// <summary>Gets or sets the component props, serialized using Blazor's JSON conventions.</summary>
@@ -51,7 +51,7 @@ public sealed class WebIsland<TProps, TEvent> : ComponentBase, IAsyncDisposable
             }
 
             await UnmountAsync();
-            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_framework/sharpite.mixed.js");
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_framework/sharpite.razor-interop.js");
             if (disposed) return;
             mountedName = Name;
             callback = DotNetObjectReference.Create(this);

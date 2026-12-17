@@ -1,0 +1,47 @@
+# Desktop test matrix
+
+A working JavaScript call proves the bridge delivered a request. Native window attachment, interaction with the shell and cleanup are separate checks. Use this matrix to see which layer a test exercises and which actions still need a desktop.
+
+## Run the suites
+
+Run in PowerShell from a checkout with the [build prerequisites](building.md). Close other copies of the demos to avoid sharing a Chromium profile.
+
+```powershell
+pwsh ./eng/build.ps1 -Test -Pack -PublishTests
+pwsh ./eng/test-razor-interop.ps1
+# After building the optional Chromium runtime for this platform
+pwsh ./eng/test-chromium.ps1
+```
+
+For fast checks after the first build, run `dotnet test --solution Sharpite.slnx --no-build`, `bun run --cwd web check` and `bun run --cwd web test`. A generated project should also pass a clean [package installation](nuget.md) outside the checkout.
+
+## Sonda quality checks
+
+Run `bash eng/quality.sh` on Linux x64 with curl, sha256sum and jq. The script verifies the pinned Sonda download, checks the source tree and writes `artifacts/sonda/report.json`. GitHub Actions retains the report for seven days, including on a failed gate. Inspect parser warnings and code smells alongside the gate. The default scan has no coverage input, so it cannot establish a test coverage percentage.
+
+## What runs automatically
+
+The [desktop contract](../src/Sharpite/DesktopContract.cs) is the inventory for generated methods and events. Check the [permission tests](../tests/Sharpite.Tests/FeatureTests.cs), [lifetime tests](../tests/Sharpite.Tests/LifetimeTests.cs), [desktop regressions](../tests/Sharpite.Tests/DesktopReliabilityTests.cs) and [generator tests](../tests/Generator). Contract checks cover names, types and routing. A native operation needs its own runtime check.
+
+| Feature | Automated evidence | Extra check on a real desktop |
+| --- | --- | --- |
+| App, paths, displays and theme | Generated types, permission grants, app identity, backend, theme and display data | Move between displays with different scale factors and change the OS theme. |
+| Windows and placement | State subscriptions, title changes, limits, close veto, immediate close during creation, replacement and state validation | Move, center, resize, topmost, hide, focus, minimize, maximize, restore, toggle fullscreen and restart with a monitor removed. |
+| Custom chrome | Native Windows hit tests and icons, CSS roles and System transparency smoke | Drag the title bar, test exclusion zones, hover for Snap Layouts, check alpha and backdrop contrast. |
+| Webview | Navigation, back, zoom, stale documents, blocked origins, profile selection and data permissions | Try forward, reload, print preview and DevTools. Check cookie and cache clearing with a disposable profile. |
+| Bridge and DI | Generated C# and TypeScript, events, callbacks, cancellation, scope retirement and two-window routing | Close a window mid-request while the other window stays interactive. |
+| Notifications, clipboard and browser | Windows submission and Unicode clipboard round trips on disposable CI runners, forbidden links and input validation | Check banner identity, quiet mode and an approved HTTPS link. Use a disposable clipboard. |
+| Menus, tray and shortcuts | Menu validation, Windows hotkey registration and removal, simulated taskbar recreation and failed tray setup | Select a submenu, cancel a context menu, check a custom tray without default items, press shortcuts while the browser child has focus. |
+| Dialogs, file drops and taskbar | Input validation, event routing, unsupported capabilities and permission checks | Accept and cancel alert, confirmation, open, multiple file, folder and save dialogs. Drop a temporary file on web content. Verify progress, badge and flash where available. |
+| Activation and startup | Concurrent clients, launch arguments, protocol filtering and Windows shortcut checks in a temporary directory | Test installed links and sign-in only in a disposable OS account. Verify a mismatched shortcut is preserved. |
+| Renderer and shutdown | Retired renderers, pending disposal, restart limits, clean browser exit and attachment to the expected native parent | Force a renderer failure in a throwaway app. Check recovery of C# state and failure after the configured restart limit. |
+| Interactive Razor and Razor Interop apps | DOM clicks, both mounting directions in React, Vue and Svelte, prop changes, callbacks, stale clicks and remounts | Edit a live component, test forms, keyboard focus and the expected HMR or reload behavior. |
+| Tooling and shipping | Doctor, activation, generated declarations, template installation, embedded and external assets, managed Razor, Native AOT HTML/Vite, minification and optional obfuscation | Test the packaged app offline on a clean target with no developer tools. |
+
+## Platform qualification
+
+Windows x64 and Linux x64 run the desktop workflow. The hosted Linux desktop uses Xvfb with D-Bus. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
+
+The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium, transparent Chromium surfaces and Native AOT Razor remain outside the supported combinations. The [desktop reliability review](desktop-review.md) records earlier manual checks and [desktop API guide](desktop-api.md) lists platform-specific behavior.
+
+For manual verification, record the exact revision, OS, CPU, display server, scale, backend and result for each action. Mark unavailable hardware or untested interactions explicitly. Keep real user data out of fixtures and avoid changing a personal desktop's startup, protocol registrations or clipboard.

@@ -1,5 +1,21 @@
-# Sharpite templates
+# Sharpite desktop templates
 
-Install the local package with `dotnet new install ./Sharpite.Templates.0.1.0.nupkg` and make the adjacent Sharpite packages available to NuGet. Create a plain HTML app with `dotnet new sharpite -n MyApp`. Use `--frontend vite` or `--frontend razor` to select a different frontend.
+Start with the .NET 11 SDK and a [supported desktop webview](https://shadowninex.github.io/Sharpite/building/). Follow the [local preview setup](https://shadowninex.github.io/Sharpite/development/) to build the packages and configure source mapping. From the checkout, install the matching template archive.
 
-In the new directory, run `dotnet run`. For Vite, run `bun install --cwd frontend` first. The plugin ships in `frontend/vendor/`. Keep the archive in source control.
+```sh
+dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg
+dotnet new sharpite -n MyApp --no-restore -o ../MyApp
+```
+
+Choose a frontend when creating the project. Run `dotnet new sharpite --help` for all options.
+
+| Option | Starter | First edit |
+| --- | --- | --- |
+| `--frontend html` (default) | HTML and JavaScript calling C# | `frontend/index.html` |
+| `--frontend vite` | Vite with typed C# bindings | `frontend/src/main.ts` |
+| `--frontend razor` | Interactive Razor components | `frontend/App.razor` |
+| `--frontend razor-interop` | React, Vue and Svelte in Razor and Razor in each framework | `backend/App.razor` and `frontend/src/main.ts` |
+
+For Vite and Razor Interop apps, install Node.js 24 and Bun. Run `bun install --cwd frontend` once before `dotnet run`. Keep the matching Sharpite archives in `frontend/vendor/` under source control. Use `dotnet build -t:SharpiteBindings` to refresh editor types.
+
+Use the [local NuGet guide](https://shadowninex.github.io/Sharpite/nuget/) to restore and run the generated app.

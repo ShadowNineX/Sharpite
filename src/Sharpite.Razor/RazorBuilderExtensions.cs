@@ -1,10 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Web;
-using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Primitives;
 
 namespace Sharpite;
 
@@ -58,76 +54,4 @@ public static class RazorBuilderExtensions
         builder.ComponentFactory = window => new RazorComponentHost(window, component, selector, options.Components);
         return builder;
     }
-}
-
-internal sealed class RazorComponentHost : WebViewManager, IComponentHost
-{
-    private static readonly byte[] Script = LoadScript();
-    private readonly Window window;
-
-    public RazorComponentHost(Window window,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type? component, string selector,
-        JSComponentConfigurationStore components)
-        : base(window.Services, Dispatcher.CreateDefault(), window.BaseUri,
-            new WindowFileProvider(window), components, "index.html")
-    {
-        this.window = window;
-        if (component is not null)
-            _ = ObserveAsync(Dispatcher.InvokeAsync(() => AddRootComponentAsync(component, selector, ParameterView.Empty)));
-    }
-
-    public void Receive(Uri uri, string message) =>
-        _ = ObserveAsync(Dispatcher.InvokeAsync(() => MessageReceived(uri, message)));
-
-    private static async Task ObserveAsync(Task operation)
-    {
-        try { await operation.ConfigureAwait(false); }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Sharpite Razor failed to dispatch a component operation ({ex.GetType().Name}).");
-            if (Diagnostics.Enabled) Console.Error.WriteLine(ex);
-        }
-    }
-
-    public byte[]? ReadAsset(string path) => path.TrimStart('/') switch
-    {
-        "_framework/blazor.webview.js" => Script,
-        "_framework/blazor.modules.json" => "[]"u8.ToArray(),
-        _ => null
-    };
-
-    protected override void SendMessage(string message) => window.SendComponentMessage(this, message);
-    protected override void NavigateCore(Uri absoluteUri) => window.NavigateComponent(this, absoluteUri);
-
-    private static byte[] LoadScript()
-    {
-        using var stream = typeof(RazorComponentHost).Assembly.GetManifestResourceStream("Sharpite.Razor.Script")
-            ?? throw new InvalidOperationException("The Blazor WebView script was not embedded.");
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
-    }
-}
-
-internal sealed class WindowFileProvider(Window window) : IFileProvider
-{
-    public IDirectoryContents GetDirectoryContents(string subpath) => NotFoundDirectoryContents.Singleton;
-    public IChangeToken Watch(string filter) => NullChangeToken.Singleton;
-    public IFileInfo GetFileInfo(string subpath)
-    {
-        var path = subpath.TrimStart('/');
-        var bytes = window.ReadAsset(path);
-        return bytes is null ? new NotFoundFileInfo(path) : new MemoryFileInfo(path, bytes);
-    }
-}
-
-internal sealed class MemoryFileInfo(string name, byte[] bytes) : IFileInfo
-{
-    public bool Exists => true;
-    public long Length => bytes.Length;
-    public string? PhysicalPath => null;
-    public string Name => name;
-    public DateTimeOffset LastModified => DateTimeOffset.UnixEpoch;
-    public bool IsDirectory => false;
-    public Stream CreateReadStream() => new MemoryStream(bytes, writable: false);
 }

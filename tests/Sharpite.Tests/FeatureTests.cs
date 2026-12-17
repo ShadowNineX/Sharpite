@@ -1,6 +1,7 @@
 using System.Text.Json;
-using Sharpite;
 using Xunit;
+
+namespace Sharpite.Tests;
 
 /// <summary>Desktop feature contracts and lifecycle checks without changing desktop settings.</summary>
 public sealed class FeatureTests
@@ -34,6 +35,47 @@ public sealed class FeatureTests
         Assert.Same(second, app.GetWindow("second"));
         Assert.Equal("Original", reopened.Options.Caption);
         Assert.Equal("main", reopened.Profile);
+    }
+
+    /// <summary>Named management uses a creation-ordered snapshot and cannot address remote windows.</summary>
+    [Fact]
+    public void NamedWindowManagementOnlyAddressesOpenLocalWindows()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        Window Create(WindowOptions options) => app.Create(options, _ => null, (_, _) => 1, _ => { });
+        var editor = Create(new("main"));
+        Create(new WindowOptions("remote").Navigate("https://example.org"));
+        Create(new("about"));
+        Assert.Equal(["main", "about"], app.ListWindowNames());
+        Assert.True(app.FocusWindow("main"));
+        Assert.True(app.CloseWindow("main"));
+        Assert.False(app.FocusWindow("remote"));
+        Assert.False(app.CloseWindow("remote"));
+        Assert.False(app.FocusWindow("missing"));
+        Assert.False(app.CloseWindow("missing"));
+        app.HandleEvent(editor.Id, 6, "", "");
+        Assert.Equal(["about"], app.ListWindowNames());
+        Assert.False(app.FocusWindow("main"));
+        Assert.False(app.CloseWindow("main"));
+    }
+
+    /// <summary>Local viewers cannot replace startup windows or create invalid native identifiers.</summary>
+    [Theory]
+    [InlineData("main")]
+    [InlineData("MAIN")]
+    [InlineData("Settings")]
+    [InlineData(" ")]
+    [InlineData("_private")]
+    [InlineData("viewer\0suffix")]
+    [InlineData("a/b")]
+    [InlineData("a.b")]
+    [InlineData("a:b")]
+    [InlineData("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012")]
+    public void ViewerNamesCannotImpersonateAppWindows(string name)
+    {
+        using var app = SharpiteApp.CreateBuilder().Window("settings", w => w.Title("Preferences")).Build();
+        Assert.Throws<ArgumentException>(() => app.OpenLocalWindow(name, "/", "Preview", 640, 480));
+        Assert.Empty(app.Windows);
     }
 
     /// <summary>Identity, arguments, storage keys and recovery limits are scoped to one application.</summary>

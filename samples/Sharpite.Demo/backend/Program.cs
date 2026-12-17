@@ -14,7 +14,7 @@ var builder = SharpiteApp.CreateBuilder(args)
     .Expose<IDemoService>();
 if (args.Contains("--smoke"))
     builder.MainWindow(window => window.Profile("smoke")
-        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation)
+        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle | DesktopAccess.WindowManagement)
         .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })
             .Separator().Checkbox("Checked", true, _ => { }).Disabled("Disabled"))));
 if (args.Contains("--transparent"))
@@ -122,7 +122,8 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
                 {
                     app.OpenWindow("transient", window => window.Navigate("/?transient")).Close();
                     app.OpenWindow("preview", window =>
-                        window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview"));
+                        window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview")
+                            .AllowDesktop(DesktopAccess.WindowManagement));
                 });
                 return;
             }

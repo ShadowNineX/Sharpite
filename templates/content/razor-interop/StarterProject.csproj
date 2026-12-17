@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SharpiteFrontend>Vite</SharpiteFrontend>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Sharpite" Version="$(VersionPrefix)" />
+    <PackageReference Include="Sharpite.Razor" Version="$(VersionPrefix)" />
+  </ItemGroup>
+</Project>

@@ -8,13 +8,13 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 
 | Feature | Current coverage |
 | --- | --- |
-| Windows x64 | The HTML, Vite, Razor and mixed demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
+| Windows x64 | The HTML, Vite, Razor and Razor Interop demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
 | Linux x64 | All four WebKitGTK demos pass in Ubuntu under WSLg. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
 | macOS | The workflow compiles the adapter for Intel and Apple Silicon. Interactive testing on both remains a release check. |
 | Desktop APIs | [C# and generated JS/TS controls](desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
 | Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings in Blazor WebView and JS interop, then failed the interactive check. A Razor AOT publish reports `SHARPITE001`. |
-| [Chromium preview](chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and mixed apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
-| [Mixed components](mixed.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
+| [Chromium preview](chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and Razor Interop apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
+| [Razor Interop](razor-interop.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
 | Later releases | Android, installers and updates remain on the roadmap. |
 
 See [desktop integration](desktop-api.md#desktop-integration) for app identity, activation, profiles, native menus, permissions, window state, diagnostics and the platform support table. The [tooling guide](tooling.md) covers project checks and binding regeneration.
@@ -27,7 +27,7 @@ From the repository root, run `pwsh ./eng/build.ps1`. This restores Bun dependen
 dotnet run --project samples/Sharpite.Demo
 dotnet run --project samples/Sharpite.ViteDemo
 dotnet run --project samples/Sharpite.RazorDemo
-dotnet run --project samples/Sharpite.MixedDemo
+dotnet run --project samples/Sharpite.RazorInteropDemo
 ```
 
 Run each command separately. The desktop demo exercises a generated C# greeting, an event sent to subscribed windows, a typed frontend request, a file picker, a notification and a replacement tray menu. Use `-- --no-tray` to disable the tray. On Windows, the host uses a temporary notification icon when there is no configured tray. For automatic verification use `-- --smoke`. Each demo exits with a nonzero code if the round trip fails.
@@ -39,11 +39,11 @@ The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.
 - Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
 - Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.
 - `bun run --cwd web check` type-checks the runtime, Vite plugin, obfuscator and tests. `bun run --cwd web test` builds the web tools and runs Vitest against the obfuscator, compiled CLI, TypeBox schema and bundled bridge. The HTML demo and template intentionally use plain JavaScript so their users can skip frontend tooling.
-- `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the CLI and template in an isolated environment, generates HTML, Razor and Vite projects, refreshes their editor declarations and builds them against the local packages. The Vite starter includes a Bun archive of the matching plugin.
+- `-Pack` creates local NuGet packages in `artifacts/packages/`. Together with `-Test` it installs the CLI and template in an isolated environment, generates HTML, Razor, Vite and Razor Interop projects, refreshes their editor declarations and builds them against the local packages. The Vite starter includes a Bun archive of the matching plugin.
 
 ## App layout and bindings
 
-Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite` and `--frontend razor`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite, run `bun install` in `frontend/` to use the included plugin archive.
+Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite`, `--frontend razor` and `--frontend razor-interop`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite and Razor Interop apps, run `bun install` in `frontend/` to use the included plugin archive.
 
 A Debug `dotnet run` launches the package's development session. The `sharpite dev` tool calls that same path. Plain HTML edits reload the view, Vite owns frontend HMR and C# or Razor source edits rebuild and restart the app. A restart loses in-memory state. IDE debugging through the handoff needs separate verification.
 

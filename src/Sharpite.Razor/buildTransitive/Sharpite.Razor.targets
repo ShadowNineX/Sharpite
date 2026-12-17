@@ -1,4 +1,7 @@
 <Project>
+  <PropertyGroup>
+    <_SharpiteUsesRazor>true</_SharpiteUsesRazor>
+  </PropertyGroup>
   <!-- Production serves the embedded Blazor script. Give the Vite dev server the exact same version. -->
   <Target Name="SharpiteRazorVite" AfterTargets="SharpiteBindings"
           Condition="'$(SharpiteFrontend)' == 'Vite' and '$(_SpOut)' != ''">

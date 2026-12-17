@@ -69,6 +69,14 @@ async function checkRoundTrip() {
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
   if (info.backend !== (args.includes("--chromium") ? "Chromium" : "System"))
     throw new Error("Incorrect webview backend");
+  if (info.platform === "windows" && args.includes("--two-windows")) {
+    await desktop.window.maximize();
+    await desktop.windows.focus("main");
+    await desktop.app.hide();
+    await desktop.app.show();
+    if (!(await desktop.window.getState()).isMaximized) throw new Error("Show lost the maximized state");
+    await desktop.window.restore();
+  }
   await expectDenied(desktop.startup.isEnabled());
   await expectDenied(desktop.devTools.open());
   await expectDenied(desktop.menus.popup([{ label: "Close", id: "close" }]));
@@ -95,6 +103,26 @@ async function checkRoundTrip() {
   const selected = await demoService.readSelection();
   await completeSmokeTest([greeting.textContent, lastSource, selected].join("|"));
 }
+async function checkViewer() {
+  const { windows } = desktop;
+  const wait = () => new Promise(resolve => setTimeout(resolve, 100));
+  const messages = [];
+  const channel = new BroadcastChannel("sharpite-viewer-check");
+  channel.onmessage = event => messages.push(event.data);
+  try {
+    await windows.open("viewer", "/viewer.html#check", "Viewer", 380, 200);
+    if (!(await windows.list()).includes("viewer")) throw new Error("Missing viewer");
+    if (!await windows.focus("viewer")) throw new Error("Cannot focus viewer");
+    for (let i = 0; i < 60 && messages.length < 2; i++) await wait();
+    if (messages.join() !== "no-bridge,stayed") throw new Error("Viewer bridge or navigation check failed: " + messages);
+    if (!await windows.close("viewer")) throw new Error("Cannot close viewer");
+    for (let i = 0; i < 40 && (await windows.list()).includes("viewer"); i++) await wait();
+    if (await windows.focus("viewer")) throw new Error("Viewer still open");
+    console.log("Sharpite viewer checks passed");
+  } finally {
+    channel.close();
+  }
+}
 async function expectDenied(promise) {
   try { await promise; }
   catch (error) { if (error.message === "forbidden") return; throw error; }
@@ -103,6 +131,8 @@ async function expectDenied(promise) {
 if (location.search !== "?transient" && await isSmokeTest()) {
   if (location.search === "?preview") {
     await expectDenied(desktop.window.getState());
+    await expectDenied(desktop.app.hide());
+    await checkViewer();
     await completeSmokeTest("preview");
   } else if (location.search === "?second") {
     history.back();

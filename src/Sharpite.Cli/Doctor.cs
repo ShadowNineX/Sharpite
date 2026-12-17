@@ -6,7 +6,7 @@ using Microsoft.Win32;
 namespace Sharpite.Cli;
 
 /// <summary>Checks the active toolchain and desktop runtime without starting the app.</summary>
-internal sealed class Doctor(string? project)
+internal sealed class Doctor(string? project, ProcessRunner processes)
 {
     private readonly string _root = project is null ? Environment.CurrentDirectory : Path.GetDirectoryName(project)!;
     private bool _failed;
@@ -129,9 +129,11 @@ internal sealed class Doctor(string? project)
 
     private async Task<string?> ProbeAsync(string tool, string[] arguments, CancellationToken token)
     {
+        var executable = processes.FindTool(tool);
+        if (executable is null) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        var info = new ProcessStartInfo(tool, arguments)
+        var info = new ProcessStartInfo(executable, arguments)
         {
             WorkingDirectory = _root,
             RedirectStandardOutput = true,
