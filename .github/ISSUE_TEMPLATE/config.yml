@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/ShadowNineX/Sharpite/security/advisories/new
+    about: Send sensitive findings only to the project maintainers.
+  - name: Sharpite documentation
+    url: https://shadowninex.github.io/Sharpite/
+    about: Check setup instructions, examples and supported desktop features.

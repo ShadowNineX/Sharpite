@@ -8,8 +8,8 @@
     "strict": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "baseUrl": ".",
     "paths": { "@sharpite/bindings": ["../obj/Sharpite/types/bindings.d.ts"] }
   },
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }],
   "include": ["src", "vite.config.ts"]
 }

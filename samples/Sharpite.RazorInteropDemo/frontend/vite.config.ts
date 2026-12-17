@@ -5,6 +5,5 @@ import razorInterop from '@sharpite/razor-interop/vite';
 import { navigationProbe } from './navigation-probe';
 
 export default defineConfig({
-  esbuild: { jsx: 'automatic' },
   plugins: [sharpite(), razorInterop(), svelte(), navigationProbe()]
 });

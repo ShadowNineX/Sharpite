@@ -9,19 +9,32 @@
     "./vue": "./adapters/vue.ts",
     "./svelte": "./adapters/svelte.ts"
   },
-  "files": ["dist", "adapters"],
+  "files": [
+    "dist",
+    "adapters"
+  ],
   "peerDependencies": {
-    "vite": "^7.0.0",
+    "vite": "^7.0.0 || ^8.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "vue": "^3.0.0",
     "svelte": "^5.0.0"
   },
   "peerDependenciesMeta": {
-    "vite": { "optional": true },
-    "react": { "optional": true },
-    "react-dom": { "optional": true },
-    "vue": { "optional": true },
-    "svelte": { "optional": true }
+    "vite": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
   }
 }

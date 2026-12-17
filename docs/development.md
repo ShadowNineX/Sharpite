@@ -32,8 +32,13 @@ The [preview configuration](../eng/preview.config) resolves Sharpite packages on
 | --- | --- | --- |
 | `html` | Change `frontend/main.js` and save to reload. | No Node.js or Bun required by the app. |
 | `vite` | Change `frontend/src/main.ts` to try hot module replacement. | Use `--frontend vite`, then `bun install --cwd frontend` before launching. Keep `frontend/vendor/sharpite-vite.tgz` under version control. |
+| `react` | Edit `frontend/src/App.tsx`. | Use `--frontend react` for Vite and React Fast Refresh. |
+| `vue` | Edit `frontend/src/App.vue` or `useGreeting.ts`. | Use `--frontend vue` for Vue single-file components and Vite. |
+| `svelte` | Edit `frontend/src/App.svelte`. | Use `--frontend svelte` for Svelte and Vite. |
 | `razor` | Edit the counter in `frontend/App.razor`. | Use `--frontend razor`. Publish a managed app. |
 | `razor-interop` | Edit the Razor parent in `backend/App.razor` or a framework component in `frontend/src/`. | Use `--frontend razor-interop`, then `bun install --cwd frontend`. Keep both plugin archives in `frontend/vendor/`. |
+
+For React, Vue and Svelte, run `bun install --cwd frontend` before the first launch. Each starter installs only the selected framework. Run `dotnet build -t:SharpiteBindings` followed by `bun run --cwd frontend check` for type checks. The Vue starter checks its TypeScript composable with `tsc` and compiles the template with Vite. Svelte and Razor Interop use the TypeScript 7.1 release candidate for native Svelte diagnostics. Other starters use stable TypeScript 7 or plain JavaScript.
 
 ## Daily development
 

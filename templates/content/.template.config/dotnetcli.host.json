@@ -4,5 +4,5 @@
     "frontend": { "longName": "frontend", "shortName": "f" },
     "skipRestore": { "longName": "no-restore", "shortName": "" }
   },
-  "usageExamples": ["", "--frontend razor", "--frontend vite", "--frontend razor-interop"]
+  "usageExamples": ["", "--frontend razor", "--frontend vite", "--frontend react", "--frontend vue", "--frontend svelte", "--frontend razor-interop"]
 }

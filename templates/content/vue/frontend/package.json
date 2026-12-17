@@ -1,0 +1,20 @@
+{
+  "name": "sharpite-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "dotnet build .. -c Release"
+  },
+  "dependencies": {
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@sharpite/vite": "file:./vendor/sharpite-vite.tgz",
+    "@vitejs/plugin-vue": "6.1.1",
+    "rolldown": "1.5.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
+  }
+}

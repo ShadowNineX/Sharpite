@@ -4,6 +4,5 @@ import sharpite from '@sharpite/vite';
 import razorInterop from '@sharpite/razor-interop/vite';
 
 export default defineConfig({
-  esbuild: { jsx: 'automatic' },
   plugins: [sharpite(), razorInterop(), svelte()]
 });

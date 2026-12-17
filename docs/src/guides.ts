@@ -12,7 +12,8 @@ const groups = {
     development: 'Your first app',
     building: 'Build from source',
     nuget: 'NuGet packages',
-    testing: 'Testing'
+    testing: 'Testing',
+    contributing: 'Contributing'
   },
   'Build desktop apps': {
     'desktop-api': 'Desktop APIs',

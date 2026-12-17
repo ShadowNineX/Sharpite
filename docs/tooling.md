@@ -26,7 +26,7 @@ sharpite dev --project "My App" -- "first argument"
 | Windows | The [WebView2 Evergreen runtime version](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed) is registered for the machine or current user. The check reads both installation locations as needed. |
 | Linux | The loader can open GTK 3 and WebKitGTK 4.1 and find their entry points. Missing `DISPLAY` and `WAYLAND_DISPLAY` produce a warning so a headless build can still pass. |
 | macOS | The system WebKit framework loads and exports the WKWebView class. macOS runtime qualification is still pending. |
-| Vite projects | Bun and a [Vite 7 compatible Node.js version](https://v7.vite.dev/guide/) are available. The project has a package manifest and local Vite, plugin and dev runner files. Run `bun install --cwd frontend` in the app directory if dependencies are missing. |
+| Vite projects | Bun and a [Vite-compatible Node.js version](https://vite.dev/guide/) are available. The project has a package manifest and local Vite, plugin and dev runner files. Run `bun install --cwd frontend` in the app directory if dependencies are missing. |
 
 HTML and Razor projects skip Node.js and Bun checks. Probes for external commands time out after 15 seconds each. Exit code `0` means the checked prerequisites passed, `1` indicates a failed check, `2` indicates invalid arguments or an ambiguous or missing project, and `130` indicates cancellation. The CLI itself requires the .NET 11 runtime to start.
 

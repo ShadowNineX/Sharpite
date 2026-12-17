@@ -64,7 +64,7 @@ Set-Content $project @"
 
 Push-Location $root
 try {
-    Assert-SharpiteCommand 0 @() 'html, vite, razor or razor-interop' '(?m)^\s*(assets|session)\b'
+    Assert-SharpiteCommand 0 @() 'html, vite, react, vue, svelte, razor or razor-interop' '(?m)^\s*(assets|session)\b'
     Assert-SharpiteCommand 0 @('help') 'sharpite \[command\]'
     Assert-SharpiteCommand 0 @('--version') '\d+\.\d+\.\d+'
     Assert-SharpiteCommand 0 @('dev','--help') '(?s)--project.*--configuration.*--no-build'

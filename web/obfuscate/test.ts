@@ -38,6 +38,15 @@ describe('obfuscate', () => {
     expect(obfuscate(script)).toBe(script);
   });
 
+  it('keeps script globals, legal notices, function names and public properties', () => {
+    const script = '/*! Notice */ function exposed(longParameter) { return { longParameter }; }';
+    const result = obfuscate(script);
+    expect(result).toContain('/*! Notice */');
+    expect(result).toContain('function exposed(');
+    expect(result).toContain('longParameter:');
+    expect(result).not.toContain('exposed(longParameter)');
+  });
+
   it('rejects invalid JavaScript', () => {
     expect(() => obfuscate('function {')).toThrow(/invalid JavaScript/);
   });
@@ -67,7 +76,7 @@ describe('obfuscation CLI', () => {
     expect(run.stderr).toContain('paths must differ');
   });
 
-  it('explains how to fix a missing TypeScript dependency', async () => {
+  it('explains how to fix a missing Rolldown dependency', async () => {
     const dir = await createFixtureDirectory();
     await writeFile(path.join(dir, 'input.js'), source);
     const run = spawnSync(process.execPath, [cli, 'input.js', 'output.js'], {
@@ -75,6 +84,6 @@ describe('obfuscation CLI', () => {
       encoding: 'utf8',
     });
     expect(run.status).toBe(1);
-    expect(run.stderr).toMatch(/requires TypeScript/);
+    expect(run.stderr).toMatch(/requires Rolldown/);
   });
 });

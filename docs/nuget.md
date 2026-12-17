@@ -26,7 +26,7 @@ The version above is the current default. Keep all four package versions in sync
 
 ## Create an app
 
-Choose one frontend. HTML is the default. Vite and Razor Interop apps require Bun to install frontend dependencies. Razor and Razor Interop apps require managed publishing.
+Choose one frontend. HTML is the default. Vite, React, Vue, Svelte and Razor Interop apps require Bun to install frontend dependencies. Razor and Razor Interop apps require managed publishing.
 
 ```powershell
 dotnet new sharpite -n MyApp --frontend razor-interop --no-restore -o ../MyApp
@@ -40,7 +40,7 @@ dotnet run --no-restore
 
 The [preview config](../eng/preview.config) pins the Sharpite package names to your local feed. Keep the generated machine-specific configuration local. Use a new cache if you rebuild the same version.
 
-The project keeps C# in `backend/` and UI assets in `frontend/`. Keep the plugin archives under `frontend/vendor/` in version control for Vite and Razor Interop projects. The [development guide](development.md) covers the other starters and the optional CLI.
+The project keeps C# in `backend/` and UI assets in `frontend/`. Keep the plugin archives under `frontend/vendor/` in version control for all Vite-based projects. The [development guide](development.md) covers the other starters and the optional CLI.
 
 ## Package an app
 

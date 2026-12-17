@@ -61,7 +61,8 @@ dotnet tool install Sharpite.Cli --version $Version --tool-path "$test/tools" --
 $cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
 & $cli --help
 & $cli doctor
-foreach ($frontend in 'html', 'razor', 'vite', 'razor-interop') {
+$viteFrontends = @('vite', 'react', 'vue', 'svelte', 'razor-interop')
+foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     $appName = "Example" + $frontend.Replace('-', '')
     $project = "$test/$appName"
     if ($frontend -eq 'html') {
@@ -72,7 +73,7 @@ foreach ($frontend in 'html', 'razor', 'vite', 'razor-interop') {
         if (Test-Path "$project/obj/project.assets.json") { throw "$frontend ignored --no-restore." }
     }
     $definition = [xml](Get-Content "$project/$appName.csproj" -Raw)
-    $expected = if ($frontend -eq 'razor-interop') { 'Vite' } else { $frontend }
+    $expected = if ($frontend -in $viteFrontends) { 'Vite' } else { $frontend }
     if ($definition.Project.PropertyGroup.SharpiteFrontend -ne $expected) { throw "Wrong frontend for $frontend." }
     foreach ($reference in $definition.Project.ItemGroup.PackageReference) {
         if ($reference.Version -ne $Version) { throw "Expected $($reference.Include) $Version in the $frontend template." }
@@ -80,7 +81,14 @@ foreach ($frontend in 'html', 'razor', 'vite', 'razor-interop') {
     if (Test-Path "$project/wwwroot") { throw 'Unexpected wwwroot in project.' }
     & $cli bindings --project $project
     if (!(Test-Path "$project/obj/Sharpite/types/bindings.d.ts")) { throw "Missing $frontend declarations." }
-    if ($frontend -in 'vite', 'razor-interop') {
+    if ($frontend -in $viteFrontends) {
+        if ($frontend -in 'react', 'vue', 'svelte') {
+            $manifest = Get-Content "$project/frontend/package.json" -Raw | ConvertFrom-Json
+            if ($manifest.dependencies.$frontend -eq $null -or $manifest.dependencies.'@sharpite/razor-interop' -or
+                ($definition.Project.ItemGroup.PackageReference.Include -contains 'Sharpite.Razor')) {
+                throw "Incorrect dependencies for the $frontend starter."
+            }
+        }
         bun install --cwd "$project/frontend" --ignore-scripts
         if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
         bun run --cwd "$project/frontend" check

@@ -11,7 +11,8 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             Sharpite desktop development
 
             Create an app with dotnet new sharpite -n MyApp --frontend html
-            Choose html, vite, razor or razor-interop. For vite and razor-interop, run bun install --cwd frontend once.
+            Choose html, vite, react, vue, svelte, razor or razor-interop.
+            For Vite-based projects, run bun install --cwd frontend once.
             """)
         {
             Dev(args), Bindings(), Doctor(), Assets(), Session()

@@ -47,7 +47,7 @@ internal sealed class Packaging(ProcessRunner processes)
                 var transformed = Path.Combine(output, "obfuscated", key);
                 Directory.CreateDirectory(Path.GetDirectoryName(transformed)!);
                 if (await processes.RunAsync(new(processes.Node, [tool, path, transformed]) { WorkingDirectory = root }, token) != 0)
-                    throw new InvalidOperationException("Obfuscation failed. Check the optional TypeScript installation in frontend/.");
+                    throw new InvalidOperationException("Obfuscation failed. Run 'bun add -d rolldown' in frontend/ and retry.");
                 bytes = File.ReadAllBytes(transformed);
             }
             if (minify == "true" && extension is ".html" or ".css")

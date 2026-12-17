@@ -102,7 +102,7 @@ internal sealed class Doctor(string? project, ProcessRunner processes)
 
         var node = await ProbeVersionAsync("node", token);
         Check(node is { Major: 20, Minor: >= 19 } || node >= new Version(22, 12),
-            $"Node.js: {node?.ToString() ?? "unavailable"}", "Install Node.js 24 or another version supported by Vite 7 and check PATH.");
+            $"Node.js: {node?.ToString() ?? "unavailable"}", "Install Node.js 24 or another version supported by Vite and check PATH.");
         var bun = await ProbeVersionAsync("bun", token);
         Check(bun is not null, $"Bun: {bun?.ToString() ?? "unavailable"}", "Install Bun and check PATH.");
         Check(File.Exists(Path.Combine(frontend, "package.json")), "frontend/package.json",

@@ -34,6 +34,10 @@ Try `Sharpite.ViteDemo`, `Sharpite.RazorDemo` or `Sharpite.RazorInteropDemo` in 
 
 Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tested. See the [test matrix](https://shadowninex.github.io/Sharpite/testing/) for platform limits.
 
+## Contributing
+
+[Contribute](https://shadowninex.github.io/Sharpite/contributing/) · [Get help](https://github.com/ShadowNineX/Sharpite/blob/main/SUPPORT.md) · [Report a bug](https://github.com/ShadowNineX/Sharpite/issues/new/choose) · [Security](https://github.com/ShadowNineX/Sharpite/blob/main/SECURITY.md)
+
 ## License
 
 [MIT](https://github.com/ShadowNineX/Sharpite/blob/main/LICENSE) · [Third-party notices](https://github.com/ShadowNineX/Sharpite/blob/main/THIRD-PARTY-NOTICES.md)

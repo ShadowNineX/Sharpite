@@ -5,23 +5,25 @@
   "packageManager": "bun@1.4.5",
   "scripts": {
     "build": "vite build",
-    "check": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json"
+    "check": "tsc --noEmit --runExternalCode && svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
     "@sharpite/razor-interop": "file:../../../web/razor-interop",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "svelte": "^5.45.0",
-    "vue": "^3.5.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "svelte": "5.61.1",
+    "vue": "3.5.47"
   },
   "devDependencies": {
     "@sharpite/vite": "file:../../../web/vite",
-    "@sveltejs/vite-plugin-svelte": "^6.2.0",
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "svelte-check": "^4.3.0",
-    "typescript": "5.9.3",
-    "vite": "7.3.8"
+    "@sveltejs/ts-content-mapper": "0.2.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "rolldown": "1.5.1",
+    "svelte-check": "4.8.1",
+    "typescript": "7.1.1-rc",
+    "vite": "8.4.4"
   }
 }

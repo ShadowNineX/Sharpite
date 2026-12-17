@@ -4,8 +4,8 @@
   "identity": "Sharpite.Templates.App",
   "name": "Sharpite desktop app",
   "shortName": "sharpite",
-  "description": "Build a cross-platform .NET 11 desktop app with C# and HTML, Vite, Razor, or Razor Interop.",
-  "classifications": ["Desktop", "Web", "HTML", "Vite", "Razor", "Sharpite"],
+  "description": "Build a cross-platform .NET 11 desktop app with C# and HTML, Vite, React, Vue, Svelte, Razor, or Razor Interop.",
+  "classifications": ["Desktop", "Web", "HTML", "Vite", "React", "Vue", "Svelte", "Razor", "Sharpite"],
   "tags": { "language": "C#", "type": "project" },
   "sourceName": "StarterProject",
   "defaultName": "SharpiteApp",
@@ -23,9 +23,16 @@
       "choices": [
         { "choice": "html", "displayName": "HTML", "description": "Plain HTML and JavaScript" },
         { "choice": "vite", "displayName": "Vite", "description": "Vite and TypeScript with generated C# bindings" },
+        { "choice": "react", "displayName": "React", "description": "React and TypeScript with Vite and Fast Refresh" },
+        { "choice": "vue", "displayName": "Vue", "description": "Vue single-file components with TypeScript and Vite" },
+        { "choice": "svelte", "displayName": "Svelte", "description": "Svelte components with TypeScript and Vite" },
         { "choice": "razor", "displayName": "Razor", "description": "Interactive Razor components" },
         { "choice": "razor-interop", "displayName": "Razor Interop", "description": "Razor with React, Vue and Svelte via Vite" }
       ]
+    },
+    "componentApp": {
+      "type": "computed",
+      "value": "(frontend == \"react\" || frontend == \"vue\" || frontend == \"svelte\")"
     },
     "skipRestore": {
       "type": "parameter",
@@ -37,7 +44,23 @@
   },
   "sources": [
     { "source": "./html/", "target": "./", "condition": "(frontend == \"html\")" },
-    { "source": "./vite/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"vite\")" },
+    {
+      "source": "./vite/",
+      "target": "./",
+      "copyOnly": ["frontend/vendor/*.tgz"],
+      "condition": "(frontend == \"vite\" || componentApp)",
+      "modifiers": [
+        {
+          "condition": "componentApp",
+          "exclude": ["frontend/index.html", "frontend/package.json", "frontend/vite.config.ts", "frontend/src/main.ts"]
+        },
+        { "condition": "(frontend == \"svelte\")", "exclude": ["frontend/tsconfig.json"] }
+      ]
+    },
+    { "source": "./vite-app/", "target": "./", "condition": "componentApp" },
+    { "source": "./react/", "target": "./", "condition": "(frontend == \"react\")" },
+    { "source": "./vue/", "target": "./", "condition": "(frontend == \"vue\")" },
+    { "source": "./svelte/", "target": "./", "condition": "(frontend == \"svelte\")" },
     { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" },
     { "source": "./razor-interop/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"razor-interop\")" }
   ],

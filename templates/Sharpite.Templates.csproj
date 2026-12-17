@@ -3,7 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <PackageId>Sharpite.Templates</PackageId>
     <Title>Sharpite desktop app templates</Title>
-    <Description>Create a .NET 11 desktop project with C# and HTML, Vite, interactive Razor, or a mix of Razor, React, Vue and Svelte.</Description>
+    <Description>Create a .NET 11 desktop project with C# and HTML, Vite, React, Vue, Svelte, interactive Razor or Razor Interop.</Description>
     <PackageTags>$(PackageTags);dotnet-new;templates;desktop;CSharp;HTML;Vite;Razor;React;Vue;Svelte</PackageTags>
     <PackageType>Template</PackageType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -21,6 +21,7 @@
     <None Include="$(_Stage)sharpite-vite.tgz" Pack="true" PackagePath="content/vite/frontend/vendor/;content/razor-interop/frontend/vendor/" />
     <None Include="$(_Stage)sharpite-razor-interop.tgz" Pack="true" PackagePath="content/razor-interop/frontend/vendor/" />
     <!-- Reuse the exercised component pairs without shipping the demo's navigation and smoke probes. -->
+    <None Include="$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/svelte/frontend/" />
     <None Include="$(_RazorInterop)/backend/App.razor;$(_RazorInterop)/backend/Counter.razor" Pack="true" PackagePath="content/razor-interop/backend/" />
     <None Include="$(_RazorInterop)/frontend/tsconfig.json;$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/razor-interop/frontend/" />
     <None Include="$(_RazorInterop)/frontend/src/Counter.svelte;$(_RazorInterop)/frontend/src/Owner.svelte;$(_RazorInterop)/frontend/src/react.tsx;$(_RazorInterop)/frontend/src/vue.ts;$(_RazorInterop)/frontend/src/types.ts;$(_RazorInterop)/frontend/src/style.css"

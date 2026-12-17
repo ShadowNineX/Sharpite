@@ -28,7 +28,7 @@ After [installing the templates](nuget.md), choose `dotnet new sharpite -n MyApp
 
 For an existing app, use `Microsoft.NET.Sdk.Razor` with `TargetFramework` set to `net11.0`, `OutputType` set to `Exe` and `SharpiteFrontend` set to `Vite`. Keep Razor components in `backend/` and the Vite project in `frontend/`. See the [sample project](../samples/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo.csproj) for repository references. NuGet consumers should reference both `Sharpite` and `Sharpite.Razor` at matching versions and omit both source imports.
 
-Use `@sharpite/vite` and `@sharpite/razor-interop` with Vite 7. The framework adapters are separate imports with optional peers. Install just the framework and build plugins you use. This checkout uses local Bun file dependencies. To try the packages outside the checkout, run `bun pm --cwd web/razor-interop pack` and `bun pm --cwd web/vite pack` after the web build and install those archives with Bun in your frontend.
+Use `@sharpite/vite` and `@sharpite/razor-interop` with Vite 8. The framework adapters are separate imports with optional peers. Install just the framework and build plugins you use. This checkout uses local Bun file dependencies. To try the packages outside the checkout, run `bun pm --cwd web/razor-interop pack` and `bun pm --cwd web/vite pack` after the web build and install those archives with Bun in your frontend.
 
 ```ts
 // frontend/vite.config.ts

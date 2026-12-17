@@ -1,0 +1,22 @@
+{
+  "name": "sharpite-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "build": "dotnet build .. -c Release"
+  },
+  "dependencies": {
+    "svelte": "5.61.1"
+  },
+  "devDependencies": {
+    "@sharpite/vite": "file:./vendor/sharpite-vite.tgz",
+    "@sveltejs/ts-content-mapper": "0.2.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "rolldown": "1.5.1",
+    "svelte-check": "4.8.1",
+    "typescript": "7.1.1-rc",
+    "vite": "8.4.4"
+  }
+}

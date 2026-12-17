@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem in an app, template or build.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "For possible vulnerabilities, [report privately](https://github.com/ShadowNineX/Sharpite/security/advisories/new). Remove secrets and personal paths from logs."
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the starter or sample, commands and smallest relevant code change.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Sharpite version or commit, operating system, CPU architecture and .NET SDK.
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Browser backend
+      multiple: true
+      options:
+        - System
+        - Chromium
+        - Unknown or unrelated
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics
+      description: Share a short, redacted error message or screenshot.

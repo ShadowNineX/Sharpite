@@ -1,0 +1,16 @@
+name: Usage question
+description: Get help with setup or with using an API.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Where are you stuck?
+      description: Include a small example and what you tried. Remove secrets and personal paths.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Which environment are you using?
+      description: Include the frontend, platform, browser backend and Sharpite version if known.

@@ -9,12 +9,13 @@
     "test": "bun run build && vitest run"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "typescript": "5.9.3",
-    "vite": "7.3.8",
-    "vitest": "4.1.12"
+    "@types/node": "26.6.12",
+    "rolldown": "1.5.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   },
   "dependencies": {
-    "typebox": "1.4.9"
+    "typebox": "1.4.10"
   }
 }
