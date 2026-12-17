@@ -1,7 +1,8 @@
 # Run in a separate process to isolate the template engine and NuGet package cache.
 param(
     [string] $Packages = "$PSScriptRoot/../artifacts/packages",
-    [string] $Version
+    [string] $Version,
+    [switch] $RequireChromium
 )
 
 $ErrorActionPreference = 'Stop'
@@ -137,3 +138,48 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     if ($frontend -eq 'html') { node "$root/web/node_modules/typescript/bin/tsc" -p "$project/frontend/jsconfig.json" }
     Write-Host "PASS: $frontend starter generated bindings and built in Debug and Release with Sharpite $Version."
 }
+
+if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.chromium.*') {
+    throw 'System starters must not download Chromium.'
+}
+if (!$RequireChromium) { return }
+
+foreach ($platform in 'win-x64', 'linux-x64') {
+    $runtime = Get-Item -LiteralPath "$packages/Sharpite.Chromium.$platform.$Version.nupkg"
+    if ($runtime.Length -ge 250000000) { throw "$platform Chromium package exceeds the NuGet size limit." }
+    $archive = [IO.Compression.ZipFile]::OpenRead($runtime.FullName)
+    try {
+        foreach ($asset in 'LICENSE.txt', 'CREDITS.html', 'locales/en-US.pak', 'icudtl.dat', 'resources.pak') {
+            if (!$archive.GetEntry("tools/chromium/$asset").Length) { throw "Missing $platform Chromium file $asset." }
+        }
+    } finally { $archive.Dispose() }
+}
+
+foreach ($frontend in @('html', 'razor') + $viteFrontends) {
+    $appName = 'Browser' + $frontend.Replace('-', '')
+    dotnet new sharpite -n $appName --frontend $frontend --backend chromium --no-update-check
+    $project = "$test/$appName"
+    $assets = Get-Content "$project/obj/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
+    $browsers = @($assets.libraries.Keys -like 'Sharpite.Chromium.*')
+    if ($browsers.Count -ne 1 -or $browsers[0] -ne "Sharpite.Chromium.$rid/$Version") {
+        throw "Expected only the $rid Chromium package in $frontend. Got $browsers."
+    }
+    if (!(Select-String -Quiet -SimpleMatch '.UseBackend(WebViewBackend.Chromium)' "$project/backend/Program.cs")) {
+        throw "The $frontend starter did not enable Chromium."
+    }
+    if ($frontend -ne 'html') { continue }
+    dotnet build $project --no-restore -warnaserror
+    dotnet publish $project -c Release -o "$test/published" --no-restore -warnaserror
+    $helper = if ($IsWindows) { 'sharpite_browser.exe' } else { 'sharpite_browser' }
+    $installed = "$env:NUGET_PACKAGES/sharpite.chromium.$rid/$Version/tools/chromium"
+    foreach ($output in "$project/bin/Debug/net11.0", "$test/published") {
+        foreach ($file in Get-ChildItem -LiteralPath $installed -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($installed, $file.FullName)
+            if ((Get-Item -LiteralPath "$output/chromium/$relative").Length -ne $file.Length) {
+                throw "Incorrect Chromium output for $relative."
+            }
+        }
+        if ($IsLinux) { /usr/bin/test -x "$output/chromium/$helper" }
+    }
+}
+Write-Host "PASS: All Chromium starters select only $rid and the browser survives build and publish."

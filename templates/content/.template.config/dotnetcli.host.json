@@ -1,8 +1,9 @@
 {
   "$schema": "https://json.schemastore.org/dotnetcli.host",
   "symbolInfo": {
+    "backend": { "longName": "backend", "shortName": "b" },
     "frontend": { "longName": "frontend", "shortName": "f" },
     "skipRestore": { "longName": "no-restore", "shortName": "" }
   },
-  "usageExamples": ["", "--frontend razor", "--frontend vite", "--frontend react", "--frontend vue", "--frontend svelte", "--frontend razor-interop"]
+  "usageExamples": ["", "--backend chromium", "--frontend razor", "--frontend vite", "--frontend react", "--frontend vue", "--frontend svelte", "--frontend razor-interop"]
 }

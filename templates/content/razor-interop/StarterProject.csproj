@@ -4,10 +4,19 @@
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!--#if (chromium)-->
+    <SharpiteBundleChromium>true</SharpiteBundleChromium>
+    <SharpiteTarget>$(RuntimeIdentifier)</SharpiteTarget>
+    <SharpiteTarget Condition="'$(SharpiteTarget)' == ''">$(NETCoreSdkRuntimeIdentifier)</SharpiteTarget>
+    <!--#endif-->
     <SharpiteFrontend>Vite</SharpiteFrontend>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Sharpite" Version="$(VersionPrefix)" />
+    <!--#if (chromium)-->
+    <PackageReference Include="Sharpite.Chromium.win-x64" Version="$(VersionPrefix)" Condition="'$(SharpiteTarget)' == 'win-x64'" />
+    <PackageReference Include="Sharpite.Chromium.linux-x64" Version="$(VersionPrefix)" Condition="'$(SharpiteTarget)' == 'linux-x64'" />
+    <!--#endif-->
     <PackageReference Include="Sharpite.Razor" Version="$(VersionPrefix)" />
   </ItemGroup>
 </Project>

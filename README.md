@@ -34,6 +34,8 @@ dotnet run
 
 The default HTML app needs only .NET and the system webview. For a different frontend, add `--frontend react`, `vue`, `svelte`, `vite`, `razor` or `razor-interop` to the creation command. Vite-based apps also need Node.js 24 and Bun. Run `bun install --cwd frontend` inside the new project before the first launch.
 
+To ship [prebuilt Chromium](https://shadowninex.github.io/Sharpite/chromium/) on Windows or Linux x64, use `dotnet new sharpite -n MyApp --backend chromium`. NuGet restores the matching browser for your platform.
+
 ## Run the demos from source
 
 Sharpite is in development preview. Install the [build prerequisites](https://shadowninex.github.io/Sharpite/building/) and run these commands from the checkout.
@@ -49,7 +51,7 @@ Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tes
 
 ## Contributing
 
-[Contribute](https://shadowninex.github.io/Sharpite/contributing/) · [Get help](https://github.com/ShadowNineX/Sharpite/blob/main/SUPPORT.md) · [Report a bug](https://github.com/ShadowNineX/Sharpite/issues/new/choose) · [Security](https://github.com/ShadowNineX/Sharpite/blob/main/SECURITY.md)
+[Contribute](https://shadowninex.github.io/Sharpite/contributing/) · [Ask a question](https://github.com/ShadowNineX/Sharpite/discussions/new?category=q-a) · [Report a bug](https://github.com/ShadowNineX/Sharpite/issues/new?template=bug.yml) · [Security](https://github.com/ShadowNineX/Sharpite/blob/main/SECURITY.md)
 
 ## License
 

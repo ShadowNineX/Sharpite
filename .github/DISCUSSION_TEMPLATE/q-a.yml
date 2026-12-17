@@ -1,7 +1,7 @@
-name: Usage question
-description: Get help with setup or with using an API.
-labels: [question]
 body:
+  - type: markdown
+    attributes:
+      value: "For help with setup or an API, describe your app below. Report possible vulnerabilities [privately](https://github.com/ShadowNineX/Sharpite/security/advisories/new)."
   - type: textarea
     id: question
     attributes:

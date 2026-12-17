@@ -14,6 +14,21 @@
     "sdk": { "type": "sdk-version", "args": "[11.0.100,)" }
   },
   "symbols": {
+    "backend": {
+      "type": "parameter",
+      "datatype": "choice",
+      "displayName": "Browser backend",
+      "description": "Use the system webview or bundle prebuilt Chromium for Windows or Linux x64.",
+      "defaultValue": "system",
+      "choices": [
+        { "choice": "system", "displayName": "System" },
+        { "choice": "chromium", "displayName": "Chromium" }
+      ]
+    },
+    "chromium": {
+      "type": "computed",
+      "value": "(backend == \"chromium\")"
+    },
     "frontend": {
       "type": "parameter",
       "datatype": "choice",

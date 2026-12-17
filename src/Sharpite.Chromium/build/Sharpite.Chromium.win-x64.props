@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <SharpiteBundleChromium Condition="'$(SharpiteBundleChromium)' == ''">true</SharpiteBundleChromium>
+    <_SpChromiumWindows>$(MSBuildThisFileDirectory)../tools/chromium</_SpChromiumWindows>
+  </PropertyGroup>
+</Project>

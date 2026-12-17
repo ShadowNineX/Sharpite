@@ -44,6 +44,8 @@
   <!-- CEF is a separate, optional runtime. Keep helper binaries and resources together even for single-file apps. -->
   <PropertyGroup Condition="'$(SharpiteBundleChromium)' == 'true'">
     <SharpiteChromiumRoot Condition="'$(SharpiteChromiumRoot)' == '' and '$(_SpSource)' == 'true'">$(_SpRoot)artifacts/chromium/$(_SpRid)</SharpiteChromiumRoot>
+    <SharpiteChromiumRoot Condition="'$(SharpiteChromiumRoot)' == '' and '$(_SpRid)' == 'win-x64'">$(_SpChromiumWindows)</SharpiteChromiumRoot>
+    <SharpiteChromiumRoot Condition="'$(SharpiteChromiumRoot)' == '' and '$(_SpRid)' == 'linux-x64'">$(_SpChromiumLinux)</SharpiteChromiumRoot>
     <_SpBrowser Condition="'$(_SpRid)' == 'win-x64'">sharpite_browser.exe</_SpBrowser>
     <_SpBrowser Condition="'$(_SpRid)' == 'linux-x64'">sharpite_browser</_SpBrowser>
   </PropertyGroup>
@@ -58,7 +60,16 @@
         or !Exists('$(SharpiteChromiumRoot)/icudtl.dat') or !Exists('$(SharpiteChromiumRoot)/LICENSE.txt') or !Exists('$(SharpiteChromiumRoot)/CREDITS.html')
         or ('$(_SpRid)' == 'win-x64' and (!Exists('$(SharpiteChromiumRoot)/libcef.dll') or !Exists('$(SharpiteChromiumRoot)/sharpite_browser.dll')))
         or ('$(_SpRid)' == 'linux-x64' and !Exists('$(SharpiteChromiumRoot)/libcef.so'))"
-        Text="Build the $(_SpRid) bundle with eng/build-chromium.ps1 or eng/build-chromium.sh and set SharpiteChromiumRoot to the complete runtime directory." />
+        Text="Install Sharpite.Chromium.$(_SpRid) at the same version as Sharpite, or set SharpiteChromiumRoot to a complete custom runtime." />
+  </Target>
+  <!-- NuGet extraction does not guarantee Unix execute bits for files under tools/. -->
+  <Target Name="SharpiteLinuxBrowserBuild" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(SharpiteBundleChromium)' == 'true' and '$(_SpRid)' == 'linux-x64' and $([MSBuild]::IsOSPlatform('Linux'))">
+    <Exec WorkingDirectory="$(TargetDir)" Command="chmod u+x -- chromium/sharpite_browser" />
+  </Target>
+  <Target Name="SharpiteLinuxBrowserPublish" AfterTargets="Publish"
+          Condition="'$(SharpiteBundleChromium)' == 'true' and '$(_SpRid)' == 'linux-x64' and $([MSBuild]::IsOSPlatform('Linux'))">
+    <Exec WorkingDirectory="$(PublishDir)" Command="chmod u+x -- chromium/sharpite_browser" />
   </Target>
 
   <Target Name="SharpiteBindings"

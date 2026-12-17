@@ -123,6 +123,15 @@ jobs:
         run: |
           sh eng/build-chromium.sh
           bash eng/test-chromium-ubuntu.sh
+      - name: Pack the tested Chromium runtime
+        run: dotnet pack src/Sharpite.Chromium/Sharpite.Chromium.csproj -c Release -o artifacts/browser-packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browser-${{ runner.os }}
+          path: artifacts/browser-packages/*.nupkg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: native-${{ runner.os }}
@@ -156,6 +165,11 @@ jobs:
           pattern: native-*
           path: artifacts/native
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: browser-*
+          path: artifacts/packages
+          merge-multiple: true
       - name: Build and verify the four-platform release candidate
         shell: pwsh
         run: |
@@ -166,6 +180,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: sharpite-nuget
+          compression-level: 0
           path: |
             artifacts/packages/*.nupkg
             artifacts/packages/*.snupkg
@@ -209,4 +224,4 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           bun install --cwd web --frozen-lockfile
           dotnet restore Sharpite.slnx -m:1
-          pwsh -NoProfile -File ./eng/test-packages.ps1
+          pwsh -NoProfile -File ./eng/test-packages.ps1 -RequireChromium

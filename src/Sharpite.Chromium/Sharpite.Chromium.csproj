@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ChromiumRid Condition="'$(ChromiumRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</ChromiumRid>
+    <PackageId>Sharpite.Chromium.$(ChromiumRid)</PackageId>
+    <Title>Sharpite Chromium runtime for $(ChromiumRid)</Title>
+    <Description>Prebuilt Chromium browser, sandboxed helper, resources and notices for Sharpite desktop apps targeting $(ChromiumRid).</Description>
+    <PackageTags>$(PackageTags);cef;$(ChromiumRid)</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <_Runtime>../../artifacts/chromium/$(ChromiumRid)</_Runtime>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="build/$(PackageId).props" Pack="true" PackagePath="build/" />
+    <None Include="$(_Runtime)/**/*" Pack="true" PackagePath="tools/chromium/" />
+  </ItemGroup>
+  <Target Name="CheckChromiumRuntime" BeforeTargets="Pack;_GetPackageFiles">
+    <Error Condition="'$(ChromiumRid)' != 'win-x64' and '$(ChromiumRid)' != 'linux-x64'" Text="Unsupported Chromium runtime $(ChromiumRid)." />
+    <Error Condition="!Exists('$(_Runtime)/CREDITS.html') or !Exists('$(_Runtime)/LICENSE.txt') or !Exists('$(_Runtime)/icudtl.dat')
+        or !Exists('$(_Runtime)/locales/en-US.pak') or !Exists('$(_Runtime)/resources.pak')
+        or ('$(ChromiumRid)' == 'win-x64' and (!Exists('$(_Runtime)/sharpite_browser.exe') or !Exists('$(_Runtime)/sharpite_browser.dll') or !Exists('$(_Runtime)/libcef.dll')))
+        or ('$(ChromiumRid)' == 'linux-x64' and (!Exists('$(_Runtime)/sharpite_browser') or !Exists('$(_Runtime)/libcef.so')))"
+      Text="Build the complete Chromium runtime in $(_Runtime) before packing." />
+  </Target>
+</Project>

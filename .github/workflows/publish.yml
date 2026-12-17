@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') { throw 'Expected an exact package version.' }
-          foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates') {
+          foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64', 'Sharpite.Chromium.linux-x64', 'Sharpite.Templates') {
             $extensions = if ($id -in 'Sharpite', 'Sharpite.Razor') { 'nupkg', 'snupkg' } else { 'nupkg' }
             foreach ($extension in $extensions) {
               $file = "packages/$id.$env:VERSION.$extension"
@@ -73,11 +73,11 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ inputs.nuget_user }}
-      - name: Publish runtime, Razor, CLI and templates with their symbols
+      - name: Publish runtime, Razor, CLI, Chromium and templates with their symbols
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           NUGET_SYMBOL_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          for id in Sharpite Sharpite.Razor Sharpite.Cli Sharpite.Templates; do
+          for id in Sharpite Sharpite.Razor Sharpite.Cli Sharpite.Chromium.win-x64 Sharpite.Chromium.linux-x64 Sharpite.Templates; do
             dotnet nuget push "packages/$id.$VERSION.nupkg" --source https://api.nuget.org/v3/index.json
           done

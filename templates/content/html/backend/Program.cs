@@ -1,6 +1,10 @@
 using Sharpite;
 
-using var app = SharpiteApp.CreateBuilder(args).Build();
+using var app = SharpiteApp.CreateBuilder(args)
+#if (chromium)
+    .UseBackend(WebViewBackend.Chromium)
+#endif
+    .Build();
 app.Run();
 
 /// <summary>Functions exported to the page.</summary>
