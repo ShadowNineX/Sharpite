@@ -1,6 +1,8 @@
 # StarterProject
 
-Run `bun install --cwd frontend` once, then `dotnet run` from this directory. The desktop app starts Vite and the Razor host together. Keep `@sharpite/vite` and `@sharpite/razor-interop` at the same version as the Sharpite NuGet packages.
+From `frontend/`, run `bun install` once, then `bun run dev` or `bun sharpite dev`. Run `bun sharpite doctor` to check your setup or `bun sharpite bindings` to refresh editor types.
+
+From the project root, `dotnet run` starts the same session with Vite and the Razor host. Keep `@sharpite/vite`, `@sharpite/razor-interop` and the CLI script at the same version as the Sharpite NuGet packages.
 
 The first row uses `WebIsland` in `backend/App.razor` to host the components registered in `frontend/src/main.ts`. The second row renders `backend/Counter.razor` from React, Vue and Svelte. Each parent supplies a value and receives a callback on click. To keep only one framework, remove the other components, registrations, HTML containers and dependencies.
 

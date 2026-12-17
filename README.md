@@ -34,6 +34,8 @@ dotnet run
 
 The default HTML app needs only .NET and the system webview. For a different frontend, add `--frontend react`, `vue`, `svelte`, `vite`, `razor` or `razor-interop` to the creation command. Vite-based apps also need Node.js 24 and Bun. Run `bun install --cwd frontend` inside the new project before the first launch.
 
+Working in `frontend/`? Start the app with `bun run dev` or `bun sharpite dev`. Use `bun sharpite doctor` to check your setup. No global CLI installation is required.
+
 To ship [prebuilt Chromium](https://shadowninex.github.io/Sharpite/chromium/) on Windows or Linux x64, use `dotnet new sharpite -n MyApp --backend chromium`. NuGet restores the matching browser for your platform.
 
 ## Run the demos from source

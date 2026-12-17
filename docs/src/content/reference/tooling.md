@@ -1,12 +1,37 @@
 # Development tools
 
-[Create an app](../getting-started/development.md) and run it with `dotnet run`. For diagnostics and dedicated commands, install the optional [Sharpite.Cli](https://www.nuget.org/packages/Sharpite.Cli) tool once.
+[Create an app](../getting-started/development.md) and run `dotnet run` from the folder containing its `.csproj`.
+
+## Work from the frontend
+
+In Vite, Vue, React, Svelte and Razor Interop projects, open `frontend/` and run
+
+```sh
+bun install
+bun sharpite doctor
+bun sharpite dev
+```
+
+You can also use `bun run dev`. Both commands start Vite and the desktop host. Stop the session with Ctrl+C. Use `bun sharpite bindings` to regenerate editor types or `bun sharpite bindings --watch` to keep them updated.
+
+The `sharpite` script uses the .NET SDK to fetch the pinned CLI from NuGet on first use and cache it locally. No global tool installation is required. To add these commands to an older app, merge these entries into the `scripts` section of `frontend/package.json` and match the CLI version to the app's Sharpite version.
+
+```json
+{
+  "dev": "dotnet run --project ..",
+  "sharpite": "dotnet tool exec Sharpite.Cli@0.1.4 --"
+}
+```
+
+## Use the global command
+
+For the bare `sharpite` command in PowerShell or a terminal, install [Sharpite.Cli](https://www.nuget.org/packages/Sharpite.Cli) once. If you have an older version, run `dotnet tool update --global Sharpite.Cli`.
 
 ```sh
 dotnet tool install --global Sharpite.Cli
 ```
 
-From your app directory, check the project and start a Debug session.
+From the project directory or any subfolder, including `backend/` or `frontend/src/`, check the project and start a Debug session.
 
 ```sh
 sharpite doctor
@@ -15,7 +40,7 @@ sharpite dev
 
 Run `sharpite --help` for the command list, `sharpite bindings --help` for command options or `sharpite --version` for the installed version. Pass application arguments after `--` to preserve flags such as `--help`.
 
-Use `--project` with a directory containing one C# project or a specific `.csproj` file. Quote paths and app arguments that contain spaces.
+Sharpite searches the current folder and its parents for the nearest `.csproj`. It stops at a Git repository boundary. If the nearest folder contains several projects, select one with `--project`. An explicit path takes priority. Quote paths and app arguments that contain spaces.
 
 ```sh
 sharpite doctor --project "My App"

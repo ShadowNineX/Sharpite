@@ -80,6 +80,33 @@ try {
     Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.RazorDemo') 'frontend: Razor'
     Assert-SharpiteCommand 0 @('doctor','--project','samples/Sharpite.ViteDemo') '\[ok\] @sharpite/vite/dist/dev.js'
     Assert-SharpiteCommand 1 @('doctor','--project',$project) 'bun install --cwd frontend'
+    # Discovery starts at the caller, including from a nested package under a path with spaces.
+    $nested = "$test/frontend/src/components"
+    New-Item -ItemType Directory -Path $nested | Out-Null
+    Push-Location $nested
+    try {
+        Assert-SharpiteCommand 1 @('doctor') 'Example.csproj frontend: Vite'
+        Assert-SharpiteCommand 0 @('doctor','--project',"$root/samples/Sharpite.Demo") 'frontend: Html'
+        Assert-SharpiteCommand 2 @('bindings','--project','.') 'Expected one C# project'
+        Assert-SharpiteCommand 2 @('doctor','--project','.') 'Expected one C# project'
+    } finally { Pop-Location }
+
+    $inner = "$test/inner"
+    New-Item -ItemType Directory -Path "$inner/sub" | Out-Null
+    Set-Content "$inner/.git" 'gitdir: ../separate-git-dir'
+    Push-Location "$inner/sub"
+    try {
+        Assert-SharpiteCommand 0 @('doctor') 'No project selected'
+        Assert-SharpiteCommand 2 @('bindings') 'Expected one C# project'
+        Assert-SharpiteCommand 2 @('dev') 'Expected one C# project'
+        Copy-Item $project "$inner/First.csproj"
+        Assert-SharpiteCommand 1 @('doctor') 'First.csproj frontend: Vite'
+        Copy-Item $project "$inner/Second.csproj"
+        foreach ($command in 'bindings','dev','doctor') {
+            Assert-SharpiteCommand 2 @($command) 'Expected one C# project.*inner.*--project'
+        }
+        Assert-SharpiteCommand 1 @('doctor','--project','../Second.csproj') 'Second.csproj frontend: Vite'
+    } finally { Pop-Location }
     Set-Content "$test/global.json" '{"sdk":{"version":"99.0.100","rollForward":"disable"}}'
     Assert-SharpiteCommand 1 @('doctor','--project',$project) '\[fail\] Selected SDK.*global.json'
     Copy-Item "$root/global.json" "$test/global.json"
@@ -95,7 +122,8 @@ try {
     $source = "$test/Exports.cs"
     $types = "$test/obj/Sharpite/types/bindings.d.ts"
     Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Initial() => "ok"; }'
-    Assert-SharpiteCommand 0 @('bindings','--project',$test) 'bindings.d.ts'
+    Push-Location $nested
+    try { Assert-SharpiteCommand 0 @('bindings') 'bindings.d.ts' } finally { Pop-Location }
     if ((Get-Content $types -Raw) -notmatch '\binitial\b') { throw 'Binding generation failed before frontend install.' }
     $time = (Get-Item $types).LastWriteTimeUtc
 
@@ -172,6 +200,12 @@ return 17;
         $session.WaitForExit()
         $session.Dispose()
     }
+    Push-Location $nested
+    try {
+        # Application flags after -- must never select the project or change the launch configuration.
+        Assert-SharpiteCommand 17 @('dev','--no-build','-c','Debug','--','with spaces','--help','--version',
+            '--project','app path','--','-c') 'Ready: done'
+    } finally { Pop-Location }
     Write-Output 'Sharpite doctor, app icon, binding diagnostics, watch recovery and developer restart passed.'
 } finally {
     Pop-Location

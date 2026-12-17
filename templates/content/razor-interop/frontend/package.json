@@ -4,6 +4,8 @@
   "private": true,
   "packageManager": "bun@1.4.5",
   "scripts": {
+    "dev": "dotnet run --project ..",
+    "sharpite": "dotnet tool exec Sharpite.Cli@0.0.0-sharpite --",
     "build": "dotnet build .. -c Release",
     "check": "tsc --noEmit --runExternalCode && svelte-check --tsconfig ./tsconfig.json"
   },

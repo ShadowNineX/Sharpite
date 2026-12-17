@@ -117,6 +117,18 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
         }
         if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
         bun run --cwd "$project/frontend" check
+        # Exercise the generated scripts from below package.json. The isolated local feed is the only
+        # source of the candidate CLI, and the tool installed above is deliberately outside PATH.
+        Push-Location "$project/frontend/src"
+        try {
+            $localVersion = (bun sharpite --version | Select-Object -Last 1) -split '\+' | Select-Object -First 1
+            if ($localVersion -cne $Version) { throw "Expected Sharpite.Cli $Version, got $localVersion." }
+            if ($frontend -eq 'vue') {
+                $checks = bun sharpite doctor | Out-String
+                if ($checks -notmatch 'Examplevue.csproj frontend: Vite') { throw "Local CLI missed the Vue project. $checks" }
+                bun sharpite bindings
+            }
+        } finally { Pop-Location }
     }
     $aot = dotnet msbuild $project -t:CheckSharpiteRazorAot -p:PublishAot=true -p:_IsPublishing=true -nologo
     if ([bool]($aot -match 'SHARPITE001') -ne ($frontend -in 'razor', 'razor-interop')) {

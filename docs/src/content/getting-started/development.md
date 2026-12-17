@@ -50,7 +50,7 @@ Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Bun installs [@sh
 
 Upgrading an older project? Replace the local Sharpite package paths in `frontend/package.json` with the exact version of your Sharpite NuGet packages. Run `bun install --cwd frontend` again. Once the app builds, you can remove the old Sharpite archives.
 
-Run `dotnet build -t:SharpiteBindings` followed by `bun run --cwd frontend check` to check frontend types.
+If you prefer working in `frontend/`, run `bun install` there once. Start the same desktop session with `bun run dev` or `bun sharpite dev`. Use `bun sharpite bindings` followed by `bun run check` to check frontend types. These commands work without a global CLI.
 
 ## Pick a browser
 

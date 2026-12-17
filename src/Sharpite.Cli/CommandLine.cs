@@ -13,6 +13,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             Create an app with dotnet new sharpite -n MyApp --frontend html
             Choose html, vite, react, vue, svelte, razor or razor-interop.
             For Vite-based projects, run bun install --cwd frontend once.
+            Run dev, doctor or bindings from the app folder or any subfolder.
             """)
         {
             Dev(args), Bindings(), Doctor(), Assets(), Session()
@@ -35,7 +36,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
 
     private static Option<string> ProjectOption() => new("--project")
     {
-        Description = "Path to a .csproj file or its directory.",
+        Description = "Select a .csproj file or directory. Defaults to the nearest project in this folder or its parents.",
         HelpName = "path"
     };
 

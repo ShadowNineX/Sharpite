@@ -54,7 +54,8 @@ try {
                     $reader = [IO.StreamReader]::new($zip.GetEntry("content/$frontend/frontend/package.json").Open())
                     try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
                     $manifest = $json | ConvertFrom-Json
-                    if ($manifest.devDependencies.'@sharpite/vite' -cne $Version -or $json -match 'file:|\.tgz' -or
+                    if ($manifest.devDependencies.'@sharpite/vite' -cne $Version -or $json -match 'file:|\.tgz|0\.0\.0-sharpite' -or
+                        $manifest.scripts.sharpite -cne "dotnet tool exec Sharpite.Cli@$Version --" -or !$manifest.scripts.dev -or
                         ($frontend -eq 'razor-interop' -and $manifest.dependencies.'@sharpite/razor-interop' -cne $Version)) {
                         throw "Expected npm $Version references in the $frontend template."
                     }

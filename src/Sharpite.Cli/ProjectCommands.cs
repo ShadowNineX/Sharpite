@@ -4,35 +4,58 @@ namespace Sharpite.Cli;
 internal sealed class ProjectCommands(ProcessRunner processes)
 {
     // Let MSBuild select the runner version from the app's package.
-    internal Task<int> DevAsync(string[] args, CancellationToken token) =>
-        processes.RunAsync(new(processes.DotNet, ["run", .. args]), token);
+    internal Task<int> DevAsync(string[] args, CancellationToken token)
+    {
+        // Keep explicit SDK targets relative to the caller. Never inspect flags passed to the app.
+        var options = args.TakeWhile(arg => arg != "--");
+        if (!options.Any(arg => arg == "-p" || arg.Split(['=', ':'], 2)[0] is "--project" or "--file"))
+        {
+            var (directory, projects) = FindProjects(null);
+            if (projects.Length != 1) return InvalidProjectAsync(directory);
+            args = ["--project", projects[0], .. args];
+        }
+        return processes.RunAsync(new(processes.DotNet, ["run", .. args]), token);
+    }
 
     internal Task<int> DoctorAsync(string? path, CancellationToken token)
     {
-        var projects = FindProjects(path ?? Environment.CurrentDirectory);
+        var (directory, projects) = FindProjects(path);
         if (path is null && projects.Length == 0) return new Doctor(null, processes).RunAsync(token);
-        if (projects.Length != 1) return InvalidProjectAsync(path);
+        if (projects.Length != 1) return InvalidProjectAsync(directory);
         return new Doctor(projects[0], processes).RunAsync(token);
     }
 
-    private static Task<int> InvalidProjectAsync(string? path)
+    private static Task<int> InvalidProjectAsync(string path)
     {
-        Console.Error.WriteLine($"Expected one C# project at '{path ?? Environment.CurrentDirectory}'. Specify a .csproj file with --project.");
+        Console.Error.WriteLine($"Expected one C# project at '{path}'. Specify a .csproj file with --project.");
         return Task.FromResult(2);
     }
 
-    private static string[] FindProjects(string path)
+    private static (string Location, string[] Projects) FindProjects(string? path)
     {
-        if (Directory.Exists(path)) return Directory.GetFiles(Path.GetFullPath(path), "*.csproj");
-        if (File.Exists(path) && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            return [Path.GetFullPath(path)];
-        return [];
+        if (path is not null)
+        {
+            if (Directory.Exists(path)) return (path, Directory.GetFiles(Path.GetFullPath(path), "*.csproj"));
+            if (File.Exists(path) && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                return (path, [Path.GetFullPath(path)]);
+            return (path, []);
+        }
+
+        // Stop at the nearest project directory even when ambiguous. A worktree's .git is a file.
+        var start = Environment.CurrentDirectory;
+        for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+        {
+            var projects = Directory.GetFiles(directory.FullName, "*.csproj");
+            if (projects.Length > 0) return (directory.FullName, projects);
+            if (Path.Exists(Path.Combine(directory.FullName, ".git"))) break;
+        }
+        return (start, []);
     }
 
     internal async Task<int> BindingsAsync(string? path, bool watch, CancellationToken token)
     {
-        var projects = FindProjects(path ?? Environment.CurrentDirectory);
-        if (projects.Length != 1) return await InvalidProjectAsync(path);
+        var (directory, projects) = FindProjects(path);
+        if (projects.Length != 1) return await InvalidProjectAsync(directory);
         var project = projects[0];
         var root = Path.GetDirectoryName(project)!;
         using var watcher = watch ? new SourceWatcher(root) : null;
