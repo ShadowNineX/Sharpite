@@ -28,6 +28,23 @@ class Inspector final : public CefClient {
 
 constexpr char local_origin[] = "https://sharpite.localhost/";
 
+#if defined(OS_WIN)
+std::set<int> closing;
+
+// The browser HWND belongs to CEF's UI thread, not the managed parent.
+// Tear it down on that thread after DoClose returns.
+class DetachWindow final : public CefTask {
+ public:
+  explicit DetachWindow(CefRefPtr<CefBrowser> browser) : browser_(browser) {}
+  void Execute() override {
+    if (browser_->IsValid()) DestroyWindow(browser_->GetHost()->GetWindowHandle());
+  }
+ private:
+  const CefRefPtr<CefBrowser> browser_;
+  IMPLEMENT_REFCOUNTING(DetachWindow);
+};
+#endif
+
 std::string WithoutFragment(const CefString& url) {
   auto value = url.ToString();
   return value.substr(0, value.find('#'));
@@ -137,8 +154,8 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
       return;
     }
 #endif
-    // Older helpers did not enforce local viewer navigation restrictions.
-    wire::Emit(wire::Open, id_, "sharpite-browser/1");
+    // Version 2 acknowledges child teardown on Windows as well as Linux.
+    wire::Emit(wire::Open, id_, "sharpite-browser/2");
     auto pending = opening.extract(id_);
     if (stopping) {
       browser->GetHost()->CloseBrowser(true);
@@ -148,11 +165,21 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
       for (const auto& frame : pending.mapped()) Execute(frame);
   }
 
-  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
-    browsers.erase(id_);
-#if defined(OS_LINUX)
-    if (!stopping) wire::Emit(wire::Close, id_);
+#if defined(OS_WIN)
+  bool DoClose(CefRefPtr<CefBrowser> browser) override {
+    // Let page-initiated closes go through the parent's normal close policy.
+    // Once approved, sending another WM_CLOSE to the parent would deadlock.
+    if (!stopping && !closing.contains(id_)) return false;
+    return CefPostTask(TID_UI, new DetachWindow(browser));
+  }
 #endif
+
+  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+#if defined(OS_WIN)
+    closing.erase(id_);
+#endif
+    browsers.erase(id_);
+    if (!stopping) wire::Emit(wire::Close, id_);
     if (stopping && browsers.empty() && opening.empty()) CefQuitMessageLoop();
   }
 
@@ -236,7 +263,17 @@ void Execute(const wire::Frame& frame) {
       host->NotifyMoveOrResizeStarted();
       break;
     }
-    case wire::Close: host->CloseBrowser(true); break;
+    case wire::Close:
+#if defined(OS_WIN)
+      // A page-initiated close may have already passed DoClose.
+      if (host->IsReadyToBeClosed()) {
+        DestroyWindow(host->GetWindowHandle());
+        break;
+      }
+      closing.insert(frame.window);
+#endif
+      host->CloseBrowser(true);
+      break;
     case wire::Send: {
       auto message = CefProcessMessage::Create("sharpite.send");
       message->GetArgumentList()->SetString(0, frame.text);

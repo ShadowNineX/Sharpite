@@ -11,12 +11,27 @@ function Invoke-ChromiumSmoke([string] $File, [string[]] $Options) {
     $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $File).Path)
     $start.UseShellExecute = $false
     foreach ($arg in @('--chromium', '--smoke') + $Options) { $start.ArgumentList.Add($arg) }
+    if ($Options -contains '--two-windows') {
+        $start.Environment['SHARPITE_TRACE'] = '1'
+        $start.RedirectStandardOutput = $true
+    }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $app = [Diagnostics.Process]::Start($start)
     try {
+        if ($start.RedirectStandardOutput) { $trace = $app.StandardOutput.ReadToEndAsync() }
         if (!$app.WaitForExit(60000)) {
             $app.Kill($true)
             throw "$File failed to close within 60 seconds."
+        }
+        if ($start.RedirectStandardOutput) {
+            $lines = $trace.GetAwaiter().GetResult() -split '\r?\n'
+            $lines -match '^PASS:|^Sharpite Chromium \d+ (Open|Close) ' | Write-Host
+            # Include the transient window and both windows still open at Quit.
+            $opened = @($lines -match '^Sharpite Chromium \d+ Open ' -replace ' Open .*$', '' | Sort-Object)
+            $closed = @($lines -match '^Sharpite Chromium \d+ Close ' -replace ' Close .*$', '' | Sort-Object)
+            if ($opened.Count -lt 3 -or ($opened -join ',') -ne ($closed -join ',')) {
+                throw "$File did not acknowledge every Chromium child before shutdown."
+            }
         }
         if ($app.ExitCode) { throw "$File exited with code $($app.ExitCode)." }
         Write-Host "$File ran the Chromium smoke test in $($timer.ElapsedMilliseconds) ms."

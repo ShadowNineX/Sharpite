@@ -42,8 +42,8 @@ internal sealed class ChromiumHost : IDisposable
         var file = Path.Combine(AppContext.BaseDirectory, "chromium",
             OperatingSystem.IsWindows() ? "sharpite_browser.exe" : "sharpite_browser");
         if (!File.Exists(file))
-            throw new InvalidOperationException("Missing the Sharpite Chromium runtime. Build with " +
-                "SharpiteBundleChromium=true and set SharpiteChromiumRoot to the staged runtime folder.");
+            throw new InvalidOperationException($"Missing the Sharpite Chromium runtime. Install Sharpite.Chromium.{RuntimeInformation.RuntimeIdentifier} " +
+                "at the same version as Sharpite and set SharpiteBundleChromium=true.");
         if (Native.sp_chromium_mode() == 0)
             throw new PlatformNotSupportedException("Chromium cannot attach to this desktop. Linux requires X11 or XWayland.");
         return file;
@@ -161,18 +161,18 @@ internal sealed class ChromiumHost : IDisposable
         if (failed) return false;
         if (opening.Count == 0)
         {
-            if (!OperatingSystem.IsLinux() || sizes.Count == 0) return false;
+            if (sizes.Count == 0) return false;
             foreach (var id in sizes.Keys) BeginClose(id);
         }
         deferredQuit = true;
         return true;
     }
 
-    // X11 destroys child windows along with their parent. Keep GTK alive until
-    // CEF has finished closing, otherwise OnBeforeClose never arrives.
+    // Keep the native parent and its message pump alive until OnBeforeClose.
+    // Destroying the parent first can strand the helper during shutdown.
     internal bool BeginClose(int id)
     {
-        if (!OperatingSystem.IsLinux() || failed || !sizes.ContainsKey(id)) return false;
+        if (failed || !sizes.ContainsKey(id)) return false;
         if (closing.ContainsKey(id)) return true;
         closing.Add(id, new Timer(_ => app.Post(() =>
         {

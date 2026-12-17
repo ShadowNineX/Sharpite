@@ -15,14 +15,16 @@ public sealed class DesktopReliabilityTests
     private static Window Open(SharpiteApp app, string name) =>
         app.Create(new WindowOptions(name), _ => null, (_, _) => 1, _ => { });
 
-    /// <summary>A pre-viewer Chromium helper cannot attach without the current navigation policy.</summary>
-    [Fact]
-    public void RejectsUnversionedChromiumHelper()
+    /// <summary>Rejects helpers missing navigation restrictions or Windows detach acknowledgements.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("sharpite-browser/1")]
+    public void RejectsIncompatibleChromiumHelper(string protocol)
     {
         using var app = SharpiteApp.CreateBuilder().Build();
         var error = Assert.Throws<InvalidDataException>(() =>
-            app.HandleBrowserPacket(new(BrowserCommand.Open, 1, 0, "", [])));
-        Assert.Contains("Rebuild and restage", error.Message);
+            app.HandleBrowserPacket(new(BrowserCommand.Open, 1, 0, protocol, [])));
+        Assert.Contains("same version", error.Message);
     }
 
     /// <summary>A veto preserves the window. A later successful close frees its name before the callback runs.</summary>

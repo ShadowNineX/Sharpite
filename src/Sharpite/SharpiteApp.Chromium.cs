@@ -14,8 +14,8 @@ public sealed partial class SharpiteApp
         switch (command)
         {
             case BrowserCommand.Open:
-                if (text != "sharpite-browser/1")
-                    throw new InvalidDataException("Incompatible Sharpite Chromium helper. Rebuild and restage the Chromium bundle for this version of Sharpite.");
+                if (text != "sharpite-browser/2")
+                    throw new InvalidDataException("Incompatible Chromium helper. Use the same version of Sharpite and its Chromium runtime package.");
                 Chromium!.Attached(id);
                 break;
             case BrowserCommand.Close:
