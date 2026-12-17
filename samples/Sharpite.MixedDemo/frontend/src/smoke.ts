@@ -1,0 +1,38 @@
+async function until(condition: () => boolean, step: string) {
+  for (let attempt = 0; attempt < 160; attempt++) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('Timed out waiting for ' + step);
+}
+
+async function check(owner: string, guest: string) {
+  const label = guest + ' in ' + owner;
+  const selector = '[data-owner="' + owner + '"][data-guest="' + guest + '"]';
+  const button = () => document.querySelector<HTMLButtonElement>(selector + ' .step');
+  const toggle = () => document.querySelector<HTMLButtonElement>(selector + ' .toggle')!.click();
+  const expect = (value: number) => until(() =>
+    button()?.querySelector('span')?.textContent === String(value) &&
+    document.querySelector<HTMLElement>(selector + ' .surface')?.dataset.events === String(value),
+    label + ' to display ' + value + ' and receive exactly ' + value + ' events');
+  await expect(0);
+  const initial = button()!;
+  initial.click();
+  await expect(1);
+  if (button() !== initial) throw new Error(label + ' replaced its DOM on a prop update.');
+  toggle();
+  await until(() => !button() && !initial.isConnected, label + ' to unmount');
+  initial.click();
+  toggle();
+  await expect(1);
+  if (button() === initial) throw new Error(label + ' reused a detached root.');
+  button()!.click();
+  await expect(2);
+}
+
+export async function checkAll() {
+  for (const name of ['React', 'Vue', 'Svelte']) {
+    await check('Razor', name);
+    await check(name, 'Razor');
+  }
+}

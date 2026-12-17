@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.21)
+project(sharpite_browser LANGUAGES C CXX)
+
+# Pin the native runtime and C++ wrapper to the same minimal distribution.
+set(cef_version "156.0.35+gee5e2fa+chromium-156.0.8078.149")
+if(WIN32 AND MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+  set(platform windows64)
+  set(sha256 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(platform linux64)
+  set(sha256 97cfc0203daef493db706a177155d45ff086f6f34c6cf7dda9869c11f8cae663)
+else()
+  message(FATAL_ERROR "Sharpite Chromium requires Windows x64 (MSVC) or Linux x64.")
+endif()
+
+set(CEF_CACHE "${CMAKE_CURRENT_SOURCE_DIR}/../../artifacts/cef" CACHE PATH "CEF download directory")
+set(distribution "cef_binary_${cef_version}_${platform}_minimal")
+string(REPLACE "+" "%2B" url_name "${distribution}")
+file(MAKE_DIRECTORY "${CEF_CACHE}")
+set(archive "${CEF_CACHE}/${platform}.tar.xz")
+file(DOWNLOAD "https://cef-builds.spotifycdn.com/${url_name}.tar.xz" "${archive}"
+     EXPECTED_HASH SHA256=${sha256} TLS_VERIFY ON SHOW_PROGRESS)
+
+set(CEF_ROOT "${CMAKE_BINARY_DIR}/${distribution}")
+if(NOT EXISTS "${CEF_ROOT}/.extracted-${sha256}")
+  message(STATUS "Extracting ${distribution}")
+  file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CMAKE_BINARY_DIR}")
+  file(TOUCH "${CEF_ROOT}/.extracted-${sha256}")
+endif()
+list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
+find_package(CEF REQUIRED)
+if(NOT USE_SANDBOX)
+  message(FATAL_ERROR "Sharpite Chromium requires the CEF sandbox.")
+endif()
+add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
+
+if(OS_WINDOWS)
+  # CEF's bootstrap loads the matching client DLL and supplies sandbox_info.
+  add_library(sharpite_browser SHARED entry.cpp browser.cpp)
+  SET_LIBRARY_TARGET_PROPERTIES(sharpite_browser)
+  install(PROGRAMS "${CEF_BINARY_DIR_RELEASE}/bootstrap.exe" DESTINATION . RENAME sharpite_browser.exe)
+else()
+  add_executable(sharpite_browser entry.cpp browser.cpp)
+  SET_EXECUTABLE_TARGET_PROPERTIES(sharpite_browser)
+  set_target_properties(sharpite_browser PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
+target_link_libraries(sharpite_browser PRIVATE libcef_dll_wrapper "${CEF_LIB_RELEASE}" ${CEF_STANDARD_LIBS})
+install(TARGETS sharpite_browser RUNTIME DESTINATION .)
+
+foreach(binary IN LISTS CEF_BINARY_FILES)
+  if(binary STREQUAL "libcef.so")
+    # Keep upstream symbols in the verified SDK, out of the shipped runtime.
+    set(runtime "${CMAKE_BINARY_DIR}/stripped/libcef.so")
+    add_custom_command(OUTPUT "${runtime}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/stripped"
+      COMMAND "${CMAKE_STRIP}" --strip-unneeded -o "${runtime}" "${CEF_BINARY_DIR_RELEASE}/${binary}"
+      DEPENDS "${CEF_BINARY_DIR_RELEASE}/${binary}" VERBATIM)
+    add_custom_target(cef_runtime ALL DEPENDS "${runtime}")
+    install(PROGRAMS "${runtime}" DESTINATION .)
+  else()
+    install(PROGRAMS "${CEF_BINARY_DIR_RELEASE}/${binary}" DESTINATION .)
+  endif()
+endforeach()
+install(DIRECTORY "${CEF_RESOURCE_DIR}/" DESTINATION .)
+install(FILES "${CEF_ROOT}/LICENSE.txt" "${CEF_ROOT}/CREDITS.html" DESTINATION .)

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
 
 var builder = SharpiteApp.CreateBuilder(args)
+    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .Identity("org.sharpite.demo", "Sharpite Demo")
     .DeepLink("sharpite-demo")
     .RecoverWebViews()

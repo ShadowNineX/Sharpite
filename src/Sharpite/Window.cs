@@ -52,15 +52,17 @@ public sealed partial class Window
         Options = options;
         razor = new(app.Dispatch, message => document?.Send(message));
         this.components = options.Remote is null ? components : null;
-        BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows()
+        BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
             ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
 
     internal void Create()
     {
+        if (app.Chromium is not null && Options.Transparent)
+            throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
         var origins = Options.Remote is null ? [BaseUri.GetLeftPart(UriPartial.Authority)] :
-            Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux())
+            Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux() || app.Chromium is not null)
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
         using var js = new StreamReader(typeof(Window).Assembly.GetManifestResourceStream("Sharpite.Bridge")!);
         var allowed = string.Join(" || ", origins.Select(origin =>
@@ -71,7 +73,13 @@ public sealed partial class Window
             .Replace("%%secret%%", secret).Replace("SHARPITE_RAZOR", components is null ? "false" : "true");
         if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
             Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey) == 0)
-            throw new InvalidOperationException($"Could not create window '{Name}'. Check your system browser runtime.");
+            throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
+        try { app.Chromium?.Open(this, uri, script, origins); }
+        catch
+        {
+            Native.sp_close(Id);
+            throw;
+        }
     }
 
     internal bool CanNavigate(string url) =>
@@ -107,7 +115,8 @@ public sealed partial class Window
             if (Options.InspectOnLoad && !inspectorRequested)
             {
                 inspectorRequested = true;
-                if (Native.sp_extra(Id, Feature.DevTools, 1, "") == 0)
+                if (app.Chromium is { } browser) browser.Send(BrowserCommand.Inspect, Id);
+                else if (Native.sp_extra(Id, Feature.DevTools, 1, "") == 0)
                     app.Report(new("devtools", "Webview inspector is unavailable.", Name));
             }
             app.Ready(this);
@@ -151,7 +160,7 @@ public sealed partial class Window
         if (location is null || text.Length > 2_000_000 ||
             !Uri.TryCreate(source, UriKind.Absolute, out var uri) || !WebOrigin.Matches(uri, location)) return;
         HashSet<string>? grants = null;
-        if (Options.Remote is not null && (OperatingSystem.IsLinux() ||
+        if (Options.Remote is not null && ((OperatingSystem.IsLinux() && app.Chromium is null) ||
             !Options.Grants.TryGetValue(WebOrigin.Key(uri), out grants))) return;
         Envelope? message;
         try { message = JsonSerializer.Deserialize(text, BridgeJson.Default.Envelope); }
@@ -160,7 +169,11 @@ public sealed partial class Window
         if (message.Kind == "hello" && document is null)
         {
             document = new(app.Services, app.Exports, grants, message.DocumentId, app.Post,
-                data => Native.sp_send(Id, data), owner: this);
+                data =>
+                {
+                    if (app.Chromium is { } browser) browser.Send(BrowserCommand.Send, Id, text: data);
+                    else Native.sp_send(Id, data);
+                }, owner: this);
             return;
         }
         if (document is null || document.Id != message.DocumentId) return;
@@ -222,7 +235,11 @@ public sealed partial class Window
     /// <summary>Requests that the window close. Main-window tray behavior may hide it instead.</summary>
     public void Close() => app.Post(() => Native.sp_close(Id));
     /// <summary>Reloads the current document.</summary>
-    public void Reload() => app.Dispatch(() => Native.sp_reload(Id));
+    public void Reload() => app.Dispatch(() =>
+    {
+        if (app.Chromium is { } browser) browser.Send(BrowserCommand.Reload, Id);
+        else Native.sp_reload(Id);
+    });
     /// <summary>Shows a native alert on the UI thread.</summary>
     /// <param name="title">Alert title.</param>
     /// <param name="text">Alert body.</param>

@@ -1,6 +1,6 @@
 # Check the actual Windows apphost. Running the DLL via dotnet.exe would
 # inherit the SDK host's manifest and mask missing compatibility declarations.
-param([Parameter(Mandatory)][string] $Executable)
+param([Parameter(Mandatory)][string] $Executable, [switch] $Chromium)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Snap Layouts requires Windows.' }
 if (!('SharpiteSnapProbe' -as [type])) {
@@ -52,7 +52,8 @@ public static class SharpiteSnapProbe
 $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Executable).Path)
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
-$start.Arguments = '--smoke --no-tray --borderless --transparent'
+$surface = if ($Chromium) { '--chromium' } else { '--transparent' }
+$start.Arguments = "--smoke --no-tray --borderless $surface"
 $demo = [Diagnostics.Process]::Start($start)
 try {
     $elapsed = [Diagnostics.Stopwatch]::StartNew()

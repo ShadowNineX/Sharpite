@@ -65,7 +65,10 @@ async function checkRoundTrip() {
   if (!(await desktop.files.acceptsDrops())) throw new Error("File drops were not enabled");
   if (!["light", "dark", "unknown"].includes(await desktop.theme.get())) throw new Error("Invalid theme");
   if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
-  if (!(await desktop.activation.getInitialArguments()).includes("--smoke")) throw new Error("Missing arguments");
+  const args = await desktop.activation.getInitialArguments();
+  if (!args.includes("--smoke")) throw new Error("Missing arguments");
+  if (info.backend !== (args.includes("--chromium") ? "Chromium" : "System"))
+    throw new Error("Incorrect webview backend");
   await expectDenied(desktop.startup.isEnabled());
   await expectDenied(desktop.devTools.open());
   await expectDenied(desktop.menus.popup([{ label: "Close", id: "close" }]));
@@ -78,7 +81,13 @@ async function checkRoundTrip() {
   await desktop.window.setTitle("Desktop API check");
   await titleChanged;
   await desktop.window.setTitle(current.title);
+  const beforeZoom = devicePixelRatio;
   await desktop.webView.setZoom(120);
+  if (info.backend === "Chromium") {
+    for (let attempt = 0; attempt < 50 && devicePixelRatio === beforeZoom; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    if (devicePixelRatio === beforeZoom) throw new Error("Chromium did not apply the requested zoom");
+  }
   if ((await desktop.window.getState()).zoom !== 120) throw new Error("Incorrect webview zoom");
   await desktop.webView.setZoom(current.zoom);
   await expectDenied(desktop.browser.openUrl("invalid"));

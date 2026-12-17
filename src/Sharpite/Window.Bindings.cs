@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Sharpite;
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(DesktopPaths))]
 [JsonSerializable(typeof(AppInfo))]
 [JsonSerializable(typeof(DisplayInfo[]))]

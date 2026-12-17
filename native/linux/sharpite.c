@@ -3,6 +3,9 @@
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <webkit2/webkit2.h>
@@ -13,12 +16,13 @@ typedef struct {
   GtkWidget *box;
   GtkWidget *menu;
   GtkWidget *context_menu;
+  GtkWidget *surface;
   WebKitWebView *view;
   gboolean ready;
   gboolean load_failed;
   gboolean privileged;
   char *origin;
-} Window;
+} SharpiteWindow;
 static sp_event_fn events;
 static sp_asset_fn assets;
 static GHashTable *windows;
@@ -26,7 +30,8 @@ static GdkPixbuf *app_icon;
 static GtkStatusIcon *tray;
 static GtkWidget *tray_menu;
 static gboolean quitting;
-static Window *lookup(int id) {
+static gboolean chromium;
+static SharpiteWindow *lookup(int id) {
   return windows ? g_hash_table_lookup(windows, GINT_TO_POINTER(id)) : NULL;
 }
 static int emit(int id, int kind, const char *v, const char *s) {
@@ -69,7 +74,7 @@ static void response(void *ctx, int status, const char *mime, const void *bytes,
 static void scheme(WebKitURISchemeRequest *r, gpointer p) {
   (void)p;
   WebKitWebView *v = webkit_uri_scheme_request_get_web_view(r);
-  Window *w = g_object_get_data(G_OBJECT(v), "sharpite-window");
+  SharpiteWindow *w = g_object_get_data(G_OBJECT(v), "sharpite-window");
   if (w && assets)
     assets(w->id, webkit_uri_scheme_request_get_uri(r), r, response);
   else
@@ -78,23 +83,25 @@ static void scheme(WebKitURISchemeRequest *r, gpointer p) {
 static gboolean close_cb(GtkWidget *widget, GdkEvent *e, gpointer data) {
   (void)widget;
   (void)e;
-  Window *w = data;
+  SharpiteWindow *w = data;
   return !quitting && emit(w->id, SP_CLOSING, NULL, NULL);
 }
 static void destroyed(GtkWidget *widget, gpointer data) {
   (void)widget;
-  Window *w = data;
+  SharpiteWindow *w = data;
   int id = w->id;
   if (w->context_menu)
     gtk_widget_destroy(w->context_menu);
   // The view and its content manager can outlive the parent during shutdown.
   g_signal_handlers_disconnect_by_data(w->window, w);
-  g_signal_handlers_disconnect_by_data(
-      webkit_web_view_get_back_forward_list(w->view), w);
-  g_signal_handlers_disconnect_by_data(w->view, w);
-  g_signal_handlers_disconnect_by_data(
-      webkit_web_view_get_user_content_manager(w->view), w);
-  g_object_set_data(G_OBJECT(w->view), "sharpite-window", NULL);
+  g_signal_handlers_disconnect_by_data(w->surface, w);
+  if (w->view) {
+    g_signal_handlers_disconnect_by_data(
+        webkit_web_view_get_back_forward_list(w->view), w);
+    g_signal_handlers_disconnect_by_data(
+        webkit_web_view_get_user_content_manager(w->view), w);
+    g_object_set_data(G_OBJECT(w->view), "sharpite-window", NULL);
+  }
   g_hash_table_remove(windows, GINT_TO_POINTER(id));
   emit(id, SP_CLOSED, NULL, NULL);
   g_free(w->origin);
@@ -103,7 +110,7 @@ static void destroyed(GtkWidget *widget, gpointer data) {
 static gboolean local(const char *uri) {
   return uri && g_str_has_prefix(uri, "sharpite://localhost/");
 }
-static gboolean permitted(Window *w, const char *uri) {
+static gboolean permitted(SharpiteWindow *w, const char *uri) {
   if (!uri)
     return FALSE;
   if (!w->origin)
@@ -115,7 +122,7 @@ static gboolean permitted(Window *w, const char *uri) {
 static void message(WebKitUserContentManager *m, WebKitJavascriptResult *result,
                     gpointer data) {
   (void)m;
-  Window *w = data;
+  SharpiteWindow *w = data;
   const char *uri = webkit_web_view_get_uri(w->view);
   if (!w->privileged || !permitted(w, uri))
     return;
@@ -129,7 +136,7 @@ static void message(WebKitUserContentManager *m, WebKitJavascriptResult *result,
 static gboolean policy(WebKitWebView *v, WebKitPolicyDecision *decision,
                        WebKitPolicyDecisionType type, gpointer data) {
   (void)v;
-  Window *w = data;
+  SharpiteWindow *w = data;
   if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
     WebKitNavigationAction *a =
         webkit_navigation_policy_decision_get_navigation_action(
@@ -148,7 +155,7 @@ static gboolean policy(WebKitWebView *v, WebKitPolicyDecision *decision,
   return FALSE;
 }
 static void load(WebKitWebView *v, WebKitLoadEvent e, gpointer data) {
-  Window *w = data;
+  SharpiteWindow *w = data;
   if (e == WEBKIT_LOAD_STARTED) {
     w->load_failed = FALSE;
   }
@@ -164,7 +171,7 @@ static void load(WebKitWebView *v, WebKitLoadEvent e, gpointer data) {
 static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event,
                             const gchar *uri, GError *error, gpointer data) {
   (void)view; (void)uri;
-  Window *w = data;
+  SharpiteWindow *w = data;
   w->load_failed = TRUE;
   if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) &&
       !g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
@@ -177,15 +184,50 @@ static void process_terminated(WebKitWebView *view,
                                WebKitWebProcessTerminationReason reason,
                                gpointer data) {
   (void)view; (void)reason;
-  Window *w = data;
+  SharpiteWindow *w = data;
   w->ready = FALSE;
   if (!quitting)
     emit(w->id, SP_PROCESS_LOST, "WebKit web process terminated", NULL);
 }
 static void theme_changed(GObject *, GParamSpec *, gpointer);
+SP int sp_chromium_mode(void) {
+#ifdef GDK_WINDOWING_X11
+  if (events)
+    return 0;
+  // CEF's windowed Linux child needs an XID, including on XWayland.
+  gdk_set_allowed_backends("x11");
+  chromium = TRUE;
+  return 1;
+#else
+  return 0;
+#endif
+}
+SP uintptr_t sp_chromium_parent(int id, int *width, int *height) {
+#ifdef GDK_WINDOWING_X11
+  SharpiteWindow *w = lookup(id);
+  if (!chromium || !w || !width || !height)
+    return 0;
+  GdkWindow *parent = gtk_widget_get_window(w->surface);
+  if (!parent || !GDK_IS_X11_WINDOW(parent))
+    return 0;
+  int scale = gdk_window_get_scale_factor(parent);
+  *width = gdk_window_get_width(parent) * scale;
+  *height = gdk_window_get_height(parent) * scale;
+  return gdk_x11_window_get_xid(parent);
+#else
+  (void)id;
+  (void)width;
+  (void)height;
+  return 0;
+#endif
+}
 SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || !gtk_init_check(NULL, NULL))
     return 0;
+#ifdef GDK_WINDOWING_X11
+  if (chromium && !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
+    return 0;
+#endif
   events = e;
   assets = a;
   g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name",
@@ -194,8 +236,9 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
                    "notify::gtk-application-prefer-dark-theme",
                    G_CALLBACK(theme_changed), NULL);
   windows = g_hash_table_new(g_direct_hash, g_direct_equal);
-  webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
-                                         "sharpite", scheme, NULL, NULL);
+  if (!chromium)
+    webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
+                                           "sharpite", scheme, NULL, NULL);
   return 1;
 }
 SP void sp_app_icon(const char *entry_path, const void *image, int length) {
@@ -233,58 +276,37 @@ static void history_changed(WebKitBackForwardList *history,
   (void)item;
   (void)removed;
   if (!quitting)
-    emit(((Window *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
+    emit(((SharpiteWindow *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
 }
 static void zoom_changed(GObject *view, GParamSpec *property, gpointer data) {
   (void)view;
   (void)property;
   if (!quitting)
-    emit(((Window *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
+    emit(((SharpiteWindow *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
 }
 static gboolean window_changed(GtkWidget *widget, GdkEvent *event,
                                gpointer data) {
   (void)widget;
   (void)event;
-  Window *w = data;
+  SharpiteWindow *w = data;
   if (!quitting)
     emit(w->id, SP_WINDOW_CHANGED, NULL, NULL);
   return FALSE;
 }
-static void visibility_changed(GtkWidget *widget, gpointer data) {
+static void widget_changed(GtkWidget *widget, gpointer data) {
   (void)widget;
-  Window *w = data;
+  SharpiteWindow *w = data;
   if (!quitting)
     emit(w->id, SP_WINDOW_CHANGED, NULL, NULL);
 }
-SP int sp_create_window(int id, const char *title, int width, int height,
-                        const char *url, const char *init_js, int transparent,
-                        int borderless, const char *profile) {
-  if (!windows || id <= 0 || lookup(id) || !url)
-    return 0;
-  if (profile && *profile) {
-    for (const char *p = profile; *p; p++)
-      if (!g_ascii_isalnum(*p))
-        return 0;
-  }
-  Window *w = g_new0(Window, 1);
-  w->id = id;
+static GtkWidget *create_webview(SharpiteWindow *w, const char *url,
+                                 const char *init_js, int transparent,
+                                 const char *profile) {
   w->privileged = local(url);
   if (g_str_has_prefix(url, "http://127.0.0.1:")) {
     const char *end = strchr(url + 17, '/');
     w->origin = end ? g_strndup(url, end - url) : g_strdup(url);
     w->privileged = TRUE;
-  }
-  w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-  if (app_icon)
-    gtk_window_set_icon(GTK_WINDOW(w->window), app_icon);
-  if (borderless)
-    gtk_window_set_decorated(GTK_WINDOW(w->window), FALSE);
-  if (transparent) {
-    GdkScreen *screen = gtk_widget_get_screen(w->window);
-    GdkVisual *visual = gdk_screen_get_rgba_visual(screen);
-    if (visual) gtk_widget_set_visual(w->window, visual);
-    gtk_widget_set_app_paintable(w->window, TRUE);
-    g_signal_connect(w->window, "draw", G_CALLBACK(clear_window), NULL);
   }
   WebKitUserContentManager *m = webkit_user_content_manager_new();
   if (w->privileged) {
@@ -337,36 +359,92 @@ SP int sp_create_window(int id, const char *title, int width, int height,
     webkit_web_view_set_background_color(w->view, &clear);
   }
   g_object_set_data(G_OBJECT(w->view), "sharpite-window", w);
+  g_signal_connect(w->view, "notify::zoom-level", G_CALLBACK(zoom_changed), w);
+  g_signal_connect(webkit_web_view_get_back_forward_list(w->view), "changed",
+                   G_CALLBACK(history_changed), w);
+  g_signal_connect(w->view, "decide-policy", G_CALLBACK(policy), w);
+  g_signal_connect(w->view, "load-changed", G_CALLBACK(load), w);
+  g_signal_connect(w->view, "load-failed", G_CALLBACK(load_failed), w);
+  g_signal_connect(w->view, "web-process-terminated",
+                   G_CALLBACK(process_terminated), w);
+  return GTK_WIDGET(w->view);
+}
+static void surface_resized(GtkWidget *widget, GtkAllocation *allocation,
+                            gpointer data) {
+  (void)allocation;
+  if (gtk_widget_get_realized(widget))
+    widget_changed(widget, data);
+}
+SP int sp_create_window(int id, const char *title, int width, int height,
+                        const char *url, const char *init_js, int transparent,
+                        int borderless, const char *profile) {
+  if (!windows || id <= 0 || lookup(id) || !url)
+    return 0;
+  if (!chromium && profile && *profile) {
+    for (const char *p = profile; *p; p++)
+      if (!g_ascii_isalnum(*p))
+        return 0;
+  }
+  SharpiteWindow *w = g_new0(SharpiteWindow, 1);
+  w->id = id;
+  w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  if (app_icon)
+    gtk_window_set_icon(GTK_WINDOW(w->window), app_icon);
+  if (borderless)
+    gtk_window_set_decorated(GTK_WINDOW(w->window), FALSE);
+  if (transparent) {
+    GdkScreen *screen = gtk_widget_get_screen(w->window);
+    GdkVisual *visual = gdk_screen_get_rgba_visual(screen);
+    if (visual) gtk_widget_set_visual(w->window, visual);
+    gtk_widget_set_app_paintable(w->window, TRUE);
+    g_signal_connect(w->window, "draw", G_CALLBACK(clear_window), NULL);
+  }
   gtk_window_set_title(GTK_WINDOW(w->window), title ? title : "");
   gtk_window_set_default_size(GTK_WINDOW(w->window), width, height);
   w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(w->window), w->box);
-  gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
+  if (chromium) {
+    w->surface = gtk_drawing_area_new();
+#ifdef GDK_WINDOWING_X11
+    // CEF embeds using the X11 root visual. GTK's preferred visual may
+    // differ even at the same depth, causing X11 to reject the child.
+    GdkScreen *screen = gtk_widget_get_screen(w->window);
+    Visual *visual = DefaultVisualOfScreen(gdk_x11_screen_get_xscreen(screen));
+    gtk_widget_set_visual(w->surface, gdk_x11_screen_lookup_visual(screen, visual->visualid));
+#endif
+    g_signal_connect(w->surface, "size-allocate", G_CALLBACK(surface_resized), w);
+  } else {
+    w->surface = create_webview(w, url, init_js, transparent, profile);
+  }
+  gtk_box_pack_end(GTK_BOX(w->box), w->surface, TRUE, TRUE, 0);
   g_signal_connect(w->window, "configure-event", G_CALLBACK(window_changed), w);
-  g_signal_connect(w->view, "notify::zoom-level", G_CALLBACK(zoom_changed), w);
-  g_signal_connect(webkit_web_view_get_back_forward_list(w->view), "changed",
-                   G_CALLBACK(history_changed), w);
   g_signal_connect(w->window, "window-state-event", G_CALLBACK(window_changed),
                    w);
   g_signal_connect(w->window, "focus-in-event", G_CALLBACK(window_changed), w);
   g_signal_connect(w->window, "focus-out-event", G_CALLBACK(window_changed), w);
-  g_signal_connect(w->window, "show", G_CALLBACK(visibility_changed), w);
-  g_signal_connect(w->window, "hide", G_CALLBACK(visibility_changed), w);
+  g_signal_connect(w->window, "show", G_CALLBACK(widget_changed), w);
+  g_signal_connect(w->window, "hide", G_CALLBACK(widget_changed), w);
   g_signal_connect(w->window, "delete-event", G_CALLBACK(close_cb), w);
   g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
-  g_signal_connect(w->view, "decide-policy", G_CALLBACK(policy), w);
-  g_signal_connect(w->view, "load-changed", G_CALLBACK(load), w);
-  g_signal_connect(w->view, "load-failed", G_CALLBACK(load_failed), w);
-  g_signal_connect(w->view, "web-process-terminated", G_CALLBACK(process_terminated), w);
   g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
   gtk_widget_show_all(w->window);
-  webkit_web_view_load_uri(w->view, url);
+  if (w->view) {
+    webkit_web_view_load_uri(w->view, url);
+  } else {
+    // The browser connects to the X server separately. Publish the XID first.
+    GdkWindow *parent = gtk_widget_get_window(w->surface);
+    if (!parent || !gdk_window_ensure_native(parent)) {
+      gtk_widget_destroy(w->window);
+      return 0;
+    }
+    gdk_display_sync(gtk_widget_get_display(w->surface));
+  }
   return 1;
 }
 SP void sp_send(int id, const char *message) {
-  Window *w = lookup(id);
-  if (!w || !w->privileged || !permitted(w, webkit_web_view_get_uri(w->view)) ||
-      !message)
+  SharpiteWindow *w = lookup(id);
+  if (!w || !w->view || !w->privileged || !message ||
+      !permitted(w, webkit_web_view_get_uri(w->view)))
     return;
   GString *js = g_string_new("globalThis.__sharpiteReceive(\"");
   for (const unsigned char *p = (const unsigned char *)message; *p; p++) {
@@ -389,7 +467,7 @@ static gboolean quit_cb(gpointer unused) {
   if (windows) {
     GList *vals = g_hash_table_get_values(windows);
     for (GList *p = vals; p; p = p->next)
-      gtk_widget_destroy(((Window *)p->data)->window);
+      gtk_widget_destroy(((SharpiteWindow *)p->data)->window);
     g_list_free(vals);
   }
   if (tray) {
@@ -411,24 +489,24 @@ SP void sp_quit(void) {
   g_idle_add(quit_cb, NULL);
 }
 SP void sp_show(int id) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (w) {
     gtk_widget_show_all(w->window);
     gtk_window_present(GTK_WINDOW(w->window));
   }
 }
 SP void sp_hide(int id) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (w)
     gtk_widget_hide(w->window);
 }
 SP void sp_close(int id) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (w)
     gtk_window_close(GTK_WINDOW(w->window));
 }
 SP void sp_window_action(int id, int action) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || quitting) return;
   GtkWindow *window = GTK_WINDOW(w->window);
   switch (action) {
@@ -459,8 +537,8 @@ SP void sp_window_action(int id, int action) {
   }
 }
 SP void sp_reload(int id) {
-  Window *w = lookup(id);
-  if (w)
+  SharpiteWindow *w = lookup(id);
+  if (w && w->view)
     webkit_web_view_reload(w->view);
 }
 static void activated(GtkMenuItem *item, gpointer data) {
@@ -533,12 +611,12 @@ static GtkWidget *make_menu(int id, const char *text) {
   return build_menu(id, text, SP_MENU, FALSE, NULL);
 }
 static void context_destroyed(GtkWidget *menu, gpointer data) {
-  Window *w = data;
+  SharpiteWindow *w = data;
   if (w->context_menu == menu)
     w->context_menu = NULL;
 }
 SP int sp_context_menu(int id, const char *text) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w)
     return 0;
   if (w->context_menu)
@@ -603,7 +681,7 @@ SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
   return gtk_status_icon_is_embedded(tray);
 }
 SP int sp_menu(int id, const char *menu) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w)
     return 0;
   if (w->menu)
@@ -640,13 +718,13 @@ static void cancel_dialog(GtkWidget *parent, GtkDialog *dialog) {
   (void)parent;
   gtk_dialog_response(dialog, GTK_RESPONSE_CANCEL);
 }
-static int run_dialog(GtkWidget *dialog, Window *owner) {
+static int run_dialog(GtkWidget *dialog, SharpiteWindow *owner) {
   g_signal_connect_object(owner->window, "destroy", G_CALLBACK(cancel_dialog),
                           dialog, 0);
   return gtk_dialog_run(GTK_DIALOG(dialog));
 }
 SP void sp_alert(int id, const char *title, const char *body) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || quitting)
     return;
   GtkWidget *d = gtk_message_dialog_new(w ? GTK_WINDOW(w->window) : NULL,
@@ -657,7 +735,7 @@ SP void sp_alert(int id, const char *title, const char *body) {
   gtk_widget_destroy(d);
 }
 SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || quitting) {
     reply(ctx, 500, NULL, NULL, 0);
     return;
@@ -677,7 +755,7 @@ SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
   gtk_widget_destroy(d);
 }
 SP int sp_control(int id, int command, int a, int b, const char *text) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || quitting)
     return 0;
   GtkWindow *win = GTK_WINDOW(w->window);
@@ -735,19 +813,23 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
     break;
   }
   case SP_ZOOM:
+    if (!w->view)
+      return 0;
     webkit_web_view_set_zoom_level(w->view, a / 100.0);
     break;
   case SP_BACK:
-    if (!webkit_web_view_can_go_back(w->view))
+    if (!w->view || !webkit_web_view_can_go_back(w->view))
       return 0;
     webkit_web_view_go_back(w->view);
     break;
   case SP_FORWARD:
-    if (!webkit_web_view_can_go_forward(w->view))
+    if (!w->view || !webkit_web_view_can_go_forward(w->view))
       return 0;
     webkit_web_view_go_forward(w->view);
     break;
   case SP_PRINT: {
+    if (!w->view)
+      return 0;
     WebKitPrintOperation *op = webkit_print_operation_new(w->view);
     webkit_print_operation_run_dialog(op, win);
     g_object_unref(op);
@@ -759,7 +841,7 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
   return 1;
 }
 SP int sp_displays(int id, void *ctx, sp_display_fn reply) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || quitting)
     return 0;
   GdkDisplay *display = gtk_widget_get_display(w->window);
@@ -787,7 +869,7 @@ SP int sp_displays(int id, void *ctx, sp_display_fn reply) {
   return 1;
 }
 SP int sp_inspect(int id, sp_window_info *out) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w || !out)
     return 0;
   memset(out, 0, sizeof(*out));
@@ -804,14 +886,17 @@ SP int sp_inspect(int id, sp_window_info *out) {
   out->topmost =
       GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-topmost"));
   out->resizable = gtk_window_get_resizable(win);
-  out->zoom = (int)(webkit_web_view_get_zoom_level(w->view) * 100 + 0.5);
-  out->can_back = webkit_web_view_can_go_back(w->view);
-  out->can_forward = webkit_web_view_can_go_forward(w->view);
+  out->zoom = 100;
+  if (w->view) {
+    out->zoom = (int)(webkit_web_view_get_zoom_level(w->view) * 100 + 0.5);
+    out->can_back = webkit_web_view_can_go_back(w->view);
+    out->can_forward = webkit_web_view_can_go_forward(w->view);
+  }
   return 1;
 }
 SP void sp_dialog(int id, int kind, const char *title, const char *text,
                   void *ctx, sp_reply_fn reply) {
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   GtkWindow *parent = w ? GTK_WINDOW(w->window) : NULL;
   if (!parent || quitting) {
     reply(ctx, 500, NULL, NULL, 0);
@@ -924,7 +1009,7 @@ static void drop_received(GtkWidget *widget, GdkDragContext *drag, gint x,
   (void)x;
   (void)y;
   (void)info;
-  Window *w = data;
+  SharpiteWindow *w = data;
   gchar **uris = gtk_selection_data_get_uris(selection);
   gboolean accepted = FALSE;
   if (uris) {
@@ -954,27 +1039,29 @@ SP int sp_hotkey(int index, int modifiers, const char *key) {
 }
 SP int sp_extra(int id, int kind, int a, const char *text) {
   (void)text;
-  Window *w = lookup(id);
+  SharpiteWindow *w = lookup(id);
   if (!w)
     return 0;
   switch (kind) {
   case SP_DROPS:
     if (a) {
       GtkTargetEntry targets[] = {{"text/uri-list", 0, 0}};
-      gtk_drag_dest_set(GTK_WIDGET(w->view), GTK_DEST_DEFAULT_ALL, targets, 1,
+      gtk_drag_dest_set(w->surface, GTK_DEST_DEFAULT_ALL, targets, 1,
                         GDK_ACTION_COPY);
-      g_signal_handlers_disconnect_by_func(w->view, drop_received, w);
-      g_signal_connect(w->view, "drag-data-received", G_CALLBACK(drop_received),
+      g_signal_handlers_disconnect_by_func(w->surface, drop_received, w);
+      g_signal_connect(w->surface, "drag-data-received", G_CALLBACK(drop_received),
                        w);
     } else {
-      gtk_drag_dest_unset(GTK_WIDGET(w->view));
-      g_signal_handlers_disconnect_by_func(w->view, drop_received, w);
+      gtk_drag_dest_unset(w->surface);
+      g_signal_handlers_disconnect_by_func(w->surface, drop_received, w);
     }
     return 1;
   case SP_FLASH:
     gtk_window_set_urgency_hint(GTK_WINDOW(w->window), !!a);
     return 1;
   case SP_DEVTOOLS: {
+    if (!w->view)
+      return 0;
     WebKitSettings *settings = webkit_web_view_get_settings(w->view);
     webkit_settings_set_enable_developer_extras(settings, TRUE);
     WebKitWebInspector *inspector = webkit_web_view_get_inspector(w->view);
@@ -985,6 +1072,8 @@ SP int sp_extra(int id, int kind, int a, const char *text) {
     return 1;
   }
   case SP_CLEAR_DATA: {
+    if (!w->view)
+      return 0;
     WebKitWebsiteDataTypes types = 0;
     if (a & 1)
       types |=

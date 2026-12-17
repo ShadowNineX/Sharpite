@@ -41,6 +41,9 @@ public sealed record AppInfo(string Name, string Version, string Platform, strin
 {
     /// <summary>Stable identity used for activation, profiles and saved settings.</summary>
     public string Id { get; init; } = Name;
+
+    /// <summary>The browser engine selected by the application.</summary>
+    public WebViewBackend Backend { get; init; }
 }
 
 /// <summary>Locations for the current user. This API never creates directories.</summary>
@@ -74,7 +77,11 @@ public sealed partial class SharpiteApp
         return new(builder.DisplayName ?? entry?.Name ?? AppDomain.CurrentDomain.FriendlyName,
             builder.AppVersion ?? entry?.Version?.ToString() ?? "",
             OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
-            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), Environment.Version.ToString()) { Id = builder.AppId };
+            RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), Environment.Version.ToString())
+        {
+            Id = builder.AppId,
+            Backend = builder.Backend
+        };
     }
 }
 

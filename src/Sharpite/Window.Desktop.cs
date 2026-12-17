@@ -76,10 +76,21 @@ public sealed partial class Window
         });
     }
 
+    private int browserZoom = 100;
+    private int browserHistory;
+
+    internal void SetBrowserHistory(int history)
+    {
+        browserHistory = history;
+        QueueStateChange();
+    }
+
     private WindowState Snapshot(NativeWindowInfo i) => new(Name, currentTitle ?? Options.Caption,
         i.X, i.Y, i.Width, i.Height, i.Visible != 0, i.Focused != 0, i.Minimized != 0,
         i.Maximized != 0, i.Fullscreen != 0, i.Topmost != 0, i.Resizable != 0,
-        i.Zoom, i.CanBack != 0, i.CanForward != 0);
+        app.Chromium is null ? i.Zoom : browserZoom,
+        app.Chromium is null ? i.CanBack != 0 : (browserHistory & 1) != 0,
+        app.Chromium is null ? i.CanForward != 0 : (browserHistory & 2) != 0);
 
     private WindowState Inspect() => Native.sp_inspect(Id, out var i) == 0
         ? throw new InvalidOperationException("The window is no longer available.") : Snapshot(i);
@@ -89,7 +100,18 @@ public sealed partial class Window
 
     private void Control(WindowControl command, int a = 0, int b = 0, string text = "")
     {
-        if (Native.sp_control(Id, command, a, b, text) == 0)
+        if (app.Chromium is { } browser && command is WindowControl.Zoom or WindowControl.Back or WindowControl.Forward or WindowControl.Print)
+        {
+            browser.Send(command switch
+            {
+                WindowControl.Zoom => BrowserCommand.Zoom,
+                WindowControl.Back => BrowserCommand.Back,
+                WindowControl.Forward => BrowserCommand.Forward,
+                _ => BrowserCommand.Print
+            }, Id, a);
+            if (command == WindowControl.Zoom) browserZoom = a;
+        }
+        else if (Native.sp_control(Id, command, a, b, text) == 0)
             throw new InvalidOperationException($"Window operation '{command}' is unavailable.");
         QueueStateChange();
     }

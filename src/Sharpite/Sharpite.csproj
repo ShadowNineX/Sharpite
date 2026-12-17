@@ -11,7 +11,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageDownload Include="Microsoft.Web.WebView2" Version="[1.0.3719.77]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <EmbeddedResource Include="../../web/dist/runtime/bridge.js" LogicalName="Sharpite.Bridge" />
-    <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
+    <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/mixed/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/mixed/*.test.ts;$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
     <None Include="../Sharpite.Build/Sharpite.targets" Pack="true" PackagePath="build/Sharpite.targets" />
     <None Include="../Sharpite.Build/Sharpite.manifest" Pack="true" PackagePath="build/Sharpite.manifest" />
     <None Include="../Sharpite.Build/dotnet.ico;../Sharpite.Build/dotnet.png" Pack="true" PackagePath="build/" />
@@ -24,7 +24,7 @@
     <InternalsVisibleTo Include="Sharpite.Razor" />
   </ItemGroup>
   <Target Name="BuildBridge" BeforeTargets="PrepareForBuild" Inputs="@(_WebInput)"
-          Outputs="$(_Web)/dist/runtime/bridge.js;$(_Web)/dist/obfuscate/index.js;$(_Web)/vite/dist/dev.js">
+          Outputs="$(_Web)/dist/runtime/bridge.js;$(_Web)/dist/obfuscate/index.js;$(_Web)/vite/dist/dev.js;$(_Web)/mixed/dist/index.js">
     <Error Condition="!Exists('$(_Web)/node_modules/typescript')" Text="Restore the framework tools with bun install --cwd web --frozen-lockfile." />
     <Exec Command="bun run build" WorkingDirectory="$(_Web)" />
   </Target>

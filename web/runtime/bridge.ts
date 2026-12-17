@@ -24,10 +24,19 @@ interface PendingCall {
   if (window !== window.top || !SHARPITE_ALLOWED) return;
   const secret = "%%secret%%";
   const native = window as Window & {
+    __sharpitePost?: (text: string) => void;
+    navigation?: EventTarget;
     chrome?: { webview?: HostPipe };
     webkit?: { messageHandlers: { sharpite: HostPipe } };
   };
-  const pipe = native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
+  // Chromium can commit about:blank without a network request. Preserve the
+  // current page and pending calls when it tries to navigate to a special URL.
+  if (native.__sharpitePost) native.navigation?.addEventListener("navigate", event => {
+    const { destination } = event as Event & { destination: { url: string } };
+    if (!/^https?:/i.test(destination.url)) event.preventDefault();
+  });
+  const pipe: HostPipe | undefined = native.__sharpitePost ? { postMessage: native.__sharpitePost }
+    : native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
   if (!pipe) return;
   const send = pipe.postMessage.bind(pipe);
   const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
@@ -39,7 +48,7 @@ interface PendingCall {
   let razor: ((value: string) => void) | undefined;
   const post = (kind: string, name: string, data?: unknown, id = 0) =>
     send(JSON.stringify({ kind, name, data, id, documentId, secret }));
-  const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview)) : undefined;
+  const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win')))) : undefined;
   if (SHARPITE_TRACE) {
     const report = (message: string) => post("clientError", "", message.slice(0, 2048));
     addEventListener("error", event => {

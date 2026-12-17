@@ -41,6 +41,26 @@
     <None Remove="frontend/**" />
   </ItemGroup>
 
+  <!-- CEF is a separate, optional runtime. Keep helper binaries and resources together even for single-file apps. -->
+  <PropertyGroup Condition="'$(SharpiteBundleChromium)' == 'true'">
+    <SharpiteChromiumRoot Condition="'$(SharpiteChromiumRoot)' == '' and '$(_SpSource)' == 'true'">$(_SpRoot)artifacts/chromium/$(_SpRid)</SharpiteChromiumRoot>
+    <_SpBrowser Condition="'$(_SpRid)' == 'win-x64'">sharpite_browser.exe</_SpBrowser>
+    <_SpBrowser Condition="'$(_SpRid)' == 'linux-x64'">sharpite_browser</_SpBrowser>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SharpiteBundleChromium)' == 'true' and '$(SharpiteChromiumRoot)' != ''">
+    <Content Include="$(SharpiteChromiumRoot)/**/*" Link="chromium/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="ValidateSharpiteChromium" BeforeTargets="PrepareForBuild"
+          Condition="'$(SharpiteBundleChromium)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Error Code="SHARPITE010" Condition="'$(_SpBrowser)' == ''" Text="Sharpite Chromium requires win-x64 or linux-x64. The selected RID is $(_SpRid)." />
+    <Error Code="SHARPITE010" Condition="'$(SharpiteChromiumRoot)' == '' or !Exists('$(SharpiteChromiumRoot)/$(_SpBrowser)')
+        or !Exists('$(SharpiteChromiumRoot)/icudtl.dat') or !Exists('$(SharpiteChromiumRoot)/LICENSE.txt') or !Exists('$(SharpiteChromiumRoot)/CREDITS.html')
+        or ('$(_SpRid)' == 'win-x64' and (!Exists('$(SharpiteChromiumRoot)/libcef.dll') or !Exists('$(SharpiteChromiumRoot)/sharpite_browser.dll')))
+        or ('$(_SpRid)' == 'linux-x64' and !Exists('$(SharpiteChromiumRoot)/libcef.so'))"
+        Text="Build the $(_SpRid) bundle with eng/build-chromium.ps1 or eng/build-chromium.sh and set SharpiteChromiumRoot to the complete runtime directory." />
+  </Target>
+
   <Target Name="SharpiteBindings"
           DependsOnTargets="ResolveReferences;GenerateGlobalUsings"
           Condition="'$(DesignTimeBuild)' != 'true'">

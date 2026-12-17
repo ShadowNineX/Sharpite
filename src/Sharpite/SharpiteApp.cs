@@ -68,6 +68,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     internal SharpiteApp(SharpiteBuilder builder)
     {
         this.builder = builder;
+        Backend = builder.Backend;
         Info = GetInfo(builder);
         builder.Services.AddSingleton(this);
         services = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -129,9 +130,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         {
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load();
+            var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
             if (Native.sp_init(&OnEvent, &OnAsset) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             running = true;
+            if (browser is not null) Chromium = new(this, browser);
             SetAppIcon();
             if (builder.IconPath is { } icon && Native.sp_app_icon_file(icon) == 0)
                 throw new InvalidOperationException($"Could not load application icon '{icon}'.");
@@ -161,6 +164,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             }
             running = false;
             StopWork();
+            Chromium?.Dispose();
             foreach (var window in windows.Values.ToArray()) window.EndDocument();
             windows.Clear();
             Interlocked.Exchange(ref current, null);
@@ -311,7 +315,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     /// <summary>Posts a request to stop the host and close its windows.</summary>
     public void Quit() => Post(() =>
     {
-        if (quitting) return;
+        if (quitting || Chromium?.DeferQuit() == true) return;
         quitting = true;
         StopWork();
         foreach (var window in windows.Values) window.PersistOnClose();
@@ -393,7 +397,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             case 2: return window.CanNavigate(value) ? 0 : 1;
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;
-            case 15: window.QueueStateChange(); break;
+            case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
             case 17: window.FileDrop(value); break;
             case 19: RendererLost(window, value); break;
             case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
@@ -405,17 +409,20 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             case 3: window.Loaded(value); break;
             case 4: window.Receive(value, source); break;
             case 5:
-                if (quitting) break;
-                if (restarting.Contains(id)) { window.PersistOnClose(); break; }
-                if (!window.LoadFailed && window.CancelClose()) return 1;
+                if (quitting || Chromium?.IsDetached(id) == true) break;
+                if (Chromium?.DeferClose(id) == true) return 1;
+                var canCancel = !restarting.Contains(id) && !window.LoadFailed;
+                if (canCancel && window.CancelClose()) return 1;
                 window.PersistOnClose();
-                if (!quitting && !window.LoadFailed && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
+                if (!quitting && canCancel && window.Name == "main" && trayActive && builder.Tray!.CloseToTray)
                 {
                     window.Hide();
                     return 1;
                 }
+                if (Chromium?.BeginClose(id) == true) return 1;
                 break;
             case 6:
+                Chromium?.Close(id);
                 windows.TryRemove(id, out _);
                 window.EndDocument();
                 try { window.RaiseClosed(); }

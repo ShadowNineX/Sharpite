@@ -72,6 +72,37 @@ function createBridge(razor = false) {
   return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload };
 }
 
+describe('Chromium transport', () => {
+  function load(allowed: boolean, main: boolean) {
+    const post = vi.fn<(text: string) => void>();
+    const navigation = new EventTarget();
+    const window = { __sharpitePost: post, navigation, get top(): object { return main ? this : {}; } };
+    const context = {
+      window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, addEventListener: vi.fn(),
+      SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false
+    };
+    runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
+    return { context, post, navigation };
+  }
+
+  it.each([[false, true], [true, false]])('skips an ungranted origin or child frame', (allowed, main) => {
+    const { context, post } = load(allowed, main);
+    expect(post).not.toHaveBeenCalled();
+    expect(context).not.toHaveProperty('__sharpiteReceive');
+  });
+
+  it('uses the native function and protects the live document from non-network navigations', () => {
+    const { post, navigation } = load(true, true);
+    expect(JSON.parse(post.mock.calls[0][0]).kind).toBe('hello');
+    const navigate = (url: string) => navigation.dispatchEvent(
+      Object.assign(new Event('navigate', { cancelable: true }), { destination: { url } }));
+    expect(navigate('about:blank')).toBe(false);
+    expect(navigate('data:text/plain,blank')).toBe(false);
+    expect(navigate('https://sharpite.localhost/?second')).toBe(true);
+    expect(navigate('http://127.0.0.1:5182/')).toBe(true);
+  });
+});
+
 describe('bundled webview bridge', () => {
   it('reports bounded local errors with a source position and excludes URL parameters', () => {
     const handlers = new Map<string, (event: unknown) => void>();

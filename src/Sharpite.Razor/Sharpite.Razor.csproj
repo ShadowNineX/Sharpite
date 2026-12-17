@@ -6,5 +6,12 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView" Version="11.0.1" GeneratePathProperty="true" />
     <ProjectReference Include="../Sharpite/Sharpite.csproj" />
     <EmbeddedResource Include="$(PkgMicrosoft_AspNetCore_Components_WebView)/staticwebassets/blazor.webview.js" LogicalName="Sharpite.Razor.Script" />
+    <None Include="$(PkgMicrosoft_AspNetCore_Components_WebView)/staticwebassets/blazor.webview.js" Pack="true" PackagePath="buildTransitive/" />
+    <None Update="buildTransitive/Sharpite.Razor.targets" Pack="true" PackagePath="buildTransitive/Sharpite.Razor.targets" />
   </ItemGroup>
+  <Target Name="GetSharpiteBlazorScript" Returns="@(_BlazorScript)">
+    <ItemGroup>
+      <_BlazorScript Include="$(PkgMicrosoft_AspNetCore_Components_WebView)/staticwebassets/blazor.webview.js" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -1,0 +1,13 @@
+@using Microsoft.AspNetCore.Components.Web
+
+<button class="step" @onclick="() => Selected.InvokeAsync(Value + 1)">
+    <span>@Value</span> <b>+1</b>
+</button>
+
+@code {
+    /// <summary>The current value owned by the JavaScript parent.</summary>
+    [Parameter] public int Value { get; set; }
+
+    /// <summary>Sends the selected value back to the JavaScript parent.</summary>
+    [Parameter] public EventCallback<int> Selected { get; set; }
+}

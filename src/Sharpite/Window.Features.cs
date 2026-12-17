@@ -108,6 +108,11 @@ public sealed partial class Window
             throw new ArgumentOutOfRangeException(nameof(value));
         if (kind == Feature.ClearData && value is < 1 or > 3)
             throw new ArgumentOutOfRangeException(nameof(value));
+        if (app.Chromium is { } browser && kind is Feature.DevTools or Feature.ClearData)
+        {
+            browser.Send(kind == Feature.DevTools ? BrowserCommand.Inspect : BrowserCommand.Clear, Id, value);
+            return;
+        }
         if (Native.sp_extra(Id, kind, value, DesktopInput.Text(text)) == 0)
             throw new PlatformNotSupportedException($"The desktop could not perform {kind}.");
     }

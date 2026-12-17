@@ -8,12 +8,14 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 
 | Feature | Current coverage |
 | --- | --- |
-| Windows x64 | The HTML, Vite and Razor demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
-| Linux x64 | All three WebKitGTK demos pass in Ubuntu under WSLg on Wayland and X11. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
+| Windows x64 | The HTML, Vite, Razor and mixed demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
+| Linux x64 | All four WebKitGTK demos pass in Ubuntu under WSLg. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
 | macOS | The workflow compiles the adapter for Intel and Apple Silicon. Interactive testing on both remains a release check. |
 | Desktop APIs | [C# and generated JS/TS controls](desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
 | Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings in Blazor WebView and JS interop, then failed the interactive check. A Razor AOT publish reports `SHARPITE001`. |
-| Later releases | Bundled Chromium, bidirectional Razor integration with React, Vue and Svelte, Android, installers and updates remain on the roadmap. |
+| [Chromium preview](chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and mixed apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
+| [Mixed components](mixed.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
+| Later releases | Android, installers and updates remain on the roadmap. |
 
 See [desktop integration](desktop-api.md#desktop-integration) for app identity, activation, profiles, native menus, permissions, window state, diagnostics and the platform support table. The [tooling guide](tooling.md) covers project checks and binding regeneration.
 
@@ -25,6 +27,7 @@ From the repository root, run `pwsh ./eng/build.ps1`. This restores Bun dependen
 dotnet run --project samples/Sharpite.Demo
 dotnet run --project samples/Sharpite.ViteDemo
 dotnet run --project samples/Sharpite.RazorDemo
+dotnet run --project samples/Sharpite.MixedDemo
 ```
 
 Run each command separately. The desktop demo exercises a generated C# greeting, an event sent to subscribed windows, a typed frontend request, a file picker, a notification and a replacement tray menu. Use `-- --no-tray` to disable the tray. On Windows, the host uses a temporary notification icon when there is no configured tray. For automatic verification use `-- --smoke`. Each demo exits with a nonzero code if the round trip fails.
@@ -64,7 +67,7 @@ Each generated permission name must identify a single method, event or request. 
 
 The webview receives one self-contained script. TypeBox validates each incoming host envelope before the bridge can resolve a call, emit an event, dispatch a request or deliver a Razor message. The TypeScript type is inferred from that schema. The document ID must match the current page. Replies must also match both the pending call ID and the method name. Payload types belong to the generated application contract.
 
-Local pages use intercepted resources. Remote content starts without bridge access. A remote window needs `Navigate("https://example.org/")` and an exact grant such as `AllowOrigin("https://example.org", "settings.read")` for a method. Linux always disables the remote bridge. Grant only the names required by a site you control. The managed tests cover exact origins and document retirement. A full live cross-origin, redirect and subframe test matrix is still required before deploying remote bindings.
+Local pages use intercepted resources. Remote content starts without bridge access. A remote window needs `Navigate("https://example.org/")` and an exact grant such as `AllowOrigin("https://example.org", "settings.read")` for a method. The Linux System adapter disables the remote bridge. The Chromium helper verifies the sending frame on both operating systems. Grant only the names required by a site you control. The managed tests cover exact origins and document retirement. A full live cross-origin, redirect and subframe test matrix is still required before deploying remote bindings.
 
 | Publish option | Behavior |
 | --- | --- |

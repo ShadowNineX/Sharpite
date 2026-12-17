@@ -2,7 +2,8 @@ using Sharpite;
 
 using Microsoft.Extensions.DependencyInjection;
 
-var builder = SharpiteApp.CreateBuilder(args);
+var builder = SharpiteApp.CreateBuilder(args)
+    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System);
 builder.Services.AddSingleton<TestSession>();
 using var app = builder.Build();
 if (args.Contains("--smoke"))

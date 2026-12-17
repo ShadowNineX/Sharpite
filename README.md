@@ -1,6 +1,6 @@
 # Sharpite
 
-Build a desktop app in one .NET 11 project with a C# backend and a plain HTML, Vite or interactive Razor frontend. Sharpite uses the system webview and generates JavaScript clients and TypeScript declarations from C#.
+Build a desktop app in one .NET 11 project with a C# backend and a plain HTML, Vite or interactive Razor frontend. Sharpite defaults to the system webview, offers [bundled Chromium](docs/chromium.md) on Windows and Linux x64, and generates JavaScript clients and TypeScript declarations from C#.
 
 **Development preview.** The packages are built locally. See the [implementation status](docs/implementation.md) for verified platforms and limits, and the [plan](docs/plan.md) for the release goals.
 
@@ -13,7 +13,10 @@ pwsh ./eng/build.ps1
 dotnet run --project samples/Sharpite.Demo
 dotnet run --project samples/Sharpite.ViteDemo
 dotnet run --project samples/Sharpite.RazorDemo
+dotnet run --project samples/Sharpite.MixedDemo
 ```
+
+The [mixed demo](docs/mixed.md) mounts React, Vue and Svelte components inside Razor and Razor components inside each framework. The [Chromium guide](docs/chromium.md) explains how to run any demo with the bundled engine.
 
 Run one demo at a time. The HTML demo can stay in the tray when closed. Use **Exit demo** or launch with `-- --no-tray` to quit on close. A packaged HTML or Razor app does not need Bun or Node.js for its normal build or launch.
 

@@ -1,0 +1,35 @@
+@using Microsoft.AspNetCore.Components.Web
+
+@foreach (var slot in slots)
+{
+    <article data-owner="Razor" data-guest="@slot.Name">
+        <h3>@slot.Name</h3>
+        <div class="surface" data-events="@slot.Events">
+            @if (slot.Mounted)
+            {
+                <WebIsland Name="@slot.Name" TProps="CounterProps" Props="@(new CounterProps(slot.Value))"
+                           TEvent="int" OnEvent="slot.Selected" />
+            }
+        </div>
+        <button class="toggle" @onclick="() => slot.Mounted = !slot.Mounted">
+            @(slot.Mounted ? "Unmount" : "Mount")
+        </button>
+    </article>
+}
+
+@code {
+    private readonly Slot[] slots = [new("React"), new("Vue"), new("Svelte")];
+    private sealed record CounterProps(int Value);
+    private sealed class Slot(string name)
+    {
+        public string Name { get; } = name;
+        public bool Mounted { get; set; } = true;
+        public int Value { get; private set; }
+        public int Events { get; private set; }
+        public void Selected(int value)
+        {
+            Value = value;
+            Events++;
+        }
+    }
+}

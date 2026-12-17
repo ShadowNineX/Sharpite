@@ -33,7 +33,7 @@ Start here for the product decisions. The [implementation status](implementation
 
 ### End goal — Full framework
 
-The full framework includes everything in v1. Design for the following additions from the start and deliver them after v1.
+The full framework includes everything in v1. The first previews of [bundled Chromium](chromium.md) and [mixed components](mixed.md) are available for testing alongside the system backend.
 
 - Let developers select a `Chromium` backend that bundles the engine with the app. Keep `System` as the default.
 - Let interactive Razor components embed React, Vue, and Svelte components.
@@ -329,7 +329,7 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 
 **Why own the adapters?** The [webview/webview binding callback](https://github.com/webview/webview/blob/master/core/include/webview/api.h#L180-L197) omits the sending page and frame. Even with that library, Sharpite would need platform integrations to enforce remote permissions and supply [Blazor’s WebViewManager](https://raw.githubusercontent.com/dotnet/aspnetcore/v11.0.0/src/Components/WebView/WebView/src/WebViewManager.cs) with a reliable source URI.
 
-**Design reference.** [Tauri’s architecture](https://v2.tauri.app/concept/architecture/) separates [Tao’s native windows and event loop](https://docs.rs/tao/latest/tao/) from [Wry’s webview integration](https://docs.rs/wry/latest/wry/struct.WebViewBuilder.html). For Sharpite, the proposed split keeps windows, menus, tray icons, and the app lifetime independent of the selected web engine. Adding Chromium later could then reuse the same window model.
+**Design reference.** [Tauri’s architecture](https://v2.tauri.app/concept/architecture/) separates [Tao’s native windows and event loop](https://docs.rs/tao/latest/tao/) from [Wry’s webview integration](https://docs.rs/wry/latest/wry/struct.WebViewBuilder.html). For Sharpite, the proposed split keeps windows, menus, tray icons, and the app lifetime independent of the selected web engine. The Chromium preview reuses that window model.
 
 **Proposed distribution.** Use [source-generated .NET interop](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation) for C functions. Ship any required native helper libraries [in NuGet packages by OS and CPU](https://learn.microsoft.com/en-us/nuget/create-packages/native-files-in-net-packages). App developers should be able to use prebuilt adapters without compiling Sharpite’s native code.
 
@@ -348,4 +348,4 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 ## Open questions
 
 - The [roadmap](roadmap.md) tracks three engineering questions. Can each system webview verify a message sender? What needs to change for Razor to run under Native AOT? Can IDE debuggers attach to the app through the CLI handoff?
-- For the mixed framework work after v1, how should developers mark components for reuse and specify their data and events across C# and JavaScript or TypeScript?
+- The mixed preview uses explicit Razor exports and typed component adapters. Should component prop declarations also be generated from Razor parameters?

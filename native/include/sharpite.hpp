@@ -45,6 +45,11 @@ enum sp_event_kind {
 };
 #define SP_ABI_VERSION 2
 SP int sp_abi_version(void);
+#if defined(_WIN32) || defined(__linux__)
+// Select a native container without initializing the system webview.
+SP int sp_chromium_mode(void);
+SP uintptr_t sp_chromium_parent(int id, int *width, int *height);
+#endif
 SP int sp_theme(void); // 1 dark, 0 light, -1 unavailable
 // Modifiers: Alt 1, Control 2, Shift 4, Super/Win 8. Key = single ASCII A-Z/0-9 or F1..F24.
 SP int sp_hotkey(int index, int modifiers, const char *key); // NULL key unregisters

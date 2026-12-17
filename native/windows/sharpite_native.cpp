@@ -21,6 +21,7 @@ using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 static sp_event_fn events;
 static sp_asset_fn assets;
+static bool chromium;
 static std::wstring userDataFolder;
 static HWND dispatchWindow;
 static DPI_AWARENESS_CONTEXT previousDpiContext;
@@ -745,18 +746,29 @@ int sp_extra(int id, int kind, int a, const char *text) {
     return 0;
   }
 }
-int sp_init(sp_event_fn e, sp_asset_fn a) {
-  if (!e || !a || events)
+int sp_chromium_mode() {
+  if (events)
     return 0;
-  HRESULT hr = OleInitialize(nullptr);
-  if (FAILED(hr))
+  chromium = true;
+  return 1;
+}
+uintptr_t sp_chromium_parent(int id, int *width, int *height) {
+  auto it = windows.find(id);
+  if (!chromium || it == windows.end() || !width || !height)
     return 0;
+  HWND parent = it->second->hwnd;
+  RECT client;
+  if (!GetClientRect(parent, &client))
+    return 0;
+  *width = client.right - client.left;
+  *height = client.bottom - client.top;
+  return reinterpret_cast<uintptr_t>(parent);
+}
+static bool prepareWebViewDataFolder() {
   PWSTR local = nullptr;
   if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE,
-                                  nullptr, &local))) {
-    OleUninitialize();
-    return 0;
-  }
+                                  nullptr, &local)))
+    return false;
   wchar_t executable[32768];
   // During development multiple apps run under dotnet.exe. Use the adapter
   // copied into each app's output folder to keep their webview data separate.
@@ -767,8 +779,7 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
   DWORD pathLength = GetModuleFileNameW(adapter, executable, 32768);
   if (!pathLength || pathLength >= 32768) {
     CoTaskMemFree(local);
-    OleUninitialize();
-    return 0;
+    return false;
   }
   unsigned long long hash = 14695981039346656037ull;
   for (DWORD i = 0; i < pathLength; ++i) {
@@ -781,7 +792,15 @@ int sp_init(sp_event_fn e, sp_asset_fn a) {
   CoTaskMemFree(local);
   std::error_code ec;
   std::filesystem::create_directories(userDataFolder, ec);
-  if (ec) {
+  return !ec;
+}
+int sp_init(sp_event_fn e, sp_asset_fn a) {
+  if (!e || !a || events)
+    return 0;
+  HRESULT hr = OleInitialize(nullptr);
+  if (FAILED(hr))
+    return 0;
+  if (!chromium && !prepareWebViewDataFolder()) {
     OleUninitialize();
     return 0;
   }
@@ -845,7 +864,7 @@ int sp_create_window(int id, const char *title, int width, int height,
   if (id <= 0 || windows.count(id))
     return 0;
   std::wstring folder = userDataFolder;
-  if (profile && *profile) {
+  if (!chromium && profile && *profile) {
     for (const char *p = profile; *p; ++p)
       if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
             (*p >= '0' && *p <= '9')))
@@ -858,17 +877,19 @@ int sp_create_window(int id, const char *title, int width, int height,
   w->id = id;
   w->transparent = transparent != 0;
   w->borderless = borderless != 0;
-  w->url = wide(url);
-  w->script = wide(init_js);
+  if (!chromium) {
+    w->url = wide(url);
+    w->script = wide(init_js);
+  }
   const UINT dpi = GetDpiForSystem();
   width = MulDiv(width, dpi, 96);
   height = MulDiv(height, dpi, 96);
   const DWORD style = w->borderless ? WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX |
                                       WS_MAXIMIZEBOX | WS_THICKFRAME : WS_OVERLAPPEDWINDOW;
-  w->hwnd = CreateWindowExW(0, L"SharpiteWindow", wide(title).c_str(),
-                            style, CW_USEDEFAULT, CW_USEDEFAULT,
-                            width, height, nullptr, nullptr,
-                            GetModuleHandleW(nullptr), w.get());
+  w->hwnd = CreateWindowExW(
+      0, L"SharpiteWindow", wide(title).c_str(),
+      style | (chromium ? WS_CLIPCHILDREN : 0), CW_USEDEFAULT, CW_USEDEFAULT,
+      width, height, nullptr, nullptr, GetModuleHandleW(nullptr), w.get());
   if (!w->hwnd)
     return 0;
   windows[id] = w;
@@ -907,6 +928,8 @@ int sp_create_window(int id, const char *title, int width, int height,
     }
   }
   ShowWindow(w->hwnd, SW_SHOW);
+  if (chromium)
+    return 1;
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
       nullptr, folder.c_str(), nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(

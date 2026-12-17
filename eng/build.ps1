@@ -19,6 +19,8 @@ try {
     }
     $vite = 'samples/Sharpite.ViteDemo/frontend'
     bun install --cwd $vite --frozen-lockfile
+    $mixed = 'samples/Sharpite.MixedDemo/frontend'
+    bun install --cwd $mixed --frozen-lockfile
     dotnet restore Sharpite.slnx -m:1
     switch ($rid) {
         'win-x64' { & ./native/windows/build.ps1 }
@@ -32,9 +34,10 @@ try {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         if ($IsWindows) { pwsh -NoProfile -File ./eng/test-desktop-native.ps1 }
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
+        bun run --cwd $mixed check
         dotnet test --solution Sharpite.slnx --no-build
         pwsh -NoProfile -File ./eng/test-activation.ps1
-        foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo') {
+        foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo', 'Sharpite.MixedDemo') {
             dotnet run --project "samples/$app" --no-build -- --smoke
         }
         dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --test-dev-host --no-tray --two-windows --transparent --borderless

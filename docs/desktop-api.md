@@ -65,7 +65,7 @@ All JS methods below return promises except `onChanged`, which returns an unsubs
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
 | `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows creates a temporary notification icon when the app has no configured tray. |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
-| `AppInfo` | `app.getInfo()` | `app.Info` includes entry assembly name and version, platform, process architecture and .NET version. |
+| `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
 
 ### Notification feedback

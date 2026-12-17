@@ -1,0 +1,312 @@
+#include "renderer.hpp"
+#include "assets.hpp"
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_parser.h"
+#include "include/cef_task.h"
+
+#include <charconv>
+#include <cmath>
+#include <thread>
+#if defined(OS_LINUX)
+#include <X11/Xlib.h>
+#include <signal.h>
+#endif
+
+namespace {
+std::map<int, CefRefPtr<CefBrowser>> browsers;
+std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
+std::string cache_root;
+bool stopping = false;
+std::map<int, std::vector<wire::Frame>> opening;
+void Execute(const wire::Frame& frame);
+
+using renderer::Origin;
+class Inspector final : public CefClient {
+  IMPLEMENT_REFCOUNTING(Inspector);
+};
+
+constexpr char local_origin[] = "https://sharpite.localhost/";
+
+class Client final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
+                     public CefRequestHandler, public CefResourceRequestHandler {
+ public:
+  Client(int id, CefRefPtr<CefDictionaryValue> options, uintptr_t parent)
+    : id_(id), parent_(parent), remote_(options->GetBool("remote")), origin_(Origin(options->GetString("url"))),
+      allowed_(renderer::Origins(options)) {}
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+  bool Allowed(const CefString& url) const {
+    CefURLParts parts;
+    if (!CefParseURL(url, parts)) return false;
+    if (!remote_) return !origin_.empty() && CefString(&parts.origin) == origin_;
+    return CefString(&parts.scheme) == "https" && !CefString(&parts.host).empty() &&
+           CefString(&parts.host) != "sharpite.localhost";
+  }
+
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request, bool, bool) override {
+    return !frame->IsMain() || !Allowed(request->GetURL());
+  }
+
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&,
+                     const CefString&, CefLifeSpanHandler::WindowOpenDisposition, bool, const CefPopupFeatures&,
+                     CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&,
+                     CefRefPtr<CefDictionaryValue>&, bool*) override { return true; }
+
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+      bool navigation, bool download, const CefString&, bool& disable_default) override {
+    // Intercept the reserved host before DNS. Reject redirected top-level
+    // navigations that would escape a local app's origin as well.
+    if (download || (navigation && !Allowed(request->GetURL())) ||
+        Origin(request->GetURL()) == local_origin) {
+      disable_default = true;
+      return this;
+    }
+    return nullptr;
+  }
+
+  CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser>,
+      CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request) override {
+    if (remote_ || origin_ != local_origin || Origin(request->GetURL()) != local_origin ||
+        request->GetMethod() != "GET") return nullptr;
+    return new assets::Resource(id_);
+  }
+
+  void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (frame->IsMain()) wire::Emit(wire::Committed, id_, frame->GetURL());
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int) override {
+    if (frame->IsMain()) wire::Emit(wire::Ready, id_, frame->GetURL());
+  }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool back, bool forward) override {
+    wire::Emit(wire::History, id_, {}, {}, (back ? 1 : 0) | (forward ? 2 : 0));
+  }
+  void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code,
+                   const CefString& error, const CefString&) override {
+    if (frame->IsMain() && code != ERR_ABORTED)
+      wire::Emit(wire::Provisional, id_, error);
+  }
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus,
+                                 int, const CefString& error) override {
+    if (!stopping) wire::Emit(wire::Lost, id_, error);
+  }
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                CefProcessId source, CefRefPtr<CefProcessMessage> message) override {
+    if (source != PID_RENDERER || message->GetName() != "sharpite.post" ||
+        !frame || !frame->IsMain() || !frame->IsValid() ||
+        !browsers.contains(id_) || !browser->IsSame(browsers.at(id_)) ||
+        frame->GetIdentifier() != browser->GetMainFrame()->GetIdentifier() ||
+        !allowed_.contains(Origin(frame->GetURL()))) return false;
+    const auto args = message->GetArgumentList();
+    if (args->GetSize() != 1 || args->GetType(0) != VTYPE_STRING) return false;
+    wire::Emit(wire::Message, id_, args->GetString(0), frame->GetURL());
+    return true;
+  }
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    browsers.emplace(id_, browser);
+#if defined(OS_WIN)
+    if (GetParent(browser->GetHost()->GetWindowHandle()) != reinterpret_cast<HWND>(parent_)) {
+      wire::Emit(wire::Fatal, id_, "Chromium could not attach to its Windows parent window.");
+      return;
+    }
+#else
+    // CEF can run page scripts even if X11 rejected the native window.
+    // Confirm that the child actually belongs to the requested GTK surface.
+    ::Window root{}, parent{}, *children = nullptr;
+    unsigned count = 0;
+    const auto child = browser->GetHost()->GetWindowHandle();
+    const auto valid = XQueryTree(cef_get_xdisplay(), child, &root, &parent, &children, &count);
+    if (children) XFree(children);
+    if (!valid || parent != parent_) {
+      wire::Emit(wire::Fatal, id_, "Chromium could not attach to its X11 parent window.");
+      return;
+    }
+#endif
+    wire::Emit(wire::Open, id_);
+    auto pending = opening.extract(id_);
+    if (stopping) {
+      browser->GetHost()->CloseBrowser(true);
+      return;
+    }
+    if (!pending.empty())
+      for (const auto& frame : pending.mapped()) Execute(frame);
+  }
+
+  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    browsers.erase(id_);
+#if defined(OS_LINUX)
+    if (!stopping) wire::Emit(wire::Close, id_);
+#endif
+    if (stopping && browsers.empty() && opening.empty()) CefQuitMessageLoop();
+  }
+
+ private:
+  const int id_;
+  const uintptr_t parent_;
+  const bool remote_;
+  const std::string origin_;
+  const std::set<std::string> allowed_;
+  IMPLEMENT_REFCOUNTING(Client);
+};
+
+void Create(const wire::Frame& frame) {
+  auto value = CefParseJSON(frame.text, JSON_PARSER_RFC);
+  if (!value || value->GetType() != VTYPE_DICTIONARY || browsers.contains(frame.window) || opening.contains(frame.window)) {
+    wire::Emit(wire::Fatal, frame.window, "Invalid browser configuration.");
+    return;
+  }
+  auto options = value->GetDictionary();
+  const std::string handle = options->GetString("parent");
+  uintptr_t parent = 0;
+  std::from_chars(handle.data(), handle.data() + handle.size(), parent);
+  const CefRect bounds(0, 0, options->GetInt("width"), options->GetInt("height"));
+  CefWindowInfo window;
+#if defined(OS_WIN)
+  window.SetAsChild(reinterpret_cast<HWND>(parent), bounds);
+#else
+  window.SetAsChild(parent, bounds);
+#endif
+  window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+  auto extra = CefDictionaryValue::Create();
+  extra->SetString("bridge", frame.data);
+  extra->SetList("origins", options->GetList("origins")->Copy());
+  const auto url = options->GetString("url");
+  const std::string key = options->GetString("profile");
+  auto& profile = profiles[key];
+  if (!profile) {
+    CefRequestContextSettings settings;
+    if (!key.empty()) CefString(&settings.cache_path) = cache_root + "/" + key;
+    profile = CefRequestContext::CreateContext(settings, nullptr);
+  }
+  CefBrowserSettings settings;
+  // A fresh profile initializes asynchronously. Resize and close requests may
+  // arrive before OnAfterCreated, especially for temporary windows.
+  opening.try_emplace(frame.window);
+  bool accepted = CefBrowserHost::CreateBrowser(window,
+    new Client(frame.window, options, parent), url, settings, extra, profile);
+  if (!accepted) {
+    opening.erase(frame.window);
+    wire::Emit(wire::Failed, frame.window, "Could not create Chromium child window.");
+  }
+}
+
+void Execute(const wire::Frame& frame) {
+  if (frame.kind == wire::Open) return Create(frame);
+  const auto found = browsers.find(frame.window);
+  if (found == browsers.end()) {
+    if (auto it = opening.find(frame.window); it != opening.end()) {
+      if (frame.kind == wire::Resize && !it->second.empty() && it->second.back().kind == wire::Resize)
+        it->second.pop_back();
+      it->second.push_back(frame);
+    }
+    return;
+  }
+  auto browser = found->second;
+  auto host = browser->GetHost();
+  switch (frame.kind) {
+    case wire::Resize: {
+      int height = 0;
+      std::from_chars(frame.text.data(), frame.text.data() + frame.text.size(), height);
+      if (frame.number <= 0 || height <= 0) break;
+#if defined(OS_WIN)
+      SetWindowPos(host->GetWindowHandle(), nullptr, 0, 0, frame.number, height,
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+#else
+      auto display = cef_get_xdisplay();
+      XResizeWindow(display, host->GetWindowHandle(), frame.number, height);
+      XFlush(display);
+#endif
+      host->NotifyMoveOrResizeStarted();
+      break;
+    }
+    case wire::Close: host->CloseBrowser(true); break;
+    case wire::Send: {
+      auto message = CefProcessMessage::Create("sharpite.send");
+      message->GetArgumentList()->SetString(0, frame.text);
+      browser->GetMainFrame()->SendProcessMessage(PID_RENDERER, message);
+      break;
+    }
+    case wire::Reload: browser->ReloadIgnoreCache(); break;
+    case wire::Zoom: host->SetZoomLevel(std::log(frame.number / 100.0) / std::log(1.2)); break;
+    case wire::Back: browser->GoBack(); break;
+    case wire::Forward: browser->GoForward(); break;
+    case wire::Print: host->Print(); break;
+    case wire::Inspect: host->ShowDevTools(CefWindowInfo(), new Inspector(), CefBrowserSettings(), CefPoint()); break;
+    case wire::Clear: {
+      auto context = host->GetRequestContext();
+      if (frame.number & 1) context->ClearHttpCache(nullptr);
+      if (frame.number & 2) context->GetCookieManager(nullptr)->DeleteCookies("", "", nullptr);
+      break;
+    }
+  }
+}
+
+class Command final : public CefTask {
+ public:
+  explicit Command(wire::Frame frame) : frame_(std::move(frame)) {}
+  void Execute() override {
+    if (frame_.kind) return ::Execute(frame_);
+    stopping = true;
+    if (browsers.empty() && opening.empty()) return CefQuitMessageLoop();
+    auto remaining = browsers;
+    for (const auto& entry : remaining) entry.second->GetHost()->CloseBrowser(true);
+  }
+ private:
+  const wire::Frame frame_;
+  IMPLEMENT_REFCOUNTING(Command);
+};
+
+void Receive() {
+  wire::Frame frame{};
+  while (wire::ReadFrame(frame)) {
+    if (frame.kind == wire::Asset) assets::Resource::Complete(std::move(frame));
+    else CefPostTask(TID_UI, new Command(std::move(frame)));
+  }
+  CefPostTask(TID_UI, new Command(wire::Frame{}));
+}
+}  // namespace
+
+#if defined(OS_LINUX)
+NO_STACK_PROTECTOR
+#endif
+int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& directory) {
+  CefRefPtr<renderer::App> app = new renderer::App();
+  int result = CefExecuteProcess(args, app, sandbox_info);
+  if (result >= 0) return result;
+#if defined(OS_LINUX)
+  signal(SIGPIPE, SIG_IGN);
+#endif
+  CefSettings settings;
+  settings.command_line_args_disabled = true;
+  settings.log_severity = LOGSEVERITY_WARNING;
+  CefString(&settings.resources_dir_path) = directory;
+  CefString(&settings.locales_dir_path) = directory + "/locales";
+#if defined(OS_WIN)
+  auto root = _wgetenv(L"SHARPITE_CEF_CACHE");
+  if (root) cache_root = CefString(root).ToString();
+#else
+  auto root = getenv("SHARPITE_CEF_CACHE");
+  if (root) cache_root = root;
+#endif
+  if (cache_root.empty()) return 1;
+  CefString(&settings.root_cache_path) = cache_root;
+  CefString(&settings.log_file) = cache_root + "/browser.log";
+  if (!CefInitialize(args, settings, app, sandbox_info)) {
+    const int code = CefGetExitCode();
+    if (code == CEF_RESULT_CODE_PROFILE_IN_USE || code == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED)
+      wire::Emit(wire::Fatal, 0, "Chromium is already running for this app ID. Use single-instance activation or a distinct app ID.");
+    else wire::Emit(wire::Fatal, 0, "Chromium initialization failed. Check browser.log in the app's Chromium directory.");
+    return code;
+  }
+  std::thread reader(Receive);
+  CefRunMessageLoop();
+  reader.join();
+  profiles.clear();
+  CefShutdown();
+  return 0;
+}

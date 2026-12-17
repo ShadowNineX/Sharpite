@@ -16,7 +16,7 @@ The current goal is a system-webview desktop framework that developers can use f
 | Desktop features | [C# and typed JS/TS](desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. | Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. Keep OS-specific limits visible. |
 | App distribution | [Protocol declarations](activation.md) for packaging and a Windows startup shortcut that verifies its target | Verify installed protocol activation and sign-in on disposable desktops. |
 | Everyday workflow | [Doctor, compiler errors and binding watch](tooling.md) plus developer tools and frontend error reporting | Exercise project and package workflows on each supported RID. |
-| CI | Windows and Linux test the three demos, generated bindings, local packages and publish variants. macOS compiles the native adapter for both architectures. | Qualify interactive macOS behavior on Intel and Apple Silicon before calling it supported. |
+| CI | Windows and Linux test all four demos, generated bindings, local packages and publish variants. macOS compiles the native adapter for both architectures. | Qualify interactive macOS behavior on Intel and Apple Silicon before calling it supported. |
 
 ## Build order
 
@@ -95,7 +95,7 @@ Steps 4 and 5 can proceed together. Start the Razor and AOT experiments in step 
 
 **Build.** Add the Vite template and `@sharpite/vite`. Resolve the generated client and declarations, bind the development server to the current session, and invalidate changed imports. Stage only production assets on publish. Keep the HTML template independent.
 
-**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. Embedding one framework inside another belongs to the later roadmap.
+**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. The [mixed demo](mixed.md) also tests embedding in both directions.
 
 **Exit check.** Verify module updates, fallback reloads, C# contract changes and type checking. An occupied port or exited server must never grant bindings to another listener. Restart the C# host twice and check that one Vite server remains. Stop the session and verify cleanup. Launch the published app with the network disconnected and no Node.js runtime.
 
@@ -169,8 +169,8 @@ Keep the following work separate from the desktop v1 release. Each row gives the
 
 | Work | Prerequisite | First proof |
 | --- | --- | --- |
-| Bundled Chromium | Stable webview interface and permissions suite | Evaluate [CEF](https://github.com/chromiumembedded/cef) as a candidate. Package its runtime, helper processes, resources and notices on each target. Run the same permission suite. Measure app size and startup and define an engine security update process. Keep `System` the default. |
-| Mixed frameworks | Working Razor and Vite hosts | Start with a Razor dashboard hosting a JS chart. Then mount a Razor detail panel in React, Vue and Svelte. Verify typed inputs, callbacks and disposal in [both directions](plan.md#mixing-razor-with-react-vue-and-svelte-after-v1). Settle the component export API during this work. |
+| [Bundled Chromium](chromium.md) | Native shell, verified CEF runtime, separate helper | Windows and Linux x64 preview runs the four demos, including Vite development and published output. Qualify remote navigation, platform-specific controls and macOS distribution. |
+| [Mixed frameworks](mixed.md) | Interactive Razor and Vite hosts | All six combinations exercise typed props, callbacks, updates and remounts. Next, qualify complex forms, framework-specific HMR and automated component type generation. |
 | Desktop installers | Verified per-RID publish output | Package, sign and test a clean install, upgrade and removal per OS. Record native prerequisites and data preservation. |
 | Automatic updates | Signed release artifacts and a versioning policy | Verify update metadata and artifacts, reject a damaged package, interrupt an update, and demonstrate recovery to a working version. |
 | Android | Portable contracts and document lifetime separate from desktop UI | Enable an optional Android target in the same project, reuse the page and service, handle activity recreation and test [WebView sender identity](https://developer.android.com/reference/androidx/webkit/WebViewCompat.WebMessageListener). Desktop builds must still work without the mobile workload. |

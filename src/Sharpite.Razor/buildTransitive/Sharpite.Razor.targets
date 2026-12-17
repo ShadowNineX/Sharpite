@@ -1,0 +1,14 @@
+<Project>
+  <!-- Production serves the embedded Blazor script. Give the Vite dev server the exact same version. -->
+  <Target Name="SharpiteRazorVite" AfterTargets="SharpiteBindings"
+          Condition="'$(SharpiteFrontend)' == 'Vite' and '$(_SpOut)' != ''">
+    <ItemGroup>
+      <_SharpiteBlazorScript Include="$(MSBuildThisFileDirectory)blazor.webview.js" Condition="Exists('$(MSBuildThisFileDirectory)blazor.webview.js')" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../Sharpite.Razor.csproj" Targets="GetSharpiteBlazorScript"
+             Condition="'@(_SharpiteBlazorScript)' == ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_SharpiteBlazorScript" />
+    </MSBuild>
+    <Copy SourceFiles="@(_SharpiteBlazorScript)" DestinationFolder="$(_SpOut)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
