@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+. "$PSScriptRoot/npm.ps1"
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 Push-Location "$PSScriptRoot/.."
 try {
@@ -26,8 +27,7 @@ try {
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
         'Sharpite.Cli' = @('tools/net11.0/any/DotnetToolSettings.xml', 'tools/net11.0/any/Sharpite.Cli.dll',
             'tools/net11.0/any/System.CommandLine.dll')
-        'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json',
-            'content/razor-interop/frontend/vendor/sharpite-razor-interop.tgz', 'content/vite/frontend/vendor/sharpite-vite.tgz')
+        'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json')
     }
     if ($RequireAllRuntimes) {
         $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/linux-x64/native/libsharpite_native.so',
@@ -49,6 +49,16 @@ try {
                 }
             }
             if ($id -eq 'Sharpite.Templates') {
+                if ($zip.Entries.FullName -match '(^|/)vendor/|\.tgz$') { throw 'Templates must use npm dependencies.' }
+                foreach ($frontend in 'vite', 'vue', 'react', 'svelte', 'razor-interop') {
+                    $reader = [IO.StreamReader]::new($zip.GetEntry("content/$frontend/frontend/package.json").Open())
+                    try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    $manifest = $json | ConvertFrom-Json
+                    if ($manifest.devDependencies.'@sharpite/vite' -cne $Version -or $json -match 'file:|\.tgz' -or
+                        ($frontend -eq 'razor-interop' -and $manifest.dependencies.'@sharpite/razor-interop' -cne $Version)) {
+                        throw "Expected npm $Version references in the $frontend template."
+                    }
+                }
                 $starters = @($zip.Entries.FullName -match '/StarterProject\.csproj$')
                 if ($starters.Count -ne 4) { throw "Unexpected starter projects in package: $starters" }
                 foreach ($name in 'html', 'vite', 'razor', 'razor-interop') {
@@ -74,4 +84,7 @@ try {
         }
         Write-Host "PASS: $id $Version package metadata and contents"
     }
+    $commit = if ($env:GITHUB_SHA) { $env:GITHUB_SHA } else { git rev-parse HEAD }
+    New-NpmArchives $output $Version $commit
+    Assert-NpmArchives $output $Version $commit
 } finally { Pop-Location }

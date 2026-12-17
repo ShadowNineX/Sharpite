@@ -62,7 +62,6 @@
     {
       "source": "./vite/",
       "target": "./",
-      "copyOnly": ["frontend/vendor/*.tgz"],
       "condition": "(frontend == \"vite\" || componentApp)",
       "modifiers": [
         {
@@ -77,7 +76,7 @@
     { "source": "./vue/", "target": "./", "condition": "(frontend == \"vue\")" },
     { "source": "./svelte/", "target": "./", "condition": "(frontend == \"svelte\")" },
     { "source": "./razor/", "target": "./", "condition": "(frontend == \"razor\")" },
-    { "source": "./razor-interop/", "target": "./", "copyOnly": ["frontend/vendor/*.tgz"], "condition": "(frontend == \"razor-interop\")" }
+    { "source": "./razor-interop/", "target": "./", "condition": "(frontend == \"razor-interop\")" }
   ],
   "primaryOutputs": [{ "path": "StarterProject.csproj" }],
   "postActions": [

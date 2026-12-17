@@ -21,7 +21,7 @@ For another frontend, use a command such as `dotnet new sharpite -n MyApp --fron
 | `--frontend razor` | Interactive Razor components | `frontend/App.razor` |
 | `--frontend razor-interop` | React, Vue and Svelte in Razor and Razor in each framework | `backend/App.razor` and `frontend/src/main.ts` |
 
-For Vite, React, Vue, Svelte and Razor Interop apps, install Node.js 24 and Bun. Run `bun install --cwd frontend` once before `dotnet run`. Keep the matching Sharpite archives in `frontend/vendor/` under source control. Use `dotnet build -t:SharpiteBindings` to refresh editor types.
+For Vite, React, Vue, Svelte and Razor Interop apps, install Node.js 24 and Bun. Run `bun install --cwd frontend` once before `dotnet run`. Bun installs the Sharpite plugins from npm. Commit `frontend/bun.lock` to keep installs reproducible. Use `dotnet build -t:SharpiteBindings` to refresh editor types.
 
 Sharpite uses your system webview by default. On Windows and Linux x64, add `--backend chromium` to any starter to bundle a prebuilt browser. For example, run `dotnet new sharpite -n MyApp --backend chromium`.
 

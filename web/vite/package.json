@@ -1,6 +1,15 @@
 {
   "name": "@sharpite/vite",
-  "version": "0.1.0",
+  "private": true,
+  "description": "Use generated Sharpite C# bindings in Vite development and production builds.",
+  "license": "MIT",
+  "homepage": "https://shadowninex.github.io/Sharpite/development/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShadowNineX/Sharpite.git",
+    "directory": "web/vite"
+  },
+  "publishConfig": { "access": "public" },
   "type": "module",
   "exports": "./dist/index.js",
   "files": [

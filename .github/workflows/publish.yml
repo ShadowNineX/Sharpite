@@ -1,4 +1,4 @@
-name: Publish to NuGet and GitHub
+name: Publish to npm, NuGet and GitHub
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +22,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'ShadowNineX/Sharpite'
     runs-on: ubuntu-24.04
     environment: release
-    timeout-minutes: 10
+    timeout-minutes: 16
     permissions:
       actions: read
       contents: read
@@ -48,8 +48,12 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.desktop.outputs.run_id }}
-          name: sharpite-nuget
+          name: sharpite-packages
           path: packages
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 11.0.1xx
@@ -64,6 +68,11 @@ jobs:
           Assert-ReleaseArchives "$PWD/packages" $env:VERSION $env:GITHUB_SHA
           $null = Test-ReleaseTag "v$env:VERSION" $env:GITHUB_SHA
           $null = Get-PendingPackages $releasePackages $env:VERSION $env:GITHUB_SHA
+      - name: Publish tested plugins through npm trusted publishing and verify SHA-512
+        shell: pwsh
+        run: |
+          . ./eng/npm.ps1
+          Publish-NpmPlugins "$PWD/packages" $env:VERSION $env:GITHUB_SHA
       - name: Authenticate with NuGet.org
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
@@ -82,7 +91,7 @@ jobs:
           }
 
   github-release:
-    name: Verify NuGet and publish GitHub release
+    name: Verify both registries and publish GitHub release
     needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 55

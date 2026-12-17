@@ -1,5 +1,6 @@
 #Requires -Version 7.3
 # Shared by the two jobs in publish.yml. Loading this file never publishes anything.
+. "$PSScriptRoot/npm.ps1"
 $releaseRepository = 'ShadowNineX/Sharpite'
 $releasePackages = 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64',
     'Sharpite.Chromium.linux-x64', 'Sharpite.Templates'
@@ -13,7 +14,11 @@ function Get-ReleaseNotes([string] $Version) {
     $links = foreach ($id in $releasePackages) {
         "- [$id](https://www.nuget.org/packages/$id/$Version)"
     }
-    $notes.Trim().Replace("`r`n", "`n") + "`n`n## NuGet packages`n`n" + ($links -join "`n")
+    $npmLinks = foreach ($plugin in $npmPlugins) {
+        "- [@sharpite/$plugin](https://www.npmjs.com/package/@sharpite/$plugin/v/$Version)"
+    }
+    $notes.Trim().Replace("`r`n", "`n") + "`n`n## NuGet packages`n`n" + ($links -join "`n") +
+        "`n`n## npm packages`n`n" + ($npmLinks -join "`n")
 }
 
 function Assert-PackageSource($Metadata, $Id, $Version, $Commit) {
@@ -84,6 +89,7 @@ function Publish-GitHubRelease($Version, $Commit, [int] $WaitMinutes = 45) {
         Start-Sleep -Seconds 30
     }
 
+    if (@(Get-PendingNpmPlugins $Version $Commit).Count) { throw "Missing public npm packages for $Version." }
     $tagExists = Test-ReleaseTag $tag $Commit
     $existing = gh api "repos/$releaseRepository/releases" --paginate --jq '.[].tag_name'
     if ($existing -cnotcontains $tag) {

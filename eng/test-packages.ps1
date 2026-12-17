@@ -84,14 +84,37 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     & $cli bindings --project $project
     if (!(Test-Path "$project/obj/Sharpite/types/bindings.d.ts")) { throw "Missing $frontend declarations." }
     if ($frontend -in $viteFrontends) {
+        $manifestPath = "$project/frontend/package.json"
+        $json = Get-Content $manifestPath -Raw
+        $manifest = $json | ConvertFrom-Json
+        if ((Test-Path "$project/frontend/vendor") -or $json -match 'file:|\.tgz' -or
+            $manifest.devDependencies.'@sharpite/vite' -cne $Version -or
+            ($frontend -eq 'razor-interop' -and $manifest.dependencies.'@sharpite/razor-interop' -cne $Version)) {
+            throw "Expected registry dependencies for $frontend $Version."
+        }
         if ($frontend -in 'react', 'vue', 'svelte') {
-            $manifest = Get-Content "$project/frontend/package.json" -Raw | ConvertFrom-Json
             if ($manifest.dependencies.$frontend -eq $null -or $manifest.dependencies.'@sharpite/razor-interop' -or
                 ($definition.Project.ItemGroup.PackageReference.Include -contains 'Sharpite.Razor')) {
                 throw "Incorrect dependencies for the $frontend starter."
             }
         }
-        bun install --cwd "$project/frontend" --ignore-scripts
+        # The registry cannot serve an unreleased version. Install the exact CI archives in this disposable app.
+        $relative = [IO.Path]::GetRelativePath("$project/frontend", $packages).Replace('\', '/')
+        $manifest.devDependencies.'@sharpite/vite' = "file:$relative/sharpite-vite-$Version.tgz"
+        if ($frontend -eq 'razor-interop') {
+            $manifest.dependencies.'@sharpite/razor-interop' = "file:$relative/sharpite-razor-interop-$Version.tgz"
+        }
+        try {
+            $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
+            bun install --cwd "$project/frontend" --ignore-scripts --no-save
+        } finally { Set-Content $manifestPath $json -NoNewline }
+        foreach ($plugin in 'vite', 'razor-interop') {
+            if ($plugin -eq 'razor-interop' -and $frontend -ne 'razor-interop') { continue }
+            $installed = Get-Content "$project/frontend/node_modules/@sharpite/$plugin/package.json" -Raw | ConvertFrom-Json
+            if ($installed.version -cne $Version -or ($env:GITHUB_SHA -and $installed.sharpiteCommit -cne $env:GITHUB_SHA)) {
+                throw "Wrong @sharpite/$plugin package in $frontend."
+            }
+        }
         if (!(Test-Path "$project/frontend/node_modules/@sharpite/vite/dist/dev.js")) { throw 'Vite runner missing.' }
         bun run --cwd "$project/frontend" check
     }

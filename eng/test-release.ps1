@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-# Offline contract tests. Replace both network clients in this script's scope.
+# Offline contract tests. Replace the network clients in this script's scope.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/release.ps1"
 
@@ -12,17 +12,31 @@ function Assert-Rejected([scriptblock] $Action, [string] $Reason) {
     throw "Expected a release failure containing '$Reason'."
 }
 
-$version = '0.1.1'
+$version = '0.1.3'
 $commit = 'a' * 40
 $notes = Get-ReleaseNotes $version
 foreach ($id in $releasePackages) {
     if (!$notes.Contains("https://www.nuget.org/packages/$id/$version)")) { throw "Missing $id link." }
+}
+foreach ($plugin in $npmPlugins) {
+    if (!$notes.Contains("https://www.npmjs.com/package/@sharpite/$plugin/v/$version)")) { throw "Missing npm link for $plugin." }
 }
 Assert-Rejected { Get-ReleaseNotes '../release' } 'Expected an exact package version'
 Assert-Rejected { Get-ReleaseNotes 'v0.1.1' } 'Expected an exact package version'
 
 $state = @{ tag = ''; published = $false; writes = 0; scenario = 'missing' }
 function Invoke-WebRequest($Uri, [switch] $SkipHttpErrorCheck, $TimeoutSec) {
+    if ($Uri -match '^https://registry.npmjs.org/@sharpite%2f(vite|razor-interop)$') {
+        $plugin = $Matches[1]
+        if ($plugin -eq 'razor-interop' -and $state.scenario -eq 'npm missing') { return @{ StatusCode = 404 } }
+        $source = if ($state.scenario -eq 'npm wrong commit') { 'f' * 40 } else { $commit }
+        $hash = if ($state.scenario -eq 'npm wrong hash') { 'sha512-incorrect' } else { 'sha512-AQ==' }
+        $entry = @{name = "@sharpite/$plugin"; version = $version; sharpiteCommit = $source; dist = @{integrity = $hash}}
+        $tag = if ($version.Contains('-')) { 'next' } else { 'latest' }
+        $target = if ($state.scenario -eq 'npm wrong tag') { '0.0.1' } else { $version }
+        $info = @{ versions = @{ $version = $entry }; 'dist-tags' = @{ $tag = $target } }
+        return @{StatusCode = 200; Content = ($info | ConvertTo-Json -Depth 6)}
+    }
     if ($Uri -match '/v3-flatcontainer/([^/]+)/') {
         $id = $releasePackages -eq $Matches[1] | Select-Object -First 1
         $source = $commit
@@ -69,6 +83,30 @@ function gh {
     }
 }
 
+function Assert-NpmArchives { }
+function Get-FileHash { @{ Hash = '01' } }
+function npm {
+    if ($state.scenario -ne 'npm missing' -or $args[0] -ne 'publish' -or
+        $args[1] -ne "offline/sharpite-razor-interop-$version.tgz" -or '--ignore-scripts' -notin $args -or
+        $args[$args.IndexOf('--tag') + 1] -ne 'latest') { throw 'Unexpected npm write.' }
+    $state.scenario = 'ready'
+    $state.npmWrites++
+}
+
+$publishPlugins = { Publish-NpmPlugins 'offline' $version $commit }
+$state.scenario = 'npm wrong hash'
+Assert-Rejected $publishPlugins 'Unexpected npm integrity'
+$state.scenario = 'npm wrong commit'
+Assert-Rejected $publishPlugins 'Unexpected npm identity'
+$state.scenario = 'npm wrong tag'
+Assert-Rejected $publishPlugins 'Expected @sharpite/vite latest'
+$state.scenario = 'npm missing'
+Assert-Rejected { Publish-GitHubRelease $version $commit -WaitMinutes 0 } 'Missing public npm packages'
+& $publishPlugins
+& $publishPlugins
+if ($state.npmWrites -ne 1 -or (Get-NpmTag '1.2.3-beta.1') -ne 'next') { throw 'Incorrect npm retry or tag.' }
+
+$state.scenario = 'missing'
 $publish = { Publish-GitHubRelease $version $commit -WaitMinutes 0 }
 Assert-Rejected $publish 'indexing timed out for Sharpite.Chromium.win-x64'
 $state.scenario = 'indexing'
@@ -93,4 +131,4 @@ function Get-ReleaseNotes { 'Prerelease notes' }
 $state.published = $false
 & $publish
 if ($state.writes -ne 3 -or !$state.prerelease) { throw 'Expected a prerelease on the existing tag.' }
-Write-Host 'PASS: release notes, package indexing, revision checks, tags, retries and prereleases'
+Write-Host 'PASS: release notes, npm integrity, package indexing, revision checks, tags, retries and prereleases'

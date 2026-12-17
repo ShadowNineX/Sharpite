@@ -15,11 +15,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="**/*" />
-    <Content Include="content/**/*" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/dist/**;content/**/StarterProject.csproj" Pack="true" PackagePath="content/" />
+    <Content Include="content/**/*" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/dist/**;content/**/StarterProject.csproj;content/*/frontend/package.json" Pack="true" PackagePath="content/" />
+    <_Frontend Include="content/*/frontend/package.json" />
     <_Starter Include="content/**/StarterProject.csproj" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/dist/**" />
     <None Include="../src/Sharpite.Build/sharpite.ico" Pack="true" PackagePath="content/.template.config/ide/icon.ico" />
-    <None Include="$(_Stage)sharpite-vite.tgz" Pack="true" PackagePath="content/vite/frontend/vendor/;content/razor-interop/frontend/vendor/" />
-    <None Include="$(_Stage)sharpite-razor-interop.tgz" Pack="true" PackagePath="content/razor-interop/frontend/vendor/" />
     <!-- Reuse the exercised component pairs without shipping the demo's navigation and smoke probes. -->
     <None Include="$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/svelte/frontend/" />
     <None Include="$(_RazorInterop)/backend/App.razor;$(_RazorInterop)/backend/Counter.razor" Pack="true" PackagePath="content/razor-interop/backend/" />
@@ -29,7 +28,6 @@
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <Target Name="StageTemplates" BeforeTargets="_GetPackageFiles">
-    <Error Condition="!Exists('../web/vite/dist/dev.js') or !Exists('../web/razor-interop/dist/index.js')" Text="Build the Sharpite frontend packages first with 'bun run --cwd web build'." />
     <Copy SourceFiles="@(_Starter)" DestinationFiles="@(_Starter->'$(_Stage)%(RecursiveDir)StarterProject.csproj')">
       <Output TaskParameter="CopiedFiles" ItemName="_StagedProject" />
     </Copy>
@@ -37,7 +35,11 @@
     <ItemGroup>
       <None Include="$(_Stage)%(_Starter.RecursiveDir)StarterProject.csproj" Pack="true" PackagePath="content/%(_Starter.RecursiveDir)" />
     </ItemGroup>
-    <Exec WorkingDirectory="../web/vite" Command="bun pm pack --quiet --ignore-scripts --filename &quot;$(_Stage)sharpite-vite.tgz&quot;" />
-    <Exec WorkingDirectory="../web/razor-interop" Command="bun pm pack --quiet --ignore-scripts --filename &quot;$(_Stage)sharpite-razor-interop.tgz&quot;" />
+    <WriteLinesToFile File="$(_Stage)%(_Frontend.Identity)"
+                      Lines="$([System.IO.File]::ReadAllText('%(_Frontend.FullPath)').Replace('0.0.0-sharpite', '$(PackageVersion)'))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(_Stage)%(_Frontend.Identity)" Pack="true" PackagePath="%(_Frontend.RelativeDir)" />
+    </ItemGroup>
   </Target>
 </Project>

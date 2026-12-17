@@ -8,7 +8,7 @@
     "build": "dotnet build .. -c Release"
   },
   "devDependencies": {
-    "@sharpite/vite": "file:./vendor/sharpite-vite.tgz",
+    "@sharpite/vite": "0.0.0-sharpite",
     "rolldown": "1.5.1",
     "typescript": "7.0.2",
     "vite": "8.4.4"

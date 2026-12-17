@@ -46,7 +46,9 @@ bun install --cwd frontend
 dotnet run
 ```
 
-Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Keep the plugin archives in `frontend/vendor/` in version control. After the first install, use `dotnet run` for each session.
+Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Bun installs [@sharpite/vite](https://www.npmjs.com/package/@sharpite/vite) from npm. Only Razor Interop also needs [@sharpite/razor-interop](https://www.npmjs.com/package/@sharpite/razor-interop). Commit `frontend/bun.lock`, then use `dotnet run` for each session.
+
+Upgrading an older project? Replace the local Sharpite package paths in `frontend/package.json` with the exact version of your Sharpite NuGet packages. Run `bun install --cwd frontend` again. Once the app builds, you can remove the old Sharpite archives.
 
 Run `dotnet build -t:SharpiteBindings` followed by `bun run --cwd frontend check` to check frontend types.
 

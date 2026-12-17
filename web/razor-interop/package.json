@@ -1,6 +1,15 @@
 {
   "name": "@sharpite/razor-interop",
-  "version": "0.1.0",
+  "private": true,
+  "description": "Use Sharpite Razor components with React, Vue and Svelte in either direction.",
+  "license": "MIT",
+  "homepage": "https://shadowninex.github.io/Sharpite/razor-interop/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShadowNineX/Sharpite.git",
+    "directory": "web/razor-interop"
+  },
+  "publishConfig": { "access": "public" },
   "type": "module",
   "exports": {
     ".": "./dist/index.js",

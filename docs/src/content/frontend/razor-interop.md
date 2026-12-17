@@ -16,13 +16,20 @@ dotnet run
 
 Debug runs the Vite development server. Frontend edits use Vite HMR. Edits to C# or Razor restart the app. A managed `dotnet publish -c Release` embeds the Vite bundle by default.
 
-The template includes `@using Sharpite` in `backend/_Imports.razor` so Razor recognizes `WebIsland` in your own namespace. Keep both plugin archives in `frontend/vendor/` in version control.
+The template includes `@using Sharpite` in `backend/_Imports.razor` so Razor recognizes `WebIsland` in your own namespace.
 
 ## Add interop to an existing app
 
 For an existing app, use `Microsoft.NET.Sdk.Razor` with `TargetFramework` set to `net11.0`, `OutputType` set to `Exe` and `SharpiteFrontend` set to `Vite`. Keep Razor components in `backend/` and the Vite project in `frontend/`. Add both `Sharpite` and `Sharpite.Razor` at matching versions.
 
-Use `@sharpite/vite` and `@sharpite/razor-interop` with Vite 8. The framework adapters are separate imports with optional peers. Install just the framework and build plugins you use. The [starter](../../../../templates/content/razor-interop/frontend/package.json) shows how to reference the bundled plugins from `frontend/vendor/`.
+For Vite 8, run these commands inside `frontend/`. Match the plugin versions to your Sharpite NuGet packages.
+
+```sh
+bun add --dev --exact @sharpite/vite@0.1.3
+bun add --exact @sharpite/razor-interop@0.1.3
+```
+
+The framework adapters have optional peer dependencies. Install just the framework and build plugins you use.
 
 ```ts
 // frontend/vite.config.ts
