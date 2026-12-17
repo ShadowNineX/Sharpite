@@ -29,6 +29,50 @@ public static class SharpiteDesktopNativeTest
     private delegate int Hotkey(int index, int modifiers, [MarshalAs(UnmanagedType.LPUTF8Str)] string key);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void VoidCall();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Tray([MarshalAs(UnmanagedType.LPUTF8Str)] string tip,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string icon, [MarshalAs(UnmanagedType.LPUTF8Str)] string menu);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr handle, uint message, IntPtr wp, IntPtr lp);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWindowEx(uint ex, string cls, string name, uint style, int x, int y,
+        int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr window);
+
+    private static void CheckTray(IntPtr library, string icon, string directory, Func<int> ready, Func<int> lost)
+    {
+        var tray = Export<Tray>(library, "sp_tray");
+        uint taskbar = RegisterWindowMessage("TaskbarCreated");
+        var dispatcher = IntPtr.Zero;
+        while ((dispatcher = FindWindowEx(IntPtr.Zero, dispatcher, "SharpiteWindow", "")) != IntPtr.Zero) {
+            GetWindowThreadProcessId(dispatcher, out uint pid);
+            if (pid == Environment.ProcessId) break;
+        }
+        if (dispatcher == IntPtr.Zero || taskbar == 0) throw new Exception("Test dispatcher unavailable.");
+        Equal("invalid tray icon", tray("Sharpite test", Path.Combine(directory, "missing.ico"), "Exit"), 0);
+        SendMessage(dispatcher, taskbar, IntPtr.Zero, IntPtr.Zero);
+        Equal("failed tray setup left no registration", ready() + lost(), 0);
+        Equal("register test tray icon", tray("Sharpite test", icon, "Exit"), 1);
+        var peer = CreateWindowEx(0, "SharpiteWindow", "Second test window", 0, 0, 0, 0, 0,
+            IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
+        if (peer == IntPtr.Zero) throw new Exception("Failed to create a second window.");
+        try {
+            // Target only this process's windows, never broadcast to the desktop.
+            SendMessage(dispatcher, taskbar, IntPtr.Zero, IntPtr.Zero);
+            SendMessage(peer, taskbar, IntPtr.Zero, IntPtr.Zero);
+            Equal("one tray owner after TaskbarCreated", ready(), 1);
+            Equal("tray registration retained", lost(), 0);
+        } finally { DestroyWindow(peer); }
+    }
 
     private static T Export<T>(IntPtr library, string name) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
@@ -49,7 +93,12 @@ public static class SharpiteDesktopNativeTest
         string other = Path.Combine(Environment.SystemDirectory, "cmd.exe");
         bool initialized = false;
         int registered = -1;
-        EventCallback events = (id, kind, value, source) => 0;
+        int ready = 0, lost = 0;
+        EventCallback events = (id, kind, value, source) => {
+            if (kind == 10) ready++;
+            if (kind == 9) lost++;
+            return 0;
+        };
         AssetCallback assets = (id, url, ctx, reply) => { };
         var init = Export<Init>(library, "sp_init");
         var quit = Export<VoidCall>(library, "sp_quit");
@@ -76,6 +125,7 @@ public static class SharpiteDesktopNativeTest
             Equal("load icon", setIcon(icon), 1);
             Equal("reject relative icon", setIcon("relative.ico"), 0);
             Equal("reject missing icon", setIcon(Path.Combine(directory, "missing.ico")), 0);
+            CheckTray(library, icon, directory, () => ready, () => lost);
             Equal("reject invalid hotkey", hotkey(1, 0, "not-a-key"), 0);
             for (int key = 13; key <= 24; key++)
             {

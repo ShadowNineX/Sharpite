@@ -56,7 +56,7 @@ public sealed partial class Window
             ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
 
-    internal void Create()
+    internal Action? CreateShell()
     {
         if (app.Chromium is not null && Options.Transparent)
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
@@ -74,12 +74,9 @@ public sealed partial class Window
         if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
             Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey) == 0)
             throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
-        try { app.Chromium?.Open(this, uri, script, origins); }
-        catch
-        {
-            Native.sp_close(Id);
-            throw;
-        }
+        // A failed menu or window option can still tear down the native parent.
+        // Defer creating the cross-process child until shell setup has succeeded.
+        return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
     }
 
     internal bool CanNavigate(string url) =>

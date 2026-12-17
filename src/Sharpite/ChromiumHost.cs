@@ -178,16 +178,19 @@ internal sealed class ChromiumHost : IDisposable
     {
         var parent = Native.sp_chromium_parent(window.Id, out var width, out var height);
         if (parent == 0) throw new InvalidOperationException("No Chromium parent window is available.");
-        sizes[window.Id] = (width, height);
+        var options = new ChromiumWindow(parent.ToString(CultureInfo.InvariantCulture), width, height,
+            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins);
+        var text = JsonSerializer.Serialize(options, ChromiumJson.Default.ChromiumWindow);
+        var data = Encoding.UTF8.GetBytes(script);
+        if (Encoding.UTF8.GetByteCount(text) > BrowserPacket.MaxText || data.Length > BrowserPacket.MaxAsset)
+            throw new InvalidOperationException("The Chromium window configuration exceeds the transport limits.");
         var id = window.Id;
+        sizes[id] = (width, height);
         opening.Add(id, new Timer(_ => app.Post(() =>
         {
             if (opening.ContainsKey(id)) Fail(new TimeoutException("Chromium did not attach within 30 seconds."));
         }), null, TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan));
-        var options = new ChromiumWindow(parent.ToString(CultureInfo.InvariantCulture), width, height,
-            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins);
-        Send(BrowserCommand.Open, window.Id, text: JsonSerializer.Serialize(options, ChromiumJson.Default.ChromiumWindow),
-            data: Encoding.UTF8.GetBytes(script));
+        Send(BrowserCommand.Open, id, text: text, data: data);
     }
 
     // Chromium must finish attaching its child before the native parent can
@@ -332,7 +335,13 @@ public sealed partial class SharpiteApp
             case BrowserCommand.Ready or BrowserCommand.Message or BrowserCommand.Committed or
                 BrowserCommand.Failed or BrowserCommand.Provisional or BrowserCommand.Lost:
                 if (command == BrowserCommand.Failed) Chromium!.Attached(id, success: false);
-                HandleEvent(id, (int)command, text, Encoding.UTF8.GetString(data));
+                // Match the native OnEvent boundary. App callbacks can throw
+                // without invalidating the browser transport or other windows.
+                try { HandleEvent(id, (int)command, text, Encoding.UTF8.GetString(data)); }
+                catch (Exception error)
+                {
+                    Report(new($"callback {(int)command}", error.Message, windows.GetValueOrDefault(id)?.Name, error));
+                }
                 break;
             default:
                 throw new InvalidDataException(command == BrowserCommand.Fatal ? text : "Unexpected Chromium command.");

@@ -224,9 +224,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     }
 
     private Window Create(WindowOptions options) =>
-        Create(options, static window => window.Create(), Native.sp_menu, Native.sp_close);
+        Create(options, static window => window.CreateShell(), Native.sp_menu, Native.sp_close);
 
-    internal Window Create(WindowOptions options, Action<Window> open, Func<int, string, int> attachMenu, Action<int> close)
+    internal Window Create(WindowOptions options, Func<Window, Action?> createShell, Func<int, string, int> attachMenu, Action<int> close)
     {
         var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, assets?.DevServer);
         // Creation can call back into the host synchronously.
@@ -234,11 +234,12 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         var opened = false;
         try
         {
-            open(window);
+            var attachBrowser = createShell(window);
             opened = true;
             if (options.Items is { } menu && attachMenu(window.Id, menu.Labels) == 0)
                 throw new InvalidOperationException("Could not attach the window menu.");
             window.ApplyOptions();
+            attachBrowser?.Invoke();
             return window;
         }
         catch

@@ -370,9 +370,21 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     temporaryTray = false;
     return 0;
   }
-  if (msg == taskbarCreated && tray.hWnd) {
-    if (!Shell_NotifyIconW(NIM_ADD, &tray) && !temporaryTray)
-      emit(0, SP_TRAY_LOST);
+  // Explorer broadcasts TaskbarCreated to every top-level window. Only
+  // the dispatch window owns the icon. Refresh it if the shell retained it.
+  if (taskbarCreated && msg == taskbarCreated && h == dispatchWindow && tray.hWnd) {
+    if (Shell_NotifyIconW(NIM_MODIFY, &tray) || Shell_NotifyIconW(NIM_ADD, &tray)) {
+      if (!temporaryTray)
+        emit(0, SP_TRAY_READY);
+    } else {
+      const bool persistent = !temporaryTray;
+      if (temporaryTray)
+        KillTimer(h, 42);
+      temporaryTray = false;
+      removeTray();
+      if (persistent)
+        emit(0, SP_TRAY_LOST);
+    }
     return 0;
   }
   if (msg == WM_APP + 2 && lp == WM_RBUTTONUP && trayMenu) {
@@ -1678,10 +1690,11 @@ int sp_tray(const char *tip, const char *icon, const char *menu) {
                            LoadImageW(nullptr, wide(icon).c_str(), IMAGE_ICON,
                                       0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE))
                      : smallAppIcon;
-  if (!tray.hIcon)
-    return 0;
   wcsncpy_s(tray.szTip, wide(tip).c_str(), _TRUNCATE);
-  return Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
+  if (tray.hIcon && Shell_NotifyIconW(NIM_ADD, &tray))
+    return 1;
+  removeTray();
+  return 0;
 }
 int sp_menu(int id, const char *menu) {
   auto i = windows.find(id);

@@ -23,7 +23,7 @@ public sealed class FeatureTests
         var builder = SharpiteApp.CreateBuilder().MainWindow(w => w.Title("Original").Profile("main"))
             .UseTray(t => t.HideOnClose(false));
         using var app = builder.Build();
-        Window Create(WindowOptions options) => app.Create(options, _ => { }, (_, _) => 1, _ => { });
+        Window Create(WindowOptions options) => app.Create(options, _ => null, (_, _) => 1, _ => { });
         var main = app.EnsureMainWindow(Create);
         var second = Create(new("second"));
         app.HandleEvent(main.Id, 6, "", "");

@@ -14,7 +14,7 @@ public sealed class DesktopTests
         {
             var options = new WindowOptions(name);
             configure(options);
-            return app.Create(options, _ => { }, (_, _) => 1, _ => { });
+            return app.Create(options, _ => null, (_, _) => 1, _ => { });
         }
         var editor = Create("editor", w => w.AllowDesktop(DesktopAccess.ClipboardWrite).AllowDesktop(DesktopAccess.Window));
         var viewer = Create("viewer", _ => { });

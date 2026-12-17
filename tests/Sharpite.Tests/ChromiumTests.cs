@@ -95,6 +95,32 @@ public sealed class ChromiumTests
         Assert.Throws<InvalidDataException>(() => BrowserPacket.Read(reader));
     }
 
+    /// <summary>A throwing app callback must not stop Chromium's transport or swallow protocol faults.</summary>
+    [Fact]
+    public async Task CallbackFailureLeavesTheNextBrowserEventDeliverable()
+    {
+        await using var app = SharpiteApp.CreateBuilder().UseBackend(WebViewBackend.Chromium).Build();
+        var window = app.Create(new WindowOptions("preview"), _ => null, (_, _) => 1, _ => { });
+        var errors = new List<AppError>();
+        app.Error += errors.Add;
+        var calls = 0;
+        app.WindowReady += _ =>
+        {
+            if (++calls == 1) throw new InvalidOperationException("Failed ready callback");
+        };
+        var ready = new BrowserPacket(BrowserCommand.Ready, window.Id, 0, window.BaseUri.AbsoluteUri, []);
+        app.HandleBrowserPacket(ready with { Command = BrowserCommand.Committed });
+        app.HandleBrowserPacket(ready);
+        app.HandleBrowserPacket(ready);
+        Assert.Equal(2, calls);
+        var error = Assert.Single(errors);
+        Assert.Equal("callback 3", error.Source);
+        Assert.Equal("preview", error.WindowName);
+        Assert.IsType<InvalidOperationException>(error.Exception);
+        Assert.Throws<InvalidDataException>(() =>
+            app.HandleBrowserPacket(ready with { Command = BrowserCommand.Fatal, Text = "Transport failed" }));
+    }
+
     /// <summary>The limit counts encoded bytes and a rejected write cannot corrupt a later message.</summary>
     [Fact]
     public void RejectsOversizedUtf8BeforeWritingHeader()

@@ -104,16 +104,20 @@ public sealed class LifetimeTests
         await using var app = SharpiteApp.CreateBuilder().Build();
         var options = new WindowOptions("preview").Menu(menu => menu.Quit());
         var closed = new List<int>();
+        var attached = new List<int>();
         Assert.Throws<InvalidOperationException>(() => app.Create(options, window =>
         {
             Assert.Same(window, app.GetWindow("preview"));
             if (!created) throw new InvalidOperationException("Creation failed.");
+            return () => attached.Add(window.Id);
         }, (_, _) => 0, closed.Add));
         Assert.False(app.TryGetWindow("preview", out _));
         Assert.Throws<InvalidOperationException>(() => app.GetWindow("preview"));
         if (created) Assert.Equal(1, Assert.Single(closed));
         else Assert.Empty(closed);
-        var retry = app.Create(options, _ => { }, (_, _) => 1, closed.Add);
+        Assert.Empty(attached);
+        var retry = app.Create(options, window => () => attached.Add(window.Id), (_, _) => 1, closed.Add);
+        Assert.Equal(retry.Id, Assert.Single(attached));
         Assert.Same(retry, app.GetWindow("preview"));
     }
 
