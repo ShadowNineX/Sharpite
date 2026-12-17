@@ -68,7 +68,8 @@ function gh {
         'api */releases --paginate *' { if ($state.published) { "v$version" }; return }
         'release create *' {
             if ($state.tag -ne $commit -or $state.published -or $args[2] -ne "v$version" -or
-                '--verify-tag' -notin $args -or ($input -join "`n") -cne $notes) { throw 'Unexpected GitHub release.' }
+                '--verify-tag' -notin $args -or '--target' -in $args -or
+                ($input -join "`n") -cne $notes) { throw 'Unexpected GitHub release.' }
             $state.prerelease = '--prerelease' -in $args
             $state.generate = '--generate-notes' -in $args
             $state.published = $true

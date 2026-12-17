@@ -112,7 +112,9 @@ function Publish-GitHubRelease($Version, $Commit, [int] $WaitMinutes = 45) {
         $options = @()
         if ($prerelease) { $options += '--prerelease', '--latest=false' }
         if ($generate) { $options += '--generate-notes' }
-        $notes | gh release create $tag -R $releaseRepository --verify-tag --target $Commit --title "Sharpite $Version" --notes-file - @options
+        # The existing tag pins the commit. An explicit target can require workflow-write
+        # permission if main's workflow files changed while the packages were indexing.
+        $notes | gh release create $tag -R $releaseRepository --verify-tag --title "Sharpite $Version" --notes-file - @options
     }
 
     $release = gh release view $tag -R $releaseRepository --json tagName,isDraft,isPrerelease,body,url | ConvertFrom-Json
