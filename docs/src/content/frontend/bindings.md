@@ -2,12 +2,19 @@
 
 Sharpite generates a JavaScript client and TypeScript declarations from your C# exports. Use a method for an operation, a request when C# needs an answer from a page, and an event to notify subscribers.
 
-| What you need | C# | Page |
+## Choose between JsFunction and Expose
+
+Start with **`[JsFunction]`** for a standalone operation. Choose **`.Expose<IGreeter, Greeter>()`** when several methods belong together or the implementation needs constructor dependencies. Both generate [typed results](#return-typed-values) and support [declared errors](#handle-a-declared-error).
+
+| What you have | What to use in C# | Call from JavaScript or TypeScript |
 | --- | --- | --- |
-| Run C# from a button | `[JsFunction]` or `Expose<T>()` | `await greet(name)` |
-| Ask one window for a value | `window.RequestAsync(...)` | `requests.getTitle.handle(...)` |
-| Notify one window | `window.EmitAsync(...)` | `events.titleRead.on(...)` |
-| Notify all subscribed windows | `app.BroadcastAsync(...)` | `events.titleRead.on(...)` |
+| A public static helper | Put `[JsFunction]` on `Greet`. No registration is needed. | `await greet(name)` |
+| A new service | Use `.Expose<IGreeter, Greeter>()` to register and expose it. | `await greeter.greet(name)` |
+| A service already registered with dependency injection (DI) | Use `.Expose<IGreeter>()` to keep your [factory and lifetime](../getting-started/development.md#choose-the-service-lifetime). | `await greeter.greet(name)` |
+
+**Use one approach per operation.** Exposing `IGreeter` groups its public instance methods under `greeter`. Adding `[JsFunction]` to `IGreeter.Greet` also exports a top-level `greet`. If you use `[JsFunction]` on an instance method, register the method's declaring type with DI so Sharpite can resolve it.
+
+Keep internal helpers off the interface. Use `[JsIgnore]` on an interface method to omit it, `[JsName("welcome")]` on a method to rename it, or `[JsName("greetings")]` on the interface to rename the group. Registering a service in `builder.Services` alone keeps it [private to C#](../getting-started/security.md#limit-calls-into-c).
 
 ## Import the client
 
@@ -19,11 +26,23 @@ import { greet } from '@sharpite/bindings';
 const message = await greet('Alex');
 ```
 
-Use `[JsFunction]` on a public static method for a single export. For services that need dependencies, [register an interface](../getting-started/development.md#register-a-service). Use `[JsIgnore]` to exclude a method or `[JsName("name")]` to choose a different name. Export only the operations your page needs.
+After you [switch the starter to a service](../getting-started/development.md#register-a-service), import the group and call its method instead.
+
+```ts
+import { greeter } from '@sharpite/bindings';
+
+const message = await greeter.greet('Alex');
+```
 
 For a client you can import by relative path, [export the bindings to a directory](../reference/tooling.md#export-bindings-to-a-directory).
 
 ## Make a round trip
+
+| What you need | C# | Page |
+| --- | --- | --- |
+| Ask one window for a value | `window.RequestAsync(...)` | `requests.getTitle.handle(...)` |
+| Notify one window | `window.EmitAsync(...)` | `events.titleRead.on(...)` |
+| Notify all subscribed windows | `app.BroadcastAsync(...)` | `events.titleRead.on(...)` |
 
 Start with a new HTML app. Replace `backend/Program.cs` with the following code. The service asks the main window for its title and broadcasts the reply.
 

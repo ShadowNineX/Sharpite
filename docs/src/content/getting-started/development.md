@@ -98,9 +98,11 @@ dotnet run
 
 ## Register a service
 
-Use `Expose<TService,TImplementation>()` for one instance per connected page. Pass `ServiceLifetime.Singleton` for shared state. Only the contract's public methods are exported. Keep the existing `Expose<TService>()` overload for your own DI factories.
+Use a service to group related methods or inject dependencies through a constructor. For a standalone helper, the starter's `[JsFunction]` is enough. [Compare the two approaches](../frontend/bindings.md#choose-between-jsfunction-and-expose).
 
-In an HTML project named `MyApp`, replace `backend/Program.cs` with the following code. Change the namespace in both C# files if your project has a different name.
+In the HTML starter, `.Expose<IGreeter, Greeter>()` registers `Greeter` with dependency injection and exposes the public instance methods of `IGreeter`. The first type defines the page API. The second supplies the implementation.
+
+Replace `backend/Program.cs` in `MyApp`. Change the namespace in both C# files if your project has a different name.
 
 ```csharp
 using MyApp;
@@ -112,7 +114,7 @@ using var app = SharpiteApp.CreateBuilder(args)
 app.Run();
 ```
 
-Create `backend/Greeter.cs` using your project namespace.
+Replace the contents of `backend/Greetings.cs` so the starter's standalone `[JsFunction]` export goes away. The interface methods need no export attributes.
 
 ```csharp
 namespace MyApp;
@@ -132,11 +134,35 @@ internal sealed class Greeter : IGreeter
 }
 ```
 
-Call it from `frontend/main.js`. The generated service name drops the interface's leading `I`.
+In `frontend/main.js`, change the import from `greet` to `greeter` and call `greeter.greet` in the same button handler. Sharpite drops the leading `I` from `IGreeter` and uses camel case for both names.
 
 ```js
 import { greeter } from '/sharpite/bindings.js';
-console.log(await greeter.greet('Alex'));
+
+const name = /** @type {HTMLInputElement} */ (document.querySelector('#name'));
+const result = /** @type {HTMLParagraphElement} */ (document.querySelector('#result'));
+document.querySelector('#greet')?.addEventListener('click', async () => {
+  result.textContent = await greeter.greet(name.value);
+});
+```
+
+Run `dotnet run` and click **Say hello**. The greeting should still appear. In Vite apps, import `greeter` from `@sharpite/bindings`.
+
+### Choose the service lifetime
+
+By default, each connected page gets its own service instance. Reloading the page creates a new scope. To share one instance across windows, use `.Expose<IGreeter, Greeter>(ServiceLifetime.Singleton)` and import `Microsoft.Extensions.DependencyInjection`.
+
+If you already register the service, use the one-type overload to expose the existing registration. For example, replace the builder setup in `Program.cs` with the following code.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using MyApp;
+using Sharpite;
+
+var builder = SharpiteApp.CreateBuilder(args);
+builder.Services.AddSingleton<IGreeter, Greeter>();
+using var app = builder.Expose<IGreeter>().Build();
+app.Run();
 ```
 
 ## Typed events

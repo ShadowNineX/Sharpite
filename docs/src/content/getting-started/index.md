@@ -21,7 +21,7 @@ In the window, enter your name and click **Say hello**. Change the greeting in `
 
 ## Follow the call
 
-The [starter service](../../../../templates/content/shared/backend/Greetings.cs) exports a C# method. Sharpite generates the JavaScript function `greet` from its name.
+The [starter](../../../../templates/content/shared/backend/Greetings.cs) uses `[JsFunction]` to export one static C# method. Sharpite generates the JavaScript function `greet` from its name.
 
 ```csharp
 [JsFunction]
@@ -37,7 +37,9 @@ const message = await greet('Alex');
 console.log(message); // Hello, Alex!
 ```
 
-Use [service registration](development.md#register-a-service) for methods that need dependency injection. Desktop actions such as opening a file picker also need [window permissions](../desktop/desktop-api.md#give-a-page-the-capabilities-it-needs).
+Keep `[JsFunction]` for standalone functions. To group related methods or inject dependencies, [switch to a service](development.md#register-a-service) with `.Expose<IGreeter, Greeter>()` and call `greeter.greet(name)`. See [how to choose a binding style](../frontend/bindings.md#choose-between-jsfunction-and-expose).
+
+Built-in desktop actions such as opening a file picker also need [window permissions](../desktop/desktop-api.md#give-a-page-the-capabilities-it-needs).
 
 ## Choose a frontend
 
