@@ -23,7 +23,7 @@ internal static class ContractValidator
             }
             foreach (var part in path)
             {
-                if (!Regex.IsMatch(part, @"^[A-Za-z_$][A-Za-z0-9_$]*$", RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1))
+                if (!IsIdentifier(part)
                     || part is "events" or "requests" or "__proto__")
                     throw new InvalidOperationException($"Invalid or reserved JavaScript export name {item.Name}: {FormatLocation(item.Method.Locations.FirstOrDefault())}");
             }
@@ -41,6 +41,42 @@ internal static class ContractValidator
             }
         }
     }
+
+    internal static IReadOnlyCollection<ExportedError> ValidateErrors(IReadOnlyList<ExportedMethod> methods)
+    {
+        var methodExports = methods.Select(method => method.Name.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
+        var errors = new Dictionary<string, ExportedError>(StringComparer.Ordinal);
+        foreach (var error in methods.SelectMany(method => method.Errors))
+        {
+            var name = error.Name;
+            var location = FormatLocation(error.Exception.Locations.FirstOrDefault());
+            if (!IsIdentifier(name) || IsReserved(name) || IsReservedErrorName(name))
+                throw new InvalidOperationException($"Invalid or reserved JavaScript error name '{name}': {location}");
+            if (methodExports.Contains(name))
+                throw new InvalidOperationException($"JavaScript error name '{name}' conflicts with a method or service export: {location}");
+            if (errors.TryGetValue(name, out var previous) &&
+                !SymbolEqualityComparer.Default.Equals(previous.Exception, error.Exception))
+            {
+                var previousLocation = FormatLocation(previous.Exception.Locations.FirstOrDefault());
+                throw new InvalidOperationException($"Duplicate JavaScript error name '{name}': {previousLocation}, {location}");
+            }
+            errors.TryAdd(name, error);
+        }
+        return errors.Values;
+    }
+
+    private static bool IsIdentifier(string name) =>
+        Regex.IsMatch(name, @"\A[A-Za-z_$][A-Za-z0-9_$]*\z", RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+
+    private static bool IsReservedErrorName(string name) =>
+        name is "Error" or "AggregateError" or "EvalError" or "RangeError" or "ReferenceError" or "SyntaxError" or
+            "TypeError" or "URIError" or "ErrorConstructor" or "Array" or "Promise" or "Record" or
+            "any" or "bigint" or "boolean" or "never" or "number" or "object" or "string" or "symbol" or "undefined" or "unknown" or
+            "globalThis" or "then" or "__proto__" or "events" or "requests" or "desktop" or
+            "WindowState" or "AppInfo" or "DesktopPaths" or "DisplayInfo" or
+            "SystemTheme" or "TitleBarTheme" or "WindowBackdrop" or "NotificationResult" or "MenuItem" or
+            "FileDialogOptions" or "FolderDialogOptions" ||
+        name.TrimEnd('_') == "sharpiteDesktop";
 
     internal static void ValidateSignature(IMethodSymbol method)
     {

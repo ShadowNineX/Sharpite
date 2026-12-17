@@ -14,6 +14,7 @@ internal readonly record struct MaximizeRegion(int Left, int Top, int Right, int
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Envelope))]
+[JsonSerializable(typeof(BindingError))]
 [JsonSerializable(typeof(MaximizeRegion))]
 [JsonSerializable(typeof(WindowState))]
 [JsonSerializable(typeof(string[]))]
@@ -141,8 +142,13 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Sharpite binding '{name}' failed ({ex.GetType().Name}).");
-            reply = new("reply", name, key, Error: "call_failed");
+            if (GeneratedBindings.DeclaredError(name, ex) is { } error)
+                reply = new("reply", name, key, error, "binding_error");
+            else
+            {
+                Console.Error.WriteLine($"Sharpite binding '{name}' failed ({ex.GetType().Name}).");
+                reply = new("reply", name, key, Error: "call_failed");
+            }
         }
         post(() =>
         {

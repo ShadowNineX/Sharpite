@@ -6,7 +6,7 @@ internal enum Feature { Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, C
 
 internal static partial class Native
 {
-    internal const int AbiVersion = 3;
+    internal const int AbiVersion = 4;
 
     internal static void EnsureCompatible(Func<int> version)
     {

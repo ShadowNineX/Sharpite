@@ -121,7 +121,7 @@ public sealed class DesktopContractTests
                 replies.Clear();
 
                 var export = Assert.IsType<Export>(owner.ResolveDesktop(method.WireName, document));
-                foreach (var count in new[] { method.Arity - 1, method.Arity + 1 }.Where(n => n >= 0))
+                foreach (var count in new[] { method.RequiredArity - 1, method.Arity + 1 }.Where(n => n >= 0))
                 {
                     var args = JsonSerializer.SerializeToElement(new int[count]);
                     await Assert.ThrowsAsync<ArgumentException>(() => export.Invoke(app.Services, args, token).AsTask());

@@ -8,7 +8,13 @@ internal sealed record BindingContract(
     IReadOnlyList<ExportedMethod> Methods,
     IReadOnlyCollection<INamedTypeSymbol> Messages);
 
-internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Service, string Name, bool Explicit)
+internal sealed record ExportedError(INamedTypeSymbol Exception, ITypeSymbol? Details)
+{
+    internal string Name => Exception.Name;
+}
+
+internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Service, string Name, bool Explicit,
+    IReadOnlyList<ExportedError> Errors)
 {
     // Cancellation comes from the host. It cannot consume a JavaScript argument.
     internal static bool IsCancellationToken(IParameterSymbol parameter) =>

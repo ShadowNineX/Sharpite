@@ -5,6 +5,8 @@ namespace Sharpite;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(DesktopPaths))]
+[JsonSerializable(typeof(FileDialogOptions))]
+[JsonSerializable(typeof(FolderDialogOptions))]
 [JsonSerializable(typeof(AppInfo))]
 [JsonSerializable(typeof(DisplayInfo[]))]
 internal partial class DesktopJson : JsonSerializerContext;
@@ -54,7 +56,8 @@ public sealed partial class Window
         if (!Permits(access)) return null;
         return new(null, true, async (_, args, token) =>
         {
-            if (args.GetArrayLength() != method.Arity) throw new ArgumentException("Invalid argument count.");
+            var count = args.GetArrayLength();
+            if (count < method.RequiredArity || count > method.Arity) throw new ArgumentException("Invalid argument count.");
             return await app.OnUiAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
@@ -69,6 +72,8 @@ public sealed partial class Window
         string Text(int index = 0) => DesktopInput.Text(args[index].GetString() ?? throw new ArgumentException("Expected text."));
         int Number(int index = 0) => args[index].GetInt32();
         bool Flag() => args[0].GetBoolean();
+        FileDialogOptions? FileOptions(int index = 0) => args.GetArrayLength() <= index ? null
+            : args[index].Deserialize(DesktopJson.Default.FileDialogOptions);
         static JsonElement Boolean(bool value) => JsonSerializer.SerializeToElement(value, BridgeJson.Default.Boolean);
         static JsonElement StringResult(string? value) => value is null ? JsonElement.Parse("null")
             : JsonSerializer.SerializeToElement(value, BridgeJson.Default.String);
@@ -116,12 +121,15 @@ public sealed partial class Window
             case "dialogs.confirm":
                 return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.Confirm, Text(), Text(1)).Length != 0,
                     BridgeJson.Default.Boolean);
-            case "dialogs.pickFile": return StringResult(Native.PickFile(Id));
+            case "dialogs.pickFile": return StringResult(Native.Dialog(Id, DialogKind.OpenFile, "Open file", "", FileOptions()).SingleOrDefault());
             case "dialogs.pickFiles":
-                return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.OpenFiles, "Open files", ""),
+                return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.OpenFiles, "Open files", "", FileOptions()),
                     BridgeJson.Default.StringArray);
-            case "dialogs.pickFolder": return StringResult(Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "").SingleOrDefault());
-            case "dialogs.saveFile": return StringResult(Native.Dialog(Id, DialogKind.SaveFile, "Save file", DesktopInput.FileName(Text())).SingleOrDefault());
+            case "dialogs.pickFolder":
+                var folder = args.GetArrayLength() == 0 ? null : args[0].Deserialize(DesktopJson.Default.FolderDialogOptions);
+                return StringResult(Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "", folder).SingleOrDefault());
+            case "dialogs.saveFile": return StringResult(Native.Dialog(Id, DialogKind.SaveFile, "Save file",
+                DesktopInput.FileName(Text()), FileOptions(1)).SingleOrDefault());
             case "clipboard.readText": return StringResult(Native.ReadClipboard());
             case "clipboard.writeText": SharpiteApp.WriteClipboard(Text()); break;
             case "clipboard.clear": SharpiteApp.WriteClipboard(null); break;

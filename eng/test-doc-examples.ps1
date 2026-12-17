@@ -27,8 +27,27 @@ dotnet new sharpite -n MyApp --frontend html -o $app --no-update-check --no-rest
 $section = 'Make a round trip'
 Set-Content "$app/backend/Program.cs" (Get-GuideExample 'frontend/bindings' $section 'csharp')
 Set-Content "$app/backend/PageTools.cs" (Get-GuideExample 'frontend/bindings' $section 'csharp' 1)
+Set-Content "$app/backend/Profiles.cs" (Get-GuideExample 'frontend/bindings' 'Handle a declared error' 'csharp')
 Set-Content "$app/frontend/main.js" (Get-GuideExample 'frontend/bindings' $section 'js')
 Set-Content "$app/frontend/index.html" (Get-GuideExample 'frontend/bindings' $section 'html')
 dotnet build $app -warnaserror
 node "$PSScriptRoot/../web/node_modules/typescript/bin/tsc" -p "$app/frontend/jsconfig.json"
-Write-Host 'PASS: Interactive Razor and C# round-trip examples from the published guides.'
+$windows = "$OutputDirectory/WindowsExample"
+dotnet new sharpite -n WindowsExample --frontend html -o $windows --no-update-check --no-restore
+Set-Content "$windows/backend/Program.cs" (Get-GuideExample 'desktop/desktop-api' 'Multiple windows' 'csharp')
+Set-Content "$windows/backend/Commands.cs" @"
+using Sharpite;
+internal static class Commands
+{
+    internal static async Task Import(SharpiteApp app)
+    {
+$(Get-GuideExample 'desktop/desktop-api' 'File pickers' 'csharp')
+    }
+    internal static void Settings(SharpiteApp app)
+    {
+$(Get-GuideExample 'desktop/desktop-api' 'Multiple windows' 'csharp' 1)
+    }
+}
+"@
+dotnet build $windows -warnaserror
+Write-Host 'PASS: Razor, round-trip bindings, declared errors, multiple windows and file picker examples.'

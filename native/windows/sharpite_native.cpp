@@ -1423,8 +1423,9 @@ static void dialogReply(void *ctx, sp_reply_fn reply, int status,
   reply(ctx, status, "text/plain", s.empty() ? nullptr : s.data(),
         static_cast<int>(s.size()));
 }
-void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
-               sp_reply_fn reply) {
+void sp_dialog_ex(int id, int kind, const char *title, const char *text,
+                  const char *directory, const char *extensions, void *ctx,
+                  sp_reply_fn reply) {
   auto it = windows.find(id);
   HWND owner = it == windows.end() ? nullptr : it->second->hwnd;
   if (!owner || quitting) {
@@ -1442,7 +1443,7 @@ void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
   if (kind == SP_SAVE_FILE)
     hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
                           IID_PPV_ARGS(&dialog));
-  else if (kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDER)
+  else if (kind == SP_OPEN_FILE || kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDER)
     hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                           IID_PPV_ARGS(&dialog));
   else {
@@ -1456,8 +1457,10 @@ void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
   DWORD options = 0;
   dialog->GetOptions(&options);
   options |= FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM;
+  if (kind == SP_OPEN_FILE || kind == SP_OPEN_FILES)
+    options |= FOS_FILEMUSTEXIST;
   if (kind == SP_OPEN_FILES)
-    options |= FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST;
+    options |= FOS_ALLOWMULTISELECT;
   if (kind == SP_OPEN_FOLDER)
     options |= FOS_PICKFOLDERS;
   dialog->SetOptions(options);
@@ -1465,6 +1468,43 @@ void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
     dialog->SetTitle(wide(title).c_str());
   if (kind == SP_SAVE_FILE && text && *text)
     dialog->SetFileName(wide(text).c_str());
+  if (directory && *directory) {
+    ComPtr<IShellItem> folder;
+    auto path = wide(directory);
+    DWORD attributes = GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE
+                           ? INVALID_FILE_ATTRIBUTES
+                           : GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr,
+                                              IID_PPV_ARGS(&folder))))
+      dialog->SetFolder(folder.Get());
+  }
+  if (kind != SP_OPEN_FOLDER && extensions && *extensions) {
+    std::wstring pattern;
+    std::wstring ext = wide(extensions);
+    size_t start = 0;
+    while (start < ext.size()) {
+      auto end = ext.find(L',', start);
+      auto part = ext.substr(start, end - start);
+      if (!part.empty()) {
+        if (!pattern.empty())
+          pattern += L";";
+        pattern += L"*." + part;
+      }
+      if (end == std::wstring::npos)
+        break;
+      start = end + 1;
+    }
+    if (!pattern.empty()) {
+      auto label = L"Files (" + pattern + L")";
+      COMDLG_FILTERSPEC filter = {label.c_str(), pattern.c_str()};
+      if (FAILED(dialog->SetFileTypes(1, &filter))) {
+        dialogReply(ctx, reply, 500);
+        return;
+      }
+    }
+  }
   hr = dialog->Show(owner);
   if (FAILED(hr)) {
     dialogReply(ctx, reply,
@@ -1502,6 +1542,10 @@ void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
   }
   dialogReply(ctx, reply, 200, path);
   CoTaskMemFree(path);
+}
+void sp_dialog(int id, int kind, const char *title, const char *text, void *ctx,
+               sp_reply_fn reply) {
+  sp_dialog_ex(id, kind, title, text, nullptr, nullptr, ctx, reply);
 }
 void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
   if (!OpenClipboard(nullptr)) {
@@ -1794,21 +1838,6 @@ void sp_alert(int id, const char *title, const char *body) {
   MessageBoxW(i->second->hwnd, wide(body).c_str(), wide(title).c_str(), MB_OK);
 }
 void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
-  wchar_t path[32768] = {};
-  OPENFILENAMEW of = {sizeof(of)};
-  auto i = windows.find(id);
-  if (i == windows.end() || quitting) {
-    reply(ctx, 500, nullptr, nullptr, 0);
-    return;
-  }
-  of.hwndOwner = i->second->hwnd;
-  of.lpstrFile = path;
-  of.nMaxFile = 32768;
-  of.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-  if (GetOpenFileNameW(&of)) {
-    auto s = utf8(path);
-    reply(ctx, 200, "text/plain", s.data(), static_cast<int>(s.size()));
-  } else
-    reply(ctx, 204, "text/plain", nullptr, 0);
+  sp_dialog_ex(id, SP_OPEN_FILE, nullptr, nullptr, nullptr, nullptr, ctx, reply);
 }
 }

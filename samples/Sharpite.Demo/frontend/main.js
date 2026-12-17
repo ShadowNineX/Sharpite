@@ -1,4 +1,4 @@
-import { desktop, greet, demoService, events, requests, isSmokeTest, completeSmokeTest } from "./sharpite/bindings.js";
+import { desktop, greet, GreetingError, demoService, events, requests, isSmokeTest, completeSmokeTest } from "./sharpite/bindings.js";
 
 document.body.classList.toggle("transparent", location.search === "?transparent");
 
@@ -18,7 +18,12 @@ events.pulse.on(({ source }) => {
 });
 document.querySelector("form").onsubmit = async event => {
   event.preventDefault();
-  show("greeting", await greet(name()));
+  try { show("greeting", await greet(name())); }
+  catch (error) {
+    if (!(error instanceof GreetingError)) throw error;
+    show("greeting", error.message);
+    element(error.details).focus();
+  }
 };
 element("read").onclick = async () => show("selection", "C# received “" + await demoService.readSelection() + "”");
 element("pulse").onclick = () => demoService.sendPulse();
@@ -65,6 +70,16 @@ async function checkRoundTrip() {
   if (!(await desktop.files.acceptsDrops())) throw new Error("File drops were not enabled");
   if (!["light", "dark", "unknown"].includes(await desktop.theme.get())) throw new Error("Invalid theme");
   if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
+  const paths = await desktop.paths.get();
+  for (const key of ["downloads", "music", "videos"]) {
+    if (paths[key] !== null && typeof paths[key] !== "string") throw new Error("Invalid path response");
+  }
+  try {
+    await greet(" ");
+    throw new Error("Expected a declared error");
+  } catch (error) {
+    if (!(error instanceof GreetingError) || error.code !== "name_required" || error.details !== "name") throw error;
+  }
   const args = await desktop.activation.getInitialArguments();
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
   if (!args.includes("--borderless") && (info.platform === "windows" || args.includes("--chromium"))) {

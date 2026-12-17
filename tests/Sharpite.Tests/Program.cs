@@ -12,6 +12,11 @@ namespace Sharpite.Tests;
 /// <summary>Exercises the managed host without starting a native UI.</summary>
 public sealed class ManagedRuntimeTests
 {
+    private sealed class MissingFiles(string[] files) : JsException<string[]>("missing", "Pick another file.", files)
+    {
+        public override string Message => "Internal diagnostics must stay on the host.";
+    }
+    private sealed class Unreadable() : JsException<JsonElement>("bad_data", "Cannot read.", default);
 
     static ManagedRuntimeTests()
     {
@@ -19,6 +24,11 @@ public sealed class ManagedRuntimeTests
         GeneratedBindings.Method("test.explicit", null, true, (sp, args, ct) => ValueTask.FromResult(JsonSerializer.SerializeToElement("explicit")));
         GeneratedBindings.Method("test.scope", typeof(DisposableService), false, (sp, args, ct) => { _ = sp.GetRequiredService<DisposableService>(); return ValueTask.FromResult(Json("null")); });
         GeneratedBindings.Method("test.cancel", null, true, (sp, _, token) => sp.GetRequiredService<CancellationProbe>().RunAsync(token));
+        foreach (var name in new[] { "test.declared", "test.private" })
+            GeneratedBindings.Method(name, null, true, (_, _, _) => throw new MissingFiles(["one.zip"]));
+        GeneratedBindings.Error<MissingFiles, string[]>("test.declared", "MissingFiles", Info<string[]>());
+        GeneratedBindings.Method("test.unreadable", null, true, (_, _, _) => throw new Unreadable());
+        GeneratedBindings.Error<Unreadable, JsonElement>("test.unreadable", "Unreadable", Info<JsonElement>());
         GeneratedBindings.Event<TestEvent>("test.event", Info<TestEvent>());
         GeneratedBindings.Request<TestRequest, string>("test.request", Info<TestRequest>(), Info<string>());
     }
@@ -44,6 +54,34 @@ public sealed class ManagedRuntimeTests
         return (new Document(services, exposed, grants, "doc-1", action => actions.Enqueue(action),
             json => sent.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), clock), sent);
     }
+    /// <summary>Only a method's own declared errors can carry public details to its caller.</summary>
+    [Fact]
+    public async Task DeclaredErrorsAreScopedAndAlwaysSettle()
+    {
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var (doc, sent) = Create(services, new HashSet<Type>());
+        try
+        {
+            doc.Receive(new("invoke", "test.declared", 1, Json("[]")));
+            var reply = await Next(sent);
+            Assert.Equal("binding_error", reply.Error);
+            var data = reply.Data!.Value;
+            Assert.Equal("MissingFiles", data.GetProperty("type").GetString());
+            Assert.Equal("missing", data.GetProperty("code").GetString());
+            Assert.Equal("Pick another file.", data.GetProperty("message").GetString());
+            Assert.Equal("one.zip", data.GetProperty("details")[0].GetString());
+            Assert.Equal(4, data.EnumerateObject().Count());
+            foreach (var name in new[] { "test.private", "test.unreadable" })
+            {
+                doc.Receive(new("invoke", name, 2, Json("[]")));
+                var failure = await Next(sent);
+                Assert.Equal("call_failed", failure.Error);
+                Assert.Null(failure.Data);
+            }
+        }
+        finally { await doc.EndAsync(); }
+    }
+
     /// <summary>Checks explicit exports, DI exposure and per-origin grants.</summary>
     [Fact]
     public async Task ExportsAndPermissions()

@@ -11,7 +11,9 @@ internal sealed class BindingGenerator(CSharpEmitter host, ClientEmitter client)
     internal BindingFiles Generate(BindingContract contract)
     {
         ContractValidator.ValidateExports(contract);
+        var errors = ContractValidator.ValidateErrors(contract.Methods);
         client.WriteDesktop(contract.Framework, contract.Methods);
+        foreach (var error in errors) client.WriteError(error);
         foreach (var export in contract.Methods)
         {
             ContractValidator.ValidateSignature(export.Method);

@@ -33,6 +33,7 @@ const examples = {
   },
   paths: {
     get: [[], { home: '/example', desktop: null, documents: '/example/docs', pictures: null,
+      downloads: '/example/downloads', music: null, videos: null,
       appData: '/example/data', localAppData: null, temp: '/example/tmp' }],
   },
   screen: {
@@ -58,8 +59,10 @@ const examples = {
   },
   dialogs: {
     alert: [['Document', 'Changes saved'], null], confirm: [['Exit', 'Close the editor?'], false],
-    pickFile: [[], null], pickFiles: [[], ['one.txt', 'two.txt']], pickFolder: [[], '/example/docs'],
-    saveFile: [['draft.md'], '/example/docs/draft.md'],
+    pickFile: [[{ title: 'Import', extensions: ['zip'], initialDirectory: '/example/downloads' }], null],
+    pickFiles: [[{ extensions: ['txt', 'md'] }], ['one.txt', 'two.txt']],
+    pickFolder: [[{ initialDirectory: null }], '/example/docs'],
+    saveFile: [['draft.md', { title: 'Save as', extensions: ['md'] }], '/example/docs/draft.md'],
   },
   clipboard: { readText: [[], 'Δ'], writeText: [['Line 1\nLine 2'], null], clear: noArgs },
   browser: { openUrl: [['https://example.invalid/path?query=test'], null] },

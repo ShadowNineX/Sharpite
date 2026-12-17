@@ -252,14 +252,6 @@ public sealed partial class Window
     /// <param name="title">Alert title.</param>
     /// <param name="text">Alert body.</param>
     public void Alert(string title, string text) => app.Post(() => Native.sp_alert(Id, title, text));
-    /// <summary>Shows a native file picker.</summary>
-    /// <returns>The selected path, or <see langword="null"/> if cancelled.</returns>
-    public async Task<string?> PickFileAsync()
-    {
-        string? path = null;
-        await app.DispatchAsync(() => path = Native.PickFile(Id)).ConfigureAwait(false);
-        return path;
-    }
     /// <summary>Emits an event to this window if its current document is subscribed and permitted.</summary>
     /// <typeparam name="T">Generated event payload type.</typeparam>
     /// <param name="payload">Event data.</param>

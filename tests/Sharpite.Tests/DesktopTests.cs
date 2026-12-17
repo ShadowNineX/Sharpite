@@ -201,6 +201,9 @@ public sealed class DesktopTests
         var paths = new DesktopPaths(null, null, null, null, null, null, "tmp");
         var json = JsonSerializer.SerializeToElement(paths, DesktopJson.Default.DesktopPaths);
         Assert.Equal(JsonValueKind.Null, json.GetProperty("documents").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("downloads").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("music").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("videos").ValueKind);
         Assert.Equal("tmp", json.GetProperty("temp").GetString());
     }
 }

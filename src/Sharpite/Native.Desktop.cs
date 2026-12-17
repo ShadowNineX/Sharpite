@@ -9,7 +9,7 @@ internal enum WindowControl
     MinSize, MaxSize, Zoom, Back, Forward, Print
 }
 
-internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm }
+internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm, OpenFile }
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeWindowInfo
@@ -28,7 +28,8 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     internal static partial int sp_inspect(int id, out NativeWindowInfo info);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial void sp_dialog(int id, DialogKind kind, string title, string text, nint context,
+    private static partial void sp_dialog_ex(int id, DialogKind kind, string title, string text,
+        string? directory, string? extensions, nint context,
         delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
 
     [LibraryImport(Library)]
@@ -40,8 +41,13 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_url(string url);
 
-    internal static string[] Dialog(int id, DialogKind kind, string title, string text) =>
-        ReadStrings(context => sp_dialog(id, kind, DesktopInput.Text(title), DesktopInput.Text(text), context, &OnText));
+    internal static string[] Dialog(int id, DialogKind kind, string title, string text, FolderDialogOptions? options = null)
+    {
+        var directory = options?.ValidateDirectory();
+        var extensions = (options as FileDialogOptions)?.Filter(kind);
+        return ReadStrings(context => sp_dialog_ex(id, kind, DesktopInput.Text(options?.Title ?? title),
+            DesktopInput.Text(text), directory, extensions, context, &OnText));
+    }
 
     internal static string? ReadClipboard() => ReadStrings(context => sp_clipboard_read(context, &OnText)).SingleOrDefault();
 

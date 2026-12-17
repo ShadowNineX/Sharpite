@@ -12,6 +12,8 @@ internal static class TypeScriptTypes
     {
         if (t.TypeKind is TypeKind.TypeParameter or TypeKind.Pointer or TypeKind.FunctionPointer or TypeKind.Error or TypeKind.Dynamic)
             throw new InvalidOperationException($"Unsupported contract type {t}.");
+        if (t is INamedTypeSymbol n && n.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            return Format(n.TypeArguments[0], stack) + " | null";
         if (t.NullableAnnotation == NullableAnnotation.Annotated) return Format(t.WithNullableAnnotation(NullableAnnotation.NotAnnotated), stack) + " | null";
         if (t is IArrayTypeSymbol array)
         {
@@ -19,8 +21,6 @@ internal static class TypeScriptTypes
             return array.ElementType.SpecialType == SpecialType.System_Byte
                 ? "string" : "Array<" + Format(array.ElementType, stack) + ">";
         }
-        if (t is INamedTypeSymbol n && n.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return Format(n.TypeArguments[0], stack) + " | null";
-
         var primitive = t.SpecialType switch
         {
             SpecialType.System_String or SpecialType.System_Char or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Decimal => "string",
@@ -31,7 +31,7 @@ internal static class TypeScriptTypes
         if (primitive != null) return primitive;
         if (t.ToDisplayString() is "System.Guid" or "System.DateTimeOffset" or "System.DateTime" or
             "System.DateOnly" or "System.TimeOnly" or "System.TimeSpan" or "System.Uri") return "string";
-        if (t.SpecialType == SpecialType.System_Object) return "unknown";
+        if (t.SpecialType == SpecialType.System_Object || t.ToDisplayString() == "System.Text.Json.JsonElement") return "unknown";
         if (t.TypeKind == TypeKind.Enum) return FormatEnum(t);
         if (t is not INamedTypeSymbol named || t.SpecialType != SpecialType.None)
             throw new InvalidOperationException($"Unsupported contract type {t}.");

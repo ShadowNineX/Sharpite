@@ -14,7 +14,7 @@ var builder = SharpiteApp.CreateBuilder(args)
     .Expose<IDemoService>();
 if (args.Contains("--smoke"))
     builder.MainWindow(window => window.Profile("smoke")
-        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle | DesktopAccess.WindowManagement)
+        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle | DesktopAccess.WindowManagement | DesktopAccess.Paths)
         .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })
             .Separator().Checkbox("Checked", true, _ => { }).Disabled("Disabled"))));
 if (args.Contains("--transparent"))
@@ -44,6 +44,9 @@ if (args.Contains("--smoke"))
     _ = Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ => app.Quit());
 }
 app.Run();
+
+/// <summary>Reports the field that needs a value before the app can greet the user.</summary>
+public sealed class GreetingError() : JsException<string>("name_required", "Enter a name.", "name");
 
 /// <summary>Desktop actions available to the demo page.</summary>
 public interface IDemoService
@@ -86,8 +89,9 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
     /// <summary>Format a greeting for the name entered on the page.</summary>
     /// <param name="name">Name from the form.</param>
     /// <returns>A greeting with surrounding whitespace removed from the name.</returns>
-    [JsFunction]
-    public static string Greet(string name) => $"Hello, {name.Trim()}!";
+    [JsFunction, JsThrows<GreetingError>]
+    public static string Greet(string name) => string.IsNullOrWhiteSpace(name)
+        ? throw new GreetingError() : $"Hello, {name.Trim()}!";
 
     /// <summary>Check whether the app was launched for the automated round trip.</summary>
     [JsFunction]

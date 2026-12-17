@@ -34,9 +34,4 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     internal static partial NotificationResult sp_notify(string title, string body);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_alert(int id, string title, string body);
-    [LibraryImport(Library)]
-    private static partial void sp_pick_file(int id, nint context,
-        delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
-
-    internal static string? PickFile(int id) => ReadStrings(context => sp_pick_file(id, context, &OnText)).SingleOrDefault();
 }

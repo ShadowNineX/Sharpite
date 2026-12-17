@@ -22,6 +22,10 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'reply' },
     { ...call, kind: 'reply', error: 42 },
     { ...call, kind: 'reply', error: 'failed', data: 'ambiguous' },
+    { ...call, kind: 'reply', error: 'binding_error' },
+    { ...call, kind: 'reply', error: 'binding_error', data: { type: 'MissingFiles', code: 'missing', message: 'Bad' } },
+    { ...call, kind: 'reply', error: 'binding_error', data: { type: 'MissingFiles', message: 'Bad' } },
+    { ...call, kind: 'reply', error: 'binding_error', data: { type: 'MissingFiles', code: 'bad', message: 'Bad', stack: 'private' } },
     { ...call, kind: 'reply', id: '1', data: true },
     { ...call, kind: 'request', id: 0, data: {} },
     { ...call, kind: 'request', id: 1.5, data: {} },
@@ -61,6 +65,7 @@ function createBridge(razor = false) {
   const bridge = context as typeof context & {
     __sharpite: {
       invoke(name: string, args: unknown[]): Promise<unknown>;
+      isBindingError(error: unknown): boolean;
       on(name: string, handler: () => void): () => void;
       once(name: string, handler: (data: unknown) => void): () => void;
       handle(name: string, handler: () => unknown): () => void;
@@ -105,6 +110,15 @@ describe('Chromium transport', () => {
 });
 
 describe('bundled webview bridge', () => {
+  it('rejects with public details for a declared C# error', async () => {
+    const { receive, reply, result, client } = createBridge();
+    const data = { type: 'MissingFiles', code: 'missing', message: 'Choose a file.', details: ['one.zip'] };
+    receive(JSON.stringify({ ...reply, error: 'binding_error', data }));
+    await expect(result).rejects.toMatchObject({ name: data.type, code: data.code, message: data.message, details: data.details });
+    expect(client.isBindingError(await result.catch(error => error))).toBe(true);
+    expect(client.isBindingError(Object.assign(new Error(data.message), data, { name: data.type }))).toBe(false);
+  });
+
   it('unsubscribes a one-shot handler before a reentrant event and supports early cancellation', async () => {
     const { client, receive, reply, result, postMessage } = createBridge();
     const fire = () => receive(JSON.stringify({ kind: 'event', name: 'pulse', id: 0, documentId: reply.documentId, data: 7 }));

@@ -764,24 +764,7 @@ SP void sp_alert(int id, const char *title, const char *body) {
   gtk_widget_destroy(d);
 }
 SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
-  SharpiteWindow *w = lookup(id);
-  if (!w || quitting) {
-    reply(ctx, 500, NULL, NULL, 0);
-    return;
-  }
-  GtkWidget *d = gtk_file_chooser_dialog_new(
-      "Open", w ? GTK_WINDOW(w->window) : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
-      "Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT, NULL);
-  if (run_dialog(d, w) == GTK_RESPONSE_ACCEPT) {
-    char *p = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
-    if (p)
-      reply(ctx, 200, "text/plain", p, (int)strlen(p));
-    else
-      reply(ctx, 500, NULL, NULL, 0);
-    g_free(p);
-  } else
-    reply(ctx, 204, NULL, NULL, 0);
-  gtk_widget_destroy(d);
+  sp_dialog_ex(id, SP_OPEN_FILE, "Open", NULL, NULL, NULL, ctx, reply);
 }
 SP int sp_control(int id, int command, int a, int b, const char *text) {
   SharpiteWindow *w = lookup(id);
@@ -923,8 +906,9 @@ SP int sp_inspect(int id, sp_window_info *out) {
   }
   return 1;
 }
-SP void sp_dialog(int id, int kind, const char *title, const char *text,
-                  void *ctx, sp_reply_fn reply) {
+SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
+                     const char *directory, const char *extensions,
+                     void *ctx, sp_reply_fn reply) {
   SharpiteWindow *w = lookup(id);
   GtkWindow *parent = w ? GTK_WINDOW(w->window) : NULL;
   if (!parent || quitting) {
@@ -941,7 +925,7 @@ SP void sp_dialog(int id, int kind, const char *title, const char *text,
     reply(ctx, result == GTK_RESPONSE_OK ? 200 : 204, NULL, NULL, 0);
     return;
   }
-  if (kind < SP_OPEN_FILES || kind > SP_SAVE_FILE) {
+  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FILE) {
     reply(ctx, 500, NULL, NULL, 0);
     return;
   }
@@ -952,6 +936,31 @@ SP void sp_dialog(int id, int kind, const char *title, const char *text,
   GtkWidget *d = gtk_file_chooser_dialog_new(
       title ? title : "", parent, action, "Cancel", GTK_RESPONSE_CANCEL,
       kind == SP_SAVE_FILE ? "Save" : "Open", GTK_RESPONSE_ACCEPT, NULL);
+  if (directory && *directory) {
+    char *folder = g_filename_from_utf8(directory, -1, NULL, NULL, NULL);
+    if (folder && g_file_test(folder, G_FILE_TEST_IS_DIR))
+      gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), folder);
+    g_free(folder);
+  }
+  if (kind != SP_OPEN_FOLDER && extensions && *extensions) {
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gchar **parts = g_strsplit(extensions, ",", -1);
+    for (gchar **part = parts; *part; part++) {
+      GString *pattern = g_string_new("*.");
+      for (const char *c = *part; *c; c++) {
+        if (g_ascii_isalpha(*c))
+          g_string_append_printf(pattern, "[%c%c]", g_ascii_tolower(*c), g_ascii_toupper(*c));
+        else
+          g_string_append_c(pattern, *c);
+      }
+      if (**part)
+        gtk_file_filter_add_pattern(filter, pattern->str);
+      g_string_free(pattern, TRUE);
+    }
+    g_strfreev(parts);
+    gtk_file_filter_set_name(filter, extensions);
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), filter);
+  }
   if (kind == SP_OPEN_FILES)
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
   if (kind == SP_SAVE_FILE) {
@@ -975,6 +984,10 @@ SP void sp_dialog(int id, int kind, const char *title, const char *text,
   } else
     reply(ctx, 204, NULL, NULL, 0);
   gtk_widget_destroy(d);
+}
+SP void sp_dialog(int id, int kind, const char *title, const char *text,
+                  void *ctx, sp_reply_fn reply) {
+  sp_dialog_ex(id, kind, title, text, NULL, NULL, ctx, reply);
 }
 SP void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
   char *text =

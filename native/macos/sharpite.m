@@ -3,6 +3,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <UserNotifications/UserNotifications.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #include <string.h>
@@ -647,22 +648,7 @@ SP void sp_alert(int windowId, const char *title, const char *body) {
   w.dialog = nil;
 }
 SP void sp_pick_file(int windowId, void *ctx, sp_reply_fn reply) {
-  SPWindow *w = windows[@(windowId)];
-  if (!w || quitting || w.dialog) {
-    reply(ctx, 500, NULL, NULL, 0);
-    return;
-  }
-  NSOpenPanel *panel = NSOpenPanel.openPanel;
-  panel.canChooseFiles = YES;
-  panel.canChooseDirectories = NO;
-  w.dialog = panel;
-  NSModalResponse response = [panel runModal];
-  w.dialog = nil;
-  if (response == NSModalResponseOK) {
-    const char *path = panel.URL.path.UTF8String;
-    reply(ctx, 200, "text/plain", path, (int)strlen(path));
-  } else
-    reply(ctx, 204, NULL, NULL, 0);
+  sp_dialog_ex(windowId, SP_OPEN_FILE, "Open", NULL, NULL, NULL, ctx, reply);
 }
 SP int sp_control(int windowId, int command, int a, int b, const char *text) {
   SPWindow *w = windows[@(windowId)];
@@ -779,8 +765,9 @@ SP int sp_inspect(int windowId, sp_window_info *out) {
   out->can_forward = w.view.canGoForward;
   return 1;
 }
-SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
-                  void *ctx, sp_reply_fn reply) {
+SP void sp_dialog_ex(int windowId, int kind, const char *title, const char *text,
+                     const char *directory, const char *extensions,
+                     void *ctx, sp_reply_fn reply) {
   SPWindow *w = windows[@(windowId)];
   if (!w || quitting || w.dialog) {
     reply(ctx, 500, NULL, NULL, 0);
@@ -798,7 +785,7 @@ SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
     reply(ctx, response == NSAlertFirstButtonReturn ? 200 : 204, NULL, NULL, 0);
     return;
   }
-  if (kind < SP_OPEN_FILES || kind > SP_SAVE_FILE) {
+  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FILE) {
     reply(ctx, 500, NULL, NULL, 0);
     return;
   }
@@ -809,10 +796,31 @@ SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
       panel.nameFieldStringValue = str(text);
   } else {
     NSOpenPanel *open = NSOpenPanel.openPanel;
-    open.canChooseFiles = kind == SP_OPEN_FILES;
+    open.canChooseFiles = kind == SP_OPEN_FILES || kind == SP_OPEN_FILE;
     open.canChooseDirectories = kind == SP_OPEN_FOLDER;
     open.allowsMultipleSelection = kind == SP_OPEN_FILES;
     panel = open;
+  }
+  if (directory && *directory) {
+    NSString *folder = str(directory);
+    BOOL isDirectory = NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:folder isDirectory:&isDirectory] && isDirectory)
+      panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+  }
+  if (kind != SP_OPEN_FOLDER && extensions && *extensions) {
+    NSArray<NSString *> *parts = [str(extensions) componentsSeparatedByString:@","];
+    if (@available(macOS 11.0, *)) {
+      NSMutableArray<UTType *> *types = [NSMutableArray array];
+      for (NSString *extension in parts) {
+        UTType *type = [UTType typeWithFilenameExtension:extension];
+        if (type)
+          [types addObject:type];
+      }
+      if (types.count)
+        panel.allowedContentTypes = types;
+    } else {
+      panel.allowedFileTypes = parts;
+    }
   }
   panel.title = str(title);
   w.dialog = panel;
@@ -831,6 +839,10 @@ SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
     else
       reply(ctx, 500, NULL, NULL, 0);
   }
+}
+SP void sp_dialog(int windowId, int kind, const char *title, const char *text,
+                  void *ctx, sp_reply_fn reply) {
+  sp_dialog_ex(windowId, kind, title, text, NULL, NULL, ctx, reply);
 }
 SP void sp_clipboard_read(void *ctx, sp_reply_fn reply) {
   NSString *value =

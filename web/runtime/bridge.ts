@@ -42,6 +42,7 @@ interface PendingCall {
   const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   let documentId = newDocumentId();
   const pending = new Map<number, PendingCall>();
+  const bindingErrors = new WeakSet<Error>();
   const subscriptions = new Map<string, Map<Callback, symbol>>();
   const requests = new Map<string, Callback>();
   let nextId = 0;
@@ -66,7 +67,12 @@ interface PendingCall {
       if (!call || call.name !== name) return;
       pending.delete(id);
       clearTimeout(call.timer);
-      if ("error" in message) call.reject(new Error(message.error));
+      if ("error" in message && "data" in message) {
+        const { type, code, message: description, details } = message.data;
+        const failure = Object.assign(new Error(description), { name: type, code, details });
+        bindingErrors.add(failure);
+        call.reject(failure);
+      } else if ("error" in message) call.reject(new Error(message.error));
       else call.resolve(message.data);
     } else if (kind === "event") {
       // Listeners registered while dispatching start with the next event.
@@ -112,6 +118,7 @@ interface PendingCall {
     };
   };
   Object.defineProperty(globalThis, "__sharpite", { value: Object.freeze({
+    isBindingError(error: Error) { return bindingErrors.has(error); },
     invoke(name: string, args: unknown[]) {
       return new Promise((resolve, reject) => {
         if (pending.size >= 256) return reject(new Error("too_many_calls"));

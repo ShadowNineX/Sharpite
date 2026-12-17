@@ -1,32 +1,33 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using Microsoft.CodeAnalysis;
 
 namespace Sharpite.Generator;
 
 internal static class JsDocumentation
 {
-    internal static string Format(IMethodSymbol method, IReadOnlyList<IParameterSymbol> parameters, string indent)
+    internal static string Format(ExportedMethod export, string indent)
     {
-        var xml = method.GetDocumentationCommentXml();
-        if (string.IsNullOrWhiteSpace(xml)) return "";
-        XElement? root;
-        try { root = XDocument.Parse(xml).Root; }
-        catch (XmlException) { return ""; }
-        if (root is null) return "";
+        var xml = export.Method.GetDocumentationCommentXml();
+        XElement? root = null;
+        if (!string.IsNullOrWhiteSpace(xml))
+        {
+            try { root = XDocument.Parse(xml).Root; }
+            catch (XmlException) { }
+        }
 
         var lines = new List<string>();
-        var summary = DocumentationText(root.Element("summary"));
+        var summary = DocumentationText(root?.Element("summary"));
         if (summary.Length != 0) lines.Add(summary);
-        foreach (var (parameter, name) in JavaScriptNames.ParameterNames(parameters))
+        foreach (var (parameter, name) in JavaScriptNames.ParameterNames(export.Parameters))
         {
-            var element = root.Elements("param").FirstOrDefault(p => (string?)p.Attribute("name") == parameter.Name);
+            var element = root?.Elements("param").FirstOrDefault(p => (string?)p.Attribute("name") == parameter.Name);
             var description = DocumentationText(element);
             if (description.Length != 0) lines.Add($"@param {name} {description}");
         }
-        var returns = DocumentationText(root.Element("returns"));
+        var returns = DocumentationText(root?.Element("returns"));
         if (returns.Length != 0) lines.Add("@returns " + returns);
+        foreach (var error in export.Errors) lines.Add($"@throws {{{error.Name}}}");
         if (lines.Count == 0) return "";
         return indent + "/**\n" + string.Concat(lines.Select(line => indent + " * " + line + "\n")) + indent + " */\n";
     }

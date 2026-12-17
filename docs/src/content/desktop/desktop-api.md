@@ -1,6 +1,6 @@
 # Desktop APIs
 
-[Developer guide](../getting-started/development.md) · [Security and permissions](../getting-started/security.md) · [Window styling](../getting-started/development.md#custom-windows)
+[Multiple windows](#multiple-windows) · [File pickers](#file-pickers) · [Security and permissions](../getting-started/security.md) · [Window styling](../getting-started/development.md#custom-windows)
 
 Sharpite exposes desktop features in C# through `SharpiteApp` and `Window`. A local HTML, Vite or Razor document can also use a generated `desktop` client. Calls use the permissions of the window that made the request. Window controls target that window. The separate `WindowManagement` and `AppLifecycle` grants let a page manage other windows or the entire app.
 
@@ -77,8 +77,8 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `WebView` | `webView.setZoom(percent)`, `webView.zoomIn()`, `webView.zoomOut()`, `webView.resetZoom()` | `SetZoom`, `ZoomIn`, `ZoomOut`, `ResetZoom`. Use 25–500 percent. |
 | `WebView` | `webView.goBack()`, `webView.goForward()`, `webView.reload()`, `webView.print()` | `GoBack`, `GoForward`, `Reload`, `Print` |
 | `Dialogs` | `dialogs.alert(title, message)`, `dialogs.confirm(title, message)` | `Alert`, `ConfirmAsync`. Cancel returns false. |
-| `Dialogs` | `dialogs.pickFile()`, `dialogs.pickFiles()`, `dialogs.pickFolder()` | `PickFileAsync`, `PickFilesAsync`, `PickFolderAsync`. Cancel returns null for a single path or an empty array for multiple paths. |
-| `Dialogs` | `dialogs.saveFile(suggestedName)` | `SaveFileAsync` returns a destination or null. Pass a filename without a directory. Saving the contents is up to the app. |
+| `Dialogs` | `dialogs.pickFile(options?)`, `dialogs.pickFiles(options?)`, `dialogs.pickFolder(options?)` | `PickFileAsync`, `PickFilesAsync`, `PickFolderAsync`. Cancel returns null for a single path or an empty array for multiple paths. |
+| `Dialogs` | `dialogs.saveFile(suggestedName, options?)` | `SaveFileAsync` returns a destination or null. Pass a filename without a directory. Saving the contents is up to the app. |
 | `ClipboardRead` | `clipboard.readText()` | `app.ReadClipboardTextAsync()` returns text or null. |
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
@@ -88,13 +88,45 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `AppLifecycle` | `app.show()`, `app.hide()`, `app.quit()` | `app.Show()`, `app.Hide()`, `app.Quit()` affect the whole application. |
 | `WindowManagement` | `windows.list()`, `windows.focus(name)`, `windows.close(name)` | `app.ListWindowNames()`, `app.FocusWindow(name)`, `app.CloseWindow(name)` address local windows only. |
 | `WindowManagement` | `windows.open(name, page, title, width, height)` | `app.OpenLocalWindow(...)` on the UI thread or `await app.OpenLocalWindowAsync(...)` from any thread opens a [display-only viewer](#managing-local-windows). |
-| `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
+| `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, downloads, music, pictures, videos, application data, local application data and temporary directories. Unconfigured folders can be null. |
 
 ### Notification feedback
 
 On Windows, set `AssemblyTitle` and [the app icon](../getting-started/development.md#app-icon) in your project file. Keep the SDK apphost enabled. Launch through `dotnet run` or `sharpite dev` so the shell sees your app's identity. Running `dotnet MyApp.dll` directly can show **.NET Host** as the sender. Without a tray, Sharpite creates a temporary notification icon.
 
 `NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. `desktop.notifications.show()` rejects when submission is unavailable. `desktop.notifications.send(title, message)` resolves to `submitted`, `bannerMayBeHidden` or `unavailable`. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.
+
+## File pickers
+
+To let the user choose a ZIP, pass an extension filter and the system's Downloads location. The OS chooses where to start when the directory is missing or unavailable. Sharpite never creates the folder.
+
+```csharp
+var archive = await app.MainWindow.PickFileAsync(new FileDialogOptions
+{
+    Title = "Import a backup",
+    InitialDirectory = app.Paths.Downloads,
+    Extensions = ["zip"]
+});
+if (archive is null) return;
+```
+
+For a local page, grant `DesktopAccess.Dialogs`. Add `DesktopAccess.Paths` only if the page needs to look up directories itself.
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const { downloads } = await desktop.paths.get();
+const archive = await desktop.dialogs.pickFile({
+  title: 'Import a backup',
+  initialDirectory: downloads,
+  extensions: ['zip'],
+});
+if (archive !== null) console.log(archive);
+```
+
+`pickFiles` and `saveFile` take the same options. Pass a filename first when saving, for example `desktop.dialogs.saveFile('backup.zip', { extensions: ['zip'] })`. Use `desktop.dialogs.pickFolder({ initialDirectory: downloads })` or `app.MainWindow.PickFolderAsync(new FolderDialogOptions { InitialDirectory = app.Paths.Downloads })` to pick a directory.
+
+Use an absolute local path for the starting folder. Pass extensions such as `['jpg', 'png']`, without wildcards, or omit the list to show all files. The picker groups the extensions into one filter. Check the selected file and its contents before importing it. Native filters guide selection and users may still enter a filename manually.
 
 ## Desktop integration
 
@@ -164,6 +196,34 @@ Local development sessions report script errors and unhandled rejections. Use `b
 
 `RecoverWebViews(n)` permits up to `n` recreations per window name during this process. Recovery starts a fresh document from the window configuration. Persist unsaved changes separately. The default budget is zero. When the budget is exhausted the host exits with a failure code.
 
+## Multiple windows
+
+Each named window has its own native frame, page and desktop permissions. To open two windows at launch, configure both before `Build()`. This example uses the HTML starter with an extra `frontend/settings.html` file.
+
+```csharp
+using Sharpite;
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .MainWindow(w => w.Title("Editor"))
+    .Window("settings", w => w.Title("Settings").Size(720, 520).Navigate("/settings.html"))
+    .Build();
+app.Run();
+```
+
+To open Settings only when requested, omit the `.Window(...)` line. In a menu command or a service with an injected `SharpiteApp app`, run the lookup and creation together on the UI thread. Selecting Settings twice brings the existing window forward.
+
+```csharp
+app.Dispatch(() =>
+{
+    if (!app.FocusWindow("settings"))
+        app.OpenWindow("settings", w => w.Title("Settings").Size(720, 520).Navigate("/settings.html"));
+});
+```
+
+In a single-page app use `Navigate("/#/settings")` and render that route in your frontend. Use `app.TryGetWindow` to [send a request or event](../frontend/bindings.md) to one window, `app.BroadcastAsync` to reach subscribers and `app.CloseWindow("settings")` to request a close.
+
+For a button in JavaScript, expose a C# method containing the command above when the new window needs bindings or interactive Razor. The built-in [`desktop.windows.open`](#managing-local-windows) creates a display-only viewer.
+
 ## Window lifetime
 
 Configure initial placement with `Position(x, y)` or `Center()`. The last call wins. Other initial options include `MinSize`, `MaxSize`, `AlwaysOnTop`, `Resizable`, `Fullscreen`, `Borderless` and `TransparentBackground`. A window that can hide itself needs a way to show itself again, such as a tray menu.
@@ -178,11 +238,11 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
 
-### Customize the tray menu
-
 ### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.
+
+### Customize the tray menu
 
 ```csharp
 builder.UseTray(tray => tray

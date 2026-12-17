@@ -38,7 +38,7 @@ internal sealed record Contract(string Name, JsonTypeInfo Payload, JsonTypeInfo?
 
 /// <summary>Registration surface used by the generated module initializer.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public static class GeneratedBindings
+public static partial class GeneratedBindings
 {
     private static readonly Dictionary<string, Export> Methods = new(StringComparer.Ordinal);
     private static readonly Dictionary<Type, Contract> Contracts = [];

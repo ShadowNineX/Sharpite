@@ -165,7 +165,7 @@ public static class SharpiteDesktopNativeTest
         try
         {
             Directory.CreateDirectory(directory);
-            Equal("ABI version", Export<Version>(library, "sp_abi_version")(), 3);
+            Equal("ABI version", Export<Version>(library, "sp_abi_version")(), 4);
             // Test real native shells without loading a webview or a CEF child.
             Equal("select shell mode", Export<Version>(library, "sp_chromium_mode")(), 1);
             Equal("initialize", init(events, assets), 1);

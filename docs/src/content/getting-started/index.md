@@ -68,4 +68,4 @@ Sharpite uses the system webview by default. Windows uses WebView2, Linux uses W
 
 ## Next steps
 
-[Ask the page for a value from C#](../frontend/bindings.md#make-a-round-trip), [build a custom title bar](development.md#custom-windows) or [publish your app](../reference/publishing.md). For setup and API questions, [ask in Discussions](https://github.com/ShadowNineX/Sharpite/discussions/new?category=q-a).
+[Open a second window](../desktop/desktop-api.md#multiple-windows), [build a custom title bar](development.md#custom-windows), [handle typed errors](../frontend/bindings.md#handle-a-declared-error) or [publish your app](../reference/publishing.md). For setup and API questions, [ask in Discussions](https://github.com/ShadowNineX/Sharpite/discussions/new?category=q-a).

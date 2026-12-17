@@ -9,6 +9,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal string Group { get; } = Name[..Name.IndexOf('.')];
     internal string WireName { get; } = Prefix + Name;
     internal int Arity { get; } = Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1;
+    internal int RequiredArity => Parameters.Contains("?:", StringComparison.Ordinal) ? Arity - 1 : Arity;
 
     internal static readonly (string Name, string Callback, string Type)[] Events =
     [
@@ -49,10 +50,10 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("webView.goBack"), new("webView.goForward"), new("webView.reload"), new("webView.print"),
         new("dialogs.alert", "title: string, message: string"),
         new("dialogs.confirm", "title: string, message: string", "boolean"),
-        new("dialogs.pickFile", Result: "string | null"),
-        new("dialogs.pickFiles", Result: "string[]"),
-        new("dialogs.pickFolder", Result: "string | null"),
-        new("dialogs.saveFile", "suggestedName: string", "string | null"),
+        new("dialogs.pickFile", "options?: FileDialogOptions", "string | null"),
+        new("dialogs.pickFiles", "options?: FileDialogOptions", "string[]"),
+        new("dialogs.pickFolder", "options?: FolderDialogOptions", "string | null"),
+        new("dialogs.saveFile", "suggestedName: string, options?: FileDialogOptions", "string | null"),
         new("clipboard.readText", Result: "string | null"),
         new("clipboard.writeText", "text: string"),
         new("clipboard.clear"),

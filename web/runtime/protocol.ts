@@ -10,7 +10,11 @@ const strict = { additionalProperties: false };
 // contract determines the payload type for a call, request or event.
 const hostMessage = Type.Union([
   Type.Object({ ...call, kind: Type.Literal('reply'), data: Type.Unknown() }, strict),
-  Type.Object({ ...call, kind: Type.Literal('reply'), error: nonEmpty }, strict),
+  Type.Object({
+    ...call, kind: Type.Literal('reply'), error: Type.Literal('binding_error'),
+    data: Type.Object({ type: nonEmpty, code: nonEmpty, message: Type.String(), details: Type.Unknown() }, strict),
+  }, strict),
+  Type.Object({ ...call, kind: Type.Literal('reply'), error: Type.String({ minLength: 1, pattern: '^(?!binding_error$)' }) }, strict),
   Type.Object({ ...call, kind: Type.Literal('request'), data: Type.Unknown() }, strict),
   Type.Object({
     documentId: nonEmpty, kind: Type.Literal('maximize-hover'), id: Type.Literal(0),

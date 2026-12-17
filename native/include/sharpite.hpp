@@ -43,7 +43,7 @@ enum sp_event_kind {
   SP_CONTEXT = 20, // id=window, value=menu item index in decimal
   SP_OPEN_URL = 21 // id=0, value=macOS application URL
 };
-#define SP_ABI_VERSION 3
+#define SP_ABI_VERSION 4
 SP int sp_abi_version(void);
 #if defined(_WIN32) || defined(__linux__)
 // Select a native container without initializing the system webview.
@@ -109,10 +109,14 @@ SP int sp_displays(int id, void *ctx, sp_display_fn reply);
 // text, 500 for failure. Alert and confirm use text as the dialog body,
 // save uses it as a suggested filename. Confirm returns 200 for acceptance.
 enum sp_dialog_kind {
-  SP_OPEN_FILES = 1, SP_OPEN_FOLDER, SP_SAVE_FILE, SP_CONFIRM
+  SP_OPEN_FILES = 1, SP_OPEN_FOLDER, SP_SAVE_FILE, SP_CONFIRM, SP_OPEN_FILE
 };
 SP void sp_dialog(int id, int kind, const char *title, const char *text,
                   void *ctx, sp_reply_fn reply);
+// Optional absolute UTF-8 directory and comma-separated bare extensions.
+SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
+                     const char *directory, const char *extensions, void *ctx,
+                     sp_reply_fn reply);
 SP void sp_clipboard_read(void *ctx, sp_reply_fn reply);
 SP int sp_clipboard_write(const char *text); // NULL clears the clipboard
 SP int sp_open_url(const char *url); // absolute http(s) URL checked by host

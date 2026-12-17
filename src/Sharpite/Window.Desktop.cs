@@ -189,20 +189,6 @@ public sealed partial class Window
     /// <summary>Shows the webview print dialog for the current page.</summary>
     public void Print() => app.Dispatch(() => Control(WindowControl.Print));
 
-    /// <summary>Shows an open dialog and returns the chosen paths or an empty array on cancellation.</summary>
-    public Task<string[]> PickFilesAsync(string title = "Open files") =>
-        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFiles, title, ""));
-
-    /// <summary>Returns a selected folder path or null on cancellation.</summary>
-    public Task<string?> PickFolderAsync(string title = "Choose a folder") =>
-        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFolder, title, "").SingleOrDefault());
-
-    /// <summary>Asks for a destination path. The caller writes the file. Returns null on cancellation.</summary>
-    /// <param name="suggestedName">Optional file name without a directory.</param>
-    /// <param name="title">Dialog title.</param>
-    public Task<string?> SaveFileAsync(string suggestedName = "", string title = "Save file") =>
-        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.SaveFile, title, DesktopInput.FileName(suggestedName)).SingleOrDefault());
-
     /// <summary>Shows a native confirmation dialog. Cancellation returns false.</summary>
     public Task<bool> ConfirmAsync(string title, string message) =>
         app.OnUiAsync(() => Native.Dialog(Id, DialogKind.Confirm, title, message).Length != 0);

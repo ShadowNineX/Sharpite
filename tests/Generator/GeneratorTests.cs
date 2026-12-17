@@ -90,7 +90,18 @@ public sealed partial class GeneratorTests
     [Fact]
     public async Task GeneratedCSharpCompilesAndRuns()
     {
-        var fixture = await Generate(Contract);
+        var fixture = await Generate(Contract + "\n" + TypedErrorContract + "\n" + """
+            namespace Other {
+                /// <summary>A result with the same simple name as error details in another namespace.</summary>
+                /// <param name="Id">A project id.</param>
+                public sealed record InspectFailure(int Id);
+                /// <summary>Exports a result with an overlapping DTO name.</summary>
+                public static class Results {
+                    /// <summary>Reads the result.</summary>
+                    [JsFunction] public static InspectFailure GetResult() => new(42);
+                }
+            }
+            """);
         Assert.Equal(0, fixture.Result.ExitCode);
         var project = $"""
             <Project Sdk="Microsoft.NET.Sdk">

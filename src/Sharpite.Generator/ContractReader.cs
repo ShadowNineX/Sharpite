@@ -17,6 +17,9 @@ internal static class ContractReader
             ?? throw new InvalidOperationException("The Sharpite builder type is missing.");
         var eventType = framework.GetTypeByMetadataName("Sharpite.IEvent");
         var requestType = framework.GetTypeByMetadataName("Sharpite.IRequest`1");
+        var throwsAttribute = framework.GetTypeByMetadataName("Sharpite.JsThrowsAttribute`1");
+        var exceptionType = framework.GetTypeByMetadataName("Sharpite.JsException");
+        var detailedExceptionType = framework.GetTypeByMetadataName("Sharpite.JsException`1");
         var methods = new List<ExportedMethod>();
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var messages = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -48,15 +51,56 @@ internal static class ContractReader
                         ? type.Name[1..] : type.Name);
                 foreach (var member in ExposedMethods(type))
                 {
-                    methods.Add(new(member, type, prefix + "." + ExportName(member), false));
+                    AddMethod(member, type, prefix + "." + ExportName(member), false);
                 }
             }
             foreach (var decl in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
                 if (model.GetDeclaredSymbol(decl) is IMethodSymbol m && Has(m, "JsFunctionAttribute"))
-                    methods.Add(new(m, m.IsStatic ? null : m.ContainingType, ExportName(m), true));
+                    AddMethod(m, m.IsStatic ? null : m.ContainingType, ExportName(m), true);
         }
 
         return new(framework, requestType, methods, messages);
+
+        void AddMethod(IMethodSymbol method, INamedTypeSymbol? service, string name, bool explicitExport)
+        {
+            var errors = new List<ExportedError>();
+            foreach (var attribute in method.GetAttributes())
+            {
+                if (attribute.AttributeClass is not { } applied ||
+                    !SymbolEqualityComparer.Default.Equals(applied.OriginalDefinition, throwsAttribute))
+                    continue;
+
+                if (applied.TypeArguments[0] is not INamedTypeSymbol exception)
+                    throw new InvalidOperationException($"JsThrows on {method} requires a public sealed JsException.");
+                if (!errors.Any(error => SymbolEqualityComparer.Default.Equals(error.Exception, exception)))
+                    errors.Add(ReadError(method, exception, exceptionType, detailedExceptionType));
+            }
+            methods.Add(new(method, service, name, explicitExport, errors));
+        }
+    }
+
+    private static ExportedError ReadError(IMethodSymbol method, INamedTypeSymbol exception,
+        INamedTypeSymbol? exceptionType, INamedTypeSymbol? detailedExceptionType)
+    {
+        if (exception.IsSealed && !exception.IsGenericType && IsPublic(exception))
+        {
+            for (var current = exception.BaseType; current is not null; current = current.BaseType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, detailedExceptionType))
+                    return new(exception, current.TypeArguments[0]);
+                if (SymbolEqualityComparer.Default.Equals(current, exceptionType))
+                    return new(exception, null);
+            }
+        }
+
+        throw new InvalidOperationException($"JsThrows on {method} requires a public sealed, non-generic JsException subclass: {exception}.");
+    }
+
+    private static bool IsPublic(INamedTypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.ContainingType)
+            if (current.DeclaredAccessibility != Accessibility.Public) return false;
+        return true;
     }
 
     private static IEnumerable<IMethodSymbol> ExposedMethods(INamedTypeSymbol type)

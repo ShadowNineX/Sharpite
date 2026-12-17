@@ -102,6 +102,61 @@ button?.addEventListener('click', async () => {
 
 Run `dotnet run` and click **Read title**. The window displays **C# received My notebook**. Change the HTML title, save and try again. The generated client exposes `ReadAsync` as `read` and the C# property `Title` as `title`.
 
+## Return typed values
+
+Return the value from C# directly. Sharpite handles JSON on the wire and generates the client from your method signature.
+
+| C# return type | TypeScript call result |
+| --- | --- |
+| `bool` or `Task<bool>` | `Promise<boolean>` |
+| `string?` | `Promise<string \| null>` |
+| `List<string>` | `Promise<Array<string>>` |
+| `Task<Server[]>` for `record Server(string Name, bool Online)` | `Promise<Array<{ name: string; online: boolean }>>` |
+| `JsonElement` | `Promise<unknown>` |
+
+A method that returns a serialized string gives the client a string. Prefer one method per operation when the return shape varies by command. Use `JsonElement` for genuinely dynamic data and narrow it before reading fields. Sharpite represents `long`, `ulong` and `decimal` as strings to preserve precision.
+
+## Handle a declared error
+
+Add a public, sealed exception for a failure the page can handle. Declare it on each exported method that can report it. For `Expose<IService, Service>()`, put the attribute on the interface method.
+
+```csharp
+using Sharpite;
+
+namespace MyApp;
+
+public sealed record FieldIssue(string Field);
+
+public sealed class ValidationError(string field)
+    : JsException<FieldIssue>("required", "Enter a name.", new FieldIssue(field));
+
+public static class Profiles
+{
+    [JsFunction, JsThrows<ValidationError>]
+    public static bool CanSave(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ValidationError("name");
+        return true;
+    }
+}
+```
+
+The generated client rejects the promise with a `ValidationError` instance. Use `instanceof` to narrow the caught value. TypeScript then knows the shape of `details`.
+
+```ts
+import { canSave, ValidationError } from '@sharpite/bindings';
+
+try {
+  const allowed = await canSave('');
+  console.log(allowed);
+} catch (error) {
+  if (!(error instanceof ValidationError)) throw error;
+  console.log(error.code, error.message, error.details.field);
+}
+```
+
+Derive from `JsException` without a type parameter when you only need a code and message. A method can declare several errors. Unexpected exceptions still reject with `call_failed`. Sharpite sends only the declared class name, code, message and details. Keep secrets out of those fields, including when you [grant a remote origin access](../getting-started/security.md).
+
 ## Manage subscriptions
 
 In a component, save the functions returned by `on` and `handle`. Call them when the component unmounts. For a single notification, use `once`. Its return value cancels the subscription if the event hasn't arrived yet.

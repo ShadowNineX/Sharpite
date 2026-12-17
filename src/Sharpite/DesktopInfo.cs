@@ -55,7 +55,17 @@ public sealed record AppInfo(string Name, string Version, string Platform, strin
 /// <param name="LocalAppData">Per-user local application data root.</param>
 /// <param name="Temp">Temporary files directory.</param>
 public sealed record DesktopPaths(string? Home, string? Desktop, string? Documents, string? Pictures,
-    string? AppData, string? LocalAppData, string Temp);
+    string? AppData, string? LocalAppData, string Temp)
+{
+    /// <summary>The user's configured Downloads directory, if available.</summary>
+    public string? Downloads { get; init; }
+
+    /// <summary>The user's music library, if configured.</summary>
+    public string? Music { get; init; }
+
+    /// <summary>The user's video library, if configured.</summary>
+    public string? Videos { get; init; }
+}
 
 public sealed partial class SharpiteApp
 {
@@ -66,7 +76,12 @@ public sealed partial class SharpiteApp
     public DesktopPaths Paths => new(Folder(Environment.SpecialFolder.UserProfile),
         Folder(Environment.SpecialFolder.DesktopDirectory), Folder(Environment.SpecialFolder.MyDocuments),
         Folder(Environment.SpecialFolder.MyPictures), Folder(Environment.SpecialFolder.ApplicationData),
-        Folder(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath());
+        Folder(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath())
+    {
+        Downloads = UserDirectories.Downloads(),
+        Music = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Music) : Folder(Environment.SpecialFolder.MyMusic),
+        Videos = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Videos) : Folder(Environment.SpecialFolder.MyVideos)
+    };
 
     private static string? Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } path ? path : null;
