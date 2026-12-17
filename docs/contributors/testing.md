@@ -13,7 +13,22 @@ pwsh ./eng/test-razor-interop.ps1
 pwsh ./eng/test-chromium.ps1
 ```
 
-For fast checks after the first build, run `dotnet test --solution Sharpite.slnx --no-build`, `bun run --cwd web check` and `bun run --cwd web test`. A generated project should also pass a clean [package installation](nuget.md) outside the checkout.
+For fast checks after the first build, run `dotnet test --solution Sharpite.slnx --no-build`, `bun run --cwd web check` and `bun run --cwd web test`. A generated project should also pass a clean [package installation](../src/content/getting-started/nuget.md) outside the checkout.
+
+## Targeted regression checks
+
+After a Debug solution build and the demo dependency install, run `pwsh -NoProfile -File ./eng/test-doctor.ps1`. The script uses a temporary app under `artifacts/doctor`. It checks SDK selection, the host webview, all three demo frontends, missing Vite dependencies, icon precedence, binding refresh and recovery, and a headless Debug session with a compiler error, a correction and a nonzero app exit.
+
+After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost, forwards a spaced argument and URL, delays its JS subscriptions and checks delivery on both sides. The check uses an isolated profile and never registers a protocol.
+
+To test the framework from a [source build](building.md), run these commands from the repository root.
+
+```sh
+dotnet run --project samples/Sharpite.RazorInteropDemo
+pwsh -File eng/test-razor-interop.ps1
+```
+
+The test builds the app, runs the TypeScript and Svelte checks, opens a desktop window and exits automatically. It checks initial props, one callback per click, updates without replacing the child, removal, stale clicks and remounts in all six directions. Use `dotnet run --project samples/Sharpite.RazorInteropDemo -- --smoke` to run the same interactions through Vite. With a matching Chromium bundle already built, use `pwsh -File eng/test-razor-interop.ps1 -Chromium`.
 
 ## Sonda quality checks
 
@@ -21,7 +36,7 @@ Run `bash eng/quality.sh` on Linux x64 with curl, sha256sum and jq. The script v
 
 ## What runs automatically
 
-The [desktop contract](../src/Sharpite/DesktopContract.cs) is the inventory for generated methods and events. Check the [permission tests](../tests/Sharpite.Tests/FeatureTests.cs), [lifetime tests](../tests/Sharpite.Tests/LifetimeTests.cs), [desktop regressions](../tests/Sharpite.Tests/DesktopReliabilityTests.cs) and [generator tests](../tests/Generator). Contract checks cover names, types and routing. A native operation needs its own runtime check.
+The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory for generated methods and events. Check the [permission tests](../../tests/Sharpite.Tests/FeatureTests.cs), [lifetime tests](../../tests/Sharpite.Tests/LifetimeTests.cs), [desktop regressions](../../tests/Sharpite.Tests/DesktopReliabilityTests.cs) and [generator tests](../../tests/Generator). Contract checks cover names, types and routing. A native operation needs its own runtime check.
 
 | Feature | Automated evidence | Extra check on a real desktop |
 | --- | --- | --- |
@@ -42,6 +57,6 @@ The [desktop contract](../src/Sharpite/DesktopContract.cs) is the inventory for 
 
 Windows x64 and Linux x64 run the desktop workflow. The hosted Linux desktop uses Xvfb with D-Bus. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
 
-The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium, transparent Chromium surfaces and Native AOT Razor remain outside the supported combinations. The [desktop reliability review](desktop-review.md) records earlier manual checks and [desktop API guide](desktop-api.md) lists platform-specific behavior.
+The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium, transparent Chromium surfaces and Native AOT Razor remain outside the supported combinations. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
 
 For manual verification, record the exact revision, OS, CPU, display server, scale, backend and result for each action. Mark unavailable hardware or untested interactions explicitly. Keep real user data out of fixtures and avoid changing a personal desktop's startup, protocol registrations or clipboard.

@@ -4,7 +4,7 @@
 
 Build a small app that reads a theme from C#, then use it to prove each additional feature. The first engineering risk is whether the native host can identify who sent a message. The first developer milestone is opening a plain HTML app and calling C# without writing any bridge code.
 
-Each milestone ends with a runnable example or a repeatable check. The [implementation status](implementation.md) records the current test coverage and outstanding platform checks.
+Each milestone ends with a runnable example or a repeatable check. The [implementation status](../src/content/reference/implementation.md) records the current test coverage and outstanding platform checks.
 
 ## Desktop API and tooling milestone
 
@@ -13,9 +13,9 @@ The current goal is a system-webview desktop framework that developers can use f
 | Area | Implementation | Remaining qualification |
 | --- | --- | --- |
 | Host reliability | ABI check before initialization, tray Open recreates the main window, cancellation on shutdown, opt-in renderer recovery and local error events | Force a renderer failure on each desktop and verify recovery with unsaved application state. |
-| Desktop features | [C# and typed JS/TS](desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. | Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. Keep OS-specific limits visible. |
-| App distribution | [Protocol declarations](activation.md) for packaging and a Windows startup shortcut that verifies its target | Verify installed protocol activation and sign-in on disposable desktops. |
-| Everyday workflow | [Doctor, compiler errors and binding watch](tooling.md) plus developer tools and frontend error reporting | Exercise project and package workflows on each supported RID. |
+| Desktop features | [C# and typed JS/TS](../src/content/desktop/desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. | Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. Keep OS-specific limits visible. |
+| App distribution | [Protocol declarations](../src/content/desktop/activation.md) for packaging and a Windows startup shortcut that verifies its target | Verify installed protocol activation and sign-in on disposable desktops. |
+| Everyday workflow | [Doctor, compiler errors and binding watch](../src/content/reference/tooling.md) plus developer tools and frontend error reporting | Exercise project and package workflows on each supported RID. |
 | CI | Windows and Linux test all four demos, generated bindings, local packages and publish variants. macOS compiles the native adapter for both architectures. | Qualify interactive macOS behavior on Intel and Apple Silicon before calling it supported. |
 
 ## Build order
@@ -95,13 +95,13 @@ Steps 4 and 5 can proceed together. Start the Razor and AOT experiments in step 
 
 **Build.** Add the Vite template and `@sharpite/vite`. Resolve the generated client and declarations, bind the development server to the current session, and invalidate changed imports. Stage only production assets on publish. Keep the HTML template independent.
 
-**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. The [Razor Interop demo](razor-interop.md) also tests embedding in both directions.
+**Example.** Run a TypeScript settings page, then use the same generated service in React, Vue and Svelte projects. These are standalone Vite apps. The [Razor Interop demo](../src/content/frontend/razor-interop.md) also tests embedding in both directions.
 
 **Exit check.** Verify module updates, fallback reloads, C# contract changes and type checking. An occupied port or exited server must never grant bindings to another listener. Restart the C# host twice and check that one Vite server remains. Stop the session and verify cleanup. Launch the published app with the network disconnected and no Node.js runtime.
 
 ## Desktop features
 
-The [desktop API reference](desktop-api.md) lists implemented controls and remaining framework gaps.
+The [desktop API reference](../src/content/desktop/desktop-api.md) lists implemented controls and remaining framework gaps.
 
 **Build.** Deliver multiple windows, native menus, file and message dialogs, notifications and [the configurable system tray](plan.md#desktop-app-lifetime). Route actions to the correct window. Keep platform-specific capability failures visible to the app.
 
@@ -169,8 +169,8 @@ Keep the following work separate from the desktop v1 release. Each row gives the
 
 | Work | Prerequisite | First proof |
 | --- | --- | --- |
-| [Bundled Chromium](chromium.md) | Native shell, verified CEF runtime, separate helper | Windows and Linux x64 preview runs the four demos, including Vite development and published output. Qualify remote navigation, platform-specific controls and macOS distribution. |
-| [Razor Interop](razor-interop.md) | Interactive Razor and Vite hosts | All six combinations exercise typed props, callbacks, updates and remounts. Next, qualify complex forms, framework-specific HMR and automated component type generation. |
+| [Bundled Chromium](../src/content/desktop/chromium.md) | Native shell, verified CEF runtime, separate helper | Windows and Linux x64 preview runs the four demos, including Vite development and published output. Qualify remote navigation, platform-specific controls and macOS distribution. |
+| [Razor Interop](../src/content/frontend/razor-interop.md) | Interactive Razor and Vite hosts | All six combinations exercise typed props, callbacks, updates and remounts. Next, qualify complex forms, framework-specific HMR and automated component type generation. |
 | Desktop installers | Verified per-RID publish output | Package, sign and test a clean install, upgrade and removal per OS. Record native prerequisites and data preservation. |
 | Automatic updates | Signed release artifacts and a versioning policy | Verify update metadata and artifacts, reject a damaged package, interrupt an update, and demonstrate recovery to a working version. |
 | Android | Portable contracts and document lifetime separate from desktop UI | Enable an optional Android target in the same project, reuse the page and service, handle activity recreation and test [WebView sender identity](https://developer.android.com/reference/androidx/webkit/WebViewCompat.WebMessageListener). Desktop builds must still work without the mobile workload. |

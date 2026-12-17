@@ -1,6 +1,8 @@
-# Sharpite desktop preview
+# Implementation notes
 
-[Developer guide](development.md) · [Product decisions](plan.md) · [Technical design](architecture.md) · [Release checks](roadmap.md) · [Desktop review](desktop-review.md)
+This snapshot predates the 0.1.1 release. For current supported behavior, see [platform support](../src/content/reference/implementation.md).
+
+[Developer guide](../src/content/getting-started/development.md) · [Product decisions](plan.md) · [Technical design](architecture.md) · [Release checks](roadmap.md) · [Desktop review](desktop-review.md)
 
 ## What runs today
 
@@ -11,13 +13,13 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 | Windows x64 | The HTML, Vite, Razor and Razor Interop demo windows pass automated WebView2 smoke tests. External HTML assets and Native AOT HTML and Vite publishes also pass. |
 | Linux x64 | All four WebKitGTK demos pass in Ubuntu under WSLg. Hosted Ubuntu CI also tests external HTML assets and Native AOT HTML and Vite publishes under Xvfb. The GTK tray requires an X11 tray manager. On Wayland the app keeps normal window-close behavior. |
 | macOS | The workflow compiles the adapter for Intel and Apple Silicon. Interactive testing on both remains a release check. |
-| Desktop APIs | [C# and generated JS/TS controls](desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
+| Desktop APIs | [C# and generated JS/TS controls](../src/content/desktop/desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
 | Razor | Interactive components run in the app process through Blazor WebView. The smoke test clicks a DOM button and verifies the component rerenders. Use a regular managed publish. The Windows Native AOT experiment emitted trimming and dynamic-code warnings in Blazor WebView and JS interop, then failed the interactive check. A Razor AOT publish reports `SHARPITE001`. |
-| [Chromium preview](chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and Razor Interop apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
-| [Razor Interop](razor-interop.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
+| [Chromium preview](../src/content/desktop/chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and Razor Interop apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
+| [Razor Interop](../src/content/frontend/razor-interop.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
 | Later releases | Android, installers and updates remain on the roadmap. |
 
-See [desktop integration](desktop-api.md#desktop-integration) for app identity, activation, profiles, native menus, permissions, window state, diagnostics and the platform support table. The [tooling guide](tooling.md) covers project checks and binding regeneration.
+See [desktop integration](../src/content/desktop/desktop-api.md#desktop-integration) for app identity, activation, profiles, native menus, permissions, window state, diagnostics and the platform support table. The [tooling guide](../src/content/reference/tooling.md) covers project checks and binding regeneration.
 
 ## Building and testing
 
@@ -34,7 +36,7 @@ Run each command separately. The desktop demo exercises a generated C# greeting,
 
 For a two-window routing check, run `dotnet run --project samples/Sharpite.Demo -- --smoke --no-tray --two-windows`. The test changes the URL fragment, attempts a blocked navigation, visits a second page and goes Back. It then closes one window during startup and opens a preview. It broadcasts an event, sends another event to the preview and asks each window for its own count and last event.
 
-The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.ps1 -Test -Pack -PublishTests` on Windows and Linux. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
+The [desktop workflow](../../.github/workflows/desktop.yml) runs `pwsh ./eng/build.ps1 -Test -Pack -PublishTests` on Windows and Linux. Linux CI runs under D-Bus and Xvfb with software rendering. Locally, use a graphical session. For a WSLg installation with GPU errors, try `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `LIBGL_ALWAYS_SOFTWARE=1`.
 
 - Run `dotnet test --solution Sharpite.slnx --no-build` after building to exercise the xUnit v3 suites through Microsoft.Testing.Platform. They cover permissions, document lifetime, requests, events, external assets, generated C# and JS, strict TypeScript and compiler diagnostics.
 - Repository projects emit XML documentation. Missing public XML comments fail the build with `CS1591`. An xUnit fixture verifies the failure and the successful documented build.
@@ -43,7 +45,7 @@ The [desktop workflow](../.github/workflows/desktop.yml) runs `pwsh ./eng/build.
 
 ## App layout and bindings
 
-Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. The template choices are `dotnet new sharpite -n MyApp --frontend html`, `--frontend vite`, `--frontend react`, `--frontend vue`, `--frontend svelte`, `--frontend razor` and `--frontend razor-interop`. Install the local template package with `dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg` first. Configure the local NuGet feed for the new app. For Vite and Razor Interop apps, run `bun install` in `frontend/` to use the included plugin archive.
+Keep one app project at the root, C# in `backend/` and the UI in `frontend/`. Install the templates with `dotnet new install Sharpite.Templates` and [choose a frontend](../src/content/getting-started/development.md#choose-a-frontend). Vite-based projects include the matching plugin archives. Run `bun install --cwd frontend` inside the new project before the first launch.
 
 A Debug `dotnet run` launches the package's development session. The `sharpite dev` tool calls that same path. Plain HTML edits reload the view, Vite owns frontend HMR and C# or Razor source edits rebuild and restart the app. A restart loses in-memory state. IDE debugging through the handoff needs separate verification.
 
@@ -59,7 +61,7 @@ builder.Expose<ISettings>()
 
 `UseTray()` supplies Open and Quit and hides the main window on close when a tray is available. `Menu(...)` replaces the full menu. It may omit either or both items. Supply a way to restore or exit if you hide the window.
 
-`[JsFunction]` exports one method. `Expose<T>()` exposes a registered service contract. Use `[JsIgnore]` or `[JsName("name")]` for exceptions. A Roslyn build tool writes C# dispatchers, JSON metadata, JavaScript and TypeScript declarations. Editor declarations go to `obj/Sharpite/types/bindings.d.ts`. An `IEvent` carries a typed notification and an `IRequest<TResult>` asks the targeted frontend for a result. See the [demo service](../samples/Sharpite.Demo/backend/Program.cs) and [frontend](../samples/Sharpite.Demo/frontend/main.js) for both directions.
+`[JsFunction]` exports one method. `Expose<T>()` exposes a registered service contract. Use `[JsIgnore]` or `[JsName("name")]` for exceptions. A Roslyn build tool writes C# dispatchers, JSON metadata, JavaScript and TypeScript declarations. Editor declarations go to `obj/Sharpite/types/bindings.d.ts`. An `IEvent` carries a typed notification and an `IRequest<TResult>` asks the targeted frontend for a result. See the [demo service](../../samples/Sharpite.Demo/backend/Program.cs) and [frontend](../../samples/Sharpite.Demo/frontend/main.js) for both directions.
 
 Each generated permission name must identify a single method, event or request. If two declarations claim the same name, the build reports both locations. Use a distinct `[JsFunction("name")]` or rename the message type. The generator models inherited public properties, nullable values, conditional omissions and renamed JSON enum members. Flags enums, recursive DTOs, custom JSON converters and nonstandard number handling require a simpler boundary type.
 
@@ -77,4 +79,4 @@ Local pages use intercepted resources. Remote content starts without bridge acce
 | `-p:SharpiteObfuscateJavaScript=true` | During Release publish, rename local identifiers with Rolldown. The Vite starters include this build tool. For HTML, run `bun add -d rolldown` in `frontend/`. Dynamic scope can make a file ineligible. |
 | `-p:SharpiteMinifyHtmlCss=true` | Apply conservative whitespace trimming to HTML and CSS during Release publish. |
 
-Native AOT and both transforms are off by default. Local packs include only the adapters present in `artifacts/native/<rid>/`. A multi-platform distribution needs the native outputs from each supported host before packing. The generator loads Roslyn from the consuming .NET SDK because an SDK compiler binary can be specific to the machine that created the package. No public packages have been released.
+Native AOT and both transforms are off by default. Local packs include only the adapters present in `artifacts/native/<rid>/`. A multi-platform distribution needs the native outputs from each supported host before packing. The generator loads Roslyn from the consuming .NET SDK because an SDK compiler binary can be specific to the machine that created the package.

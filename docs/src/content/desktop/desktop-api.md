@@ -1,6 +1,6 @@
 # Desktop APIs
 
-[Developer guide](development.md) · [Window styling](development.md#custom-windows) · [Review notes](desktop-review.md)
+[Developer guide](../getting-started/development.md) · [Window styling](../getting-started/development.md#custom-windows)
 
 Sharpite exposes desktop features in C# through `SharpiteApp` and `Window`. A local HTML, Vite or Razor document can also use a generated `desktop` client. Calls use the permissions of the window that made the request. Window controls target that window. The separate `WindowManagement` and `AppLifecycle` grants let a page manage other windows or the entire app.
 
@@ -137,7 +137,7 @@ Named profiles use an app ID and profile name. The unnamed profile keeps the eng
 
 ### Diagnostics and recovery
 
-The native ABI version is checked before registering callbacks. Rebuild stale application outputs with matching packages if the host reports an ABI mismatch. [Doctor and binding watch](tooling.md) cover toolchain and compiler diagnostics.
+If the app reports an incompatible native adapter, run `dotnet clean`, check that your Sharpite packages use matching versions and rebuild. [Doctor and binding watch](../reference/tooling.md) cover toolchain and compiler diagnostics.
 
 Local development sessions report script errors and unhandled rejections. Use `builder.CaptureFrontendErrors()` to opt in outside development. `app.Error` receives local diagnostics, including navigation, native and renderer errors. Messages may include user data. Sharpite does not upload reports. `app.Stopping` signals background tasks on shutdown. Bound methods should observe their cancellation tokens so document scopes can be retired safely. By default disposal waits for them. `builder.ShutdownTimeout(TimeSpan.FromSeconds(5))` limits that wait, reports a timeout and leaves disposal running until work completes. An unhandled managed exception during `Run` can still terminate the process after the local error handler runs.
 
@@ -156,6 +156,16 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 ```
 
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
+
+### Customize the tray menu
+
+`UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.
+
+```csharp
+builder.UseTray(tray => tray
+    .Tooltip("Notes")
+    .Menu(menu => menu.Open("Show notes").Separator().Quit("Exit notes")));
+```
 
 ### Managing local windows
 
@@ -189,12 +199,6 @@ In C#, `await app.OpenLocalWindowAsync("preview", "/#/preview", "Preview", 800, 
 ## Platform details
 
 - Sizes are logical pixels. Desktop positions and display rectangles use physical pixels on Windows and desktop points on Linux and macOS. Match display rectangles to positions in the same coordinate system. Wayland can restrict placement, centering and focus. Some window managers ignore requests to stay on top.
-- The HTML [demo](../samples/Sharpite.Demo/frontend/main.js) uses the generated client for zoom, fullscreen and picking a folder. Run `dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray` to try it.
-- Native pickers and print dialogs can stay open longer than the ordinary 30-second bridge deadline. Private app data is never needed for the hosted clipboard test. The dedicated `--test-clipboard` smoke flag replaces and clears the clipboard and is intended only for disposable desktops.
-- The Windows and Linux adapters have live smoke checks. CI cross-compiles AppKit and WKWebView on macOS. Interactive checks on both Mac architectures are still required. Keep the managed package and native adapter from the same build.
-
-## Comparison and remaining gaps
-
-The shared window controls follow the operations available in [Electron BrowserWindow](https://www.electronjs.org/docs/latest/api/browser-window), [Wails Window](https://v3.wails.io/reference/window/) and [Tauri Window](https://v2.tauri.app/reference/javascript/api/namespacewindow/). The comparison also covered [Electron displays](https://www.electronjs.org/docs/latest/api/screen), [Wails dialogs](https://v3.wails.io/reference/dialogs/), [Tauri clipboard](https://v2.tauri.app/plugin/clipboard/), [Tauri dialogs](https://v2.tauri.app/plugin/dialog/), [Tauri paths](https://v2.tauri.app/reference/javascript/api/namespacepath/) and [Tauri opener](https://v2.tauri.app/plugin/opener/).
-
-This preview covers common desktop operations. Remaining work includes notification actions, more dialog options, automatic updates, packaging integration for protocol registration and expanding the platform coverage in the [desktop integration table](#desktop-integration). The C# host can implement application-specific file and process operations using .NET and expose narrowly scoped services. The built-in JS client provides no general filesystem or shell execution capability.
+- The [HTML example](../../../../samples/Sharpite.Demo/frontend/main.js) shows how to zoom, toggle fullscreen and pick a folder.
+- Native pickers and print dialogs can stay open longer than the ordinary 30-second bridge deadline.
+- Check [platform support](../reference/implementation.md) before relying on OS-specific behavior.

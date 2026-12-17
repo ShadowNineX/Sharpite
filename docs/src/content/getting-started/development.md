@@ -1,53 +1,74 @@
 # Build your first Sharpite app
 
-## Install the local preview
+## Create an app
 
-Start with the [repository prerequisites](building.md#prerequisites). These commands build the packages, install the template for your .NET CLI and put the optional Sharpite tool under `artifacts/tools`. Run them in PowerShell from the checkout.
+With the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) installed, run these commands from your projects folder. Skip the first line if you've already installed the templates.
 
-```powershell
-pwsh ./eng/build.ps1 -Pack
-$feed = (Resolve-Path ./artifacts/packages).Path
-$config = (Resolve-Path ./eng/preview.config).Path
-$env:NUGET_PACKAGES = Join-Path $feed "../cache-$([guid]::NewGuid().ToString('N'))"
-dotnet new install "$feed/Sharpite.Templates.0.1.0.nupkg"
-dotnet tool install Sharpite.Cli --version 0.1.0 --configfile $config --tool-path ./artifacts/tools
-$tools = (Resolve-Path ./artifacts/tools).Path
-$env:PATH = "$tools$([IO.Path]::PathSeparator)$env:PATH"
+```sh
+dotnet new install Sharpite.Templates
+dotnet new sharpite -n MyApp
+cd MyApp
+dotnet run
 ```
 
-Create the app in its own folder. The restore below points this project at the local preview and NuGet.org. If you rebuild the preview under the same package version, use a fresh package cache to test the new binaries.
+The template restores Sharpite from NuGet.org. Click **Say hello** to call C# from the page. Edit `frontend/index.html` to see the window reload, or change `Greet` in `backend/Program.cs` to restart the C# host. Press Ctrl+C in the terminal to stop.
 
-```powershell
-dotnet new sharpite -n MyApp --frontend html --no-restore -o ../MyApp
-Set-Location ../MyApp
-Copy-Item $config ./NuGet.Config
-dotnet nuget update source preview --source $feed --configfile ./NuGet.Config
-dotnet restore --configfile ./NuGet.Config
-dotnet run --no-restore
-```
+## Desktop requirements
 
-The [preview configuration](../eng/preview.config) resolves Sharpite packages only from the local feed and other dependencies from NuGet.org. Use a fresh cache when rebuilding the same version. The copied configuration contains your local path. Keep it out of shared commits.
+The NuGet package includes the native adapter for each desktop. The default System backend uses your platform's webview.
 
-| Starter | First edit | Setup |
+| Desktop | What you need |
+| --- | --- |
+| Windows x64 | [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), usually already installed. |
+| Linux x64 | GTK 3, WebKitGTK 4.1 and a graphical session. On Ubuntu 24.04 the runtime packages are `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. |
+| macOS Intel or Apple Silicon | The built-in WKWebView. The adapters are compile-tested. Interactive testing is pending. |
+
+## Choose a frontend
+
+Use `--frontend` when you create the project. HTML and Razor work with just .NET and the system webview. For the other starters, install [Node.js 24](https://nodejs.org/) and [Bun](https://bun.sh/) first.
+
+| Starter | Creation command | First edit |
 | --- | --- | --- |
-| `html` | Change `frontend/main.js` and save to reload. | No Node.js or Bun required by the app. |
-| `vite` | Change `frontend/src/main.ts` to try hot module replacement. | Use `--frontend vite`, then `bun install --cwd frontend` before launching. Keep `frontend/vendor/sharpite-vite.tgz` under version control. |
-| `react` | Edit `frontend/src/App.tsx`. | Use `--frontend react` for Vite and React Fast Refresh. |
-| `vue` | Edit `frontend/src/App.vue` or `useGreeting.ts`. | Use `--frontend vue` for Vue single-file components and Vite. |
-| `svelte` | Edit `frontend/src/App.svelte`. | Use `--frontend svelte` for Svelte and Vite. |
-| `razor` | Edit the counter in `frontend/App.razor`. | Use `--frontend razor`. Publish a managed app. |
-| `razor-interop` | Edit the Razor parent in `backend/App.razor` or a framework component in `frontend/src/`. | Use `--frontend razor-interop`, then `bun install --cwd frontend`. Keep both plugin archives in `frontend/vendor/`. |
+| HTML | `dotnet new sharpite -n MyApp` | `frontend/main.js` |
+| Razor | `dotnet new sharpite -n MyApp --frontend razor` | `frontend/App.razor` |
+| Vite | `dotnet new sharpite -n MyApp --frontend vite` | `frontend/src/main.ts` |
+| React | `dotnet new sharpite -n MyApp --frontend react` | `frontend/src/App.tsx` |
+| Vue | `dotnet new sharpite -n MyApp --frontend vue` | `frontend/src/App.vue` |
+| Svelte | `dotnet new sharpite -n MyApp --frontend svelte` | `frontend/src/App.svelte` |
+| [Razor Interop](../frontend/razor-interop.md) | `dotnet new sharpite -n MyApp --frontend razor-interop` | `backend/App.razor` |
 
-For React, Vue and Svelte, run `bun install --cwd frontend` before the first launch. Each starter installs only the selected framework. Run `dotnet build -t:SharpiteBindings` followed by `bun run --cwd frontend check` for type checks. The Vue starter checks its TypeScript composable with `tsc` and compiles the template with Vite. Svelte and Razor Interop use the TypeScript 7.1 release candidate for native Svelte diagnostics. Other starters use stable TypeScript 7 or plain JavaScript.
+For example, after installing the templates, create a React app and start its Vite development server together with C#.
+
+```sh
+dotnet new sharpite -n Notes --frontend react
+cd Notes
+bun install --cwd frontend
+dotnet run
+```
+
+Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Keep the plugin archives in `frontend/vendor/` in version control. After the first install, use `dotnet run` for each session.
+
+Run `dotnet build -t:SharpiteBindings` followed by `bun run --cwd frontend check` to check frontend types.
+
+## Pick a browser
+
+Sharpite uses the system webview unless you select another backend. For a [prebuilt Chromium browser](../desktop/chromium.md) on Windows or Linux x64, combine the two options when creating the project.
+
+```sh
+dotnet new sharpite -n Dashboard --frontend react --backend chromium
+cd Dashboard
+bun install --cwd frontend
+dotnet run
+```
 
 ## Daily development
 
-- `dotnet run` and `sharpite dev` share the Debug session. The console reports the frontend mode, the changed source file and the next step if a rebuild fails. Edit the file again to retry. Ctrl+C stops the session.
-- On Windows, the watcher starts the [SDK's Debug apphost](https://learn.microsoft.com/en-us/dotnet/core/deploying/) so tray notifications use the project's name and icon. Use `AssemblyTitle` in your project file for a friendly display name. No publish step is needed. With `UseAppHost=false` the watcher runs the DLL through `dotnet.exe` and Windows may identify it as **.NET Host**.
+- `dotnet run` starts the Debug session. The [optional CLI](../reference/tooling.md) offers the same session through `sharpite dev`. The console reports the frontend mode, the changed source file and the next step if a rebuild fails. Edit the file again to retry. Ctrl+C stops the session.
+- On Windows, set `AssemblyTitle` in the project file to change the name on tray notifications. Leave `UseAppHost` enabled so Windows can identify the app during development.
 - The watcher restarts the C# host for `.cs`, `.razor` and project edits. Use `dotnet run --project path/to/MyApp` or `sharpite dev --project path/to/MyApp` from another directory. Use `--` before app arguments.
 - `sharpite bindings` or `dotnet build -t:SharpiteBindings` refreshes editor types without a desktop window or Vite build. It works before the first Bun install in the Vite starter. The generated declaration lives at `obj/Sharpite/types/bindings.d.ts`. Change the C# source to update it.
 - Both the HTML and Vite starters know where to find the declarations. Hover over `greet` in an editor with JavaScript or TypeScript support to see the C# summary and parameter documentation. Import from `/sharpite/bindings.js` in HTML or `@sharpite/bindings` in Vite.
-- [Development tools](tooling.md) covers `sharpite doctor`, automatic binding refresh, `sharpite bindings --watch` and compiler diagnostics. Doctor checks SDK selection, webview prerequisites and the project frontend. See [desktop review](desktop-review.md) for runtime checks.
+- [Development tools](../reference/tooling.md) covers `sharpite doctor`, automatic binding refresh, `sharpite bindings --watch` and compiler diagnostics. Doctor checks SDK selection, webview prerequisites and the project frontend.
 
 ## Register a service
 
@@ -83,7 +104,13 @@ console.log(await greeter.greet('Alex'));
 
 ## Typed events
 
-Define an event as a C# record implementing `IEvent`. For example, the demo emits `new Pulse("Tray")` from C#. JavaScript receives a typed payload with a `source` property.
+Define an event as a C# record implementing `IEvent`. When C# emits `new Pulse("Tray")`, JavaScript receives a typed payload with a `source` property.
+
+```csharp
+/// <summary>Identifies where the notification came from.</summary>
+/// <param name="Source">The component that sent the event.</param>
+public sealed record Pulse(string Source) : IEvent;
+```
 
 ```ts
 import { events } from '@sharpite/bindings';
@@ -92,11 +119,11 @@ const stop = events.pulse.on(({ source }) => console.log(source));
 const cancelNext = events.pulse.once(({ source }) => console.log('First pulse', source));
 ```
 
-Call `stop()` when the component unmounts. The one-shot listener removes itself before your callback runs. Call `cancelNext()` to cancel it early.
+Call `stop()` when the component unmounts. The one-shot listener removes itself before your callback runs. Call `cancelNext()` to cancel it early. See [a complete round trip](../frontend/bindings.md#make-a-round-trip) for a working example with both directions.
 
 ## App icon
 
-The green Sharpite icon is the default for new apps. To use your own icon, put a multi-size `.ico` file in the project and set `ApplicationIcon` in your `.csproj` before any explicit import of `Sharpite.targets`.
+To replace the default Sharpite icon, add a multi-size `.ico` file to your project and set `ApplicationIcon` in your `.csproj`.
 
 ```xml
 <PropertyGroup>
@@ -108,7 +135,7 @@ Rebuild to update the Windows executable, window icons and default tray icon. On
 
 ## Custom windows
 
-See [desktop APIs](desktop-api.md) for runtime controls, window events, permissions and native dialogs.
+See [desktop APIs](../desktop/desktop-api.md) for runtime controls, window events, permissions and native dialogs.
 
 The native frame and opaque background are defaults. Enable either option independently on the main window or a named window.
 
@@ -154,7 +181,7 @@ The controls apply to local borderless pages. Use native HTML buttons for keyboa
 
 Windows owns the [Snap Layouts menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu). Keep one visible maximize target and style `[data-sharpite-hover]` alongside `:hover`. Windows settings and display geometry determine the available choices. Linux uses the window manager's behavior. On Linux, transparency requires a compositor. macOS page transparency remains unverified.
 
-Sharpite includes a [default manifest](../src/Sharpite.Build/Sharpite.manifest) for Windows executables, including Native AOT. If you set `ApplicationManifest`, provide a `Win32Resource` or enable `NoWin32Manifest`, Sharpite leaves that choice in place. The maximize target uses a [layered child window](https://learn.microsoft.com/en-us/windows/win32/winmsg/using-windows#using-layered-windows). For a custom manifest, include the Windows 10 and 11 compatibility entry under `assembly`, merging it into any existing `compatibility` section.
+The default Windows manifest enables Snap Layouts. If your app supplies a custom manifest, include the Windows 10 and 11 compatibility entry under `assembly`, merging it into any existing `compatibility` section.
 
 ```xml
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
@@ -165,5 +192,3 @@ Sharpite includes a [default manifest](../src/Sharpite.Build/Sharpite.manifest) 
 ```
 
 Rebuild and launch the published `.exe` directly to verify hover. Running the DLL with `dotnet` uses the host's own manifest.
-
-Run the [demo](../samples/Sharpite.Demo/frontend/styles.css) from the repository root with `dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray`.

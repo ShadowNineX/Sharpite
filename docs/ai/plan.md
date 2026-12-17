@@ -2,7 +2,7 @@
 
 Sharpite will let .NET 11 developers build apps with C# and a web UI. The first release targets Windows, macOS, and Linux. Android will follow in a later release.
 
-Start here for the product decisions. The [implementation status](implementation.md) describes the working preview and its limits. The [technical design](architecture.md) shows how a single app uses the framework. The [roadmap](roadmap.md) gives the build order, dependencies, examples and release checks. Code samples in the design illustrate the intended API.
+Start here for the product decisions. The [implementation status](../src/content/reference/implementation.md) describes the working preview and its limits. The [technical design](architecture.md) shows how a single app uses the framework. The [roadmap](roadmap.md) gives the build order, dependencies, examples and release checks. Code samples in the design illustrate the intended API.
 
 ## In scope
 
@@ -33,7 +33,7 @@ Start here for the product decisions. The [implementation status](implementation
 
 ### End goal — Full framework
 
-The full framework includes everything in v1. The first previews of [bundled Chromium](chromium.md) and [Razor Interop](razor-interop.md) are available for testing alongside the system backend.
+The full framework includes everything in v1. The first previews of [bundled Chromium](../src/content/desktop/chromium.md) and [Razor Interop](../src/content/frontend/razor-interop.md) are available for testing alongside the system backend.
 
 - Let developers select a `Chromium` backend that bundles the engine with the app. Keep `System` as the default.
 - Let interactive Razor components embed React, Vue, and Svelte components.
@@ -321,7 +321,7 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 
 **Proposed approach.** Use the same C# API in both modes. Resolve explicitly registered services through dependency injection. Generate calls to those services and [JSON serialization metadata](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/reflection-vs-source-generation) at build time. Test a published native app alongside a regular build, including allowed and denied calls.
 
-**Preview results.** HTML and Vite pass Native AOT smoke tests on Windows and Linux using the native C API. The Windows Razor AOT run failed before the counter became interactive. Use a managed publish for Razor. See [implementation status](implementation.md) for the remaining platform checks.
+**Preview results.** HTML and Vite pass Native AOT smoke tests on Windows and Linux using the native C API. The Windows Razor AOT run failed before the counter became interactive. Use a managed publish for Razor. See [implementation status](../src/content/reference/implementation.md) for the remaining platform checks.
 
 ## System backend
 

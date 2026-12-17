@@ -1,0 +1,83 @@
+# Build and test Sharpite
+
+Start here to work on the framework or run the samples. To build your own app, start with the [NuGet templates](../src/content/getting-started/development.md).
+
+## Prerequisites
+
+Install the .NET 11 SDK selected by [global.json](../../global.json), PowerShell 7.3 or later, Node.js 24 and Bun 1.4.5. Run the scripts from the checkout root. The default System backend uses the browser supplied by the platform.
+
+| Platform | Requirements |
+| --- | --- |
+| Windows x64 | Visual Studio C++ x64 build tools, Windows SDK and WebView2 Evergreen |
+| Ubuntu x64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session |
+| macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. Interactive qualification is pending. |
+
+For the optional browser build, see [Compile the Chromium helper](#compile-the-chromium-helper). A managed System app built from the HTML or Razor template doesn't need the frontend tools once the packages are built.
+
+## Run a sample
+
+```powershell
+pwsh ./eng/build.ps1
+dotnet run --project samples/Sharpite.Demo -- --no-tray
+```
+
+With a tray, closing the main window can hide it. Choose **Exit demo** from the tray to quit. Run one of the following projects at a time.
+
+| Project | What to try |
+| --- | --- |
+| [Sharpite.Demo](../../samples/Sharpite.Demo) | Call C# from HTML, send a typed event and ask JavaScript for selected text. |
+| [Sharpite.ViteDemo](../../samples/Sharpite.ViteDemo) | Edit the TypeScript frontend while the development server runs. |
+| [Sharpite.RazorDemo](../../samples/Sharpite.RazorDemo) | Click an interactive Razor counter. |
+| [Sharpite.RazorInteropDemo](../../samples/Sharpite.RazorInteropDemo) | Mount React, Vue and Svelte inside Razor and Razor inside each framework. |
+
+To try a [custom title bar](../src/content/getting-started/development.md#custom-windows) and a translucent background on Windows or Linux, run the HTML app with the System backend.
+
+```powershell
+dotnet run --project samples/Sharpite.Demo -- --borderless --transparent --no-tray
+```
+
+## Compile the Chromium helper
+
+Rebuild and restage the helper whenever you update Sharpite. The host checks the helper protocol on startup. Version 2 requires local viewer navigation checks and a close acknowledgement for each browser on both platforms.
+
+Build the [normal desktop prerequisites](../../README.md#run-the-demos-from-source) first. Use a graphical session on the target architecture. The first Chromium build downloads the pinned [CEF minimal distribution](https://cef-builds.spotifycdn.com/index.html), verifies its SHA-256 digest and compiles the helper and C++ wrapper. Incremental builds reuse the SDK in `artifacts/cef`.
+
+| Target | Additional requirements | Build command |
+| --- | --- | --- |
+| Windows x64 | Visual Studio C++ x64 tools with CMake and Ninja | `pwsh ./eng/build-chromium.ps1` |
+| Linux x64 | X11 or XWayland, CMake 3.21+, Ninja, GCC with C++20, binutils, NSS, NSPR, ALSA and GBM | `sh eng/build-chromium.sh` |
+
+On Ubuntu 24.04 the additional packages are `cmake ninja-build binutils libnss3 libnspr4 libasound2t64 libgbm1`. Chromium needs a working Linux sandbox. Use a desktop that permits Chromium to create its sandbox namespaces. The GTK adapter still links WebKitGTK even when CEF renders the content.
+
+```sh
+pwsh ./eng/build.ps1
+# Run the platform build command above, then launch a demo.
+dotnet run --project samples/Sharpite.RazorInteropDemo -p:SharpiteBundleChromium=true -- --chromium
+```
+
+All four demos accept `--chromium`. The Razor Interop demo exercises [Razor with React, Vue and Svelte](../src/content/frontend/razor-interop.md) through the Vite development server. To exercise published builds and development startup, run `pwsh ./eng/test-chromium.ps1` after both build steps.
+
+Applications that ship Chromium own their engine updates. Review upstream CEF and Chromium security releases, update the version and both digests together in [CMakeLists.txt](../../native/chromium/CMakeLists.txt), rebuild the two bundles in clean staging directories and rerun the desktop and Chromium suites. Verify the notices and update the application distribution before shipping. The helper and its matching CEF libraries must be upgraded together.
+
+To package the runtime for the current host, run `dotnet pack src/Sharpite.Chromium/Sharpite.Chromium.csproj -c Release -o artifacts/packages`. Once both browser packages and the four managed packages are available, `pwsh ./eng/test-packages.ps1 -RequireChromium` checks the combined feed.
+
+## Verify a build
+
+```powershell
+pwsh ./eng/build.ps1 -Test -Pack -PublishTests
+```
+
+This runs the TypeScript checks, Vitest, xUnit v3, the desktop apps, the CLI and the local package consumers. It also publishes managed Razor, external HTML assets and Native AOT HTML and Vite apps. The smoke tests open real windows and close them automatically. For a virtual Linux display, run the script under `dbus-run-session -- xvfb-run -a` with `GDK_BACKEND=x11`. Use a disposable session for clipboard checks.
+
+After building Chromium, run `pwsh ./eng/test-chromium.ps1`. It checks the runtime files, native attachment, four published samples, Native AOT HTML, multi-window routing, navigation permissions and Razor Interop under Vite. Read the [desktop test matrix](testing.md) before treating a passing build as platform qualification.
+
+## Work on the docs
+
+The [Astro project](../package.json) lives in `docs/`. Edit app guides under `docs/src/content/`. The contributor guides and internal notes stay out of public navigation and search. From the repository root, run these commands to preview changes.
+
+```powershell
+bun install --cwd docs --frozen-lockfile
+bun run --cwd docs dev
+```
+
+Use `bun run --cwd docs build` for the static output in `docs/dist/`. The [Pages workflow](../../.github/workflows/pages.yml) builds with `SHARPITE_DOCS_BASE=/Sharpite`, checks each local link and search target, and publishes [the documentation](https://shadowninex.github.io/Sharpite/) from public `main`. Pull requests run the build and link checks only.

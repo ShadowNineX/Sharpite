@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const base = (process.env.SHARPITE_DOCS_BASE || '/').replace(/\/$/, '') + '/';
 const dist = 'dist';
@@ -7,13 +7,24 @@ const origin = 'https://docs.invalid';
 const errors = new Set<string>();
 const pages = new Map<string, string>();
 
-for (const name of readdirSync('.').filter(file => file.endsWith('.md'))) {
+for (const file of readdirSync('src/content', { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.md'))) {
+  const name = basename(file);
   const slug = name === 'index.md' ? '' : name.slice(0, -3) + '/';
   const page = readFileSync(join(dist, slug, 'index.html'), 'utf8');
   pages.set(base + slug, page);
   if (!page.includes('<article>') || !page.includes('<h1 ')) errors.add('Empty page for ' + name);
+  if (!page.includes('/blob/main/docs/src/content/' + file.replaceAll('\\', '/'))) errors.add('Wrong source for ' + name);
 }
 
+// Contributor and planning notes must remain readable as ordinary GitHub Markdown.
+for (const folder of ['ai', 'contributors']) {
+  for (const name of readdirSync(folder).filter(file => file.endsWith('.md'))) {
+    const doc = join(folder, name);
+    for (const [, path] of readFileSync(doc, 'utf8').matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+      if (!path.includes(':') && !existsSync(join(dirname(doc), path))) errors.add(doc + ' links to missing file ' + path);
+    }
+  }
+}
 function check(from: string, value: string) {
   const url = new URL(value, origin + from);
   const target = decodeURIComponent(url.pathname);
@@ -38,6 +49,8 @@ for (const [url, html] of pages) {
 }
 const index: { href: string; text: string }[] = JSON.parse(readFileSync(join(dist, 'search.json'), 'utf8'));
 for (const entry of index) {
+  const url = new URL(entry.href, origin + base);
+  if (!pages.has(url.pathname)) errors.add('Unexpected search target ' + entry.href);
   check(base, entry.href);
   if (!entry.text.trim()) errors.add('Empty search entry ' + entry.href);
 }

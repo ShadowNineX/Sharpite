@@ -25,5 +25,3 @@ Sharpite generates declaration fragments for your packaging pipeline. Registrati
 - On macOS, add the generated dictionary to `CFBundleURLTypes` in the bundle’s `Info.plist`. Finder open-URL Apple events received before main window readiness appear in `GetInitialDeepLinks()`. Read the getter in `WindowReady`. Later events raise `DeepLinkOpened`.
 
 Local windows granted `DesktopAccess.Activation` can read `desktop.activation.getInitialArguments()` and `getInitialDeepLinks()`. Use `onActivated` and `onDeepLink` for subsequent launches. Up to 128 events per kind are buffered while a granted window waits for a listener. The buffer expires with the document.
-
-After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost, forwards a spaced argument and URL, delays its JS subscriptions and checks delivery on both sides. The check uses an isolated profile and never registers a protocol.

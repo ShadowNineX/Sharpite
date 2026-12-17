@@ -15,7 +15,7 @@ const guide = guides[index];
 const prev = guides[index - 1];
 const next = guides[index + 1];
 const outline = guide.headings.filter(h => h.depth === 2);
-const content = siteLinks(await guide.file.compiledContent());
+const content = siteLinks(await guide.file.compiledContent(), guide.source);
 const description = content.match(/<p>([^<][\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '').slice(0, 170);
 ---
 <!doctype html>
@@ -75,7 +75,7 @@ const description = content.match(/<p>([^<][\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+
       <main id="content" tabindex="-1">
         <article set:html={content} />
         <footer>
-          <a class="source" href={repository + '/blob/main/docs/' + guide.slug + '.md'}>View source <Icon name="outside" /></a>
+          <a class="source" href={repository + '/blob/main/' + guide.source}>View source <Icon name="outside" /></a>
           <nav class="step" aria-label="Adjacent pages">
             {prev && <a rel="prev" href={prev.url}><Icon name="arrow" /> {prev.label}</a>}
             {next && <a rel="next" href={next.url}>{next.label} <Icon name="arrow" /></a>}

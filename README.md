@@ -38,7 +38,7 @@ To ship [prebuilt Chromium](https://shadowninex.github.io/Sharpite/chromium/) on
 
 ## Run the demos from source
 
-Sharpite is in development preview. Install the [build prerequisites](https://shadowninex.github.io/Sharpite/building/) and run these commands from the checkout.
+Sharpite is in development preview. Install the [build prerequisites](https://github.com/ShadowNineX/Sharpite/blob/main/docs/contributors/building.md) and run these commands from the checkout.
 
 ```powershell
 pwsh ./eng/build.ps1
@@ -47,11 +47,11 @@ dotnet run --project samples/Sharpite.Demo -- --no-tray
 
 Try `Sharpite.ViteDemo`, `Sharpite.RazorDemo` or `Sharpite.RazorInteropDemo` in the same folder.
 
-Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tested. See the [test matrix](https://shadowninex.github.io/Sharpite/testing/) for platform limits.
+Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tested. See [platform support](https://shadowninex.github.io/Sharpite/implementation/) for details.
 
 ## Contributing
 
-[Contribute](https://shadowninex.github.io/Sharpite/contributing/) · [Ask a question](https://github.com/ShadowNineX/Sharpite/discussions/new?category=q-a) · [Report a bug](https://github.com/ShadowNineX/Sharpite/issues/new?template=bug.yml) · [Security](https://github.com/ShadowNineX/Sharpite/blob/main/SECURITY.md)
+[Contribute](https://github.com/ShadowNineX/Sharpite/blob/main/CONTRIBUTING.md) · [Ask a question](https://github.com/ShadowNineX/Sharpite/discussions/new?category=q-a) · [Report a bug](https://github.com/ShadowNineX/Sharpite/issues/new?template=bug.yml) · [Security](https://github.com/ShadowNineX/Sharpite/blob/main/SECURITY.md)
 
 ## License
 
