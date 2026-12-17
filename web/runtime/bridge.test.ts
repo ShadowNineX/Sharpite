@@ -109,6 +109,112 @@ describe('Chromium transport', () => {
   });
 });
 
+describe('bridge failure recovery', () => {
+  it('only treats a matching failure as a declared error', async () => {
+    const { client, result, reply, receive, postMessage } = createBridge();
+    const data = { type: 'Offline', code: 'offline', message: 'Try again', details: null };
+    const failure = { ...reply, error: 'binding_error', data };
+    receive(JSON.stringify({ ...failure, documentId: 'earlier' }));
+    receive(JSON.stringify({ ...failure, name: 'other' }));
+    receive(JSON.stringify({ ...failure, id: reply.id + 1 }));
+    receive(JSON.stringify({ ...reply, data }));
+    const value = await result;
+    expect(value).toEqual(data);
+    expect(client.isBindingError(value)).toBe(false);
+
+    const next = client.invoke(reply.name, []);
+    const { id } = JSON.parse(postMessage.mock.lastCall![0]);
+    receive(JSON.stringify(failure));
+    receive(JSON.stringify({ ...failure, id }));
+    receive(JSON.stringify({ ...reply, id, data: false }));
+    const error = await next.catch(reason => reason);
+    expect(client.isBindingError(error)).toBe(true);
+    expect(error).toMatchObject({ name: 'Offline', code: 'offline', details: null });
+  });
+
+  it('cancels a timed out call once and ignores its late reply', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, reply, client, receive, postMessage } = createBridge();
+      postMessage.mockClear();
+      vi.advanceTimersByTime(29_999);
+      expect(postMessage).not.toHaveBeenCalled();
+      const timedOut = expect(result).rejects.toThrow('timeout');
+      vi.advanceTimersByTime(1);
+      await timedOut;
+      expect(postMessage).toHaveBeenCalledOnce();
+      expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ ...reply, kind: 'cancel', data: null });
+
+      const retry = client.invoke(reply.name, []);
+      const { id } = JSON.parse(postMessage.mock.lastCall![0]);
+      postMessage.mockClear();
+      receive(JSON.stringify({ ...reply, data: 'late' }));
+      receive(JSON.stringify({ ...reply, id, data: false }));
+      await expect(retry).resolves.toBe(false);
+      vi.advanceTimersByTime(60_000);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('bridge capacity and handlers', () => {
+  it('releases pending slots after serialization, transport and host failures', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, result, reply, postMessage, receive } = createBridge();
+      postMessage.mockClear();
+      const cycle: unknown[] = [];
+      cycle.push(cycle);
+      await expect(client.invoke('save', cycle)).rejects.toThrow(/circular/i);
+      expect(postMessage).not.toHaveBeenCalled();
+      postMessage.mockImplementationOnce(() => { throw new Error('disconnected'); });
+      await expect(client.invoke('save', [])).rejects.toThrow('disconnected');
+      postMessage.mockClear();
+
+      // The first greeting is still pending. Exactly 255 more requests should fit.
+      const pending = Array.from({ length: 255 }, () => client.invoke('save', []));
+      await expect(client.invoke('overflow', [])).rejects.toThrow('too_many_calls');
+      expect(postMessage).toHaveBeenCalledTimes(255);
+      receive(JSON.stringify({ ...reply, error: 'call_failed' }));
+      await expect(result).rejects.toThrow('call_failed');
+      pending.push(client.invoke('save', []));
+      expect(postMessage).toHaveBeenCalledTimes(256);
+      const calls = postMessage.mock.calls.map(([text]) => JSON.parse(text));
+      postMessage.mockClear();
+      for (const [index, call] of calls.entries()) {
+        receive(JSON.stringify({ ...reply, name: call.name, id: call.id, data: index }));
+      }
+      expect(await Promise.all(pending)).toEqual(calls.map((_, index) => index));
+      vi.advanceTimersByTime(30_000);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('contains handler failures and accepts a replacement handler', async () => {
+    const { client, result, reply, receive, postMessage } = createBridge();
+    receive(JSON.stringify({ ...reply, data: null }));
+    await result;
+    const request = async (id: number, kind: string, data: unknown) => {
+      postMessage.mockClear();
+      receive(JSON.stringify({ ...reply, kind: 'request', id, data: null }));
+      await new Promise(resolve => setImmediate(resolve));
+      expect(postMessage).toHaveBeenCalledOnce();
+      expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ ...reply, id, kind, data });
+    };
+    await request(1, 'failure', 'no_handler');
+    const remove = client.handle(reply.name, () => { throw new Error('private information'); });
+    expect(() => client.handle(reply.name, () => 'duplicate')).toThrow('duplicate_handler');
+    await request(2, 'failure', 'handler_failed');
+    remove();
+    const stop = client.handle(reply.name, async () => { throw new Error('private information'); });
+    await request(3, 'failure', 'handler_failed');
+    stop();
+    client.handle(reply.name, () => false);
+    remove();
+    await request(4, 'result', false);
+  });
+});
+
 describe('bundled webview bridge', () => {
   it('rejects with public details for a declared C# error', async () => {
     const { receive, reply, result, client } = createBridge();

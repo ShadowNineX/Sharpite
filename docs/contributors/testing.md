@@ -17,6 +17,19 @@ For fast checks after the first build, run `dotnet test --solution Sharpite.slnx
 
 Run `bun run --cwd docs build` to check links, search entries, README images and package pins against `Directory.Build.props`. The package tests compile the [Razor counter](../src/content/frontend/razor.md) and [round trip](../src/content/frontend/bindings.md) directly from their Markdown code blocks. If a section moves, update [the snippet checks](../../eng/test-doc-examples.ps1) too.
 
+## Reproduce a bridge failure
+
+The xUnit and Vitest suites run bounded fuzz tests with fixed seeds `173` and `6219`. They need no live app or network service. Run these commands from the repository root after the first build.
+
+```powershell
+dotnet test --project tests/Sharpite.Tests/Sharpite.Tests.csproj --no-restore -- --filter-class Sharpite.Tests.ManagedRuntimeTests
+bun run --cwd web test
+```
+
+For a failing seed, rerun the same command with the same SDK and lockfile. The C# theory reports the seed and uses the call ID as the case number. The TypeScript assertions report the seed and case index. Add a minimal regression case for any failure before extending the corpus.
+
+The tests cover malformed arguments and replies, declared and unexpected errors, late replies, duplicate calls, failed handlers and recovery after 256 pending operations. The web tests use fake timers to check the 30-second deadline without waiting for it.
+
 ## Targeted regression checks
 
 `eng/test-chromium.ps1` requires a cleanup acknowledgement and a zero exit code from each published demo. With `SHARPITE_TRACE=1` the shutdown line records both values and the elapsed time. The five-second window detach and helper response checks stay independent. Once the helper leaves the message loop it has up to 15 seconds total to finish shutting down.

@@ -10,7 +10,7 @@ using Xunit;
 namespace Sharpite.Tests;
 
 /// <summary>Exercises the managed host without starting a native UI.</summary>
-public sealed class ManagedRuntimeTests
+public sealed partial class ManagedRuntimeTests
 {
     private sealed class MissingFiles(string[] files) : JsException<string[]>("missing", "Pick another file.", files)
     {
@@ -29,6 +29,7 @@ public sealed class ManagedRuntimeTests
         GeneratedBindings.Error<MissingFiles, string[]>("test.declared", "MissingFiles", Info<string[]>());
         GeneratedBindings.Method("test.unreadable", null, true, (_, _, _) => throw new Unreadable());
         GeneratedBindings.Error<Unreadable, JsonElement>("test.unreadable", "Unreadable", Info<JsonElement>());
+        RegisterConditionalBinding();
         GeneratedBindings.Event<TestEvent>("test.event", Info<TestEvent>());
         GeneratedBindings.Request<TestRequest, string>("test.request", Info<TestRequest>(), Info<string>());
     }
