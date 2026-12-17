@@ -52,6 +52,8 @@ Upgrading an older project? Replace the local Sharpite package paths in `fronten
 
 If you prefer working in `frontend/`, run `bun install` there once. Start the same desktop session with `bun run dev` or `bun sharpite dev`. Use `bun sharpite bindings` followed by `bun run check` to check frontend types. These commands work without a global CLI.
 
+To type `sharpite dev` directly in your terminal, install the CLI once with `dotnet tool install --global Sharpite.Cli`. Check the installation with `sharpite --version`. If the command isn't recognized, [check the tools directory on your PATH](../reference/tooling.md#command-not-found).
+
 ## Pick a browser
 
 Sharpite uses the system webview unless you select another backend. For a [prebuilt Chromium browser](../desktop/chromium.md) on Windows or Linux x64, combine the two options when creating the project.

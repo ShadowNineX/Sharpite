@@ -13,6 +13,8 @@ dotnet run
 
 Choose from [seven frontends](development.md#choose-a-frontend). The default HTML app runs without Bun, Node.js or the optional Sharpite CLI.
 
+To use `sharpite dev`, `sharpite doctor` and `sharpite bindings` directly, [install the CLI](../reference/tooling.md#use-the-global-command) separately with `dotnet tool install --global Sharpite.Cli`. Run `sharpite --version` to verify it.
+
 ## Add Sharpite to an existing project
 
 From a .NET 11 executable project, add the runtime. It includes the native adapters, build targets and binding generator.

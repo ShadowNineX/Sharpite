@@ -2,6 +2,12 @@
 
 [Create an app](../getting-started/development.md) and run `dotnet run` from the folder containing its `.csproj`.
 
+| Command | What you need |
+| --- | --- |
+| `dotnet new sharpite` | Install the project templates with `dotnet new install Sharpite.Templates`. |
+| `bun sharpite dev` or `bun run dev` | Run `bun install` in a Vite-based starter's `frontend/` folder. |
+| `sharpite dev` | [Install the global command](#use-the-global-command) to run it from any project subfolder. |
+
 ## Work from the frontend
 
 In Vite, Vue, React, Svelte and Razor Interop projects, open `frontend/` and run
@@ -25,13 +31,16 @@ The `sharpite` script uses the .NET SDK to fetch the pinned CLI from NuGet on fi
 
 ## Use the global command
 
-For the bare `sharpite` command in PowerShell or a terminal, install [Sharpite.Cli](https://www.nuget.org/packages/Sharpite.Cli) once. If you have an older version, run `dotnet tool update --global Sharpite.Cli`.
+With the .NET 11 SDK installed, run these commands from any directory. The first installs [Sharpite.Cli](https://www.nuget.org/packages/Sharpite.Cli) for your user account. The second verifies that your shell can find it.
 
 ```sh
 dotnet tool install --global Sharpite.Cli
+sharpite --version
 ```
 
-From the project directory or any subfolder, including `backend/` or `frontend/src/`, check the project and start a Debug session.
+Already installed? Run `dotnet tool update --global Sharpite.Cli` to upgrade. If the shell still says `sharpite` is not recognized, [check your PATH](#command-not-found).
+
+From the project directory or any subfolder, including `frontend/` or `frontend/src/`, check the project and start a Debug session.
 
 ```sh
 sharpite doctor
@@ -46,6 +55,32 @@ Sharpite searches the current folder and its parents for the nearest `.csproj`. 
 sharpite doctor --project "My App"
 sharpite dev --project "My App" -- "first argument"
 ```
+
+## Command not found
+
+If PowerShell says `The term 'sharpite' is not recognized` or your shell says `command not found`, run `dotnet tool list --global`. Look for `sharpite.cli` with the command `sharpite`. If it's missing, [install the CLI](#use-the-global-command). Installing the templates alone only enables `dotnet new sharpite`.
+
+If the CLI is listed, open a fresh terminal. Restart your editor too if you use its integrated terminal. If the command still fails, add the [.NET tools directory](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-tool-install#installation-locations) to your shell's `PATH`.
+
+### Windows PowerShell
+
+```powershell
+$env:Path = "$env:USERPROFILE\.dotnet\tools;$env:Path"
+Get-Command sharpite
+sharpite --version
+```
+
+This fixes the current session. For future sessions, open **Edit environment variables for your account**, select **Path → Edit → New**, and add `%USERPROFILE%\.dotnet\tools`. Keep the existing entries and open a new terminal.
+
+### Linux and macOS
+
+```sh
+export PATH="$HOME/.dotnet/tools:$PATH"
+command -v sharpite
+sharpite --version
+```
+
+To keep the change, add the `export` line to your shell's startup file, such as `~/.bashrc` for Bash or `~/.zshrc` for Zsh. Use a new terminal to run `sharpite doctor` in your app.
 
 ## Fix a setup problem
 
