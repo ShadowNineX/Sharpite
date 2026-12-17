@@ -1,5 +1,16 @@
 namespace Sharpite;
 
+/// <summary>Appearance of the native title bar on a framed window.</summary>
+public enum TitleBarTheme
+{
+    /// <summary>Follow the desktop's app appearance, including changes while running.</summary>
+    System,
+    /// <summary>Request a light title bar.</summary>
+    Light,
+    /// <summary>Request a dark title bar.</summary>
+    Dark
+}
+
 /// <summary>Requested native surface behind a transparent page. Availability depends on the compositor.</summary>
 public enum WindowBackdrop
 {
@@ -30,6 +41,18 @@ public sealed partial class WindowOptions
     internal string? ProfileName;
     internal bool Drops, RememberState, InspectOnLoad;
     internal WindowBackdrop Surface;
+    internal TitleBarTheme FrameTheme;
+
+    /// <summary>Chooses the native title bar appearance before the window is shown. Defaults to the system theme.</summary>
+    /// <param name="theme">The requested appearance. Borderless windows have no native title bar.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Desktops without per-window theming keep their standard decorations.</remarks>
+    public WindowOptions TitleBarTheme(TitleBarTheme theme)
+    {
+        if (!Enum.IsDefined(theme)) throw new ArgumentOutOfRangeException(nameof(theme));
+        FrameTheme = theme;
+        return this;
+    }
 
     /// <summary>Shares a persistent profile only with windows using this app ID and profile name.</summary>
     public WindowOptions Profile(string name)
@@ -106,6 +129,8 @@ public sealed partial class Window
             throw new ArgumentOutOfRangeException(nameof(value));
         if (kind == Feature.Backdrop && !Enum.IsDefined((WindowBackdrop)value))
             throw new ArgumentOutOfRangeException(nameof(value));
+        if (kind == Feature.TitleBarTheme && !Enum.IsDefined((TitleBarTheme)value))
+            throw new ArgumentOutOfRangeException(nameof(value));
         if (kind == Feature.ClearData && value is < 1 or > 3)
             throw new ArgumentOutOfRangeException(nameof(value));
         if (app.Chromium is { } browser && kind is Feature.DevTools or Feature.ClearData)
@@ -136,6 +161,12 @@ public sealed partial class Window
 
     /// <summary>Changes the native backdrop. Use a transparent window to see through the web content.</summary>
     public Task SetBackdropAsync(WindowBackdrop backdrop) => app.DispatchAsync(() => Extra(Feature.Backdrop, (int)backdrop));
+
+    /// <summary>Changes this window's native title bar appearance without changing the desktop theme.</summary>
+    /// <param name="theme">Use <see cref="TitleBarTheme.System"/> to resume following the system.</param>
+    /// <returns>A task that completes after applying the request on the UI thread.</returns>
+    /// <exception cref="PlatformNotSupportedException">The desktop cannot apply the request.</exception>
+    public Task SetTitleBarThemeAsync(TitleBarTheme theme) => app.DispatchAsync(() => Extra(Feature.TitleBarTheme, (int)theme));
 
     /// <summary>Opens the system webview inspector.</summary>
     public Task OpenDevToolsAsync() => app.DispatchAsync(() => Extra(Feature.DevTools, 1));

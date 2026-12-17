@@ -125,6 +125,8 @@ public sealed class DesktopReliabilityTests
     [Theory]
     [InlineData(DesktopAccess.AppInfo, "app.getInfo", "activation.getInitialArguments", "activation.activated")]
     [InlineData(DesktopAccess.WindowState, "windowState.save", "window.setTitle", "window.changed")]
+    [InlineData(DesktopAccess.Theme, "theme.get", "window.setTitleBarTheme", "window.changed")]
+    [InlineData(DesktopAccess.Window, "window.setTitleBarTheme", "theme.get", "theme.changed")]
     [InlineData(DesktopAccess.Menus, "menus.popup", "shortcuts.register", "shortcuts.pressed")]
     [InlineData(DesktopAccess.Shortcuts, "shortcuts.unregister", "menus.popup", "menus.selected")]
     [InlineData(DesktopAccess.WebView, "webView.reload", "storage.clear", "files.dropped")]

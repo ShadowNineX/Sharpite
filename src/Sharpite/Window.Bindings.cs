@@ -150,6 +150,15 @@ public sealed partial class Window
             case "taskbar.setProgress": Extra(Feature.Progress, Number()); break;
             case "taskbar.setBadge": Extra(Feature.Badge, text: Text()); break;
             case "taskbar.flash": Extra(Feature.Flash, Flag() ? 1 : 0); break;
+            case "window.setTitleBarTheme":
+                Extra(Feature.TitleBarTheme, (int)(Text() switch
+                {
+                    "system" => TitleBarTheme.System,
+                    "light" => TitleBarTheme.Light,
+                    "dark" => TitleBarTheme.Dark,
+                    _ => throw new ArgumentException("Unknown title bar theme.")
+                }));
+                break;
             case "window.setBackdrop":
                 Extra(Feature.Backdrop, Text() switch
                 {

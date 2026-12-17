@@ -2,11 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace Sharpite;
 
-internal enum Feature { Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData }
+internal enum Feature { Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData, TitleBarTheme }
 
 internal static partial class Native
 {
-    internal const int AbiVersion = 2;
+    internal const int AbiVersion = 3;
 
     internal static void EnsureCompatible(Func<int> version)
     {

@@ -24,6 +24,7 @@ internal sealed class ChromiumHost : IDisposable
 {
     private readonly SharpiteApp app;
     private readonly Process browser;
+    private readonly ChromiumShutdown shutdown = new();
     private readonly Channel<BrowserPacket> output = Channel.CreateBounded<BrowserPacket>(
         new BoundedChannelOptions(256) { SingleReader = true, SingleWriter = true });
     private readonly Dictionary<int, (int Width, int Height)> sizes = [];
@@ -75,13 +76,29 @@ internal sealed class ChromiumHost : IDisposable
         try
         {
             using var input = new BinaryReader(browser.StandardOutput.BaseStream);
-            while (!disposing)
+            while (true)
             {
                 var packet = BrowserPacket.Read(input);
-                // Bound the number of unprocessed messages even if the UI is in a modal dialog.
-                await app.DispatchAsync(() => app.HandleBrowserPacket(packet)).ConfigureAwait(false);
+                // Drain stdout through EOF even after the UI pump has stopped.
+                if (disposing)
+                {
+                    shutdown.Observe(packet);
+                    continue;
+                }
+                if (app.Stopping.IsCancellationRequested) continue;
+                try
+                {
+                    // Bound outstanding messages even if the UI is in a modal dialog.
+                    await app.DispatchAsync(() => app.HandleBrowserPacket(packet)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException &&
+                                           app.Stopping.IsCancellationRequested)
+                {
+                    // Quit won the race with a queued UI callback. Keep draining.
+                }
             }
         }
+        catch (EndOfStreamException) when (disposing) { }
         catch (Exception ex) { Fail(ex); }
     }
 
@@ -230,14 +247,18 @@ internal sealed class ChromiumHost : IDisposable
 
     public void Dispose()
     {
+        var started = Stopwatch.GetTimestamp();
         disposing = true;
         CancelTimers();
         output.Writer.TryComplete();
         // Closing stdin requests an orderly close of every browser, then CefShutdown.
-        if (!browser.WaitForExit(5000))
+        if (!shutdown.WaitForExit(browser.WaitForExit))
         {
-            app.Report(new("chromium", "Browser shutdown timed out after five seconds. Terminating the helper."));
-            browser.Kill(entireProcessTree: true);
+            var detail = shutdown.Finalizing
+                ? "CEF cleanup did not finish within the 15-second shutdown limit."
+                : "Browser did not exit or acknowledge cleanup within five seconds.";
+            app.Report(new("chromium", $"{detail} Terminating the helper."));
+            if (!browser.HasExited) browser.Kill(entireProcessTree: true);
             browser.WaitForExit();
             Environment.ExitCode = 1;
         }
@@ -247,6 +268,8 @@ internal sealed class ChromiumHost : IDisposable
             Environment.ExitCode = 1;
         }
         Task.WaitAll([reader, writer], TimeSpan.FromSeconds(2));
+        if (Diagnostics.Enabled)
+            Console.WriteLine($"Sharpite Chromium shutdown in {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms, cleanup acknowledged: {shutdown.Finalizing}, exit code: {browser.ExitCode}");
         browser.Dispose();
     }
 }

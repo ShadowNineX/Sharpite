@@ -42,6 +42,24 @@ For Vite, import from `@sharpite/bindings`. Use `sharpite bindings` to refresh t
 
 Each window starts with `DesktopAccess.None`. Calls to `AllowDesktop` accumulate flags. Ungranted operations reject with `forbidden`. An ungranted state subscription receives no events. Remote documents cannot acquire these APIs, even through `AllowOrigin`. A C# service that you export separately has its own permission boundary. Review what that service does before granting access to it.
 
+## Native title bar colors
+
+Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.
+
+```csharp
+builder.MainWindow(w => w.Title("Editor")
+    .TitleBarTheme(TitleBarTheme.Dark)
+    .AllowDesktop(DesktopAccess.Window));
+```
+
+Use `await app.MainWindow.SetTitleBarThemeAsync(TitleBarTheme.System)` to follow the desktop again. A local page with the `Window` grant can make the same change.
+
+```ts
+await desktop.window.setTitleBarTheme('system'); // 'system' | 'light' | 'dark'
+```
+
+This setting leaves `desktop.theme.get()` reporting the desktop preference. Style a custom borderless title bar in CSS. Windows honors high contrast, macOS applies the appearance to the native window, and X11 window managers can choose whether to honor the decoration hint. Native Wayland uses the desktop's decorations. A desktop that cannot apply a runtime override can reject the request.
+
 ## API reference
 
 Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
@@ -50,6 +68,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | --- | --- | --- |
 | `Window` | `window.getState()`, `window.onChanged(callback)` | `window.GetStateAsync()`, `window.StateChanged` |
 | `Window` | `window.setTitle(title)`, `window.setSize(width, height)`, `window.setPosition(x, y)` | `SetTitle`, `SetSize`, `SetPosition` |
+| `Window` | `window.setTitleBarTheme(theme)` | `window.SetTitleBarThemeAsync(TitleBarTheme.System)` |
 | `Window` | `window.setMinSize(width, height)`, `window.setMaxSize(width, height)` | `SetMinSize`, `SetMaxSize`. Pass `0, 0` to remove a runtime limit. |
 | `Window` | `window.center()`, `window.focus()`, `window.show()`, `window.hide()`, `window.close()` | `Center`, `Focus`, `Show`, `Hide`, `Close` |
 | `Window` | `window.minimize()`, `window.maximize()`, `window.restore()`, `window.toggleMaximize()` | `Minimize`, `Maximize`, `Restore`, `ToggleMaximize` |

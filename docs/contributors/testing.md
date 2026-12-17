@@ -17,6 +17,10 @@ For fast checks after the first build, run `dotnet test --solution Sharpite.slnx
 
 ## Targeted regression checks
 
+`eng/test-chromium.ps1` requires a cleanup acknowledgement and a zero exit code from each published demo. With `SHARPITE_TRACE=1` the shutdown line records both values and the elapsed time. The five-second window detach and helper response checks stay independent. Once the helper leaves the message loop it has up to 15 seconds total to finish shutting down.
+
+On Windows, `eng/test-desktop-native.ps1` checks two native title bars, per-window overrides and system change messages without changing desktop settings. The framed HTML demo exercises the typed frontend setter on both browser backends.
+
 `RazorInteropTests` requests the embedded Blazor script and module manifest before the browser commits navigation. Both must load without creating a renderer. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.RazorInteropTests` to check this ordering without a desktop.
 
 The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. The test passes only after a real DOM click and rerender. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.

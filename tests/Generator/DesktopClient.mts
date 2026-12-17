@@ -49,7 +49,7 @@ const examples = {
     center: noArgs, focus: noArgs, show: noArgs, hide: noArgs, minimize: noArgs, maximize: noArgs,
     restore: noArgs, toggleMaximize: noArgs, close: noArgs,
     setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null],
-    toggleFullscreen: noArgs, setBackdrop: [['mica'], null],
+    toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     onChanged: ['window.changed', state],
   },
   webView: {

@@ -410,9 +410,21 @@ SP int sp_app_icon_file(const char *path) {
   NSApp.applicationIconImage = icon;
   return 1;
 }
+static int setTitleBarTheme(NSWindow *window, int theme) {
+  if (!(window.styleMask & NSWindowStyleMaskTitled) ||
+      theme < SP_THEME_SYSTEM || theme > SP_THEME_DARK)
+    return 0;
+  if (@available(macOS 10.14, *)) {
+    window.appearance = theme == SP_THEME_SYSTEM ? nil :
+        [NSAppearance appearanceNamed:(theme == SP_THEME_DARK ?
+            NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    return 1;
+  }
+  return 0;
+}
 SP int sp_create_window(int windowId, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless, const char *profile) {
+                        int borderless, const char *profile, int titleBarTheme) {
   if (!windows || windowId <= 0 || windows[@(windowId)])
     return 0;
   NSURL *u = [NSURL URLWithString:str(url)];
@@ -476,6 +488,7 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
     w.window.backgroundColor = NSColor.clearColor;
   }
   w.window.title = str(title);
+  setTitleBarTheme(w.window, titleBarTheme);
   w.window.contentView = w.view;
   w.window.delegate = w;
   windows[@(windowId)] = w;
@@ -858,6 +871,8 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
   if (!w)
     return 0;
   switch (kind) {
+  case SP_TITLE_BAR_THEME:
+    return setTitleBarTheme(w.window, a);
   case SP_DROPS:
     ((SPWebView *)w.view).acceptsFiles = a != 0;
     if (a)

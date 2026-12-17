@@ -12,6 +12,7 @@
 
 typedef struct {
   int id;
+  int title_bar_theme;
   GtkWidget *window;
   GtkWidget *box;
   GtkWidget *menu;
@@ -375,9 +376,33 @@ static void surface_resized(GtkWidget *widget, GtkAllocation *allocation,
   if (gtk_widget_get_realized(widget))
     widget_changed(widget, data);
 }
+static int set_title_bar_theme(SharpiteWindow *w, int theme) {
+  GtkWidget *widget = w->window;
+  if (theme < SP_THEME_SYSTEM || theme > SP_THEME_DARK ||
+      !gtk_window_get_decorated(GTK_WINDOW(widget)))
+    return 0;
+#ifdef GDK_WINDOWING_X11
+  GdkWindow *window = gtk_widget_get_window(widget);
+  if (window && GDK_IS_X11_WINDOW(window)) {
+    // This is a per-window hint. Never change the shared GtkSettings.
+    w->title_bar_theme = theme;
+    if (theme == SP_THEME_SYSTEM && sp_theme() != 1)
+      gdk_property_delete(window, gdk_atom_intern_static_string("_GTK_THEME_VARIANT"));
+    else
+      gdk_x11_window_set_theme_variant(window, theme == SP_THEME_LIGHT ? "light" : "dark");
+    return 1;
+  }
+#endif
+  return theme == SP_THEME_SYSTEM;
+}
+static void refresh_title_bar_theme(GtkWidget *widget, gpointer data) {
+  SharpiteWindow *w = data;
+  if (w->title_bar_theme != SP_THEME_SYSTEM && gtk_widget_get_realized(widget))
+    set_title_bar_theme(w, w->title_bar_theme);
+}
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless, const char *profile) {
+                        int borderless, const char *profile, int title_bar_theme) {
   if (!windows || id <= 0 || lookup(id) || !url)
     return 0;
   if (!chromium && profile && *profile) {
@@ -427,6 +452,10 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   g_signal_connect(w->window, "delete-event", G_CALLBACK(close_cb), w);
   g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
   g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
+  // GTK publishes its own decoration hint when mapping the window.
+  w->title_bar_theme = borderless ? SP_THEME_SYSTEM : title_bar_theme;
+  g_signal_connect_after(w->window, "map", G_CALLBACK(refresh_title_bar_theme), w);
+  g_signal_connect_after(w->window, "style-updated", G_CALLBACK(refresh_title_bar_theme), w);
   gtk_widget_show_all(w->window);
   if (w->view) {
     webkit_web_view_load_uri(w->view, url);
@@ -1043,6 +1072,8 @@ SP int sp_extra(int id, int kind, int a, const char *text) {
   if (!w)
     return 0;
   switch (kind) {
+  case SP_TITLE_BAR_THEME:
+    return set_title_bar_theme(w, a);
   case SP_DROPS:
     if (a) {
       GtkTargetEntry targets[] = {{"text/uri-list", 0, 0}};

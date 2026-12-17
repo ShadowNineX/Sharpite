@@ -33,6 +33,11 @@ try {
     if ($Test) {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         if ($IsWindows) { pwsh -NoProfile -File ./eng/test-desktop-native.ps1 }
+        if ($IsLinux -and $env:DISPLAY) {
+            $gtk = (pkg-config --cflags --libs gtk+-3.0).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+            cc -std=c11 tests/native/title-bar-x11.c "-Lartifacts/native/$rid" -lsharpite_native "-Wl,-rpath,$PWD/artifacts/native/$rid" @gtk -o artifacts/title-bar-x11
+            & ./artifacts/title-bar-x11
+        }
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         bun run --cwd $razorInterop check
         dotnet test --solution Sharpite.slnx --no-build

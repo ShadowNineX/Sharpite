@@ -81,7 +81,7 @@ public sealed partial class Window
         var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
         var (script, origins) = BuildBridge();
         if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
-            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey) == 0)
+            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme) == 0)
             throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
         // A failed menu or window option can still tear down the native parent.
         // Defer creating the cross-process child until shell setup has succeeded.

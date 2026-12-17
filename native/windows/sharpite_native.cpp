@@ -36,6 +36,7 @@ struct Window {
   int id;
   bool transparent = false;
   bool borderless = false;
+  int titleBarTheme = SP_THEME_SYSTEM;
   HWND maximizeRegion = nullptr;
   bool maximizeHover = false;
   bool toggleMaximize = false;
@@ -197,6 +198,17 @@ static int readTheme() {
              ? (value == 0 ? 1 : 0)
              : -1;
 }
+static bool applyTitleBarTheme(HWND hwnd, int theme) {
+  HIGHCONTRASTW contrast = {sizeof(contrast)};
+  const bool highContrast =
+      SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+      (contrast.dwFlags & HCF_HIGHCONTRASTON);
+  BOOL dark = !highContrast && (theme == SP_THEME_DARK ||
+                               (theme == SP_THEME_SYSTEM && readTheme() == 1));
+  // DWMWA_USE_IMMERSIVE_DARK_MODE is absent from older SDK headers.
+  constexpr DWORD immersiveDarkMode = 20;
+  return SUCCEEDED(DwmSetWindowAttribute(hwnd, immersiveDarkMode, &dark, sizeof(dark)));
+}
 extern "C" {
 static void removeTray();
 }
@@ -352,6 +364,8 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     emit(0, SP_HOTKEY, std::to_wstring(static_cast<int>(wp)));
     return 0;
   }
+  if ((msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED) && w && !w->borderless)
+    applyTitleBarTheme(h, w->titleBarTheme);
   if ((msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED) &&
       h == dispatchWindow) {
     int theme = readTheme();
@@ -626,6 +640,12 @@ int sp_extra(int id, int kind, int a, const char *text) {
     return 0;
   auto w = it->second;
   switch (kind) {
+  case SP_TITLE_BAR_THEME:
+    if (a < SP_THEME_SYSTEM || a > SP_THEME_DARK || w->borderless ||
+        !applyTitleBarTheme(w->hwnd, a))
+      return 0;
+    w->titleBarTheme = a;
+    return 1;
   case SP_DROPS: {
     bool enable = a != 0;
     if (enable == w->drops)
@@ -872,7 +892,7 @@ int sp_app_icon_file(const char *path) {
 }
 int sp_create_window(int id, const char *title, int width, int height,
                      const char *url, const char *init_js, int transparent,
-                     int borderless, const char *profile) {
+                     int borderless, const char *profile, int titleBarTheme) {
   if (id <= 0 || windows.count(id))
     return 0;
   std::wstring folder = userDataFolder;
@@ -889,6 +909,7 @@ int sp_create_window(int id, const char *title, int width, int height,
   w->id = id;
   w->transparent = transparent != 0;
   w->borderless = borderless != 0;
+  w->titleBarTheme = titleBarTheme;
   if (!chromium) {
     w->url = wide(url);
     w->script = wide(init_js);
@@ -939,6 +960,8 @@ int sp_create_window(int id, const char *title, int width, int height,
       return 0;
     }
   }
+  if (!w->borderless)
+    applyTitleBarTheme(w->hwnd, w->titleBarTheme);
   ShowWindow(w->hwnd, SW_SHOW);
   if (chromium)
     return 1;

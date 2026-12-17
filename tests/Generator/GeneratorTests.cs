@@ -181,6 +181,11 @@ public sealed partial class GeneratorTests
             desktop.shortcuts.onPressed(combo => combo.split('+'));
             desktop.menus.popup([{label: 'Tools', children: [{label: 'Inspect', id: 'dev', checked: true}]}]);
             desktop.window.setBackdrop('mica');
+            await desktop.window.setTitleBarTheme('system');
+            await desktop.window.setTitleBarTheme('dark');
+            await desktop.window.setTitleBarTheme('light');
+            // @ts-expect-error unknown is a system query result, not a title bar preference
+            desktop.window.setTitleBarTheme('unknown');
             const started: boolean = await desktop.startup.isEnabled();
             const result: 'submitted' | 'unavailable' | 'bannerMayBeHidden' = await desktop.notifications.send('Test', 'Sent');
             // @ts-expect-error invalid removal category

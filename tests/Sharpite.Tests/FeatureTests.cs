@@ -214,6 +214,22 @@ public sealed class FeatureTests
         await app.DisposeAsync();
     }
 
+    /// <summary>Title bar overrides start in system mode and stay local to their window.</summary>
+    [Fact]
+    public void TitleBarThemeIsPerWindow()
+    {
+        var editor = new WindowOptions("editor");
+        var viewer = new WindowOptions("viewer");
+        Assert.Equal(TitleBarTheme.System, editor.FrameTheme);
+        Assert.Same(editor, editor.TitleBarTheme(TitleBarTheme.Dark));
+        Assert.Equal(TitleBarTheme.Dark, editor.FrameTheme);
+        Assert.Equal(TitleBarTheme.System, viewer.FrameTheme);
+        Assert.Throws<ArgumentOutOfRangeException>(() => editor.TitleBarTheme((TitleBarTheme)3));
+        Assert.Equal(TitleBarTheme.Dark, editor.FrameTheme);
+        Assert.Equal(TitleBarTheme.Light, editor.TitleBarTheme(TitleBarTheme.Light).FrameTheme);
+        Assert.Equal(TitleBarTheme.System, editor.TitleBarTheme(TitleBarTheme.System).FrameTheme);
+    }
+
     /// <summary>Theme changes are typed and malformed payloads are ignored.</summary>
     [Fact]
     public void ThemeChanged()

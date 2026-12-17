@@ -14,7 +14,7 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     internal static partial void sp_app_icon(string? entryPath, byte* image, int length);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_create_window(int id, string title, int width, int height, string url,
-        string initJs, int transparent, int borderless, string profile);
+        string initJs, int transparent, int borderless, string profile, TitleBarTheme titleBarTheme);
     [LibraryImport(Library)] internal static partial void sp_window_action(int id, WindowAction action);
     [LibraryImport(Library)] internal static partial void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

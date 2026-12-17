@@ -26,6 +26,7 @@ internal sealed class ClientEmitter
         }
         ts.Append("""
             export type SystemTheme = 'light' | 'dark' | 'unknown';
+            export type TitleBarTheme = 'system' | 'light' | 'dark';
             export type WindowBackdrop = 'none' | 'blur' | 'mica' | 'acrylic';
             export type NotificationResult = 'submitted' | 'bannerMayBeHidden' | 'unavailable';
             export type MenuItem = { separator: true } | { label: string; children: readonly MenuItem[] }

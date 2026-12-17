@@ -43,7 +43,7 @@ enum sp_event_kind {
   SP_CONTEXT = 20, // id=window, value=menu item index in decimal
   SP_OPEN_URL = 21 // id=0, value=macOS application URL
 };
-#define SP_ABI_VERSION 2
+#define SP_ABI_VERSION 3
 SP int sp_abi_version(void);
 #if defined(_WIN32) || defined(__linux__)
 // Select a native container without initializing the system webview.
@@ -64,8 +64,10 @@ enum sp_extra_kind {
   SP_FLASH, // a: 1 start, 0 stop
   SP_BACKDROP, // a: 0 none, 1 blur, 2 mica, 3 acrylic
   SP_DEVTOOLS, // a: 1 open, 0 close
-  SP_CLEAR_DATA // a: 1 cache, 2 cookies, 3 both
+  SP_CLEAR_DATA, // a: 1 cache, 2 cookies, 3 both
+  SP_TITLE_BAR_THEME // a: sp_title_bar_theme
 };
+enum sp_title_bar_theme { SP_THEME_SYSTEM, SP_THEME_LIGHT, SP_THEME_DARK };
 SP int sp_extra(int id, int kind, int a, const char *text); // 1 accepted, 0 unavailable
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
@@ -76,7 +78,7 @@ SP int sp_app_icon_file(const char *path); // absolute .ico (Windows) or .png
 // Show the window and inject init_js at document start. Returns 1 on success.
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
-                        int borderless, const char *profile);
+                        int borderless, const char *profile, int title_bar_theme);
 enum sp_window_command {
   SP_DRAG = 1, SP_MINIMIZE = 2, SP_MAXIMIZE = 3, SP_RESTORE = 4,
   SP_TOGGLE_MAXIMIZE = 5

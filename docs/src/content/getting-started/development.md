@@ -137,7 +137,7 @@ Rebuild to update the Windows executable, window icons and default tray icon. On
 
 ## Custom windows
 
-See [desktop APIs](../desktop/desktop-api.md) for runtime controls, window events, permissions and native dialogs.
+The native title bar follows the desktop theme by default. Choose `w.TitleBarTheme(TitleBarTheme.Light)` or `w.TitleBarTheme(TitleBarTheme.Dark)` to [override it for one window](../desktop/desktop-api.md#native-title-bar-colors).
 
 The native frame and opaque background are defaults. Enable either option independently on the main window or a named window.
 

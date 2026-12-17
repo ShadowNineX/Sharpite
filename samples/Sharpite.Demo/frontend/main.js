@@ -67,6 +67,9 @@ async function checkRoundTrip() {
   if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
   const args = await desktop.activation.getInitialArguments();
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
+  if (!args.includes("--borderless") && (info.platform === "windows" || args.includes("--chromium"))) {
+    for (const theme of ["light", "dark", "system"]) await desktop.window.setTitleBarTheme(theme);
+  }
   if (info.backend !== (args.includes("--chromium") ? "Chromium" : "System"))
     throw new Error("Incorrect webview backend");
   if (info.platform === "windows" && args.includes("--two-windows")) {

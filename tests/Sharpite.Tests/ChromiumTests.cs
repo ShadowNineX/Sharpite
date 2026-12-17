@@ -7,6 +7,40 @@ namespace Sharpite.Tests;
 /// <summary>Backend selection, origin boundaries and the private browser transport.</summary>
 public sealed class ChromiumTests
 {
+    /// <summary>A helper must leave the message loop before it can use the bounded cleanup allowance.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ShutdownWaitsForAcknowledgedCleanupOnlyOnce(bool immediateExit, bool cleanupExit)
+    {
+        var shutdown = new ChromiumShutdown();
+        var waits = new List<int>();
+        var exited = shutdown.WaitForExit(milliseconds =>
+        {
+            waits.Add(milliseconds);
+            shutdown.Observe(new(BrowserCommand.Finalizing, 0, 0, "", []));
+            return waits.Count == 1 ? immediateExit : cleanupExit;
+        });
+        Assert.Equal(immediateExit || cleanupExit, exited);
+        Assert.Equal(immediateExit ? new[] { 5000 } : [5000, 10000], waits);
+    }
+
+    /// <summary>Missing, unrelated or malformed signals cannot extend the helper deadline.</summary>
+    [Fact]
+    public void UnresponsiveHelperGetsNoCleanupAllowance()
+    {
+        var shutdown = new ChromiumShutdown();
+        shutdown.Observe(new(BrowserCommand.Close, 1, 0, "", []));
+        shutdown.Observe(new(BrowserCommand.Finalizing, 1, 0, "", []));
+        shutdown.Observe(new(BrowserCommand.Finalizing, 0, 1, "", []));
+        shutdown.Observe(new(BrowserCommand.Finalizing, 0, 0, "invalid", []));
+        shutdown.Observe(new(BrowserCommand.Finalizing, 0, 0, "", [1]));
+        var waits = new List<int>();
+        Assert.False(shutdown.WaitForExit(ms => { waits.Add(ms); return false; }));
+        Assert.Equal([5000], waits);
+    }
+
     /// <summary>System applications never require CEF. Selecting Chromium alone does not start a helper.</summary>
     [Fact]
     public void BackendSelectionIsPerApplication()

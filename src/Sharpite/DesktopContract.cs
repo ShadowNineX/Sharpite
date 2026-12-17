@@ -70,6 +70,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("taskbar.setBadge", "text: string"),
         new("taskbar.flash", "enabled: boolean"),
         new("window.setBackdrop", "backdrop: WindowBackdrop"),
+        new("window.setTitleBarTheme", "theme: TitleBarTheme"),
         new("storage.getProfile", Result: "string | null"),
         new("storage.clear", "data: 'cache' | 'cookies' | 'both'"),
         new("devTools.open"),

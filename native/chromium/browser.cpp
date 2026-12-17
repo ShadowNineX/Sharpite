@@ -356,6 +356,8 @@ int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& d
   CefRunMessageLoop();
   reader.join();
   profiles.clear();
+  // Only an orderly shutdown with no remaining windows may use the CEF cleanup budget.
+  if (stopping && browsers.empty() && opening.empty()) wire::Emit(wire::Finalizing, 0);
   CefShutdown();
   return 0;
 }

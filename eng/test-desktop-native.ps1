@@ -21,6 +21,19 @@ public static class SharpiteDesktopNativeTest
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int Version();
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int CreateShell(int id, string title, int width, int height, string url, string script,
+        int transparent, int borderless, string profile, int theme);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Extra(int id, int feature, int value, string text);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Contrast { public int Size, Flags; public IntPtr Scheme; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SystemParametersInfo(uint action, int size, ref Contrast contrast, uint flags);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int Startup([MarshalAs(UnmanagedType.LPUTF8Str)] string shortcut,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string target, int enable);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -47,6 +60,50 @@ public static class SharpiteDesktopNativeTest
         int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(IntPtr window);
+
+    private static void CheckTitleBars(IntPtr library)
+    {
+        const int titleBar = 8, system = 0, light = 1, dark = 2, immersiveDark = 20;
+        var create = Export<CreateShell>(library, "sp_create_window");
+        var extra = Export<Extra>(library, "sp_extra");
+        var name = "Sharpite frame " + Environment.ProcessId;
+        Equal("create system window", create(1, name, 400, 200, "about:blank", "", 0, 0, "", system), 1);
+        Equal("create pinned window", create(2, name + " dark", 400, 200, "about:blank", "", 0, 0, "", dark), 1);
+        var first = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "SharpiteWindow", name);
+        var second = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "SharpiteWindow", name + " dark");
+        if (first == IntPtr.Zero || second == IntPtr.Zero) throw new Exception("Test title bars unavailable.");
+        Equal("reject invalid appearance", extra(1, titleBar, 3, ""), 0);
+        if (DwmGetWindowAttribute(first, immersiveDark, out int initial, sizeof(int)) != 0)
+        {
+            Console.WriteLine("SKIP title bar readback: DWM does not expose immersive dark mode");
+            return;
+        }
+        var contrast = new Contrast { Size = Marshal.SizeOf<Contrast>() };
+        int darkValue = SystemParametersInfo(0x0042, contrast.Size, ref contrast, 0) && (contrast.Flags & 1) != 0 ? 0 : 1;
+        int expected = Export<Version>(library, "sp_theme")() == 1 ? darkValue : 0;
+        Equal("follow Windows on creation", initial, expected);
+        void Check(IntPtr handle, int wanted)
+        {
+            Equal("read native frame", DwmGetWindowAttribute(handle, immersiveDark, out int value, sizeof(int)), 0);
+            Equal("native frame appearance", value, wanted);
+        }
+        Check(second, darkValue);
+        Equal("force light", extra(2, titleBar, light, ""), 1);
+        Check(second, 0);
+        Equal("force dark", extra(1, titleBar, dark, ""), 1);
+        Check(first, darkValue);
+        Check(second, 0);
+        Equal("resume system", extra(1, titleBar, system, ""), 1);
+        Check(first, expected);
+        // Disturb only the test windows, without changing the user's settings.
+        int opposite = 1 - expected, one = 1;
+        Equal("simulate stale system frame", DwmSetWindowAttribute(first, immersiveDark, ref opposite, sizeof(int)), 0);
+        Equal("simulate stale light frame", DwmSetWindowAttribute(second, immersiveDark, ref one, sizeof(int)), 0);
+        SendMessage(first, 0x001A, IntPtr.Zero, IntPtr.Zero); // WM_SETTINGCHANGE
+        SendMessage(second, 0x031A, IntPtr.Zero, IntPtr.Zero); // WM_THEMECHANGED
+        Check(first, expected);
+        Check(second, 0);
+    }
 
     private static void CheckTray(IntPtr library, string icon, string directory, Func<int> ready, Func<int> lost)
     {
@@ -108,7 +165,9 @@ public static class SharpiteDesktopNativeTest
         try
         {
             Directory.CreateDirectory(directory);
-            Equal("ABI version", Export<Version>(library, "sp_abi_version")(), 2);
+            Equal("ABI version", Export<Version>(library, "sp_abi_version")(), 3);
+            // Test real native shells without loading a webview or a CEF child.
+            Equal("select shell mode", Export<Version>(library, "sp_chromium_mode")(), 1);
             Equal("initialize", init(events, assets), 1);
             initialized = true;
             Equal("initial shortcut state", startup(shortcut, target, -1), 0);
@@ -126,6 +185,7 @@ public static class SharpiteDesktopNativeTest
             Equal("reject relative icon", setIcon("relative.ico"), 0);
             Equal("reject missing icon", setIcon(Path.Combine(directory, "missing.ico")), 0);
             CheckTray(library, icon, directory, () => ready, () => lost);
+            CheckTitleBars(library);
             Equal("reject invalid hotkey", hotkey(1, 0, "not-a-key"), 0);
             for (int key = 13; key <= 24; key++)
             {
