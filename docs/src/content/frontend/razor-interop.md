@@ -116,8 +116,34 @@ Use the matching name in a Razor component. `TProps` and `TEvent` describe the J
 
 See the [Razor owner](../../../../samples/Sharpite.RazorInteropDemo/backend/App.razor), [Vue render function](../../../../samples/Sharpite.RazorInteropDemo/frontend/src/vue.ts) and [Svelte component](../../../../samples/Sharpite.RazorInteropDemo/frontend/src/Counter.svelte). For a custom integration, implement `WebComponent<Props, Event>`. The function receives an empty element, initial props and a typed asynchronous emitter. Return an object with `update(nextProps)` and `dispose()` methods. Each framework controls only the contents of its own element.
 
+## Native AOT and custom payloads
+
+In the [Native AOT preview](../reference/publishing.md#interactive-razor-preview), register the types that Blazor sends to JavaScript or reads back. This includes custom `WebIsland` props, event payloads and `IJSRuntime` results. Sharpite handles the underlying WebView messages automatically. Regular Sharpite service bindings still generate their own JSON metadata.
+
+For the example above, move `CounterProps` out of the component into `backend/CounterJson.cs`. Use the same namespace as your components.
+
+```csharp
+using System.Text.Json.Serialization;
+
+namespace MyApp.Components;
+
+internal sealed record CounterProps(int Value);
+
+[JsonSerializable(typeof(CounterProps))]
+internal sealed partial class CounterJson : JsonSerializerContext;
+```
+
+In `Program.cs`, import `MyApp.Components` and register the context alongside the exported counter.
+
+```csharp
+builder.UseRazor<App>(razor => razor
+    .AddJsonContext(CounterJson.Default)
+    .Export<Counter>("counter"));
+```
+
+Add a `[JsonSerializable(typeof(...))]` attribute for each additional payload type. Each app has its own registrations. If several contexts describe the same type, the first one wins.
+
 ## Boundaries
 
 - Use trusted local UI code. The Razor renderer runs in the application process with access to registered services. Remote pages never receive a Razor host, even when individual generated bridge calls are allowed. Validate incoming event data before using it for sensitive operations.
 - The adapters use the [Blazor dynamic root APIs](https://learn.microsoft.com/en-us/aspnet/core/blazor/components/js-spa-frameworks?view=aspnetcore-11.0). Pass JSON-compatible props and typed callbacks. Render fragments, framework-specific DOM objects and arbitrary C# delegates cannot cross this boundary.
-- Use a [managed publish](../reference/publishing.md) for Razor Interop. Native AOT is unavailable for interactive Razor components.

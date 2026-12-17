@@ -105,7 +105,7 @@
 
   <Target Name="CheckSharpiteRazorAot" BeforeTargets="SharpiteGenerate"
           Condition="('$(SharpiteFrontend)' == 'Razor' or '$(_SharpiteUsesRazor)' == 'true') and '$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true'">
-    <Warning Code="SHARPITE001" Text="Interactive Razor startup can fail with Native AOT. Publish Razor and Razor Interop apps with PublishAot=false until Blazor WebView passes the Native AOT interaction checks." />
+    <Message Importance="High" Text="SHARPITE001: Razor Native AOT is in preview. Register custom interop payloads with RazorOptions.AddJsonContext and test the published app on each target platform." />
   </Target>
 
   <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"

@@ -32,6 +32,8 @@ The tests cover malformed arguments and replies, declared and unexpected errors,
 
 ## Targeted regression checks
 
+The Windows and Linux `-PublishTests` jobs launch the Razor and Razor Interop demos as Native AOT executables with `JsonSerializerIsReflectionEnabledByDefault=false`. The counter must render, receive a click and rerender. React, Vue and Svelte must each pass the props, callback and remount checks in both directions. Run these checks again when updating Blazor WebView. The .NET 11 adapter accesses its internal message serializer, and the published executable exercises that integration.
+
 `eng/test-chromium.ps1` requires a cleanup acknowledgement and a zero exit code from each published demo. With `SHARPITE_TRACE=1` the shutdown line records both values and the elapsed time. The five-second window detach and helper response checks stay independent. Once the helper leaves the message loop it has up to 15 seconds total to finish shutting down.
 
 On Windows, `eng/test-desktop-native.ps1` checks two native title bars, per-window overrides and system change messages without changing desktop settings. The framed HTML demo exercises the typed frontend setter on both browser backends.
@@ -74,12 +76,12 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 | Activation and startup | Concurrent clients, launch arguments, protocol filtering and Windows shortcut checks in a temporary directory | Test installed links and sign-in only in a disposable OS account. Verify a mismatched shortcut is preserved. |
 | Renderer and shutdown | Retired renderers, pending disposal, restart limits, clean browser exit and attachment to the expected native parent | Force a renderer failure in a throwaway app. Check recovery of C# state and failure after the configured restart limit. |
 | Interactive Razor and Razor Interop apps | DOM clicks, both mounting directions in React, Vue and Svelte, prop changes, callbacks, stale clicks and remounts | Edit a live component, test forms, keyboard focus and the expected HMR or reload behavior. |
-| Tooling and shipping | Doctor, activation, generated declarations, template installation, embedded and external assets, managed Razor, Native AOT HTML/Vite, minification and optional obfuscation | Test the packaged app offline on a clean target with no developer tools. |
+| Tooling and shipping | Doctor, activation, generated declarations, template installation, embedded and external assets, Native AOT HTML, Vite, Razor and Razor Interop, minification and optional obfuscation | Test the packaged app offline on a clean target with no developer tools. |
 
 ## Platform qualification
 
 Windows x64 and Linux x64 run the desktop workflow. The hosted Linux desktop uses Xvfb with D-Bus. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
 
-The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium, transparent Chromium surfaces and Native AOT Razor remain outside the supported combinations. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
+The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium and transparent Chromium surfaces remain outside the supported combinations. Razor Native AOT is in preview for Windows and Linux x64 with the System webview. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
 
 For manual verification, record the exact revision, OS, CPU, display server, scale, backend and result for each action. Mark unavailable hardware or untested interactions explicitly. Keep real user data out of fixtures and avoid changing a personal desktop's startup, protocol registrations or clipboard.

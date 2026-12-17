@@ -51,6 +51,7 @@ public static class RazorBuilderExtensions
         configure(options);
         builder.Services.AddLogging();
         builder.Services.AddBlazorWebView();
+        WebViewJson.Configure(builder.Services, options.JsonContexts);
         builder.Services.AddSingleton<IComponentAssets, RazorAssets>();
         builder.ComponentFactory = window => new RazorComponentHost(window, component, selector, options.Components);
         return builder;

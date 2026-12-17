@@ -143,7 +143,8 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
         } finally { Pop-Location }
     }
     $aot = dotnet msbuild $project -t:CheckSharpiteRazorAot -p:PublishAot=true -p:_IsPublishing=true -nologo
-    if ([bool]($aot -match 'SHARPITE001') -ne ($frontend -in 'razor', 'razor-interop')) {
+    if ($aot -match 'warning SHARPITE001' -or
+        [bool]($aot -match 'SHARPITE001: Razor Native AOT is in preview') -ne ($frontend -in 'razor', 'razor-interop')) {
         throw "Unexpected Razor Native AOT diagnostic for $frontend. $aot"
     }
     dotnet build $project --no-restore -p:UseSharedCompilation=false -warnaserror

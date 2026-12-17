@@ -20,7 +20,7 @@
     <None Update="$(MSBuildThisFileDirectory)../Sharpite.Build/sharpite.png" PackagePath="/;build/" />
     <ProjectReference Include="../Sharpite.Cli/Sharpite.Cli.csproj;../Sharpite.Generator/Sharpite.Generator.csproj"
                       Private="false" PrivateAssets="all" ReferenceOutputAssembly="false"
-                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed;PublishSingleFile;SharpiteAssetMode" />
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed;PublishSingleFile;JsonSerializerIsReflectionEnabledByDefault;SharpiteAssetMode" />
     <!-- A source-checkout restart already has this runner open. Rebuilding it can lock its own DLL on Windows. -->
     <ProjectReference Update="../Sharpite.Cli/Sharpite.Cli.csproj" BuildReference="false" Condition="'$(SharpiteDevBuild)' == 'true'" />
     <InternalsVisibleTo Include="Sharpite.Tests" />

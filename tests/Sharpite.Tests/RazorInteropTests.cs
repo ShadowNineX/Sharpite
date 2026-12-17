@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 using Sharpite;
 using Xunit;
 
@@ -88,6 +90,24 @@ public sealed class RazorInteropTests
         Assert.Same(other, other.UseRazor(razor => razor.Export<Example>("first")));
         Assert.Throws<ArgumentException>(() => other.UseRazor<Example>(" "));
         Assert.Throws<ArgumentNullException>(() => other.UseRazor(null!));
+    }
+
+    /// <summary>Registering generated metadata retains a single JS runtime per page and isolates page lifetimes.</summary>
+    [Fact]
+    public async Task JsonContextsPreservePageScopes()
+    {
+        var builder = SharpiteApp.CreateBuilder().UseRazor<Example>(razor =>
+        {
+            Assert.Throws<ArgumentNullException>(() => razor.AddJsonContext(null!));
+            Assert.Same(razor, razor.AddJsonContext(BridgeJson.Default)
+                .AddJsonContext(BridgeJson.Default).Export<Example>("example"));
+        });
+        await using var app = builder.Build();
+        await using var first = app.Services.CreateAsyncScope();
+        await using var second = app.Services.CreateAsyncScope();
+        var runtime = Assert.Single(first.ServiceProvider.GetServices<IJSRuntime>());
+        Assert.Same(runtime, first.ServiceProvider.GetRequiredService<IJSRuntime>());
+        Assert.NotSame(runtime, second.ServiceProvider.GetRequiredService<IJSRuntime>());
     }
 
     /// <summary>JavaScript-only pages get a fresh renderer per local document. Origin grants never enable Razor remotely.</summary>

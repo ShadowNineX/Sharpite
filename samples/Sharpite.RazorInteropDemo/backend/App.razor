@@ -19,7 +19,6 @@
 
 @code {
     private readonly Slot[] slots = [new("React"), new("Vue"), new("Svelte")];
-    private sealed record CounterProps(int Value);
     private sealed class Slot(string name)
     {
         public string Name { get; } = name;

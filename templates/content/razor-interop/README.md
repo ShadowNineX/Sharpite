@@ -10,4 +10,6 @@ The first row uses `WebIsland` in `BackendDirectoryName/App.razor` to host the c
 
 Edit `FrontendDirectoryName/src/` to try Vite hot reload. C# and Razor edits restart the host. Run `bun run --cwd frontend check` to check the TypeScript and Svelte files. Use `dotnet publish -c Release` for a managed build with embedded assets.
 
+For the [Native AOT preview](https://shadowninex.github.io/Sharpite/publishing/#interactive-razor-preview), publish with `-r win-x64 -p:PublishAot=true` on Windows or `-r linux-x64 -p:PublishAot=true` on Linux. Register custom props and event payloads in `BackendDirectoryName/CounterJson.cs`.
+
 Windows Release builds use a native GUI window. The System backend publishes a single executable by default. Keep the `chromium/` directory alongside the app when using bundled Chromium.

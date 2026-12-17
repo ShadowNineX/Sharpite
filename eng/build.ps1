@@ -68,6 +68,11 @@ try {
         }
         dotnet publish samples/Sharpite.ViteDemo @publish -r $rid -p:PublishAot=true -p:SharpiteObfuscateJavaScript=true -p:SharpiteMinifyHtmlCss=true -o artifacts/vite-aot
         & "./artifacts/vite-aot/Sharpite.ViteDemo$exe" --smoke
+        foreach ($demo in 'Sharpite.RazorDemo', 'Sharpite.RazorInteropDemo') {
+            $output = "artifacts/razor-aot/$demo"
+            dotnet publish "samples/$demo" @publish -r $rid -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -o $output
+            & "./$output/$demo$exe" --smoke
+        }
     }
 } finally {
     Pop-Location

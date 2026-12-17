@@ -5,7 +5,9 @@ using Sharpite.RazorInteropDemo.backend;
 var builder = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.razorinterop", "Sharpite Razor Interop")
     .MainWindow(window => window.Title("Sharpite · Razor Interop").Size(940, 720))
-    .UseRazor<App>(razor => razor.Export<Counter>("counter"));
+    .UseRazor<App>(razor => razor
+        .AddJsonContext(CounterJson.Default)
+        .Export<Counter>("counter"));
 
 if (args.Contains("--chromium"))
     builder.UseBackend(WebViewBackend.Chromium);

@@ -321,7 +321,7 @@ See [asset lookup and routing](architecture.md#local-asset-delivery) for the pro
 
 **Proposed approach.** Use the same C# API in both modes. Resolve explicitly registered services through dependency injection. Generate calls to those services and [JSON serialization metadata](https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/reflection-vs-source-generation) at build time. Test a published native app alongside a regular build, including allowed and denied calls.
 
-**Preview results.** HTML and Vite pass Native AOT smoke tests on Windows and Linux using the native C API. The Windows Razor AOT run failed before the counter became interactive. Use a managed publish for Razor. See [implementation status](../src/content/reference/implementation.md) for the remaining platform checks.
+**Preview results.** HTML and Vite pass Native AOT smoke tests on Windows and Linux using the native C API. The initial Razor AOT counter failed during Blazor WebView message deserialization. The source preview adds generated JSON metadata and publish checks for Razor and Razor Interop. See [implementation status](../src/content/reference/implementation.md) for the remaining platform checks.
 
 ## System backend
 

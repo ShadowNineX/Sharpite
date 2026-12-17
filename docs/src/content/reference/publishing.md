@@ -46,13 +46,19 @@ Use `linux-x64`, `osx-x64` or `osx-arm64` for other supported targets. Use a sep
 
 ## Native AOT
 
-For HTML or Vite apps, install the [native compiler prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) on your target platform and opt in during publish.
+Native AOT is off by default. Install the [native compiler prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) on your target platform and opt in during publish. Use `linux-x64` on Linux.
 
 ```sh
 dotnet publish -c Release -r win-x64 -p:PublishAot=true
 ```
 
-Native AOT is off by default. Interactive Razor and Razor Interop require a managed build. If you see `SHARPITE001`, remove `PublishAot` from your project or publish command.
+### Interactive Razor preview
+
+The current source build adds Native AOT support for Razor and Razor Interop on Windows x64 and Linux x64 with the System webview. **NuGet 0.1.5 still requires a managed Razor build.** On that version, leave `PublishAot` off or pass `-p:PublishAot=false`. You can still bundle .NET with `dotnet publish -c Release -r win-x64 --self-contained true`.
+
+In the preview, `SHARPITE001` is an informational reminder. A basic Razor counter needs no extra setup. [Register generated JSON metadata](../frontend/razor-interop.md#native-aot-and-custom-payloads) for custom types passed through Blazor JavaScript interop. Keep the Blazor WebView version supplied by `Sharpite.Razor`. AOT and trimming warnings from Blazor can still appear.
+
+Run the published executable on each target. Exercise the first render, clicks, callbacks and navigation. If a custom component fails, compare with a managed publish and check your JSON registrations.
 
 ## Frontend assets
 

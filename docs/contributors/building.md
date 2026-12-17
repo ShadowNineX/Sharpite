@@ -67,7 +67,7 @@ To package the runtime for the current host, run `dotnet pack src/Sharpite.Chrom
 pwsh ./eng/build.ps1 -Test -Pack -PublishTests
 ```
 
-This runs the TypeScript checks, Vitest, xUnit v3, the desktop apps, the CLI and the local package consumers. It also publishes managed Razor, external HTML assets and Native AOT HTML and Vite apps. The smoke tests open real windows and close them automatically. For a virtual Linux display, run the script under `dbus-run-session -- xvfb-run -a` with `GDK_BACKEND=x11`. Use a disposable session for clipboard checks.
+This runs the TypeScript checks, Vitest, xUnit v3, the desktop apps, the CLI and the local package consumers. It also publishes managed Razor, external HTML assets and Native AOT versions of the HTML, Vite, Razor and Razor Interop demos. The smoke tests open real windows and close them automatically. For a virtual Linux display, run the script under `dbus-run-session -- xvfb-run -a` with `GDK_BACKEND=x11`. Use a disposable session for clipboard checks.
 
 After building Chromium, run `pwsh ./eng/test-chromium.ps1`. It checks the runtime files, native attachment, four published samples, Native AOT HTML, multi-window routing, navigation permissions and Razor Interop under Vite. Read the [desktop test matrix](testing.md) before treating a passing build as platform qualification.
 

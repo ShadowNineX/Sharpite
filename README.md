@@ -71,7 +71,8 @@ Run `sharpite doctor` and `sharpite dev` from your app folder or any subfolder, 
 Sharpite is in **development preview**. APIs can change between releases.
 
 - Windows and Linux x64 run the desktop suite with both System and Chromium. macOS Intel and Apple Silicon adapters are compile-tested only. Chromium is unavailable on macOS.
-- Transparent windows require the System backend. Interactive Razor and Razor Interop require a managed build. [Check platform support](https://shadowninex.github.io/Sharpite/implementation/) before choosing a backend.
+- Transparent windows require the System backend. [Check platform support](https://shadowninex.github.io/Sharpite/implementation/) before choosing a backend.
+- Razor and Razor Interop use managed builds on NuGet 0.1.5. The [Native AOT preview](https://shadowninex.github.io/Sharpite/publishing/#interactive-razor-preview) is available from source on Windows and Linux x64 with the System backend.
 - Local pages can call exported C# services. Built-in desktop APIs require per-window grants. [Review permissions and navigation](https://shadowninex.github.io/Sharpite/security/) before loading remote content.
 
 ## Run the demos from source
