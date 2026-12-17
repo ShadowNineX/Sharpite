@@ -20,13 +20,13 @@ The template includes `@using Sharpite` in `backend/_Imports.razor` so Razor rec
 
 ## Add interop to an existing app
 
-For an existing app, use `Microsoft.NET.Sdk.Razor` with `TargetFramework` set to `net11.0`, `OutputType` set to `Exe` and `SharpiteFrontend` set to `Vite`. Keep Razor components in `backend/` and the Vite project in `frontend/`. Add both `Sharpite` and `Sharpite.Razor` at matching versions.
+For an existing app, use `Microsoft.NET.Sdk.Razor` with `TargetFramework` set to `net11.0` and `SharpiteFrontend` set to `Vite`. Keep your [Windows Release settings](../reference/publishing.md#windows-desktop-executables). The default layout puts Razor components in `backend/` and the Vite project in `frontend/`. You can [customize both folders](../getting-started/development.md#choose-your-folders). Add both `Sharpite` and `Sharpite.Razor` at matching versions.
 
 For Vite 8, run these commands inside `frontend/`. Match the plugin versions to your Sharpite NuGet packages.
 
 ```sh
-bun add --dev --exact @sharpite/vite@0.1.4
-bun add --exact @sharpite/razor-interop@0.1.4
+bun add --dev --exact @sharpite/vite@0.1.5
+bun add --exact @sharpite/razor-interop@0.1.5
 ```
 
 The framework adapters have optional peer dependencies. Install just the framework and build plugins you use.

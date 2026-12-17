@@ -1,6 +1,6 @@
 # Platform support
 
-Choose the browser and publishing mode that fit your users' desktops.
+Sharpite is in **development preview**. The Windows and Linux test suites exercise all seven starters and both browser backends. API and packaging changes are still possible. Check the [release notes](https://github.com/ShadowNineX/Sharpite/releases) before upgrading.
 
 ## What runs today
 
@@ -26,4 +26,4 @@ Linux tray icons require an X11 tray manager. Provide an in-app way to quit if y
 
 Remote pages start without access to C#. Grant only specific methods to exact HTTPS origins you control. For example, pair `Navigate("https://example.org/")` with `AllowOrigin("https://example.org", "settings.read")` on a window. The Linux System backend disables the remote bridge. Remote content never gets desktop bindings or a Razor host.
 
-Test redirects and navigation between trusted and untrusted pages before deploying an app that grants remote access. The built-in JavaScript client has no general filesystem or shell access. Expose narrowly scoped C# services for operations your app needs.
+Test redirects and navigation between trusted and untrusted pages before deploying an app that grants remote access. The built-in JavaScript client has no general filesystem or shell access. Review the [security guide](../getting-started/security.md) for Content Security Policy, desktop permissions and bridge allowlists.

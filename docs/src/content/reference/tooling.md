@@ -25,7 +25,7 @@ The `sharpite` script uses the .NET SDK to fetch the pinned CLI from NuGet on fi
 ```json
 {
   "dev": "dotnet run --project ..",
-  "sharpite": "dotnet tool exec Sharpite.Cli@0.1.4 --"
+  "sharpite": "dotnet tool exec Sharpite.Cli@0.1.5 --"
 }
 ```
 
@@ -38,7 +38,7 @@ dotnet tool install --global Sharpite.Cli
 sharpite --version
 ```
 
-Already installed? Run `dotnet tool update --global Sharpite.Cli` to upgrade. If the shell still says `sharpite` is not recognized, [check your PATH](#command-not-found).
+Already installed? Stop any running `sharpite dev` or `sharpite bindings --watch` sessions before running `dotnet tool update --global Sharpite.Cli`. If the shell still says `sharpite` is not recognized, [check your PATH](#command-not-found).
 
 From the project directory or any subfolder, including `frontend/` or `frontend/src/`, check the project and start a Debug session.
 
@@ -91,10 +91,10 @@ Run `sharpite doctor` from your app folder. Outside a project, it checks only th
 | .NET SDK | Run `dotnet --list-sdks` and check that .NET 11 is installed. Check `global.json` in the project or a parent folder if the CLI chooses another version. |
 | Windows webview | Install the [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). |
 | Linux webview | Install [GTK 3 and WebKitGTK](../getting-started/development.md#desktop-requirements). Start the app from a graphical session. |
-| Frontend | Check that your project has `frontend/index.html`. |
-| Vite dependencies | Install Node.js 24 and Bun, then run `bun install --cwd frontend` from the directory containing the project file. |
+| Frontend | Check for `index.html` in `frontend/` or the folder named by [SharpiteFrontendDirectory](../getting-started/development.md#choose-your-folders). |
+| Vite dependencies | Install Node.js 24 and Bun, then run `bun install` in the frontend folder. |
 
-HTML and Razor projects skip Node.js and Bun checks. After fixing a missing prerequisite, run `sharpite doctor` again, then `dotnet run`.
+HTML and Razor projects skip Node.js and Bun checks. Doctor checks the system webview even if your project selects Chromium. Verify [Chromium requirements](../desktop/chromium.md#desktop-requirements) separately. After fixing a missing prerequisite, run `sharpite doctor` again, then `dotnet run`.
 
 For scripts, exit code `0` means the checks passed, `1` means a check failed, `2` means invalid arguments or project selection, and `130` indicates cancellation.
 
@@ -114,7 +114,7 @@ After changing an export, check `obj/Sharpite/types/bindings.d.ts` for the edito
 
 ## Export bindings to a directory
 
-With Sharpite and the CLI at 0.1.4 or later, pass `-o` to write an extra copy of the client. A relative path starts in the directory where you run the command.
+With Sharpite and the CLI at 0.1.4 or later, pass `-o` or `--output` to write an extra copy of the client. The global CLI resolves relative paths from your terminal's current directory. These examples start at the project root.
 
 ```sh
 sharpite bindings -o ../shared/client
@@ -122,6 +122,15 @@ sharpite bindings -o ./frontend/src/generated --typescript
 ```
 
 The first command writes `bindings.js` and `bindings.d.ts`. The second writes a single `bindings.ts`. In `frontend/src/main.ts`, use `import { greet } from './generated/bindings'`. From `frontend/`, run `bun sharpite bindings -o ./src/generated --typescript --watch` to keep it current while editing C#.
+
+**Running from a nested folder?** Bun starts a package script in the folder containing `package.json`. From `frontend/src/`, both commands below target `frontend/src/generated/`. Choose the one that matches your setup.
+
+```sh
+sharpite bindings -o generated --typescript
+bun sharpite bindings -o src/generated --typescript
+```
+
+`--ts` is shorthand for `--typescript`. With no configured output directory, `sharpite bindings --ts` writes to `bindings/` inside your frontend directory.
 
 To refresh on every build, set the directory relative to the project file. Choose `ts` for TypeScript or `js` for JavaScript and declarations.
 
@@ -142,6 +151,8 @@ Use a separate directory for each format. Sharpite refuses to overwrite a hand-w
 - **C# compiler errors** retain their code and source location. During a Debug rebuild, correct the error and save a watched file to restart the app. A restart loses in-memory state. If the initial build failed before the watcher started, rerun the original command.
 
 Stop the watcher with Ctrl+C. A normal app exit propagates its exit code through the development session.
+
+If you already have a successful Debug build, `sharpite dev --no-build` starts that build with the development server and watcher. Your latest C# changes only take effect after a successful rebuild.
 
 ## Set a build-time icon
 

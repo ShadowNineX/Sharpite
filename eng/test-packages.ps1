@@ -186,6 +186,8 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     Write-Host "PASS: $frontend starter generated bindings and built in Debug and Release with Sharpite $Version."
 }
 
+& "$root/eng/test-doc-examples.ps1" -OutputDirectory "$test/guides"
+
 # Resolve SDK runtime and linker packs from NuGet.org and Sharpite only from the candidate feed.
 # Keep the test config outside the Razor project so the SDK won't publish it as content.
 $config = (Get-Content "$root/eng/preview.config" -Raw).Replace('../artifacts/packages', $feed)

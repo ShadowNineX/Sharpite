@@ -1,6 +1,6 @@
 # Publish your app
 
-From the project directory, create a Release build for your desktop.
+From the project directory, create a Release build for your desktop. For Vite-based apps, run `bun install` in the frontend folder first. Sharpite runs the production frontend build during publish.
 
 ```sh
 dotnet publish -c Release -o ../publish
@@ -12,18 +12,27 @@ Use a fresh output folder when switching publish settings. Old DLLs can remain f
 
 New Windows starters keep the Debug console for development. Release uses `WinExe` so launching the app opens only its desktop window. The System backend publishes a single EXE by default with embedded frontend assets. Use `-p:PublishSingleFile=false` for a folder build. Chromium still needs its separate browser files.
 
-For an existing Windows app, use these settings in your project file. Keep `<OutputType>Exe</OutputType>` in the main property group for Debug.
+For an existing System app, add this property group below your main settings. Keep `<OutputType>Exe</OutputType>` in the main group for Debug. The condition also handles publishing for a specific Windows target from another OS.
 
 ```xml
-<PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(OS)' == 'Windows_NT'">
+<PropertyGroup Condition="'$(Configuration)' == 'Release' and ($(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
   <OutputType>WinExe</OutputType>
-  <PublishSingleFile>true</PublishSingleFile>
-  <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-  <DebugType>embedded</DebugType>
+  <PublishSingleFile Condition="'$(_IsPublishing)' == 'true' and '$(PublishSingleFile)' == '' and '$(PublishAot)' != 'true' and '$(UseAppHost)' != 'false' and '$(SharpiteBundleChromium)' != 'true'">true</PublishSingleFile>
+  <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
+  <DebugType Condition="'$(PublishSingleFile)' == 'true'">embedded</DebugType>
 </PropertyGroup>
 ```
 
-`IncludeNativeLibrariesForSelfExtract` puts `sharpite_native.dll` inside the EXE. The [.NET host extracts native libraries](https://learn.microsoft.com/dotnet/core/deploying/single-file/overview#native-libraries) at launch. `DebugType` embeds debug symbols. The Razor starters also disable static web asset output for single-file builds because Sharpite serves their embedded assets.
+`IncludeNativeLibrariesForSelfExtract` puts `sharpite_native.dll` inside the EXE. The [.NET host extracts native libraries](https://learn.microsoft.com/dotnet/core/deploying/single-file/overview#native-libraries) at launch. `DebugType` embeds debug symbols. The [Razor starters](../../../../templates/content/razor/StarterProject.csproj) also set `StaticWebAssetsEnabled` to `false` for single-file builds because Sharpite serves their embedded assets.
+
+### Troubleshoot publish output
+
+| What you see | What to check |
+| --- | --- |
+| A console opens beside the app | Open the published EXE directly. Check that the Release project evaluates to `WinExe`. The development launcher keeps a console for logs and Ctrl+C. |
+| The console stays open after you close the window | With [close to tray](../desktop/desktop-api.md#close-to-the-tray), use **Quit** to stop the app. |
+| A native DLL or PDB beside the EXE | Check the extraction and debug symbol settings above. Publish into a new empty directory to rule out old files. |
+| A `chromium/` or `frontend/` directory | Keep it with the EXE. Bundled Chromium and explicitly external frontend assets need their own files. |
 
 ## Choose a target
 

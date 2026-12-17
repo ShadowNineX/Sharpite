@@ -30,7 +30,7 @@ Use `--frontend` when you create the project. HTML and Razor work with just .NET
 | Starter | Creation command | First edit |
 | --- | --- | --- |
 | HTML | `dotnet new sharpite -n MyApp` | `frontend/main.js` |
-| Razor | `dotnet new sharpite -n MyApp --frontend razor` | `frontend/App.razor` |
+| [Razor](../frontend/razor.md) | `dotnet new sharpite -n MyApp --frontend razor` | `frontend/App.razor` |
 | Vite | `dotnet new sharpite -n MyApp --frontend vite` | `frontend/src/main.ts` |
 | React | `dotnet new sharpite -n MyApp --frontend react` | `frontend/src/App.tsx` |
 | Vue | `dotnet new sharpite -n MyApp --frontend vue` | `frontend/src/App.vue` |
@@ -48,7 +48,7 @@ dotnet run
 
 Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Bun installs [@sharpite/vite](https://www.npmjs.com/package/@sharpite/vite) from npm. Only Razor Interop also needs [@sharpite/razor-interop](https://www.npmjs.com/package/@sharpite/razor-interop). Commit `frontend/bun.lock`, then use `dotnet run` for each session.
 
-Upgrading an older project? Replace the local Sharpite package paths in `frontend/package.json` with the exact version of your Sharpite NuGet packages. Run `bun install --cwd frontend` again. Once the app builds, you can remove the old Sharpite archives.
+For older projects, [upgrade the app packages and scripts](nuget.md#upgrade-an-existing-app) before using the project-local commands.
 
 If you prefer working in `frontend/`, run `bun install` there once. Start the same desktop session with `bun run dev` or `bun sharpite dev`. Use `bun sharpite bindings` followed by `bun run check` to check frontend types. These commands work without a global CLI.
 
@@ -89,6 +89,7 @@ dotnet run
 ## Daily development
 
 - `dotnet run` starts the Debug session. The [optional CLI](../reference/tooling.md) offers the same session through `sharpite dev`. The console reports the frontend mode, the changed source file and the next step if a rebuild fails. Edit the file again to retry. Ctrl+C stops the session.
+- [Windows Release builds](../reference/publishing.md#windows-desktop-executables) open a GUI window without a console. If you enabled [the system tray](../desktop/desktop-api.md#window-lifetime), closing the main window can leave the process running. Use **Quit** in the default tray menu to exit.
 - On Windows, set `AssemblyTitle` in the project file to change the name on tray notifications. Leave `UseAppHost` enabled so Windows can identify the app during development.
 - The watcher restarts the C# host for `.cs`, `.razor` and project edits. Use `dotnet run --project path/to/MyApp` or `sharpite dev --project path/to/MyApp` from another directory. Use `--` before app arguments.
 - `sharpite bindings` or `dotnet build -t:SharpiteBindings` refreshes editor types without a desktop window or Vite build. It works before the first Bun install in the Vite starter. The generated declaration lives at `obj/Sharpite/types/bindings.d.ts`. Change the C# source to update it.
@@ -99,7 +100,7 @@ dotnet run
 
 Use `Expose<TService,TImplementation>()` for one instance per connected page. Pass `ServiceLifetime.Singleton` for shared state. Only the contract's public methods are exported. Keep the existing `Expose<TService>()` overload for your own DI factories.
 
-In `backend/Program.cs`, register the service before building the app.
+In an HTML project named `MyApp`, replace `backend/Program.cs` with the following code. Change the namespace in both C# files if your project has a different name.
 
 ```csharp
 using MyApp;
@@ -131,6 +132,8 @@ internal sealed class Greeter : IGreeter
 }
 ```
 
+Call it from `frontend/main.js`. The generated service name drops the interface's leading `I`.
+
 ```js
 import { greeter } from '/sharpite/bindings.js';
 console.log(await greeter.greet('Alex'));
@@ -138,9 +141,13 @@ console.log(await greeter.greet('Alex'));
 
 ## Typed events
 
-Define an event as a C# record implementing `IEvent`. When C# emits `new Pulse("Tray")`, JavaScript receives a typed payload with a `source` property.
+Define an event in `backend/Pulse.cs`. When C# calls `await app.BroadcastAsync(new Pulse("Tray"))`, subscribed pages receive a typed payload with a `source` property.
 
 ```csharp
+using Sharpite;
+
+namespace MyApp;
+
 /// <summary>Identifies where the notification came from.</summary>
 /// <param name="Source">The component that sent the event.</param>
 public sealed record Pulse(string Source) : IEvent;

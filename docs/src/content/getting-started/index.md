@@ -2,6 +2,8 @@
 
 Sharpite runs a web interface inside a native desktop window. Write the backend in C# and use HTML, Vite or interactive Razor for the UI. A build generates the JavaScript client and TypeScript declarations from your C# exports.
 
+Sharpite is in **development preview**. Check [platform support](../reference/implementation.md) and [security defaults](security.md) before choosing a backend or granting a page access to the desktop.
+
 ## Create your first app
 
 Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and check the [webview for your OS](development.md#desktop-requirements). Open a terminal in the folder where you keep your projects.
@@ -39,7 +41,18 @@ Use [service registration](development.md#register-a-service) for methods that n
 
 ## Choose a frontend
 
-For a C# UI, create an interactive Razor app from your projects folder.
+For Vue with TypeScript, install Node.js 24 and Bun. From your projects folder, run
+
+```sh
+dotnet new sharpite -n Notes --frontend vue
+cd Notes/frontend
+bun install
+bun run dev
+```
+
+Edit `src/App.vue` for the UI, `src/useGreeting.ts` for the call to C# and `../backend/Greetings.cs` for the response. `bun sharpite dev` starts the same session. For a terminal command that works without the `bun` prefix, [install the optional CLI](../reference/tooling.md#use-the-global-command).
+
+For a C# UI, create an [interactive Razor app](../frontend/razor.md) from your projects folder.
 
 ```sh
 dotnet new sharpite -n Counter --frontend razor
@@ -47,7 +60,7 @@ cd Counter
 dotnet run
 ```
 
-See [all seven starters](development.md#choose-a-frontend) for Vite, React, Vue, Svelte and [Razor Interop](../frontend/razor-interop.md). If you already have a project, [add Sharpite with NuGet](nuget.md#add-sharpite-to-an-existing-project).
+See [all seven starters](development.md#choose-a-frontend) for Vite, React, Svelte and [Razor Interop](../frontend/razor-interop.md). You can [name the C# and frontend folders](development.md#choose-your-folders) or [add Sharpite to an existing project](nuget.md#add-sharpite-to-an-existing-project).
 
 ## Choose a browser
 

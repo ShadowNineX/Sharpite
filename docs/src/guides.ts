@@ -9,6 +9,7 @@ export const href = (slug: string) => slug === 'index' ? base + '/' : base + '/'
 const groups = {
   'Get started': {
     index: 'Quick start',
+    security: 'Security',
     development: 'Your first app',
     nuget: 'NuGet packages',
     tooling: 'Development tools'
@@ -17,6 +18,7 @@ const groups = {
     bindings: 'C# and JavaScript',
     'desktop-api': 'Desktop APIs',
     activation: 'Activation and deep links',
+    razor: 'Interactive Razor',
     'razor-interop': 'Razor Interop',
     chromium: 'Bundled Chromium'
   },

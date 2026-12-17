@@ -17,4 +17,4 @@ Examples include a remote page reaching an ungranted C# method, messages crossin
 
 ## Shipping apps
 
-Use trusted frontend assets. Grant each window the smallest set of desktop capabilities it needs. Keep browser sandboxing enabled and update bundled Chromium with your app. Treat credentials embedded in client code or binaries as accessible to anyone who can run the app.
+Read the [security guide](https://shadowninex.github.io/Sharpite/security/) for navigation rules, bridge allowlists and Content Security Policy. Use trusted frontend assets. Grant each window the smallest set of desktop capabilities it needs. Keep browser sandboxing enabled and update bundled Chromium with your app. Treat credentials embedded in client code or binaries as accessible to anyone who can run the app.

@@ -1,6 +1,6 @@
 # Desktop APIs
 
-[Developer guide](../getting-started/development.md) · [Window styling](../getting-started/development.md#custom-windows)
+[Developer guide](../getting-started/development.md) · [Security and permissions](../getting-started/security.md) · [Window styling](../getting-started/development.md#custom-windows)
 
 Sharpite exposes desktop features in C# through `SharpiteApp` and `Window`. A local HTML, Vite or Razor document can also use a generated `desktop` client. Calls use the permissions of the window that made the request. Window controls target that window. The separate `WindowManagement` and `AppLifecycle` grants let a page manage other windows or the entire app.
 
@@ -82,7 +82,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `ClipboardRead` | `clipboard.readText()` | `app.ReadClipboardTextAsync()` returns text or null. |
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
-| `Notifications` | `notifications.show(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Windows creates a temporary notification icon when the app has no configured tray. |
+| `Notifications` | `notifications.show(title, message)`, `notifications.send(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Use `send` or `NotifyAsync` for [submission feedback](#notification-feedback). |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
 | `AppLifecycle` | `app.show()`, `app.hide()`, `app.quit()` | `app.Show()`, `app.Hide()`, `app.Quit()` affect the whole application. |
@@ -91,6 +91,8 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, pictures, application data, local application data and temporary directories. Unconfigured folders can be null. |
 
 ### Notification feedback
+
+On Windows, set `AssemblyTitle` and [the app icon](../getting-started/development.md#app-icon) in your project file. Keep the SDK apphost enabled. Launch through `dotnet run` or `sharpite dev` so the shell sees your app's identity. Running `dotnet MyApp.dll` directly can show **.NET Host** as the sender. Without a tray, Sharpite creates a temporary notification icon.
 
 `NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. `desktop.notifications.show()` rejects when submission is unavailable. `desktop.notifications.send(title, message)` resolves to `submitted`, `bannerMayBeHidden` or `unavailable`. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.
 
@@ -121,7 +123,7 @@ app.Run();
 ```
 
 ```ts
-import { desktop } from "/sharpite/bindings.js";
+import { desktop } from '@sharpite/bindings';
 
 const stopTheme = desktop.theme.onChanged(theme => document.body.dataset.theme = theme);
 document.body.dataset.theme = await desktop.theme.get();
@@ -177,6 +179,8 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
 
 ### Customize the tray menu
+
+### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.
 

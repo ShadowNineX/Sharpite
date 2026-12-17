@@ -6,14 +6,31 @@ const dist = 'dist';
 const origin = 'https://docs.invalid';
 const errors = new Set<string>();
 const pages = new Map<string, string>();
+const version = readFileSync('../Directory.Build.props', 'utf8').match(/<VersionPrefix>([^<]+)<\/VersionPrefix>/)?.[1];
+if (!version) throw new Error('Missing package version in Directory.Build.props');
 
 for (const file of readdirSync('src/content', { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.md'))) {
+  const markdown = readFileSync(join('src/content', file), 'utf8');
+  // Only check install pins. Keep historical release notes and minimum versions intact.
+  for (const [, pin] of markdown.matchAll(/(?:Sharpite(?:\.Cli|\.Templates)@|@sharpite\/[\w-]+@|Include="Sharpite[.\w-]*" Version="|Sharpite\.Cli --version )([\w.+-]+)/g)) {
+    if (pin !== version) errors.add(file + ' pins ' + pin + ', expected ' + version);
+  }
   const name = basename(file);
   const slug = name === 'index.md' ? '' : name.slice(0, -3) + '/';
   const page = readFileSync(join(dist, slug, 'index.html'), 'utf8');
   pages.set(base + slug, page);
   if (!page.includes('<article>') || !page.includes('<h1 ')) errors.add('Empty page for ' + name);
   if (!page.includes('/blob/main/docs/src/content/' + file.replaceAll('\\', '/'))) errors.add('Wrong source for ' + name);
+}
+// NuGet renders inline HTML literally. Check the same Markdown that ships in the packages.
+const readme = readFileSync('../README.md', 'utf8');
+if (/<img\b/i.test(readme)) errors.add('Use Markdown images in README.md for NuGet.org');
+for (const [, src] of readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
+  const url = new URL(src);
+  const asset = /^\/ShadowNineX\/Sharpite\/main\/(.+)$/.exec(url.pathname)?.[1];
+  if (url.hostname === 'raw.githubusercontent.com' && asset && !existsSync(join('..', asset))) {
+    errors.add('Missing README image ' + asset);
+  }
 }
 
 // Check links in the Markdown that lives outside the app guides.
@@ -42,6 +59,9 @@ function check(from: string, value: string) {
   }
 }
 
+for (const [, path] of readme.matchAll(/\]\(https:\/\/shadowninex\.github\.io\/Sharpite\/([^)]*)\)/g)) {
+  check(base, base + path);
+}
 for (const [url, html] of pages) {
   for (const match of html.matchAll(/<(?:a|link|script|img|dialog)\s[^>]*?\b(?:src|href|data-index)="([^"]+)"/g)) {
     check(url, match[1]);

@@ -32,7 +32,7 @@ using var app = SharpiteApp.CreateBuilder(args).Build();
 app.Run();
 ```
 
-Run `dotnet run` to open the window. To add interactive Razor components, also run `dotnet package add Sharpite.Razor` and follow the [Razor starter](../../../../templates/content/razor) for the Razor SDK, host and component setup. Keep the two package versions in sync. The templates already include these references for Razor and Razor Interop.
+Run `dotnet run` to open the window. To add interactive Razor components, also run `dotnet package add Sharpite.Razor` and follow the [Razor guide](../frontend/razor.md#how-the-component-mounts) for the SDK, host and component setup. Keep the two package versions in sync. The templates already include these references for Razor and Razor Interop.
 
 ## Package reference
 
@@ -47,7 +47,23 @@ Run `dotnet run` to open the window. To add interactive Razor components, also r
 
 ## Update the templates
 
-If `dotnet new sharpite --help` does not list `--backend`, install the current template package again with `dotnet new install Sharpite.Templates`. Updating templates affects new projects. To upgrade an existing app, update its Sharpite package references together.
+Stop running development sessions before updating the CLI. On Windows, an open `sharpite dev` process can lock the installed tool. From a terminal, run
+
+```sh
+dotnet new install Sharpite.Templates@0.1.5
+dotnet new sharpite --help
+```
+
+Check for `--backend-dir` and `--frontend-dir`. If you installed the global command, also run `dotnet tool update --global Sharpite.Cli --version 0.1.5`. The template update applies to new projects. It leaves existing files untouched.
+
+## Upgrade an existing app
+
+1. In your project file, update `Sharpite` and any `Sharpite.Razor` or `Sharpite.Chromium.*` references to the same version as the templates above. Keep the platform conditions on the [Chromium packages](../desktop/chromium.md#add-chromium-to-an-existing-app). Run `dotnet restore`.
+2. In Vite apps, set `@sharpite/vite` in `devDependencies` to that exact version. For Razor Interop, also update `@sharpite/razor-interop` in `dependencies`. Replace any old `file:` references to Sharpite archives. Add or update the [two Bun scripts](../reference/tooling.md#work-from-the-frontend) and run `bun install --cwd frontend`.
+3. Run `dotnet build`. For Vite apps, run `bun run --cwd frontend check` and commit the updated lockfile. Once the build works, you can remove obsolete Sharpite archives from `frontend/vendor/`.
+4. Run `dotnet run`. If you want the new Windows publishing defaults in an older project, [update your Release settings](../reference/publishing.md#windows-desktop-executables).
+
+For the full change list, see the [release notes](https://github.com/ShadowNineX/Sharpite/releases).
 
 ## Package an app
 
