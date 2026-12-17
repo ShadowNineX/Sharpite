@@ -1,13 +1,15 @@
 # Sharpite desktop templates
 
-Start with the .NET 11 SDK and a [supported desktop webview](https://shadowninex.github.io/Sharpite/building/). Follow the [local preview setup](https://shadowninex.github.io/Sharpite/development/) to build the packages and configure source mapping. From the checkout, install the matching template archive.
+Start with the .NET 11 SDK and a [supported desktop webview](https://shadowninex.github.io/Sharpite/development/). Install the templates once from NuGet.org, then create and run an HTML app.
 
 ```sh
-dotnet new install ./artifacts/packages/Sharpite.Templates.0.1.0.nupkg
-dotnet new sharpite -n MyApp --no-restore -o ../MyApp
+dotnet new install Sharpite.Templates
+dotnet new sharpite -n MyApp
+cd MyApp
+dotnet run
 ```
 
-Choose a frontend when creating the project. Run `dotnet new sharpite --help` for all options.
+For another frontend, use a command such as `dotnet new sharpite -n MyApp --frontend react` instead of the second line. Run `dotnet new sharpite --help` for all options.
 
 | Option | Starter | First edit |
 | --- | --- | --- |
@@ -21,4 +23,4 @@ Choose a frontend when creating the project. Run `dotnet new sharpite --help` fo
 
 For Vite, React, Vue, Svelte and Razor Interop apps, install Node.js 24 and Bun. Run `bun install --cwd frontend` once before `dotnet run`. Keep the matching Sharpite archives in `frontend/vendor/` under source control. Use `dotnet build -t:SharpiteBindings` to refresh editor types.
 
-Use the [local NuGet guide](https://shadowninex.github.io/Sharpite/nuget/) to restore and run the generated app.
+See the [development guide](https://shadowninex.github.io/Sharpite/development/) for live reload, C# services and typed events.

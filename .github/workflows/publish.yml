@@ -1,0 +1,83 @@
+name: Publish to NuGet
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package version from the successful Desktop build
+        required: true
+        type: string
+      nuget_user:
+        description: NuGet.org username that owns the trusted publishing policy
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: nuget-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Find a successful Desktop push build for this exact revision
+        id: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[0].id')
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Wait for Desktop CI to pass for $GITHUB_SHA before publishing."
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.desktop.outputs.run_id }}
+          name: sharpite-nuget
+          path: packages
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.1xx
+      - name: Verify the release before requesting publishing credentials
+        shell: pwsh
+        run: |
+          if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') { throw 'Expected an exact package version.' }
+          foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates') {
+            $extensions = if ($id -in 'Sharpite', 'Sharpite.Razor') { 'nupkg', 'snupkg' } else { 'nupkg' }
+            foreach ($extension in $extensions) {
+              $file = "packages/$id.$env:VERSION.$extension"
+              $zip = [IO.Compression.ZipFile]::OpenRead($file)
+              try {
+                $reader = [IO.StreamReader]::new($zip.GetEntry("$id.nuspec").Open())
+                try { $meta = ([xml]$reader.ReadToEnd()).package.metadata } finally { $reader.Dispose() }
+                if ($meta.id -cne $id -or $meta.version -cne $env:VERSION -or $meta.repository.commit -cne $env:GITHUB_SHA) {
+                  throw "Unexpected package identity or revision in $file."
+                }
+                Write-Host "Verified $file for $env:GITHUB_SHA"
+              } finally { $zip.Dispose() }
+            }
+          }
+      - name: Authenticate with NuGet.org
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ inputs.nuget_user }}
+      - name: Publish runtime, Razor, CLI and templates with their symbols
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          NUGET_SYMBOL_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for id in Sharpite Sharpite.Razor Sharpite.Cli Sharpite.Templates; do
+            dotnet nuget push "packages/$id.$VERSION.nupkg" --source https://api.nuget.org/v3/index.json
+          done

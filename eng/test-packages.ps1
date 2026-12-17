@@ -39,7 +39,6 @@ Set-Content "$test/NuGet.Config" @"
   </packageSourceMapping>
 </configuration>
 "@
-$templates = Get-Item -LiteralPath "$packages/Sharpite.Templates.$Version.nupkg"
 $framework = Get-Item -LiteralPath "$packages/Sharpite.$Version.nupkg"
 $archive = [IO.Compression.ZipFile]::OpenRead($framework.FullName)
 try {
@@ -52,7 +51,9 @@ try {
 } finally {
     $archive.Dispose()
 }
-dotnet new install $templates.FullName
+# Exercise the same package ID and project creation commands used in the quick start.
+Set-Location -LiteralPath $test
+dotnet new install "Sharpite.Templates@$Version"
 dotnet new list sharpite --language 'C#'
 dotnet new sharpite --help
 dotnet new sharpite --dry-run --no-restore --no-update-check -n DryRun -o "$test/DryRun"
@@ -66,7 +67,7 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     $appName = "Example" + $frontend.Replace('-', '')
     $project = "$test/$appName"
     if ($frontend -eq 'html') {
-        dotnet new sharpite -n "$appName" -o $project --no-update-check
+        dotnet new sharpite -n "$appName" --no-update-check
         if (!(Test-Path "$project/obj/project.assets.json")) { throw 'Default starter did not restore.' }
     } else {
         dotnet new sharpite -n "$appName" -o $project --frontend $frontend --no-restore --no-update-check

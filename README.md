@@ -21,6 +21,19 @@ app.Run();
 - **Typed communication.** Call C# from JavaScript, request values from the page and subscribe to events. Grant each window just the desktop access it needs.
 - **Razor Interop.** Mount [React, Vue or Svelte in Razor](https://shadowninex.github.io/Sharpite/razor-interop/) and Razor components inside each framework.
 
+## Create your first app
+
+Install the .NET 11 SDK and make sure your [desktop webview](https://shadowninex.github.io/Sharpite/development/) is available. Install the templates once from NuGet.org.
+
+```sh
+dotnet new install Sharpite.Templates
+dotnet new sharpite -n MyApp
+cd MyApp
+dotnet run
+```
+
+The default HTML app needs only .NET and the system webview. For a different frontend, add `--frontend react`, `vue`, `svelte`, `vite`, `razor` or `razor-interop` to the creation command. Vite-based apps also need Node.js 24 and Bun. Run `bun install --cwd frontend` inside the new project before the first launch.
+
 ## Run the demos from source
 
 Sharpite is in development preview. Install the [build prerequisites](https://shadowninex.github.io/Sharpite/building/) and run these commands from the checkout.
@@ -30,7 +43,7 @@ pwsh ./eng/build.ps1
 dotnet run --project samples/Sharpite.Demo -- --no-tray
 ```
 
-Try `Sharpite.ViteDemo`, `Sharpite.RazorDemo` or `Sharpite.RazorInteropDemo` in the same folder. To start your own project, [install the local templates](https://shadowninex.github.io/Sharpite/development/).
+Try `Sharpite.ViteDemo`, `Sharpite.RazorDemo` or `Sharpite.RazorInteropDemo` in the same folder.
 
 Windows and Linux x64 run the desktop test suite. macOS adapters are compile-tested. See the [test matrix](https://shadowninex.github.io/Sharpite/testing/) for platform limits.
 
