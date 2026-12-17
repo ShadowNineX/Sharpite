@@ -177,6 +177,13 @@ jobs:
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
           ./eng/pack.ps1 -RequireAllRuntimes
+      - name: Check release safeguards and all eight archives
+        shell: pwsh
+        run: |
+          ./eng/test-release.ps1
+          . ./eng/release.ps1
+          $version = dotnet msbuild templates/Sharpite.Templates.csproj -p:Configuration=Release -getProperty:PackageVersion -nologo
+          Assert-ReleaseArchives "$PWD/artifacts/packages" $version.Trim() $env:GITHUB_SHA
       - uses: actions/upload-artifact@v7
         with:
           name: sharpite-nuget

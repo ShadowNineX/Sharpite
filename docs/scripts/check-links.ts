@@ -16,8 +16,8 @@ for (const file of readdirSync('src/content', { recursive: true, encoding: 'utf8
   if (!page.includes('/blob/main/docs/src/content/' + file.replaceAll('\\', '/'))) errors.add('Wrong source for ' + name);
 }
 
-// Contributor and planning notes must remain readable as ordinary GitHub Markdown.
-for (const folder of ['ai', 'contributors']) {
+// Check links in the Markdown that lives outside the app guides.
+for (const folder of ['ai', 'contributors', 'releases']) {
   for (const name of readdirSync(folder).filter(file => file.endsWith('.md'))) {
     const doc = join(folder, name);
     for (const [, path] of readFileSync(doc, 'utf8').matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {

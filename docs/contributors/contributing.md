@@ -35,7 +35,15 @@ From a checkout with the [build prerequisites](building.md), run `pwsh ./eng/bui
 
 To check the two optional browser packages, follow [the Chromium build instructions](building.md#compile-the-chromium-helper).
 
-The [Desktop workflow](../../.github/workflows/desktop.yml) assembles the Windows, Linux and macOS adapters and tests the resulting packages on Windows and Linux. The [NuGet workflow](../../.github/workflows/publish.yml) is a separate manual release from `main`. It selects the successful push build for the same commit, checks the package versions and repository revision, and uses NuGet trusted publishing in the `release` environment.
+## Publish a version
+
+1. Set the package version in [Directory.Build.props](../../Directory.Build.props) and write `docs/releases/<version>.md` in the same change. Use [0.1.1](../releases/0.1.1.md) as an example. Describe user-visible changes, migration steps and platform limits. The workflow adds links to each versioned NuGet package.
+2. Wait for [Desktop CI](../../.github/workflows/desktop.yml) on `main` to build the adapters and test the assembled packages on Windows and Linux. Run [Publish to NuGet and GitHub](../../.github/workflows/publish.yml) on that commit. Enter the exact version without a `v` prefix and the NuGet username that owns the trusted publishing policy.
+3. Check both jobs. The first validates the archives, notes and tag before authenticating to NuGet in the `release` environment. The second waits up to 45 minutes for all six public packages to list the same commit, then creates `v<version>` and the GitHub release. Versions with a prerelease suffix are marked as prereleases.
+
+If NuGet indexing or GitHub publication fails, rerun the failed job on the original workflow run. A partial NuGet push can also be retried on that revision. Existing package versions and tags must match the original commit. Never move a published tag to a new build.
+
+Run `pwsh ./eng/test-release.ps1` to exercise the release checks offline without publishing.
 
 ## Open a pull request
 

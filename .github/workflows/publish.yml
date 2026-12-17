@@ -1,4 +1,4 @@
-name: Publish to NuGet
+name: Publish to NuGet and GitHub
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
       id-token: write
     env:
       VERSION: ${{ inputs.version }}
@@ -40,6 +41,9 @@ jobs:
             exit 1
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -51,33 +55,48 @@ jobs:
           dotnet-version: 11.0.1xx
       - name: Verify the release before requesting publishing credentials
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') { throw 'Expected an exact package version.' }
-          foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64', 'Sharpite.Chromium.linux-x64', 'Sharpite.Templates') {
-            $extensions = if ($id -in 'Sharpite', 'Sharpite.Razor') { 'nupkg', 'snupkg' } else { 'nupkg' }
-            foreach ($extension in $extensions) {
-              $file = "packages/$id.$env:VERSION.$extension"
-              $zip = [IO.Compression.ZipFile]::OpenRead($file)
-              try {
-                $reader = [IO.StreamReader]::new($zip.GetEntry("$id.nuspec").Open())
-                try { $meta = ([xml]$reader.ReadToEnd()).package.metadata } finally { $reader.Dispose() }
-                if ($meta.id -cne $id -or $meta.version -cne $env:VERSION -or $meta.repository.commit -cne $env:GITHUB_SHA) {
-                  throw "Unexpected package identity or revision in $file."
-                }
-                Write-Host "Verified $file for $env:GITHUB_SHA"
-              } finally { $zip.Dispose() }
-            }
-          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./eng/release.ps1
+          $null = Get-ReleaseNotes $env:VERSION
+          Assert-ReleaseArchives "$PWD/packages" $env:VERSION $env:GITHUB_SHA
+          $null = Test-ReleaseTag "v$env:VERSION" $env:GITHUB_SHA
+          $null = Get-PendingPackages $releasePackages $env:VERSION $env:GITHUB_SHA
       - name: Authenticate with NuGet.org
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ inputs.nuget_user }}
       - name: Publish runtime, Razor, CLI, Chromium and templates with their symbols
+        shell: pwsh
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           NUGET_SYMBOL_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          for id in Sharpite Sharpite.Razor Sharpite.Cli Sharpite.Chromium.win-x64 Sharpite.Chromium.linux-x64 Sharpite.Templates; do
-            dotnet nuget push "packages/$id.$VERSION.nupkg" --source https://api.nuget.org/v3/index.json
-          done
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./eng/release.ps1
+          foreach ($id in $releasePackages) {
+            dotnet nuget push "packages/$id.$env:VERSION.nupkg" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          }
+
+  github-release:
+    name: Verify NuGet and publish GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Wait for public packages and release the same commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          . ./eng/release.ps1
+          Publish-GitHubRelease $env:VERSION $env:GITHUB_SHA
