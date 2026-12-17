@@ -184,7 +184,6 @@ public sealed class LifetimeTests
     {
         public bool Disposed { get; private set; }
         public void Receive(Uri uri, string message) { }
-        public byte[]? ReadAsset(string path) => null;
         public ValueTask DisposeAsync()
         {
             Disposed = true;

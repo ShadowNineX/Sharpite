@@ -24,4 +24,5 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
   trap 'sudo apparmor_parser -R "$policy"' EXIT
 fi
 
-dbus-run-session -- xvfb-run -a pwsh -NoProfile -File ./eng/test-chromium.ps1
+# Keep the display available between demo processes, even when the last X client disconnects.
+dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" pwsh -NoProfile -File ./eng/test-chromium.ps1

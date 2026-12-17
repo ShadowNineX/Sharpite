@@ -17,6 +17,10 @@ For fast checks after the first build, run `dotnet test --solution Sharpite.slnx
 
 ## Targeted regression checks
 
+`RazorInteropTests` requests the embedded Blazor script and module manifest before the browser commits navigation. Both must load without creating a renderer. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.RazorInteropTests` to check this ordering without a desktop.
+
+The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. The test passes only after a real DOM click and rerender. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.
+
 After a Debug solution build and the demo dependency install, run `pwsh -NoProfile -File ./eng/test-doctor.ps1`. The script uses a temporary app under `artifacts/doctor`. It checks SDK selection, the host webview, all three demo frontends, missing Vite dependencies, icon precedence, binding refresh and recovery, and a headless Debug session with a compiler error, a correction and a nonzero app exit.
 
 After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost, forwards a spaced argument and URL, delays its JS subscriptions and checks delivery on both sides. The check uses an isolated profile and never registers a protocol.

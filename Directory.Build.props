@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <WarningsAsErrors>$(WarningsAsErrors);CS1591;CS1570;CS1572;CS1573;CS1711;CS1712</WarningsAsErrors>
-    <VersionPrefix>0.1.1</VersionPrefix>
+    <VersionPrefix>0.1.2</VersionPrefix>
     <Authors>Sharpite</Authors>
     <Copyright>Copyright (c) 2026 Sharpite contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

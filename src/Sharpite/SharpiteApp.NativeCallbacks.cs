@@ -51,7 +51,7 @@ public sealed partial class SharpiteApp
             {
                 if (current!.windows.TryGetValue(id, out var window) &&
                     Uri.TryCreate(Marshal.PtrToStringUTF8((nint)url), UriKind.Absolute, out var uri))
-                    result = window.Serve(uri);
+                    result = window.Serve(current.Assets, uri);
             }
             catch (Exception error) { Console.Error.WriteLine($"Sharpite asset failed: {error.Message}"); }
             fixed (byte* mime = Encoding.UTF8.GetBytes(result.Mime + "\0"))

@@ -244,7 +244,6 @@ public sealed class DesktopReliabilityTests
     {
         internal int Disposals { get; private set; }
         public void Receive(Uri uri, string message) => throw new InvalidOperationException("Unexpected renderer message.");
-        public byte[]? ReadAsset(string path) => null;
         public ValueTask DisposeAsync()
         {
             Disposals++;

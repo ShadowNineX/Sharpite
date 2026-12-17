@@ -25,7 +25,7 @@ public sealed partial class SharpiteApp
                 var asset = Asset.Missing;
                 if (windows.TryGetValue(id, out var window) && Uri.TryCreate(text, UriKind.Absolute, out var uri))
                 {
-                    try { asset = window.Serve(uri); }
+                    try { asset = window.Serve(Assets, uri); }
                     catch (Exception ex) { Report(new("asset", ex.Message, window.Name, ex)); }
                 }
                 if (asset.Bytes.Length > BrowserPacket.MaxAsset)

@@ -11,7 +11,6 @@ internal enum WindowAction { Drag = 1, Minimize, Maximize, Restore, ToggleMaximi
 internal interface IComponentHost : IAsyncDisposable
 {
     void Receive(Uri uri, string message);
-    byte[]? ReadAsset(string path);
 }
 
 internal sealed class ComponentChannel(Action<Action> dispatch, Action<Envelope> send)
@@ -31,6 +30,7 @@ public sealed partial class Window
 {
     private readonly SharpiteApp app;
     private readonly Func<Window, IComponentHost>? components;
+    private readonly IComponentAssets? componentAssets;
     private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     private volatile Document? document;
     private Uri? location;
@@ -52,6 +52,8 @@ public sealed partial class Window
         Options = options;
         razor = new(app.Dispatch, message => document?.Send(message));
         this.components = options.Remote is null && !options.DisplayOnly ? components : null;
+        // A browser can preload framework scripts before Committed creates the document's renderer.
+        if (this.components is not null) componentAssets = Services.GetService<IComponentAssets>();
         BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
             ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
@@ -219,10 +221,10 @@ public sealed partial class Window
     }
 
     internal byte[]? ReadAsset(string key) => app.Assets.Read(key.TrimStart('/'));
-    internal Asset Serve(Uri uri)
+    internal Asset Serve(AssetStore assets, Uri uri)
     {
         var result = Options.Remote is null && WebOrigin.Matches(BaseUri, uri)
-            ? app.Assets.Serve(uri, key => razor.Host?.ReadAsset(key)) : Asset.Missing;
+            ? assets.Serve(uri, componentAssets) : Asset.Missing;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {uri.AbsolutePath} {result.Status} {result.Bytes.Length} B");
         return result;
     }

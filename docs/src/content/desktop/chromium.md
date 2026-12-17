@@ -26,7 +26,7 @@ Use matching versions of Sharpite and the browser package. From your project dir
 | Windows x64 | `dotnet package add Sharpite.Chromium.win-x64` |
 | Linux x64 | `dotnet package add Sharpite.Chromium.linux-x64` |
 
-For a shared Windows and Linux project, use conditional references in your `.csproj` instead of installing one platform package unconditionally. These settings match the Chromium starter for Sharpite 0.1.1.
+For a shared Windows and Linux project, use conditional references in your `.csproj` instead of installing one platform package unconditionally. These settings match the Chromium starter for Sharpite 0.1.2.
 
 ```xml
 <PropertyGroup>
@@ -35,8 +35,8 @@ For a shared Windows and Linux project, use conditional references in your `.csp
   <SharpiteTarget Condition="'$(SharpiteTarget)' == ''">$(NETCoreSdkRuntimeIdentifier)</SharpiteTarget>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sharpite.Chromium.win-x64" Version="0.1.1" Condition="'$(SharpiteTarget)' == 'win-x64'" />
-  <PackageReference Include="Sharpite.Chromium.linux-x64" Version="0.1.1" Condition="'$(SharpiteTarget)' == 'linux-x64'" />
+  <PackageReference Include="Sharpite.Chromium.win-x64" Version="0.1.2" Condition="'$(SharpiteTarget)' == 'win-x64'" />
+  <PackageReference Include="Sharpite.Chromium.linux-x64" Version="0.1.2" Condition="'$(SharpiteTarget)' == 'linux-x64'" />
 </ItemGroup>
 ```
 

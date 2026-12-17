@@ -32,6 +32,11 @@ internal sealed record Asset(int Status, string Mime, byte[] Bytes)
     };
 }
 
+internal interface IComponentAssets
+{
+    byte[]? Read(string key);
+}
+
 internal sealed class AssetStore : IDisposable
 {
     private readonly ZipArchive? archive;
@@ -128,12 +133,12 @@ internal sealed class AssetStore : IDisposable
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    internal Asset Serve(Uri uri, Func<string, byte[]?>? fallback = null)
+    internal Asset Serve(Uri uri, IComponentAssets? fallback = null)
     {
         var key = Uri.UnescapeDataString(uri.AbsolutePath[1..]);
         if (key.Length == 0 || key.EndsWith('/')) key += "index.html";
         if (!Valid(key)) return Asset.Missing;
-        var data = Read(key) ?? fallback?.Invoke(key);
+        var data = Read(key) ?? fallback?.Read(key);
         if (data is null && !Path.HasExtension(key))
         {
             var index = key + "/index.html";
