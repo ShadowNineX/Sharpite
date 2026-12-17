@@ -25,7 +25,7 @@ The `sharpite` script uses the .NET SDK to fetch the pinned CLI from NuGet on fi
 ```json
 {
   "dev": "dotnet run --project ..",
-  "sharpite": "dotnet tool exec Sharpite.Cli@0.1.5 --"
+  "sharpite": "dotnet tool exec Sharpite.Cli@0.1.6 --"
 }
 ```
 

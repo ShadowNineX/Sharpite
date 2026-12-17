@@ -35,8 +35,8 @@ For a shared Windows and Linux project, use these conditional references in your
   <SharpiteTarget Condition="'$(SharpiteTarget)' == ''">$(NETCoreSdkRuntimeIdentifier)</SharpiteTarget>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Sharpite.Chromium.win-x64" Version="0.1.5" Condition="'$(SharpiteTarget)' == 'win-x64'" />
-  <PackageReference Include="Sharpite.Chromium.linux-x64" Version="0.1.5" Condition="'$(SharpiteTarget)' == 'linux-x64'" />
+  <PackageReference Include="Sharpite.Chromium.win-x64" Version="0.1.6" Condition="'$(SharpiteTarget)' == 'win-x64'" />
+  <PackageReference Include="Sharpite.Chromium.linux-x64" Version="0.1.6" Condition="'$(SharpiteTarget)' == 'linux-x64'" />
 </ItemGroup>
 ```
 

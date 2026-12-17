@@ -25,8 +25,8 @@ For an existing app, use `Microsoft.NET.Sdk.Razor` with `TargetFramework` set to
 For Vite 8, run these commands inside `frontend/`. Match the plugin versions to your Sharpite NuGet packages.
 
 ```sh
-bun add --dev --exact @sharpite/vite@0.1.5
-bun add --exact @sharpite/razor-interop@0.1.5
+bun add --dev --exact @sharpite/vite@0.1.6
+bun add --exact @sharpite/razor-interop@0.1.6
 ```
 
 The framework adapters have optional peer dependencies. Install just the framework and build plugins you use.

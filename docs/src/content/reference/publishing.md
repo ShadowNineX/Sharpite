@@ -54,7 +54,7 @@ dotnet publish -c Release -r win-x64 -p:PublishAot=true
 
 ### Interactive Razor preview
 
-The current source build adds Native AOT support for Razor and Razor Interop on Windows x64 and Linux x64 with the System webview. **NuGet 0.1.5 still requires a managed Razor build.** On that version, leave `PublishAot` off or pass `-p:PublishAot=false`. You can still bundle .NET with `dotnet publish -c Release -r win-x64 --self-contained true`.
+Sharpite 0.1.6 adds opt-in Native AOT for Razor and Razor Interop on Windows x64 and Linux x64 with the System webview. [Upgrade your app](../getting-started/nuget.md#upgrade-an-existing-app) before using the publish command above. With earlier releases, leave `PublishAot` off or pass `-p:PublishAot=false` for a managed build.
 
 In the preview, `SHARPITE001` is an informational reminder. A basic Razor counter needs no extra setup. [Register generated JSON metadata](../frontend/razor-interop.md#native-aot-and-custom-payloads) for custom types passed through Blazor JavaScript interop. Keep the Blazor WebView version supplied by `Sharpite.Razor`. AOT and trimming warnings from Blazor can still appear.
 

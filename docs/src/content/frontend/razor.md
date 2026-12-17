@@ -61,6 +61,6 @@ For an existing project, use `Microsoft.NET.Sdk.Razor`, target `net11.0`, set `S
 
 ## Publish or combine frameworks
 
-Use `dotnet publish -c Release` for a managed desktop build. The current source build also supports a [Native AOT preview](../reference/publishing.md#interactive-razor-preview) for interactive Razor. Keep managed publishing on NuGet 0.1.5.
+Use `dotnet publish -c Release` for a managed desktop build. Starting with Sharpite 0.1.6, you can opt into the [Native AOT preview](../reference/publishing.md#interactive-razor-preview) for interactive Razor on Windows and Linux x64.
 
 If you need Vue, React or Svelte components on the same page, choose [Razor Interop](razor-interop.md). That starter adds Vite and puts the Razor components in `backend/`.

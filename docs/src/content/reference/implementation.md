@@ -14,7 +14,7 @@ See [desktop requirements](../getting-started/development.md#desktop-requirement
 
 ## Choose a frontend
 
-All frontends support managed publishing. HTML, Vite, React, Vue and Svelte also support opt-in Native AOT. For interactive Razor and [Razor Interop](../frontend/razor-interop.md), [Native AOT is in preview](publishing.md#interactive-razor-preview) in the current source build. Use managed publishing with NuGet 0.1.5.
+All frontends support managed publishing. HTML, Vite, React, Vue and Svelte also support opt-in Native AOT. For interactive Razor and [Razor Interop](../frontend/razor-interop.md), [Native AOT is in preview](publishing.md#interactive-razor-preview) with the System backend on Windows and Linux x64 starting in 0.1.6.
 
 ## Window behavior
 
