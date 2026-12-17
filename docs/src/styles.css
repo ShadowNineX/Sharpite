@@ -167,6 +167,9 @@ html:has(dialog[open]) { overflow: hidden; }
   article pre { padding-inline: .85rem; font-size: .84rem; white-space: pre-wrap; }
   .code-bar { padding-left: .85rem; }
 }
+@media (max-width: 32rem) {
+  .bar .nuget { display: none; }
+}
 @media (max-width: 26rem) {
   .bar .source { display: none; }
   .step { font-size: .91rem; gap: 1rem; }

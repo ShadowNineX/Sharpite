@@ -15,7 +15,7 @@ cd MyApp
 dotnet run
 ```
 
-The first command installs the [templates from NuGet.org](https://www.nuget.org/packages/Sharpite.Templates). You only need it once. The next command creates a `MyApp` folder and restores its packages automatically. The default HTML starter needs no JavaScript tools.
+The first command installs [Sharpite.Templates](https://www.nuget.org/packages/Sharpite.Templates) once. The next command creates a `MyApp` folder and automatically restores the [Sharpite runtime from NuGet](https://www.nuget.org/packages/Sharpite). The default HTML starter needs no JavaScript tools.
 
 In the window, enter your name and click **Say hello**. Change the greeting in `backend/Greetings.cs`, save, and try the button again after the app restarts.
 

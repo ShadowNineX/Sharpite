@@ -5,7 +5,7 @@
 
 Build desktop apps with **C# and the web** in one .NET 11 project. Use HTML, Vite or interactive Razor. Sharpite generates typed clients from your C# methods.
 
-[Quick start](https://shadowninex.github.io/Sharpite/) · [Desktop APIs](https://shadowninex.github.io/Sharpite/desktop-api/) · [Security](https://shadowninex.github.io/Sharpite/security/) · [Examples](https://github.com/ShadowNineX/Sharpite/tree/main/samples) · [Releases](https://github.com/ShadowNineX/Sharpite/releases)
+[Quick start](https://shadowninex.github.io/Sharpite/) · [NuGet](https://www.nuget.org/packages/Sharpite) · [Desktop APIs](https://shadowninex.github.io/Sharpite/desktop-api/) · [Security](https://shadowninex.github.io/Sharpite/security/) · [Examples](https://github.com/ShadowNineX/Sharpite/tree/main/samples) · [Releases](https://github.com/ShadowNineX/Sharpite/releases)
 
 ![Sharpite Demo on Windows showing a C# greeting, a value read back from the page and a received event](https://raw.githubusercontent.com/ShadowNineX/Sharpite/main/docs/public/images/sharpite-demo.png)
 
