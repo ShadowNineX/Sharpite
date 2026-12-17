@@ -15,11 +15,11 @@ dotnet run
 
 The first command installs the [templates from NuGet.org](https://www.nuget.org/packages/Sharpite.Templates). You only need it once. The next command creates a `MyApp` folder and restores its packages automatically. The default HTML starter needs no JavaScript tools.
 
-In the window, enter your name and click **Say hello**. Change the greeting in `backend/Program.cs`, save, and try the button again after the app restarts.
+In the window, enter your name and click **Say hello**. Change the greeting in `backend/Greetings.cs`, save, and try the button again after the app restarts.
 
 ## Follow the call
 
-The [starter service](../../../../templates/content/html/backend/Program.cs) exports a C# method. Sharpite generates the JavaScript function `greet` from its name.
+The [starter service](../../../../templates/content/shared/backend/Greetings.cs) exports a C# method. Sharpite generates the JavaScript function `greet` from its name.
 
 ```csharp
 [JsFunction]

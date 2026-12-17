@@ -83,6 +83,13 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     if (Test-Path "$project/wwwroot") { throw 'Unexpected wwwroot in project.' }
     & $cli bindings --project $project
     if (!(Test-Path "$project/obj/Sharpite/types/bindings.d.ts")) { throw "Missing $frontend declarations." }
+    if ($frontend -notin 'razor', 'razor-interop') {
+        if (!(Select-String -Quiet -SimpleMatch "namespace $appName;" "$project/backend/Greetings.cs") -or
+            (Select-String -Quiet 'class Greetings' "$project/backend/Program.cs") -or
+            !(Select-String -Quiet 'function greet\(' "$project/obj/Sharpite/types/bindings.d.ts")) {
+            throw "Missing namespaced $frontend starter greeting or generated binding."
+        }
+    }
     if ($frontend -in $viteFrontends) {
         $manifestPath = "$project/frontend/package.json"
         $json = Get-Content $manifestPath -Raw
@@ -127,6 +134,11 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
                 $checks = bun sharpite doctor | Out-String
                 if ($checks -notmatch 'Examplevue.csproj frontend: Vite') { throw "Local CLI missed the Vue project. $checks" }
                 bun sharpite bindings
+                bun sharpite bindings --typescript -o "$project/frontend/src/generated"
+                if (!(Test-Path "$project/frontend/src/generated/bindings.ts")) { throw 'Missing generated Vue client.' }
+                $client = "$project/frontend/src/useGreeting.ts"
+                Set-Content $client (Get-Content $client -Raw).Replace('@sharpite/bindings', './generated/bindings')
+                bun run --cwd "$project/frontend" check
             }
         } finally { Pop-Location }
     }
@@ -174,6 +186,35 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     Write-Host "PASS: $frontend starter generated bindings and built in Debug and Release with Sharpite $Version."
 }
 
+# Resolve SDK runtime and linker packs from NuGet.org and Sharpite only from the candidate feed.
+# Keep the test config outside the Razor project so the SDK won't publish it as content.
+$config = (Get-Content "$root/eng/preview.config" -Raw).Replace('../artifacts/packages', $feed)
+Set-Content "$test/publish.config" $config
+foreach ($kind in 'html', 'razor') {
+    $name = "Custom-$kind"
+    $custom = "$test/$name"
+    dotnet new sharpite -n $name -o $custom --no-update-check --frontend $kind --backend-dir src --frontend-dir 'web client'
+    if (!(Test-Path "$custom/src/Program.cs") -or !(Test-Path "$custom/web client/index.html") -or
+        (Test-Path "$custom/backend") -or (Test-Path "$custom/frontend")) { throw 'Unexpected starter layout.' }
+    if ($kind -eq 'html' -and !(Select-String -Quiet -SimpleMatch 'namespace Custom_html;' "$custom/src/Greetings.cs")) {
+        throw 'Invalid namespace for a hyphenated project.'
+    }
+    & $cli doctor --project $custom
+    $publish = "$test/publish-$kind"
+    if ($IsWindows) {
+        $debugType = dotnet msbuild $custom -nologo -p:Configuration=Debug -getProperty:OutputType
+        if ($debugType -ne 'Exe') { throw 'Expected a Debug console.' }
+    }
+    dotnet publish $custom -c Release -o $publish -warnaserror --configfile "$test/publish.config"
+    if ($IsWindows) {
+        $files = @(Get-ChildItem $publish -File -Recurse)
+        if ($files.Count -ne 1 -or $files[0].Name -ne "$name.exe") { throw "Expected a single $kind EXE." }
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($files[0].FullName))
+        try {
+            if ($pe.PEHeaders.PEHeader.Subsystem -ne 'WindowsGui') { throw 'Unexpected Release console window.' }
+        } finally { $pe.Dispose() }
+    }
+}
 if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.chromium.*') {
     throw 'System starters must not download Chromium.'
 }

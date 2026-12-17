@@ -21,17 +21,28 @@ const message = await greet('Alex');
 
 Use `[JsFunction]` on a public static method for a single export. For services that need dependencies, [register an interface](../getting-started/development.md#register-a-service). Use `[JsIgnore]` to exclude a method or `[JsName("name")]` to choose a different name. Export only the operations your page needs.
 
+For a client you can import by relative path, [export the bindings to a directory](../reference/tooling.md#export-bindings-to-a-directory).
+
 ## Make a round trip
 
 Start with a new HTML app. Replace `backend/Program.cs` with the following code. The service asks the main window for its title and broadcasts the reply.
 
 ```csharp
+using MyApp;
 using Sharpite;
 
 using var app = SharpiteApp.CreateBuilder(args)
     .Expose<IPageTools, PageTools>()
     .Build();
 app.Run();
+```
+
+Add `backend/PageTools.cs`. Replace `MyApp` in both files with your project namespace.
+
+```csharp
+using Sharpite;
+
+namespace MyApp;
 
 /// <summary>Reads the title of the active document.</summary>
 public sealed record GetTitle : IRequest<string>;

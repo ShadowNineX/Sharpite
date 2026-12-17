@@ -5,10 +5,10 @@ namespace Sharpite.Cli;
 
 /// <summary>Project settings and app arguments supplied by the SharpiteRun target.</summary>
 internal sealed record DevelopmentOptions(string Project, string Mode, string Generated, string Entry,
-    string Configuration, string Framework, string Runtime, string[] Arguments)
+    string Configuration, string Framework, string Runtime, string Frontend, string[] Arguments)
 {
     internal string Root => Path.GetDirectoryName(Project)!;
-    internal string Frontend => Path.Combine(Root, "frontend");
+    internal string FrontendName => Path.GetRelativePath(Root, Frontend);
 }
 
 /// <summary>Supervises the app and optional Vite server across source changes and failed builds.</summary>
@@ -29,7 +29,7 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
 
             using var watcher = new SourceWatcher(options.Root);
             Console.WriteLine($"Sharpite dev · {options.Mode} · {Path.GetFileNameWithoutExtension(options.Project)}");
-            Console.WriteLine(server is null ? "Watching frontend/ for page reloads." : $"Vite HMR at {server}");
+            Console.WriteLine(server is null ? $"Watching {options.FrontendName}/ for page reloads." : $"Vite HMR at {server}");
             Console.WriteLine("C#, Razor and project edits refresh bindings and restart the app. Press Ctrl+C to stop.");
             var lost = vite?.WaitForExitAsync(token) ?? Task.Delay(Timeout.Infinite, token);
             while (!token.IsCancellationRequested)
@@ -64,7 +64,7 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
     {
         const string script = "node_modules/@sharpite/vite/dist/dev.js";
         if (!File.Exists(Path.Combine(options.Frontend, script)))
-            throw new FileNotFoundException("Missing @sharpite/vite. Run 'bun install --cwd frontend' from the app directory.");
+            throw new FileNotFoundException($"Missing @sharpite/vite. Run 'bun install' in {options.FrontendName}/.");
         var info = new ProcessStartInfo(processes.Node, [script])
         {
             WorkingDirectory = options.Frontend,
@@ -83,11 +83,11 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
         try { line = await vite.StandardOutput.ReadLineAsync(ready.Token); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException("Vite did not start within 30 seconds. Check frontend/vite.config.ts and the Vite log above.");
+            throw new TimeoutException($"Vite did not start within 30 seconds. Check vite.config.ts in {vite.StartInfo.WorkingDirectory} and the Vite log above.");
         }
         if (line?.Split(' ') is not ["SHARPITE_READY", var url, var echo] || echo != nonce ||
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "http" || uri.Host != "127.0.0.1")
-            throw new InvalidOperationException("Vite startup failed. Check frontend/vite.config.ts and run 'bun install --cwd frontend'.");
+            throw new InvalidOperationException($"Vite startup failed. Check vite.config.ts and run 'bun install' in {vite.StartInfo.WorkingDirectory}.");
         _ = vite.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
         return url;
     }

@@ -148,7 +148,7 @@ public sealed partial class GeneratorTests
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mjs"), """
             import assert from 'node:assert/strict';
             globalThis.__sharpite = { invoke: (name, args) => [name, args], on: (name, callback) => [name, callback], handle: (name, callback) => [name, callback] };
-            const client = await import('./bindings.js');
+            const client = await import(process.argv[2]);
             assert.deepEqual(client.desktop.window.setSize(800, 600), ['desktop:window.setSize', [800, 600]]);
             assert.deepEqual(client.desktop.clipboard.readText(), ['desktop:clipboard.readText', []]);
             assert.equal(client.desktop.window.onChanged(() => {})[0], 'desktop:window.changed');
@@ -169,8 +169,11 @@ public sealed partial class GeneratorTests
             assert.equal(client.events.progress.once(progress), unsubscribe);
             assert.equal(client.requests.getText.handle(() => {})[0], 'getText');
             """, TestContext.Current.CancellationToken);
-        var js = await Run("node", fixture.Path, "check.mjs");
-        Assert.True(js.ExitCode == 0, js.Output);
+        foreach (var client in new[] { "./bindings.js", "./typed client/bindings.ts" })
+        {
+            var js = await Run("node", fixture.Path, "check.mjs", client);
+            Assert.True(js.ExitCode == 0, js.Output);
+        }
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
             import { desktop, greet, files, themeSettings, events, requests, type WindowState } from '#bindings';
             const state: Promise<WindowState> = desktop.window.getState();
@@ -217,6 +220,11 @@ public sealed partial class GeneratorTests
         var compiler = Path.Combine(Root, "web", "node_modules", "typescript", "bin", "tsc");
         var ts = await Run("node", fixture.Path, compiler, "--strict", "--noEmit", "--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext", "check.mts");
         Assert.True(ts.ExitCode == 0, ts.Output);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "package.json"),
+            """{"type":"module","imports":{"#bindings":"./typed client/bindings.ts"}}""", TestContext.Current.CancellationToken);
+        var source = await Run("node", fixture.Path, compiler, "--strict", "--noEmit", "--target", "es2022",
+            "--module", "nodenext", "--moduleResolution", "nodenext", "--verbatimModuleSyntax", "check.mts");
+        Assert.True(source.ExitCode == 0, source.Output);
     }
 
     /// <summary>An existing application named desktop keeps its original export.</summary>
@@ -413,6 +421,11 @@ public sealed partial class GeneratorTests
     {
         var start = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        if (arguments.FirstOrDefault()?.EndsWith("Sharpite.Generator.dll", StringComparison.Ordinal) == true)
+        {
+            start.Environment["SHARPITE_BINDINGS_DIRECTORY"] = "typed client";
+            start.Environment["SHARPITE_BINDINGS_FORMAT"] = "ts";
+        }
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {executable}.");
         var stdout = process.StandardOutput.ReadToEndAsync();

@@ -8,7 +8,7 @@ function loadMinifier(): typeof minifySync {
   try {
     return (require('rolldown/utils') as typeof import('rolldown/utils')).minifySync;
   } catch (error) {
-    throw new Error('JavaScript obfuscation requires Rolldown. Run bun add -d rolldown in frontend/.', { cause: error });
+    throw new Error(`JavaScript obfuscation requires Rolldown. Run bun add -d rolldown in ${process.cwd()}.`, { cause: error });
   }
 }
 

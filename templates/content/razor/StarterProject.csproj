@@ -10,6 +10,15 @@
     <SharpiteTarget Condition="'$(SharpiteTarget)' == ''">$(NETCoreSdkRuntimeIdentifier)</SharpiteTarget>
     <!--#endif-->
     <SharpiteFrontend>Razor</SharpiteFrontend>
+    <SharpiteFrontendDirectory>FrontendDirectoryName</SharpiteFrontendDirectory>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and ($(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
+    <OutputType>WinExe</OutputType>
+    <PublishSingleFile Condition="'$(_IsPublishing)' == 'true' and '$(PublishSingleFile)' == '' and '$(PublishAot)' != 'true' and '$(UseAppHost)' != 'false' and '$(SharpiteBundleChromium)' != 'true'">true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType Condition="'$(PublishSingleFile)' == 'true'">embedded</DebugType>
+    <!-- Sharpite embeds the Blazor runtime and serves it from the desktop host. -->
+    <StaticWebAssetsEnabled Condition="'$(PublishSingleFile)' == 'true'">false</StaticWebAssetsEnabled>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Sharpite" Version="$(VersionPrefix)" />

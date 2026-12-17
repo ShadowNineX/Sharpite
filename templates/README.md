@@ -27,4 +27,6 @@ From `frontend/`, run `bun run dev` or `bun sharpite dev` to start both C# and V
 
 Sharpite uses your system webview by default. On Windows and Linux x64, add `--backend chromium` to any starter to bundle a prebuilt browser. For example, run `dotnet new sharpite -n MyApp --backend chromium`.
 
+Choose your own folders with `dotnet new sharpite -n MyApp --frontend vue --backend-dir src --frontend-dir web`. Run `dotnet tool install --global Sharpite.Cli` once to use `sharpite dev` directly. Use `sharpite bindings -o web/src/generated --typescript` from the project root to export a TypeScript client.
+
 See the [development guide](https://shadowninex.github.io/Sharpite/development/) for live reload, C# services and typed events.

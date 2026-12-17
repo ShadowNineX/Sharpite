@@ -2,6 +2,7 @@
   <PropertyGroup>
     <SharpiteAssetMode Condition="'$(SharpiteAssetMode)' == ''">Embedded</SharpiteAssetMode>
     <SharpiteFrontend Condition="'$(SharpiteFrontend)' == ''">Html</SharpiteFrontend>
+    <SharpiteFrontendDirectory Condition="'$(SharpiteFrontendDirectory)' == ''">frontend</SharpiteFrontendDirectory>
     <SharpiteSpa Condition="'$(SharpiteSpa)' == '' and '$(SharpiteFrontend)' != 'Html'">true</SharpiteSpa>
     <SharpiteSpa Condition="'$(SharpiteSpa)' == ''">false</SharpiteSpa>
     <_SpRoot>$(MSBuildThisFileDirectory)../../</_SpRoot>
@@ -23,7 +24,7 @@
     <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
     <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationManifest)' == '' and '$(Win32Resource)' == '' and '$(NoWin32Manifest)' != 'true'">$(MSBuildThisFileDirectory)Sharpite.manifest</ApplicationManifest>
-    <DefaultItemExcludes>$(DefaultItemExcludes);frontend/node_modules/**;frontend/dist/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);$(SharpiteFrontendDirectory)/node_modules/**;$(SharpiteFrontendDirectory)/dist/**</DefaultItemExcludes>
   </PropertyGroup>
   <PropertyGroup Condition="'$(_SpSource)' == 'true'">
     <_SpGenerator>$(_SpRoot)src/Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.dll</_SpGenerator>
@@ -36,9 +37,9 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="frontend/node_modules/**;frontend/dist/**" />
-    <Content Remove="frontend/**" Condition="'$(SharpiteFrontend)' != 'Razor'" />
-    <None Remove="frontend/**" />
+    <Compile Remove="$(SharpiteFrontendDirectory)/node_modules/**;$(SharpiteFrontendDirectory)/dist/**" />
+    <Content Remove="$(SharpiteFrontendDirectory)/**" Condition="'$(SharpiteFrontend)' != 'Razor'" />
+    <None Remove="$(SharpiteFrontendDirectory)/**" />
   </ItemGroup>
 
   <!-- CEF is a separate, optional runtime. Keep helper binaries and resources together even for single-file apps. -->
@@ -77,6 +78,11 @@
           Condition="'$(DesignTimeBuild)' != 'true'">
     <PropertyGroup>
       <_SpOut>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))</_SpOut>
+      <_SpClientDir>$(SharpiteBindingsDirectory)</_SpClientDir>
+      <_SpClientFormat>$(SharpiteBindingsFormat)</_SpClientFormat>
+      <_SpClientDir Condition="'$(SHARPITE_CLI_PROJECT)' == '$(MSBuildProjectFullPath)' and '$(SHARPITE_CLI_OUTPUT)' != ''">$(SHARPITE_CLI_OUTPUT)</_SpClientDir>
+      <_SpClientFormat Condition="'$(SHARPITE_CLI_PROJECT)' == '$(MSBuildProjectFullPath)' and '$(SHARPITE_CLI_FORMAT)' != ''">$(SHARPITE_CLI_FORMAT)</_SpClientFormat>
+      <_SpClientDir Condition="'$(_SpClientDir)' == '' and '$(_SpClientFormat)' != ''">$(SharpiteFrontendDirectory)/bindings</_SpClientDir>
     </PropertyGroup>
     <MakeDir Directories="$(_SpOut)" />
     <WriteLinesToFile File="$(_SpOut)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -85,6 +91,7 @@
     <Error Condition="!Exists('$(_SpGenerator)')" Code="SHARPITE002" Text="Cannot locate the binding generator at $(_SpGenerator). Restore the Sharpite package or build the generator from source." />
     <!-- Preserve the actual contract error in quiet builds and the IDE error list. -->
     <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;"
+          EnvironmentVariables="SHARPITE_BINDINGS_DIRECTORY=$([MSBuild]::Escape($(_SpClientDir)));SHARPITE_BINDINGS_FORMAT=$([MSBuild]::Escape($(_SpClientFormat)))"
           ConsoleToMSBuild="true" IgnoreExitCode="true" StandardErrorImportance="Low" StandardOutputImportance="Low">
       <Output TaskParameter="ConsoleOutput" ItemName="_SpBindingDiagnostic" />
       <Output TaskParameter="ExitCode" PropertyName="_SpBindingExitCode" />
@@ -92,6 +99,7 @@
     <Error Condition="'$(_SpBindingExitCode)' != '0'" Code="SHARPITE002" File="$(MSBuildProjectFullPath)"
            Text="Binding generation failed (exit $(_SpBindingExitCode)). @(_SpBindingDiagnostic, ' ')" />
     <Copy SourceFiles="$(_SpOut)/bindings.d.ts" DestinationFolder="$(BaseIntermediateOutputPath)Sharpite/types" SkipUnchangedFiles="true" />
+    <Message Importance="High" Condition="'$(SharpiteBindingsOnly)' == 'true' and '@(_SpBindingDiagnostic)' != ''" Text="@(_SpBindingDiagnostic, ' ')" />
     <Message Importance="High" Condition="'$(SharpiteBindingsOnly)' == 'true'" Text="Sharpite bindings written to $(BaseIntermediateOutputPath)Sharpite/types/bindings.d.ts" />
   </Target>
 
@@ -111,6 +119,7 @@
       <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
     </PropertyGroup>
     <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;"
+          EnvironmentVariables="SHARPITE_FRONTEND_DIRECTORY=$([MSBuild]::Escape($(SharpiteFrontendDirectory)))"
           IgnoreExitCode="true" StandardErrorImportance="High">
       <Output TaskParameter="ExitCode" PropertyName="_SpAssetsExitCode" />
     </Exec>
@@ -132,7 +141,7 @@
     <ItemGroup Condition="'$(SharpiteAssetMode)' == 'External'">
       <_SpExternalFiles Include=".sharpite-assets" />
       <ContentWithTargetPath Include="$(_SpOut)/external/%(_SpExternalFiles.Identity)" Condition="Exists('$(_SpOut)/external/%(_SpExternalFiles.Identity)')"
-          TargetPath="frontend/%(_SpExternalFiles.Identity)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+          TargetPath="frontend/%(_SpExternalFiles.Identity)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     </ItemGroup>
   </Target>
 
@@ -142,7 +151,7 @@
       <_SpEntry>$(TargetPath)</_SpEntry>
       <_SpEntry Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(UseAppHost)' == 'true' and '$(RunCommand)' == '$(TargetDir)$(AssemblyName).exe'">$(RunCommand)</_SpEntry>
       <RunCommand>dotnet</RunCommand>
-      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(_SpEntry)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot;</RunArguments>
+      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(_SpEntry)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(SharpiteFrontendDirectory)'))&quot;</RunArguments>
       <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     </PropertyGroup>
   </Target>

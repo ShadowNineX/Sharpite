@@ -1,6 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/dotnetcli.host",
   "symbolInfo": {
+    "backendDir": { "longName": "backend-dir", "shortName": "" },
+    "frontendDir": { "longName": "frontend-dir", "shortName": "" },
     "backend": { "longName": "backend", "shortName": "b" },
     "frontend": { "longName": "frontend", "shortName": "f" },
     "skipRestore": { "longName": "no-restore", "shortName": "" }

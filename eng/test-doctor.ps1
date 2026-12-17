@@ -125,20 +125,38 @@ try {
     Push-Location $nested
     try { Assert-SharpiteCommand 0 @('bindings') 'bindings.d.ts' } finally { Pop-Location }
     if ((Get-Content $types -Raw) -notmatch '\binitial\b') { throw 'Binding generation failed before frontend install.' }
+    Push-Location $nested
+    try {
+        Assert-SharpiteCommand 0 @('bindings', '--output', '../my client') 'Sharpite client:'
+        if (!(Test-Path '../my client/bindings.js') -or !(Test-Path '../my client/bindings.d.ts') -or
+            (Test-Path '../my client/Bindings.g.cs')) { throw 'Expected only the public client relative to the caller.' }
+        Assert-SharpiteCommand 1 @('bindings', '--typescript', '-o', '../my client') 'Conflicting binding format'
+        if (Test-Path '../my client/bindings.ts') { throw 'Mixed binding formats in one output.' }
+        Set-Content '../my client/bindings.d.ts' 'user declarations'
+        Assert-SharpiteCommand 1 @('bindings', '-o', '../my client') 'Refusing to overwrite'
+        if ((Get-Content '../my client/bindings.d.ts' -Raw).Trim() -ne 'user declarations') {
+            throw 'The generator replaced a developer-owned file.'
+        }
+    } finally { Pop-Location }
     $time = (Get-Item $types).LastWriteTimeUtc
 
-    $watch = Start-SharpiteCommand @('bindings', '--watch', '--project', $project)
+    $custom = "$test/generated client/bindings.ts"
+    $watch = Start-SharpiteCommand @('bindings', '--watch', '--project', $project, '-o', "$test/generated client", '--typescript')
     try {
         $errors = $watch.StandardError.ReadToEndAsync()
         [void] (Wait-SharpiteOutput $watch 'Watching binding sources')
+        $original = Get-Content $custom -Raw
+        if ($original -notmatch 'export const initial:') { throw 'Missing standalone TypeScript module.' }
         if ((Get-Item $types).LastWriteTimeUtc -ne $time) { throw 'Unchanged declarations were rewritten.' }
         Set-Content $source 'using Sharpite; public static class Api { [JsFunction("same")] public static int A() => 1; [JsFunction("same")] public static int B() => 2; }'
         $failure = Wait-SharpiteOutput $watch 'Watching binding sources'
         if ($failure -notmatch 'SHARPITE002.*Duplicate export.*Exports.cs') { throw "Missing binding diagnostic. $failure" }
         if ((Get-Item $types).LastWriteTimeUtc -ne $time) { throw 'Failed generation replaced valid declarations.' }
+        if ((Get-Content $custom -Raw) -cne $original) { throw 'Failed generation changed the exported client.' }
         Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "new"; }'
         $refresh = Wait-SharpiteOutput $watch 'Watching binding sources'
         $updated = Get-Content $types -Raw
+        if ((Get-Content $custom -Raw) -notmatch 'export const revised:') { throw 'Watch did not update the exported client.' }
         if ($updated -notmatch '\brevised\b' -or $updated -match '\binitial\b') {
             throw "Watch did not recover and remove the old export. $refresh"
         }
@@ -160,22 +178,30 @@ try {
     }
 
     # The fixture forwards to the same dev session as a desktop app, with no GUI dependency.
+    New-Item -ItemType Directory -Path "$test/Client UI" | Out-Null
+    Set-Content "$test/Client UI/index.html" '<!doctype html><title>Custom layout</title>'
     $escapedCli = [Security.SecurityElement]::Escape($Cli)
     Set-Content "$test/Directory.Build.targets" @"
 <Project>
   <PropertyGroup>
     <SharpiteFrontend>Html</SharpiteFrontend>
+    <SharpiteFrontendDirectory>Client UI</SharpiteFrontendDirectory>
+    <SharpiteBindingsDirectory>Client UI/generated</SharpiteBindingsDirectory>
+    <SharpiteBindingsFormat>ts</SharpiteBindingsFormat>
     <_SpRunner>$escapedCli</_SpRunner>
     <UseSharedCompilation>false</UseSharedCompilation>
   </PropertyGroup>
 </Project>
 "@
     Copy-Item "$root/src/Sharpite.Build/sharpite.ico" "$test/custom.ico"
+    Assert-SharpiteCommand 0 @('doctor','--project',$project) 'Client UI/index.html'
+    Assert-SharpiteCommand 0 @('bindings','--project',$project) 'generated[/\\]bindings.ts'
+    if (!(Test-Path "$test/Client UI/generated/bindings.ts")) { throw 'Missing configured TS client.' }
     Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "waiting"; }'
     Set-Content "$test/Program.cs" @'
 using System;
 if (args is not ["with spaces", "--help", "--version", "--project", "app path", "--", "-c"] ||
-    Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT") is null) return 3;
+    System.IO.Path.GetFileName(Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT")) != "Client UI") return 3;
 Console.WriteLine("Ready: " + Api.Revised());
 if (Api.Revised() == "waiting") await System.Threading.Tasks.Task.Delay(-1);
 return 17;

@@ -112,6 +112,28 @@ Saving a C# or Razor file triggers a refresh. Restart the session if you change 
 
 After changing an export, check `obj/Sharpite/types/bindings.d.ts` for the editor declaration. The generated JavaScript lives next to the per-build declarations under `obj/Debug/net11.0/sharpite/` with default settings. Import the client from `@sharpite/bindings` in Vite or `/sharpite/bindings.js` in plain HTML. A binding refresh checks export contracts. Run `dotnet build` for the full C# compilation.
 
+## Export bindings to a directory
+
+With Sharpite and the CLI at 0.1.4 or later, pass `-o` to write an extra copy of the client. A relative path starts in the directory where you run the command.
+
+```sh
+sharpite bindings -o ../shared/client
+sharpite bindings -o ./frontend/src/generated --typescript
+```
+
+The first command writes `bindings.js` and `bindings.d.ts`. The second writes a single `bindings.ts`. In `frontend/src/main.ts`, use `import { greet } from './generated/bindings'`. From `frontend/`, run `bun sharpite bindings -o ./src/generated --typescript --watch` to keep it current while editing C#.
+
+To refresh on every build, set the directory relative to the project file. Choose `ts` for TypeScript or `js` for JavaScript and declarations.
+
+```xml
+<PropertyGroup>
+  <SharpiteBindingsDirectory>frontend/src/generated</SharpiteBindingsDirectory>
+  <SharpiteBindingsFormat>ts</SharpiteBindingsFormat>
+</PropertyGroup>
+```
+
+Use a separate directory for each format. Sharpite refuses to overwrite a hand-written client. The usual `@sharpite/bindings` and `/sharpite/bindings.js` imports still work.
+
 ## Recover from a failed build
 
 - **SHARPITE002** reports a binding generator failure. For a duplicate export, follow the two source locations and rename or exclude one method. A rejected contract keeps the last successful editor declarations. Save a correction to retry in watch mode.

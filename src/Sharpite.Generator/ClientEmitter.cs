@@ -6,18 +6,43 @@ namespace Sharpite.Generator;
 
 internal sealed class ClientEmitter
 {
-    private readonly StringBuilder js = new();
-    private readonly StringBuilder ts = new();
+    private readonly StringBuilder javascript = new();
+    private readonly StringBuilder declarations = new();
+    private readonly StringBuilder module = new("""
+        declare const globalThis: {
+          readonly __sharpite: {
+            invoke<T>(name: string, args: readonly unknown[]): Promise<T>;
+            on<T>(name: string, callback: (value: T) => void): () => void;
+            once<T>(name: string, callback: (value: T) => void): () => void;
+            handle<T, R>(name: string, callback: (value: T) => R): () => void;
+          };
+        };
+
+        """);
     private readonly StringBuilder eventJs = new();
     private readonly StringBuilder eventTs = new();
     private readonly StringBuilder requestJs = new();
     private readonly StringBuilder requestTs = new();
 
-    internal string JavaScript => js.ToString();
-    internal string TypeScript => ts.ToString();
+    internal string JavaScript => javascript.ToString();
+    internal string Declarations => declarations.ToString();
+    internal string TypeScript => module.ToString();
+
+    // The .ts implementation gets the same public signatures and docs as
+    // the .d.ts client. Contextual typing also checks every bridge forwarding call.
+    private void WriteObject(string name, StringBuilder types, StringBuilder members, string docs = "")
+    {
+        var signature = $"{docs}export const {name}: {{\n{types}}}";
+        var value = $"{{\n{members}}}";
+        javascript.Append($"export const {name} = {value};\n");
+        declarations.Append($"{signature};\n");
+        module.Append($"{signature} = {value};\n");
+    }
 
     internal void WriteDesktop(IAssemblySymbol framework, IEnumerable<ExportedMethod> methods)
     {
+        var ts = new StringBuilder();
+        var js = new StringBuilder();
         foreach (var model in new[] { "WindowState", "AppInfo", "DesktopPaths", "DisplayInfo" })
         {
             var type = framework.GetTypeByMetadataName($"Sharpite.{model}")
@@ -38,8 +63,9 @@ internal sealed class ClientEmitter
         var appExports = methods.Select(method => method.Name.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
         if (appExports.Contains(desktopName)) desktopName = "sharpiteDesktop";
         while (appExports.Contains(desktopName)) desktopName += "_";
-        ts.Append($"/** Native capabilities granted to this local window by AllowDesktop. */\nexport const {desktopName}: {{\n");
-        js.Append($"export const {desktopName} = {{\n");
+        declarations.Append(ts);
+        module.Append(ts);
+        ts.Clear();
         foreach (var group in DesktopMethod.All.GroupBy(method => method.Group))
         {
             ts.Append($"  readonly {group.Key}: {{\n");
@@ -59,24 +85,25 @@ internal sealed class ClientEmitter
             ts.Append("  };\n");
             js.Append("  },\n");
         }
-        ts.Append("};\n");
-        js.Append("};\n");
+        WriteObject(desktopName, ts, js, "/** Native capabilities granted to this local window by AllowDesktop. */\n");
     }
 
     internal void WriteFunction(ExportedMethod export)
     {
         var name = export.Name;
-        js.Append($"export const {name} = (...args) => globalThis.__sharpite.invoke({JsonSerializer.Serialize(name)}, args);\n");
-        ts.Append(JsDocumentation.Format(export.Method, export.Parameters, ""));
-        ts.Append($"export function {name}{Signature(export)};\n");
+        var docs = JsDocumentation.Format(export.Method, export.Parameters, "");
+        var body = $"(...args) => globalThis.__sharpite.invoke({JsonSerializer.Serialize(name)}, args)";
+        javascript.Append($"export const {name} = {body};\n");
+        declarations.Append($"{docs}export function {name}{Signature(export)};\n");
+        module.Append($"{docs}export const {name}: {Signature(export, " => ")} = {body};\n");
     }
 
     internal void WriteServices(IEnumerable<ExportedMethod> methods)
     {
         foreach (var group in methods.Where(m => m.Name.Contains('.')).GroupBy(m => m.Name.Split('.')[0]))
         {
-            js.Append($"export const {group.Key} = {{\n");
-            ts.Append($"export const {group.Key}: {{\n");
+            var js = new StringBuilder();
+            var ts = new StringBuilder();
             foreach (var export in group)
             {
                 var name = export.Name;
@@ -85,18 +112,17 @@ internal sealed class ClientEmitter
                 ts.Append(JsDocumentation.Format(export.Method, export.Parameters, "  "));
                 ts.Append($"  {member}{Signature(export)};\n");
             }
-            js.Append("};\n");
-            ts.Append("};\n");
+            WriteObject(group.Key, ts, js);
         }
     }
 
-    private static string Signature(ExportedMethod export)
+    private static string Signature(ExportedMethod export, string separator = ": ")
     {
         var parameters = JavaScriptNames.ParameterNames(export.Parameters)
             .Select(item => item.Name + ": " + TypeScriptTypes.Format(item.Parameter.Type));
         var arguments = string.Join(", ", parameters);
         var result = export.Result is { } type ? TypeScriptTypes.Format(type) : "void";
-        return $"({arguments}): Promise<{result}>";
+        return $"({arguments}){separator}Promise<{result}>";
     }
 
     internal void WriteEvent(string name, INamedTypeSymbol message)
@@ -124,7 +150,7 @@ internal sealed class ClientEmitter
 
     internal void CompleteMessages()
     {
-        js.Append("export const events = {\n").Append(eventJs).Append("};\nexport const requests = {\n").Append(requestJs).Append("};\n");
-        ts.Append("export const events: {\n").Append(eventTs).Append("};\nexport const requests: {\n").Append(requestTs).Append("};\n");
+        WriteObject("events", eventTs, eventJs);
+        WriteObject("requests", requestTs, requestJs);
     }
 }

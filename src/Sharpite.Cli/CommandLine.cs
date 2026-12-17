@@ -62,11 +62,21 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
     {
         var project = ProjectOption();
         var watch = new Option<bool>("--watch") { Description = "Regenerate after C#, Razor and project edits." };
+        var output = new Option<string>("--output", "-o", "-d")
+        {
+            HelpName = "directory",
+            Description = "Export bindings.js and bindings.d.ts to a directory relative to this terminal or an absolute path."
+        };
+        var typescript = new Option<bool>("--typescript", "--ts", "-ts")
+        {
+            Description = "Export a standalone bindings.ts module. Defaults to bindings/ inside the frontend directory."
+        };
         var command = new Command("bindings", "Refresh generated clients and IntelliSense without launching the app.")
         {
-            project, watch
+            project, watch, output, typescript
         };
-        command.SetAction((result, token) => projects.BindingsAsync(result.GetValue(project), result.GetValue(watch), token));
+        command.SetAction((result, token) => projects.BindingsAsync(result.GetValue(project), result.GetValue(watch),
+            result.GetValue(output), result.GetValue(typescript), token));
         return command;
     }
 
@@ -94,13 +104,13 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         command.SetAction((result, token) =>
         {
             if (result.GetRequiredValue(options) is not
-                [var project, var mode, var generated, var entry, var config, var framework, var rid, .. var pass] ||
+                [var project, var mode, var generated, var entry, var config, var framework, var rid, var frontend, .. var pass] ||
                 !rid.StartsWith("rid=", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine("Sharpite: invalid arguments for the development session.");
                 return Task.FromResult(2);
             }
-            return development.RunAsync(new(project, mode, generated, entry, config, framework, rid[4..], pass), token);
+            return development.RunAsync(new(project, mode, generated, entry, config, framework, rid[4..], frontend, pass), token);
         });
         return command;
     }

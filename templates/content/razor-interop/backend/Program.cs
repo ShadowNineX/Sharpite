@@ -1,5 +1,5 @@
 using Sharpite;
-using StarterProject.backend;
+using StarterNamespace.Components;
 
 using var app = SharpiteApp.CreateBuilder(args)
 #if (chromium)

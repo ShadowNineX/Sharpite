@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32;
 
 namespace Sharpite.Cli;
@@ -91,13 +92,23 @@ internal sealed class Doctor(string? project, ProcessRunner processes)
 
     private async Task CheckFrontendAsync(string path, CancellationToken token)
     {
-        var mode = await ProbeAsync("dotnet", ["msbuild", path, "-nologo", "-getProperty:SharpiteFrontend"], token);
+        var properties = await ProbeAsync("dotnet", ["msbuild", path, "-nologo",
+            "-getProperty:SharpiteFrontend,SharpiteFrontendDirectory"], token);
+        string? mode = null, folder = null;
+        if (properties is not null)
+        {
+            using var json = JsonDocument.Parse(properties);
+            var settings = json.RootElement.GetProperty("Properties");
+            mode = settings.GetProperty("SharpiteFrontend").GetString();
+            folder = settings.GetProperty("SharpiteFrontendDirectory").GetString();
+        }
         var known = mode is "Html" or "Razor" or "Vite";
         Check(known, $"{Path.GetFileName(path)} frontend: {(known ? mode : "unknown")}",
             "Run 'dotnet restore', check the Sharpite reference and set SharpiteFrontend to Html, Razor or Vite.");
-        var frontend = Path.Combine(_root, "frontend");
-        Check(File.Exists(Path.Combine(frontend, "index.html")), "frontend/index.html",
-            "Add the entry page under frontend/ in the project directory.");
+        var frontend = FrontendDirectory.Resolve(_root, folder);
+        var name = Path.GetRelativePath(_root, frontend).Replace('\\', '/');
+        Check(File.Exists(Path.Combine(frontend, "index.html")), $"{name}/index.html",
+            $"Add the entry page under {name}/ in the project directory.");
         if (mode != "Vite") return;
 
         var node = await ProbeVersionAsync("node", token);
@@ -105,11 +116,11 @@ internal sealed class Doctor(string? project, ProcessRunner processes)
             $"Node.js: {node?.ToString() ?? "unavailable"}", "Install Node.js 24 or another version supported by Vite and check PATH.");
         var bun = await ProbeVersionAsync("bun", token);
         Check(bun is not null, $"Bun: {bun?.ToString() ?? "unavailable"}", "Install Bun and check PATH.");
-        Check(File.Exists(Path.Combine(frontend, "package.json")), "frontend/package.json",
+        Check(File.Exists(Path.Combine(frontend, "package.json")), $"{name}/package.json",
             "Restore the Vite project's package manifest.");
         foreach (var file in new[] { "vite/bin/vite.js", "@sharpite/vite/dist/dev.js", "@sharpite/vite/dist/index.js" })
             Check(File.Exists(Path.Combine(frontend, "node_modules", file)), file,
-                "Run 'bun install --cwd frontend' from the app directory.");
+                $"Run 'bun install --cwd {(name.Contains(' ') ? $"\"{name}\"" : name)}' from the app directory.");
     }
 
     private static bool HasExport(string library, string symbol)

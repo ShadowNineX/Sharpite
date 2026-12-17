@@ -3,17 +3,34 @@
 From the project directory, create a Release build for your desktop.
 
 ```sh
-dotnet publish -c Release -o ./publish
+dotnet publish -c Release -o ../publish
 ```
 
-Distribute the whole `publish/` folder. Test the app on a machine with the [required webview](../getting-started/development.md#desktop-requirements). By default the frontend is embedded and your users need the .NET 11 runtime.
+Use a fresh output folder when switching publish settings. Old DLLs can remain from a previous build. Distribute the contents of the folder and test on a machine with the [required webview](../getting-started/development.md#desktop-requirements). Framework-dependent apps need the .NET 11 runtime.
+
+## Windows desktop executables
+
+New Windows starters keep the Debug console for development. Release uses `WinExe` so launching the app opens only its desktop window. The System backend publishes a single EXE by default with embedded frontend assets. Use `-p:PublishSingleFile=false` for a folder build. Chromium still needs its separate browser files.
+
+For an existing Windows app, use these settings in your project file. Keep `<OutputType>Exe</OutputType>` in the main property group for Debug.
+
+```xml
+<PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(OS)' == 'Windows_NT'">
+  <OutputType>WinExe</OutputType>
+  <PublishSingleFile>true</PublishSingleFile>
+  <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  <DebugType>embedded</DebugType>
+</PropertyGroup>
+```
+
+`IncludeNativeLibrariesForSelfExtract` puts `sharpite_native.dll` inside the EXE. The [.NET host extracts native libraries](https://learn.microsoft.com/dotnet/core/deploying/single-file/overview#native-libraries) at launch. `DebugType` embeds debug symbols. The Razor starters also disable static web asset output for single-file builds because Sharpite serves their embedded assets.
 
 ## Choose a target
 
 For a self-contained Windows x64 app, include the .NET runtime in the output.
 
 ```sh
-dotnet publish -c Release -r win-x64 --self-contained true -o ./publish/win-x64
+dotnet publish -c Release -r win-x64 --self-contained true -o ../publish/win-x64
 ```
 
 Use `linux-x64`, `osx-x64` or `osx-arm64` for other supported targets. Use a separate output directory for each platform and backend. For [bundled Chromium](../desktop/chromium.md), keep the complete `chromium/` folder next to the executable, including licenses and executable permissions.

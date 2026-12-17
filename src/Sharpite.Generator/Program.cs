@@ -15,7 +15,8 @@ try
     Directory.CreateDirectory(args[2]);
     WriteIfChanged(Path.Combine(args[2], "Bindings.g.cs"), files.CSharp);
     WriteIfChanged(Path.Combine(args[2], "bindings.js"), files.JavaScript);
-    WriteIfChanged(Path.Combine(args[2], "bindings.d.ts"), files.TypeScript);
+    WriteIfChanged(Path.Combine(args[2], "bindings.d.ts"), files.Declarations);
+    ClientOutput.Export(files);
     return 0;
 }
 catch (Exception ex)

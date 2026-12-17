@@ -13,7 +13,40 @@
   "constraints": {
     "sdk": { "type": "sdk-version", "args": "[11.0.100,)" }
   },
+  "forms": {
+    "directoryName": {
+      "identifier": "replace",
+      "pattern": "[\\\\/:*?\"<>|&;$%]|^\\.+$",
+      "replacement": "_"
+    },
+    "escapeKeywords": {
+      "identifier": "replace",
+      "pattern": "(^|\\.)(abstract|as|base|bool|break|byte|case|catch|char|checked|class|const|continue|decimal|default|delegate|do|double|else|enum|event|explicit|extern|false|finally|fixed|float|for|foreach|goto|if|implicit|in|int|interface|internal|is|lock|long|namespace|new|null|object|operator|out|override|params|private|protected|public|readonly|ref|return|sbyte|sealed|short|sizeof|stackalloc|static|string|struct|switch|this|throw|true|try|typeof|uint|ulong|unchecked|unsafe|ushort|using|virtual|void|volatile|while)(?=\\.|$)",
+      "replacement": "$1@$2"
+    },
+    "projectNamespace": { "identifier": "chain", "steps": ["safe_namespace", "escapeKeywords"] }
+  },
   "symbols": {
+    "appNamespace": {
+      "type": "derived", "valueSource": "name", "valueTransform": "projectNamespace",
+      "replaces": "StarterNamespace"
+    },
+    "backendDir": {
+      "type": "parameter", "datatype": "string", "defaultValue": "backend",
+      "displayName": "C# directory", "description": "Folder for C# source in the new project."
+    },
+    "backendName": {
+      "type": "derived", "valueSource": "backendDir", "valueTransform": "directoryName",
+      "fileRename": "backend", "replaces": "BackendDirectoryName"
+    },
+    "frontendDir": {
+      "type": "parameter", "datatype": "string", "defaultValue": "frontend",
+      "displayName": "Frontend directory", "description": "Folder for the web frontend in the new project."
+    },
+    "frontendName": {
+      "type": "derived", "valueSource": "frontendDir", "valueTransform": "directoryName",
+      "fileRename": "frontend", "replaces": "FrontendDirectoryName"
+    },
     "backend": {
       "type": "parameter",
       "datatype": "choice",
@@ -58,6 +91,7 @@
     }
   },
   "sources": [
+    { "source": "./shared/", "target": "./", "condition": "(frontend == \"html\" || frontend == \"vite\" || componentApp)" },
     { "source": "./html/", "target": "./", "condition": "(frontend == \"html\")" },
     {
       "source": "./vite/",
@@ -65,13 +99,13 @@
       "condition": "(frontend == \"vite\" || componentApp)",
       "modifiers": [
         {
-          "condition": "componentApp",
+          "condition": "(componentApp)",
           "exclude": ["frontend/index.html", "frontend/package.json", "frontend/vite.config.ts", "frontend/src/main.ts"]
         },
         { "condition": "(frontend == \"svelte\")", "exclude": ["frontend/tsconfig.json"] }
       ]
     },
-    { "source": "./vite-app/", "target": "./", "condition": "componentApp" },
+    { "source": "./vite-app/", "target": "./", "condition": "(componentApp)" },
     { "source": "./react/", "target": "./", "condition": "(frontend == \"react\")" },
     { "source": "./vue/", "target": "./", "condition": "(frontend == \"vue\")" },
     { "source": "./svelte/", "target": "./", "condition": "(frontend == \"svelte\")" },

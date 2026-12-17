@@ -16,13 +16,13 @@ internal sealed class Packaging(ProcessRunner processes)
         if (mode is not ("Embedded" or "External")) throw new ArgumentException("SharpiteAssetMode must be Embedded or External.");
         if (frontend is not ("Html" or "Vite" or "Razor")) throw new ArgumentException("SharpiteFrontend must be Html, Vite or Razor.");
 
-        var root = Path.Combine(project, "frontend");
+        var root = FrontendDirectory.Resolve(project, Environment.GetEnvironmentVariable("SHARPITE_FRONTEND_DIRECTORY"));
         var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         var source = root;
         if (frontend == "Vite")
         {
             var bin = Path.Combine(root, "node_modules", "vite", "bin", "vite.js");
-            if (!File.Exists(bin)) throw new FileNotFoundException("Run bun install inside frontend/ to install Vite.");
+            if (!File.Exists(bin)) throw new FileNotFoundException($"Run bun install inside {root} to install Vite.");
             var build = new ProcessStartInfo(processes.Node, [bin, "build"]) { WorkingDirectory = root };
             // Use an isolated output directory. Never clear or merge with the developer's existing dist folder.
             source = Path.Combine(output, "vite");
@@ -47,7 +47,7 @@ internal sealed class Packaging(ProcessRunner processes)
                 var transformed = Path.Combine(output, "obfuscated", key);
                 Directory.CreateDirectory(Path.GetDirectoryName(transformed)!);
                 if (await processes.RunAsync(new(processes.Node, [tool, path, transformed]) { WorkingDirectory = root }, token) != 0)
-                    throw new InvalidOperationException("Obfuscation failed. Run 'bun add -d rolldown' in frontend/ and retry.");
+                    throw new InvalidOperationException($"Obfuscation failed. Run 'bun add -d rolldown' in {root} and retry.");
                 bytes = File.ReadAllBytes(transformed);
             }
             if (minify == "true" && extension is ".html" or ".css")

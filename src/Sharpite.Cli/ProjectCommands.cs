@@ -52,20 +52,30 @@ internal sealed class ProjectCommands(ProcessRunner processes)
         return (start, []);
     }
 
-    internal async Task<int> BindingsAsync(string? path, bool watch, CancellationToken token)
+    internal async Task<int> BindingsAsync(string? path, bool watch, string? output, bool typescript, CancellationToken token)
     {
         var (directory, projects) = FindProjects(path);
         if (projects.Length != 1) return await InvalidProjectAsync(directory);
         var project = projects[0];
         var root = Path.GetDirectoryName(project)!;
+        if (output is not null && string.IsNullOrWhiteSpace(output))
+        {
+            Console.Error.WriteLine("Specify a directory with --output.");
+            return 2;
+        }
+        var build = new System.Diagnostics.ProcessStartInfo(processes.DotNet, ["build", project, "-t:SharpiteBindings",
+            "-p:SharpiteBindingsOnly=true", "-p:SharpiteDevBuild=true", "--nologo", "-clp:NoSummary"])
+        {
+            WorkingDirectory = root
+        };
+        // Keep arbitrary paths out of command-line property parsing and scope the override to this project.
+        build.Environment["SHARPITE_CLI_PROJECT"] = project;
+        build.Environment["SHARPITE_CLI_OUTPUT"] = output is null ? null : Path.GetFullPath(output);
+        build.Environment["SHARPITE_CLI_FORMAT"] = typescript ? "ts" : null;
         using var watcher = watch ? new SourceWatcher(root) : null;
         while (true)
         {
-            var result = await processes.RunAsync(new(processes.DotNet, ["build", project, "-t:SharpiteBindings",
-                "-p:SharpiteBindingsOnly=true", "-p:SharpiteDevBuild=true", "--nologo", "-clp:NoSummary"])
-            {
-                WorkingDirectory = root
-            }, token);
+            var result = await processes.RunAsync(build, token);
             if (watcher is null) return result;
             if (result != 0) Console.Error.WriteLine("Binding refresh failed. Save a correction to retry.");
             Console.WriteLine("Watching binding sources. Press Ctrl+C to stop.");

@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Sharpite.Generator;
 
-internal sealed record BindingFiles(string CSharp, string JavaScript, string TypeScript);
+internal sealed record BindingFiles(string CSharp, string JavaScript, string Declarations, string TypeScript);
 
 // Each invocation owns both emitters. Walk the contract once so validation,
 // serialization registrations and client declarations share discovery order.
@@ -43,6 +43,6 @@ internal sealed class BindingGenerator(CSharpEmitter host, ClientEmitter client)
         }
 
         client.CompleteMessages();
-        return new(host.Build(), client.JavaScript, client.TypeScript);
+        return new(host.Build(), client.JavaScript, client.Declarations, client.TypeScript);
     }
 }

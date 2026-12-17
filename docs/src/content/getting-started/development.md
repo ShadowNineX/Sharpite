@@ -11,7 +11,7 @@ cd MyApp
 dotnet run
 ```
 
-The template restores Sharpite from NuGet.org. Click **Say hello** to call C# from the page. Edit `frontend/index.html` to see the window reload, or change `Greet` in `backend/Program.cs` to restart the C# host. Press Ctrl+C in the terminal to stop.
+The template restores Sharpite from NuGet.org. Click **Say hello** to call C# from the page. Edit `frontend/index.html` to see the window reload, or change `Greet` in `backend/Greetings.cs` to restart the C# host. Press Ctrl+C in the terminal to stop.
 
 ## Desktop requirements
 
@@ -54,6 +54,27 @@ If you prefer working in `frontend/`, run `bun install` there once. Start the sa
 
 To type `sharpite dev` directly in your terminal, install the CLI once with `dotnet tool install --global Sharpite.Cli`. Check the installation with `sharpite --version`. If the command isn't recognized, [check the tools directory on your PATH](../reference/tooling.md#command-not-found).
 
+## Choose your folders
+
+The starters use `backend/` and `frontend/` by default. To put C# in `src/` and Vue with TypeScript in `web/`, run
+
+```sh
+dotnet new sharpite -n MyApp --frontend vue --backend-dir src --frontend-dir web
+cd MyApp/web
+bun install
+bun sharpite dev
+```
+
+For an existing app, move the C# files anywhere under the project root. The SDK includes them automatically. If you rename the frontend folder, update this property in the `.csproj` and restart development.
+
+```xml
+<PropertyGroup>
+  <SharpiteFrontendDirectory>web</SharpiteFrontendDirectory>
+</PropertyGroup>
+```
+
+Keep the project file at the root. Use your chosen folder wherever this guide says `frontend/`. You can also [choose where the generated client goes](../reference/tooling.md#export-bindings-to-a-directory).
+
 ## Pick a browser
 
 Sharpite uses the system webview unless you select another backend. For a [prebuilt Chromium browser](../desktop/chromium.md) on Windows or Linux x64, combine the two options when creating the project.
@@ -78,13 +99,22 @@ dotnet run
 
 Use `Expose<TService,TImplementation>()` for one instance per connected page. Pass `ServiceLifetime.Singleton` for shared state. Only the contract's public methods are exported. Keep the existing `Expose<TService>()` overload for your own DI factories.
 
+In `backend/Program.cs`, register the service before building the app.
+
 ```csharp
+using MyApp;
 using Sharpite;
 
 using var app = SharpiteApp.CreateBuilder(args)
     .Expose<IGreeter, Greeter>()
     .Build();
 app.Run();
+```
+
+Create `backend/Greeter.cs` using your project namespace.
+
+```csharp
+namespace MyApp;
 
 /// <summary>Greetings available to the page.</summary>
 public interface IGreeter
