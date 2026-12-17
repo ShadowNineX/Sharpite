@@ -50,11 +50,11 @@ Run `dotnet run` to open the window. To add interactive Razor components, also r
 Stop running development sessions before updating the CLI. On Windows, an open `sharpite dev` process can lock the installed tool. From a terminal, run
 
 ```sh
-dotnet new install Sharpite.Templates@0.1.6
+dotnet new install Sharpite.Templates@SHARPITE_VERSION
 dotnet new sharpite --help
 ```
 
-Check for `--backend-dir` and `--frontend-dir`. If you installed the global command, also run `dotnet tool update --global Sharpite.Cli --version 0.1.6`. The template update applies to new projects. It leaves existing files untouched.
+Check for `--backend-dir` and `--frontend-dir`. If you installed the global command, also run `dotnet tool update --global Sharpite.Cli --version SHARPITE_VERSION`. The template update applies to new projects. It leaves existing files untouched.
 
 ## Upgrade an existing app
 

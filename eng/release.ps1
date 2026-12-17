@@ -1,15 +1,26 @@
 #Requires -Version 7.3
-# Shared by the two jobs in publish.yml. Loading this file never publishes anything.
+# Shared by the release jobs. Loading this file never publishes anything.
 . "$PSScriptRoot/npm.ps1"
 $releaseRepository = 'ShadowNineX/Sharpite'
 $releasePackages = 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64',
     'Sharpite.Chromium.linux-x64', 'Sharpite.Templates'
 
+function Get-ReleaseVersion([string] $Tag) {
+    # Keep one canonical spelling across Git, npm and NuGet. Numeric identifiers have no leading zeroes.
+    $number = '(?:0|[1-9][0-9]*)'
+    $identifier = "(?:$number|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
+    if ($Tag -cnotmatch "^v$number\.$number\.$number(?:-$identifier(?:\.$identifier)*)?\z") {
+        throw 'Expected a version tag like v1.2.3 or v1.2.3-rc.1.'
+    }
+    return $Tag.Substring(1)
+}
+
 function Get-ReleaseNotes([string] $Version) {
-    if ($Version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?\z') {
+    try { $null = Get-ReleaseVersion "v$Version" } catch {
         throw 'Expected an exact package version without a v prefix.'
     }
-    $notes = Get-Content -Raw -LiteralPath "$PSScriptRoot/../docs/releases/$Version.md"
+    $file = "$PSScriptRoot/../docs/releases/$Version.md"
+    $notes = if (Test-Path -LiteralPath $file) { Get-Content -Raw -LiteralPath $file } else { "Sharpite $Version" }
     if ([string]::IsNullOrWhiteSpace($notes)) { throw "Missing release notes for $Version." }
     $links = foreach ($id in $releasePackages) {
         "- [$id](https://www.nuget.org/packages/$id/$Version)"
@@ -73,6 +84,10 @@ function Test-ReleaseTag($Tag, $Commit) {
     return $true
 }
 
+function Assert-ReleaseTag($Tag, $Commit) {
+    if (!(Test-ReleaseTag $Tag $Commit)) { throw "Missing release tag $Tag. Refusing to recreate it." }
+}
+
 function Publish-GitHubRelease($Version, $Commit, [int] $WaitMinutes = 45) {
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $true
@@ -90,19 +105,21 @@ function Publish-GitHubRelease($Version, $Commit, [int] $WaitMinutes = 45) {
     }
 
     if (@(Get-PendingNpmPlugins $Version $Commit).Count) { throw "Missing public npm packages for $Version." }
-    $tagExists = Test-ReleaseTag $tag $Commit
+    Assert-ReleaseTag $tag $Commit
+    $generate = !(Test-Path -LiteralPath "$PSScriptRoot/../docs/releases/$Version.md")
     $existing = gh api "repos/$releaseRepository/releases" --paginate --jq '.[].tag_name'
     if ($existing -cnotcontains $tag) {
-        $options = if ($prerelease) { '--prerelease', '--latest=false' } else { @() }
-        if (!$tagExists) {
-            gh api "repos/$releaseRepository/git/refs" -f "ref=refs/tags/$tag" -f "sha=$Commit" --silent
-        }
+        $options = @()
+        if ($prerelease) { $options += '--prerelease', '--latest=false' }
+        if ($generate) { $options += '--generate-notes' }
         $notes | gh release create $tag -R $releaseRepository --verify-tag --target $Commit --title "Sharpite $Version" --notes-file - @options
     }
 
     $release = gh release view $tag -R $releaseRepository --json tagName,isDraft,isPrerelease,body,url | ConvertFrom-Json
+    $body = $release.body.Trim().Replace("`r`n", "`n")
+    $matchesNotes = $body -ceq $notes -or ($generate -and $body.StartsWith("$notes`n", [StringComparison]::Ordinal))
     if (!(Test-ReleaseTag $tag $Commit) -or $release.tagName -cne $tag -or $release.isDraft -or
-        $release.isPrerelease -ne $prerelease -or $release.body.Trim().Replace("`r`n", "`n") -cne $notes) {
+        $release.isPrerelease -ne $prerelease -or !$matchesNotes) {
         throw "GitHub release $tag does not match the reviewed release. Check the existing release before retrying."
     }
     Write-Host "Verified $($release.url) at $Commit."

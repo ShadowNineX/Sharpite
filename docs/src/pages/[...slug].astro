@@ -15,7 +15,7 @@ const guide = guides[index];
 const prev = guides[index - 1];
 const next = guides[index + 1];
 const outline = guide.headings.filter(h => h.depth === 2);
-const content = siteLinks(await guide.file.compiledContent(), guide.source);
+const content = siteLinks(await guide.content(), guide.source);
 const description = content.match(/<p>([^<][\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '').slice(0, 170);
 ---
 <!doctype html>

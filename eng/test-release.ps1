@@ -14,6 +14,13 @@ function Assert-Rejected([scriptblock] $Action, [string] $Reason) {
 
 $version = '0.1.3'
 $commit = 'a' * 40
+foreach ($tag in 'v0.0.0', 'v1.2.3', 'v2.0.0-rc.1', 'v12.34.56-beta-2') {
+    if ((Get-ReleaseVersion $tag) -cne $tag.Substring(1)) { throw "Incorrect version for $tag." }
+}
+foreach ($tag in '', '1.2.3', 'V1.2.3', 'v01.2.3', 'v1.2', 'v1.2.3.4', 'v1.2.3-beta.01', 'v1.2.3+meta',
+                 'v1.2.3-', 'v1.2.3-rc..1', 'v1.2.3/../other', "v1.2.3`nversion=4.5.6") {
+    Assert-Rejected { Get-ReleaseVersion $tag } 'Expected a version tag'
+}
 $notes = Get-ReleaseNotes $version
 foreach ($id in $releasePackages) {
     if (!$notes.Contains("https://www.nuget.org/packages/$id/$version)")) { throw "Missing $id link." }
@@ -59,25 +66,19 @@ function gh {
         'api */git/matching-refs/tags/*' { if ($state.tag) { "refs/tags/v$version" }; return }
         'api */commits/refs/tags/*' { return $state.tag }
         'api */releases --paginate *' { if ($state.published) { "v$version" }; return }
-        'api */git/refs -f *' {
-            if ($state.tag -or "ref=refs/tags/v$version" -notin $args -or "sha=$commit" -notin $args) {
-                throw 'Unexpected tag creation.'
-            }
-            $state.tag = $commit
-            $state.writes++
-            return
-        }
         'release create *' {
             if ($state.tag -ne $commit -or $state.published -or $args[2] -ne "v$version" -or
                 '--verify-tag' -notin $args -or ($input -join "`n") -cne $notes) { throw 'Unexpected GitHub release.' }
             $state.prerelease = '--prerelease' -in $args
+            $state.generate = '--generate-notes' -in $args
             $state.published = $true
             $state.writes++
             return
         }
         'release view *' {
+            $body = if ($state.generate) { "$notes`n`nChanges from GitHub" } else { $notes }
             return @{ tagName = "v$version"; isDraft = $false; isPrerelease = $state.prerelease
-                body = $notes; url = 'offline' } | ConvertTo-Json
+                body = $body; url = 'offline' } | ConvertTo-Json
         }
         default { throw "Unexpected GitHub request $args." }
     }
@@ -121,14 +122,18 @@ Assert-Rejected $publish 'points to'
 if ($state.writes) { throw 'A rejected release wrote to GitHub.' }
 
 $state.tag = ''
+Assert-Rejected $publish 'Missing release tag'
+if ($state.writes) { throw 'A deleted tag was recreated.' }
+$state.tag = $commit
 & $publish
 & $publish
-if ($state.writes -ne 2 -or $state.prerelease) { throw 'Retry did not preserve the stable release.' }
+if ($state.writes -ne 1 -or $state.prerelease -or $state.generate) { throw 'Retry did not preserve the stable release.' }
 
-# Resume after a tag was created but the release request failed.
-$version = '0.2.0-rc.1'
-function Get-ReleaseNotes { 'Prerelease notes' }
+# A tag without a hand-written notes file uses GitHub's generated changes and the registry links.
+$version = '99.98.97-rc.1'
+$notes = Get-ReleaseNotes $version
 $state.published = $false
 & $publish
-if ($state.writes -ne 3 -or !$state.prerelease) { throw 'Expected a prerelease on the existing tag.' }
+& $publish
+if ($state.writes -ne 2 -or !$state.prerelease -or !$state.generate) { throw 'Expected a prerelease on the existing tag.' }
 Write-Host 'PASS: release notes, npm integrity, package indexing, revision checks, tags, retries and prereleases'

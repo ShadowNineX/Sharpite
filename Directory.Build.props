@@ -6,6 +6,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <WarningsAsErrors>$(WarningsAsErrors);CS1591;CS1570;CS1572;CS1573;CS1711;CS1712</WarningsAsErrors>
     <VersionPrefix>0.1.6</VersionPrefix>
+    <!-- A validated release tag overrides the local build version throughout the project graph. -->
+    <Version Condition="'$(SharpiteReleaseVersion)' != ''">$(SharpiteReleaseVersion)</Version>
     <Authors>Sharpite</Authors>
     <Copyright>Copyright (c) 2026 Sharpite contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

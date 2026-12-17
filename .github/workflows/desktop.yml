@@ -1,8 +1,17 @@
 name: Desktop
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: true
+
+env:
+  SharpiteReleaseVersion: ${{ inputs.release_version }}
 
 permissions:
   contents: read
@@ -10,6 +19,8 @@ permissions:
 jobs:
   documentation:
     uses: ./.github/workflows/pages.yml
+    with:
+      preview_version: ${{ inputs.release_version || '' }}
     permissions:
       contents: read
       pages: write

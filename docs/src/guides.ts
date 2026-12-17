@@ -1,6 +1,7 @@
 import type { MarkdownInstance } from 'astro';
 import { statSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { packageVersion } from '../scripts/version';
 
 export const repository = 'https://github.com/ShadowNineX/Sharpite';
 export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -44,7 +45,8 @@ export const sections = Object.entries(groups).map(([name, pages]) => ({
     const headings = file.getHeadings();
     const title = headings.find(h => h.depth === 1)?.text;
     if (!title) throw new Error('Missing H1 in ' + slug + '.md');
-    return { slug, label, title, headings, file, url: href(slug), source: posix.join('docs/src', path) };
+    const content = async () => (await file.compiledContent()).replaceAll('SHARPITE_VERSION', packageVersion);
+    return { slug, label, title, headings, content, url: href(slug), source: posix.join('docs/src', path) };
   })
 }));
 export const guides = sections.flatMap(section => section.pages);

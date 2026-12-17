@@ -37,10 +37,21 @@ To check the two optional browser packages, follow [the Chromium build instructi
 
 ## Publish a version
 
-1. Set the package version in [Directory.Build.props](../../Directory.Build.props) and write `docs/releases/<version>.md` in the same change. The pack step stamps the NuGet packages, npm plugins and template dependencies with this version. The workflow adds the versioned registry links.
-2. Wait for [Desktop CI](../../.github/workflows/desktop.yml) on `main`. Windows and Linux install the same release candidate archives. The tests verify each starter's registry references before substituting the unpublished npm archives for the test install only.
-3. Run [Publish to npm, NuGet and GitHub](../../.github/workflows/publish.yml) on that commit. Enter the exact version without a `v` prefix and the NuGet username that owns the trusted publishing policy. Both npm packages must allow direct publishing by `ShadowNineX/Sharpite`, workflow `publish.yml`, environment `release`.
-4. The workflow verifies the public npm versions and SHA-512 hashes before pushing NuGet packages. It waits up to 45 minutes for all six NuGet packages, checks both registries against the commit, then creates `v<version>` and the matching GitHub release. Prereleases use the npm `next` tag and a GitHub prerelease.
+Push a new `vMAJOR.MINOR.PATCH` tag on a commit already on `main`. The tag supplies the version for NuGet, npm, the CLI, both Chromium runtimes and every template dependency. No version file edit or manual publish step is needed.
+
+For example, to release `0.1.7` from the current remote main branch, first review the commit and any optional `docs/releases/0.1.7.md` notes. Then run
+
+```sh
+git fetch origin main
+git tag v0.1.7 origin/main
+git push origin v0.1.7
+```
+
+**Pushing the tag publishes packages.** A prerelease tag such as `v0.1.7-rc.1` publishes a NuGet prerelease, uses npm's `next` tag and creates a GitHub prerelease. The public guides keep the latest stable version.
+
+To check a version without publishing, run `gh workflow run publish.yml --ref main -f dry_run_tag=v0.1.7-rc.1`. This runs [Desktop CI](../../.github/workflows/desktop.yml) with the proposed version. It skips registry uploads, Git tag and release creation, and Pages deployment.
+
+The [release workflow](../../.github/workflows/publish.yml) builds and tests the tagged commit. Windows and Linux install the same release archives before publication. Trusted publishing uses `ShadowNineX/Sharpite`, workflow `publish.yml` and environment `release`. The workflow checks both npm SHA-512 hashes, publishes the NuGet packages, waits up to 45 minutes for all six to be listed and verifies both registries against the commit before creating the GitHub release on the existing tag. It includes versioned registry links and uses GitHub's generated changes when `docs/releases/<version>.md` is absent.
 
 If publication or indexing fails, rerun the failed job on the original workflow run. Existing versions must match the tested artifacts. Stop on any checksum or source mismatch. Never move a published tag to a new build.
 

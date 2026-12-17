@@ -1,53 +1,77 @@
 name: Publish to npm, NuGet and GitHub
 on:
+  push:
+    tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
-      version:
-        description: Exact package version from the successful Desktop build
-        required: true
-        type: string
-      nuget_user:
-        description: NuGet.org username that owns the trusted publishing policy
+      dry_run_tag:
+        description: Test a version tag without publishing (for example v1.2.3-rc.1)
         required: true
         type: string
 
 permissions: {}
 
 concurrency:
-  group: nuget-release
+  group: ${{ github.event_name == 'push' && 'nuget-release' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Validate release tag
+    if: >-
+      github.repository == 'ShadowNineX/Sharpite' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a versioned commit on main
+        id: tag
+        shell: pwsh
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.dry_run_tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git merge-base --is-ancestor HEAD origin/main
+          . ./eng/release.ps1
+          $version = Get-ReleaseVersion $env:TAG
+          $null = Get-ReleaseNotes $version
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+  desktop:
+    needs: prepare
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release_version: ${{ needs.prepare.outputs.version }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'ShadowNineX/Sharpite'
+    needs: [prepare, desktop]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 16
     permissions:
-      actions: read
       contents: read
       id-token: write
     env:
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - name: Find a successful Desktop push build for this exact revision
-        id: desktop
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[0].id')
-          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-            echo "::error::Wait for Desktop CI to pass for $GITHUB_SHA before publishing."
-            exit 1
-          fi
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.desktop.outputs.run_id }}
           name: sharpite-packages
           path: packages
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -66,7 +90,7 @@ jobs:
           . ./eng/release.ps1
           $null = Get-ReleaseNotes $env:VERSION
           Assert-ReleaseArchives "$PWD/packages" $env:VERSION $env:GITHUB_SHA
-          $null = Test-ReleaseTag "v$env:VERSION" $env:GITHUB_SHA
+          Assert-ReleaseTag "v$env:VERSION" $env:GITHUB_SHA
           $null = Get-PendingPackages $releasePackages $env:VERSION $env:GITHUB_SHA
       - name: Publish tested plugins through npm trusted publishing and verify SHA-512
         shell: pwsh
@@ -77,7 +101,7 @@ jobs:
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
-          user: ${{ inputs.nuget_user }}
+          user: ShadowNineX
       - name: Publish runtime, Razor, CLI, Chromium and templates with their symbols
         shell: pwsh
         env:
@@ -92,7 +116,7 @@ jobs:
 
   github-release:
     name: Verify both registries and publish GitHub release
-    needs: publish
+    needs: [prepare, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     permissions:
@@ -105,7 +129,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           . ./eng/release.ps1
           Publish-GitHubRelease $env:VERSION $env:GITHUB_SHA

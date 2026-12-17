@@ -1,7 +1,14 @@
 name: Documentation
 on:
   workflow_call:
+    inputs:
+      preview_version:
+        type: string
+        default: ''
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Publish to npm, NuGet and GitHub']
+    types: [completed]
 
 permissions:
   contents: read
@@ -9,6 +16,9 @@ permissions:
 jobs:
   build:
     name: Astro documentation
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -22,9 +32,18 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --cwd docs --frozen-lockfile
+      - name: Use the latest stable version on the public site
+        if: github.repository == 'ShadowNineX/Sharpite' && github.ref == 'refs/heads/main' && !inputs.preview_version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "SHARPITE_DOCS_VERSION=${tag#v}" >> "$GITHUB_ENV"
       - run: bun run --cwd docs build
         env:
           SHARPITE_DOCS_BASE: /Sharpite
+          SHARPITE_DOCS_PREVIEW: ${{ inputs.preview_version }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/dist
@@ -33,7 +52,7 @@ jobs:
   deploy:
     name: Publish GitHub Pages
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.private == false
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.private == false && !inputs.preview_version
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
