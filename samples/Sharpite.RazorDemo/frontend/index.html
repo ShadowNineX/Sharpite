@@ -9,6 +9,10 @@
 <body>
   <main id="app">Loading…</main>
   <script src="_framework/blazor.webview.js" autostart="false"></script>
-  <script>window.testCounter = () => document.querySelector("button").click(); Blazor.start();</script>
+  <script>
+    window.testCounter = () => document.querySelector("button").click();
+    window.readCounter = () => document.getElementById("count").textContent;
+    Blazor.start();
+  </script>
 </body>
 </html>

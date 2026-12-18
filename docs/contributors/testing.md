@@ -40,7 +40,9 @@ On Windows, the [Windows xUnit tests](https://github.com/ShadowNineX/Sharpite/tr
 
 `RazorInteropTests` requests the embedded Blazor script and module manifest before the browser commits navigation. Both must load without creating a renderer. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.RazorInteropTests` to check this ordering without a desktop.
 
-The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. The test passes only after a real DOM click and rerender. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.
+The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.
+
+Run `dotnet run --project samples/Sharpite.RazorDemo -- --smoke` to check the counter. The webview has 30 seconds to load and render the component. The first render starts a separate 15-second deadline for a DOM click to reach C# and for the page to display `Count: 1`. A timeout identifies the missing step. The CI runner allows 60 seconds for the whole process, including shutdown. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.CounterSmokeTests` to check deadline races and incorrect results without a browser.
 
 After a Debug solution build and the demo dependency install, run `pwsh -NoProfile -File ./eng/test-doctor.ps1`. The script uses a temporary app under `artifacts/doctor`. It checks SDK selection, the host webview, all three demo frontends, missing Vite dependencies, icon precedence, binding refresh and recovery, and a headless Debug session with a compiler error, a correction and a nonzero app exit.
 

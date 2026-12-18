@@ -8,6 +8,21 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
 
+function Invoke-RazorCounter([string] $File, [string[]] $Options = @()) {
+    # A stalled native event loop cannot service the demo's own Quit request.
+    $start = [Diagnostics.ProcessStartInfo]::new($File)
+    $start.UseShellExecute = $false
+    foreach ($arg in $Options + @('--smoke')) { $start.ArgumentList.Add($arg) }
+    $app = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$app.WaitForExit(60000)) {
+            $app.Kill($true)
+            throw 'The Razor counter process did not exit within 60 seconds.'
+        }
+        if ($app.ExitCode) { throw "The Razor counter exited with code $($app.ExitCode)." }
+    } finally { $app.Dispose() }
+}
+
 Push-Location "$PSScriptRoot/.."
 try {
     bun install --cwd web --frozen-lockfile
@@ -41,9 +56,10 @@ try {
         bun run --cwd $razorInterop check
         dotnet test --solution Sharpite.slnx --no-build
         pwsh -NoProfile -File ./eng/test-activation.ps1
-        foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorDemo', 'Sharpite.RazorInteropDemo') {
+        foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorInteropDemo') {
             dotnet run --project "samples/$app" --no-build -- --smoke
         }
+        Invoke-RazorCounter dotnet @('run', '--project', 'samples/Sharpite.RazorDemo', '--no-build', '--')
         dotnet src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll dev --project samples/Sharpite.Demo --no-build -- --smoke --test-dev-host --no-tray --two-windows --transparent --borderless
     }
 
@@ -57,7 +73,7 @@ try {
         dotnet publish samples/Sharpite.Demo @publish -p:SharpiteAssetMode=External -o artifacts/demo-external
         dotnet artifacts/demo-external/Sharpite.Demo.dll --smoke --no-tray
         dotnet publish samples/Sharpite.RazorDemo @publish -o artifacts/razor-managed
-        dotnet artifacts/razor-managed/Sharpite.RazorDemo.dll --smoke
+        Invoke-RazorCounter dotnet @('artifacts/razor-managed/Sharpite.RazorDemo.dll')
         $exe = if ($IsWindows) { '.exe' } else { '' }
         dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -o artifacts/demo-aot
         if ($IsWindows) {
@@ -70,7 +86,11 @@ try {
         foreach ($demo in 'Sharpite.RazorDemo', 'Sharpite.RazorInteropDemo') {
             $output = "artifacts/razor-aot/$demo"
             dotnet publish "samples/$demo" @publish -r $rid -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -o $output
-            & "./$output/$demo$exe" --smoke
+            if ($demo -eq 'Sharpite.RazorDemo') {
+                Invoke-RazorCounter (Resolve-Path "./$output/$demo$exe").Path
+            } else {
+                & "./$output/$demo$exe" --smoke
+            }
         }
     }
 } finally {

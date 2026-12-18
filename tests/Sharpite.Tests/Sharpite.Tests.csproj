@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <Compile Include="../../samples/Sharpite.RazorDemo/backend/CounterSmoke.cs" Link="RazorDemo/CounterSmoke.cs" />
     <ProjectReference Include="../../src/Sharpite/Sharpite.csproj" />
     <ProjectReference Include="../../src/Sharpite.Razor/Sharpite.Razor.csproj" />
   </ItemGroup>
