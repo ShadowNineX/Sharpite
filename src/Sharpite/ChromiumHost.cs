@@ -72,6 +72,9 @@ internal sealed class ChromiumHost : IDisposable
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) start.KillOnParentExit = true;
         start.Environment["SHARPITE_CEF_CACHE"] = cache;
         Wayland = OperatingSystem.IsLinux() && Native.sp_chromium_wayland() != 0;
+        // The helper must follow GTK's actual connection, including fallback
+        // from an unavailable preferred display in a dual-display session.
+        if (OperatingSystem.IsLinux()) start.Environment["GDK_BACKEND"] = Wayland ? "wayland" : "x11";
         if (Wayland)
         {
             start.Environment["SHARPITE_CEF_WAYLAND"] = "1";

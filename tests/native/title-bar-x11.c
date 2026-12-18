@@ -79,7 +79,7 @@ static void check_variant(GtkWidget *widget, const char *expected) {
 
 int main(void) {
   // Inspect GTK's actual decoration hint without launching the browser.
-  gdk_set_allowed_backends("x11");
+  g_setenv("GDK_BACKEND", "x11", TRUE);
   assert(sp_chromium_mode() && sp_init(event, asset));
   // Xvfb has no tray manager. Replacing the menu must still succeed.
   if (!gdk_selection_owner_get(gdk_atom_intern_static_string("_NET_SYSTEM_TRAY_S0"))) {
@@ -89,8 +89,13 @@ int main(void) {
   assert(sp_create_window(1, "Sharpite frame", 360, 180, "about:blank", "",
                           0, 0, "", SP_THEME_DARK));
   GList *windows = gtk_window_list_toplevels();
-  GtkWidget *window = windows->data;
+  // The tray icon and popup menu can own earlier GTK top-level windows.
+  GtkWidget *window = NULL;
+  for (GList *item = windows; item; item = item->next)
+    if (g_strcmp0(gtk_window_get_title(GTK_WINDOW(item->data)), "Sharpite frame") == 0)
+      window = GTK_WIDGET(item->data);
   g_list_free(windows);
+  assert(window);
   check_variant(window, "dark");
   gtk_widget_hide(window);
   gtk_widget_show_all(window);

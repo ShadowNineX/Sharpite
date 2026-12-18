@@ -62,7 +62,9 @@ Run `dotnet run`. Check `app.Backend` in C# to confirm the active browser. Local
 
 ## Native Wayland
 
-Starting with Sharpite 0.1.7, both System and Chromium can run without an X server or XWayland. Keep the framework and Chromium package versions in sync. GTK normally picks the display automatically. To check a Wayland session explicitly, run this from your project directory.
+Starting with Sharpite 0.1.7, both System and Chromium can run without an X server or XWayland. Keep the framework and Chromium package versions in sync. Use `dotnet run` on either desktop. When both displays are available, Sharpite prefers your login session and falls back to the other display if it cannot connect. An explicit `GDK_BACKEND` setting takes precedence.
+
+To check a Wayland session explicitly, run this from your project directory.
 
 ```sh
 env -u DISPLAY GDK_BACKEND=wayland dotnet run

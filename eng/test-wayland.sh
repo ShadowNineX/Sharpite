@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run after eng/test-chromium.ps1. Use --existing-display for a live Wayland session.
 set -euo pipefail
-unset DISPLAY WAYLAND_SOCKET
-export GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+unset DISPLAY WAYLAND_SOCKET GDK_BACKEND
+export XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
 export SHARPITE_TRACE=1
 out=artifacts/wayland
 mkdir -p "$out"
@@ -39,7 +39,7 @@ smoke() {
   if [[ $backend == chromium ]]; then set -- "$@" --chromium; fi
   echo "Wayland $name ($backend)"
   if ! timeout -k 5s 60s "$app" --smoke "$@" >"$log" 2>&1 ||
-     ! grep -q '^PASS:' "$log"; then
+     ! grep -q '^PASS:' "$log" || ! grep -qx 'Sharpite GTK display: GdkWaylandDisplay' "$log"; then
     tail -50 "$log" >&2
     return 1
   fi
@@ -59,3 +59,8 @@ for backend in system chromium; do
   smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless
   smoke interop "$backend" "$apps/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo"
 done
+
+# Only after the Wayland-only runs finish, provide an independent X display.
+if [[ ${1:-} != --existing-display ]]; then
+  xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash eng/test-display-selection.sh
+fi

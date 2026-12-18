@@ -235,8 +235,19 @@ SP uintptr_t sp_chromium_parent(int id, int *width, int *height) {
 #endif
 }
 SP int sp_init(sp_event_fn e, sp_asset_fn a) {
+  // Both sockets may be present. Prefer the login session, but let GTK
+  // connect to the other display if the preferred socket is unavailable.
+  if (!g_getenv("GDK_BACKEND") && !gdk_display_get_default()) {
+    const char *session = g_getenv("XDG_SESSION_TYPE");
+    if (g_strcmp0(session, "x11") == 0)
+      gdk_set_allowed_backends("x11,wayland,*");
+    else if (g_strcmp0(session, "wayland") == 0)
+      gdk_set_allowed_backends("wayland,x11,*");
+  }
   if (!e || !a || !gtk_init_check(NULL, NULL))
     return 0;
+  if (g_strcmp0(g_getenv("SHARPITE_TRACE"), "1") == 0)
+    g_print("Sharpite GTK display: %s\n", G_OBJECT_TYPE_NAME(gdk_display_get_default()));
 #ifdef GDK_WINDOWING_X11
   if (chromium && !sp_chromium_wayland() && !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
     return 0;
