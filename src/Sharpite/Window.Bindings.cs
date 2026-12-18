@@ -56,25 +56,26 @@ public sealed partial class Window
         if (!DesktopMethods.TryGetValue(name, out var method)) return null;
         var access = Capability(method.Group, method.Name);
         if (!Permits(access)) return null;
-        return new(null, true, async (_, args, token) =>
+        return new(null, true, (services, args, token) => Invoke(services, args, null, token)) { InvokeOptional = Invoke };
+
+        async ValueTask<JsonElement> Invoke(IServiceProvider _, JsonElement args, string? omitted, CancellationToken token)
         {
-            var count = args.GetArrayLength();
-            if (count < method.RequiredArity || count > method.Arity) throw new ArgumentException("Invalid argument count.");
+            int count = method.SuppliedCount(args.GetArrayLength(), omitted);
             return await app.OnUiAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
                 if (document != sender || !Permits(access)) throw new OperationCanceledException();
-                return Execute(method.Name, args, sender);
+                return Execute(method.Name, args, count, sender);
             }).ConfigureAwait(false);
-        });
+        }
     }
 
-    private JsonElement Execute(string method, JsonElement args, Document sender)
+    private JsonElement Execute(string method, JsonElement args, int count, Document sender)
     {
         string Text(int index = 0) => DesktopInput.Text(args[index].GetString() ?? throw new ArgumentException("Expected text."));
         int Number(int index = 0) => args[index].GetInt32();
         bool Flag() => args[0].GetBoolean();
-        FileDialogOptions? FileOptions(int index = 0) => args.GetArrayLength() <= index ? null
+        FileDialogOptions? FileOptions(int index = 0) => count <= index ? null
             : args[index].Deserialize(DesktopJson.Default.FileDialogOptions);
         static JsonElement Boolean(bool value) => JsonSerializer.SerializeToElement(value, BridgeJson.Default.Boolean);
         static JsonElement StringResult(string? value) => value is null ? JsonElement.Parse("null")
@@ -128,7 +129,7 @@ public sealed partial class Window
                 return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.OpenFiles, "Open files", "", FileOptions()),
                     BridgeJson.Default.StringArray);
             case "dialogs.pickFolder":
-                var folder = args.GetArrayLength() == 0 ? null : args[0].Deserialize(DesktopJson.Default.FolderDialogOptions);
+                var folder = count == 0 ? null : args[0].Deserialize(DesktopJson.Default.FolderDialogOptions);
                 return StringResult(Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "", folder).SingleOrDefault());
             case "dialogs.saveFile": return StringResult(Native.Dialog(Id, DialogKind.SaveFile, "Save file",
                 DesktopInput.FileName(Text()), FileOptions(1)).SingleOrDefault());
@@ -159,7 +160,7 @@ public sealed partial class Window
                 break;
             case "taskbar.setProgress":
                 var percent = Number();
-                var progress = args.GetArrayLength() == 1 ? Feature.Progress : ProgressFeature(percent, Text(1) switch
+                var progress = count == 1 ? Feature.Progress : ProgressFeature(percent, Text(1) switch
                 {
                     "normal" => TaskbarProgressState.Normal,
                     "paused" => TaskbarProgressState.Paused,

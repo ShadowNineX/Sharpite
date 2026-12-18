@@ -97,7 +97,7 @@ public sealed partial class SharpiteApp
             WindowsShell.SetJumpList(actions);
             return;
         }
-        if (OperatingSystem.IsMacOS() && MacDock.SetActions(MainWindow.Id, actions)) return;
+        if (OperatingSystem.IsMacOS() && MacDock.SetActions(actions)) return;
         throw new PlatformNotSupportedException("The desktop could not update this application's shell menu.");
     }
 

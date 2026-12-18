@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "wayland.hpp"
 #include "assets.hpp"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
@@ -7,6 +8,8 @@
 
 #include <charconv>
 #include <cmath>
+#include <optional>
+#include <semaphore>
 #include <thread>
 #if defined(OS_LINUX)
 #include <X11/Xlib.h>
@@ -15,6 +18,7 @@
 
 namespace {
 std::map<int, CefRefPtr<CefBrowser>> browsers;
+std::map<int, CefRefPtr<wayland::Surface>> surfaces;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 std::string cache_root;
 bool stopping = false;
@@ -53,10 +57,12 @@ std::string WithoutFragment(const CefString& url) {
 class Client final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
                      public CefRequestHandler, public CefResourceRequestHandler {
  public:
-  Client(int id, CefRefPtr<CefDictionaryValue> options, uintptr_t parent)
-    : id_(id), parent_(parent), remote_(options->GetBool("remote")), origin_(Origin(options->GetString("url"))),
+  Client(int id, CefRefPtr<CefDictionaryValue> options, uintptr_t parent, CefRefPtr<wayland::Surface> surface)
+    : id_(id), parent_(parent), surface_(surface), remote_(options->GetBool("remote")), origin_(Origin(options->GetString("url"))),
       allowed_(renderer::Origins(options)), entry_(WithoutFragment(options->GetString("url"))) {}
 
+  CefRefPtr<CefRenderHandler> GetRenderHandler() override { return surface_.get(); }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return surface_.get(); }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
@@ -144,18 +150,20 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
 #else
     // CEF can run page scripts even if X11 rejected the native window.
     // Confirm that the child actually belongs to the requested GTK surface.
-    ::Window root{}, parent{}, *children = nullptr;
-    unsigned count = 0;
-    const auto child = browser->GetHost()->GetWindowHandle();
-    const auto valid = XQueryTree(cef_get_xdisplay(), child, &root, &parent, &children, &count);
-    if (children) XFree(children);
-    if (!valid || parent != parent_) {
-      wire::Emit(wire::Fatal, id_, "Chromium could not attach to its X11 parent window.");
-      return;
+    if (!surface_) {
+      ::Window root{}, parent{}, *children = nullptr;
+      unsigned count = 0;
+      const auto child = browser->GetHost()->GetWindowHandle();
+      const auto valid = XQueryTree(cef_get_xdisplay(), child, &root, &parent, &children, &count);
+      if (children) XFree(children);
+      if (!valid || parent != parent_) {
+        wire::Emit(wire::Fatal, id_, "Chromium could not attach to its X11 parent window.");
+        return;
+      }
     }
 #endif
-    // Version 2 acknowledges child teardown on Windows as well as Linux.
-    wire::Emit(wire::Open, id_, "sharpite-browser/2");
+    // Version 3 adds native Wayland frame and input transport.
+    wire::Emit(wire::Open, id_, "sharpite-browser/3");
     auto pending = opening.extract(id_);
     if (stopping) {
       browser->GetHost()->CloseBrowser(true);
@@ -179,6 +187,8 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
     closing.erase(id_);
 #endif
     browsers.erase(id_);
+    if (surface_) surface_->Stop();
+    surfaces.erase(id_);
     if (!stopping) wire::Emit(wire::Close, id_);
     if (stopping && browsers.empty() && opening.empty()) CefQuitMessageLoop();
   }
@@ -186,12 +196,20 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
  private:
   const int id_;
   const uintptr_t parent_;
+  const CefRefPtr<wayland::Surface> surface_;
   const bool remote_;
   const std::string origin_;
   const std::set<std::string> allowed_;
   const std::string entry_;
   IMPLEMENT_REFCOUNTING(Client);
 };
+
+template<typename T>
+bool Positive(const std::string& value, T& result) {
+  const auto end = value.data() + value.size();
+  auto parsed = std::from_chars(value.data(), end, result);
+  return parsed.ec == std::errc{} && parsed.ptr == end && result > 0;
+}
 
 void Create(const wire::Frame& frame) {
   auto value = CefParseJSON(frame.text, JSON_PARSER_RFC);
@@ -200,15 +218,26 @@ void Create(const wire::Frame& frame) {
     return;
   }
   auto options = value->GetDictionary();
-  const std::string handle = options->GetString("parent");
   uintptr_t parent = 0;
-  std::from_chars(handle.data(), handle.data() + handle.size(), parent);
   const CefRect bounds(0, 0, options->GetInt("width"), options->GetInt("height"));
+  const int scale = options->GetInt("scale");
+  if (frame.window <= 0 || !Positive(options->GetString("parent"), parent) ||
+      !options->GetList("origins") || options->GetType("remote") != VTYPE_BOOL ||
+      options->GetType("profile") != VTYPE_STRING || options->GetString("url").empty() ||
+      bounds.IsEmpty() || (wayland::Enabled() && !wayland::ValidSize(bounds.width, bounds.height, scale))) {
+    wire::Emit(wire::Fatal, frame.window, "Invalid Chromium configuration or unsupported window size.");
+    return;
+  }
+  CefRefPtr<wayland::Surface> surface;
   CefWindowInfo window;
 #if defined(OS_WIN)
   window.SetAsChild(reinterpret_cast<HWND>(parent), bounds);
 #else
-  window.SetAsChild(parent, bounds);
+  if (wayland::Enabled()) {
+    window.SetAsWindowless(0);
+    surface = new wayland::Surface(frame.window, bounds.width, bounds.height, scale);
+    surfaces.emplace(frame.window, surface);
+  } else window.SetAsChild(parent, bounds);
 #endif
   window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
   auto extra = CefDictionaryValue::Create();
@@ -227,9 +256,10 @@ void Create(const wire::Frame& frame) {
   // arrive before OnAfterCreated, especially for temporary windows.
   opening.try_emplace(frame.window);
   bool accepted = CefBrowserHost::CreateBrowser(window,
-    new Client(frame.window, options, parent), url, settings, extra, profile);
+    new Client(frame.window, options, parent, surface), url, settings, extra, profile);
   if (!accepted) {
     opening.erase(frame.window);
+    surfaces.erase(frame.window);
     wire::Emit(wire::Failed, frame.window, "Could not create Chromium child window.");
   }
 }
@@ -239,6 +269,8 @@ void Execute(const wire::Frame& frame) {
   const auto found = browsers.find(frame.window);
   if (found == browsers.end()) {
     if (auto it = opening.find(frame.window); it != opening.end()) {
+      if (frame.kind == wire::Input && it->second.size() >= 128 &&
+          (frame.text.starts_with("4 ") || (frame.text.starts_with("1 ") && frame.text.ends_with(" 0 0")))) return;
       if (frame.kind == wire::Resize && !it->second.empty() && it->second.back().kind == wire::Resize)
         it->second.pop_back();
       it->second.push_back(frame);
@@ -250,12 +282,25 @@ void Execute(const wire::Frame& frame) {
   switch (frame.kind) {
     case wire::Resize: {
       int height = 0;
-      std::from_chars(frame.text.data(), frame.text.data() + frame.text.size(), height);
-      if (frame.number <= 0 || height <= 0) break;
+      if (frame.number <= 0 || !Positive(frame.text, height)) {
+        wire::Emit(wire::Fatal, frame.window, "Invalid Chromium resize.");
+        break;
+      }
 #if defined(OS_WIN)
       SetWindowPos(host->GetWindowHandle(), nullptr, 0, 0, frame.number, height,
                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 #else
+      if (wayland::Enabled()) {
+        int scale = 0;
+        if (!Positive(frame.data, scale) || !wayland::ValidSize(frame.number, height, scale)) {
+          wire::Emit(wire::Fatal, frame.window, "Unsupported Wayland window size or scale.");
+          break;
+        }
+        surfaces.at(frame.window)->Resize(frame.number, height, scale);
+        host->NotifyScreenInfoChanged();
+        host->WasResized();
+        break;
+      }
       auto display = cef_get_xdisplay();
       XResizeWindow(display, host->GetWindowHandle(), frame.number, height);
       XFlush(display);
@@ -263,6 +308,9 @@ void Execute(const wire::Frame& frame) {
       host->NotifyMoveOrResizeStarted();
       break;
     }
+    case wire::Input:
+      if (wayland::Enabled() && surfaces.contains(frame.window)) surfaces.at(frame.window)->Input(host, frame.text);
+      break;
     case wire::Close:
 #if defined(OS_WIN)
       // A page-initiated close may have already passed DoClose.
@@ -295,10 +343,13 @@ void Execute(const wire::Frame& frame) {
   }
 }
 
+// Bound queued input even when CEF temporarily stops servicing the UI thread.
+std::counting_semaphore<256> input_slots(256);
 class Command final : public CefTask {
  public:
   explicit Command(wire::Frame frame) : frame_(std::move(frame)) {}
   void Execute() override {
+    if (frame_.kind == wire::Input) input_slots.release();
     if (frame_.kind) return ::Execute(frame_);
     stopping = true;
     if (browsers.empty() && opening.empty()) return CefQuitMessageLoop();
@@ -314,7 +365,11 @@ void Receive() {
   wire::Frame frame{};
   while (wire::ReadFrame(frame)) {
     if (frame.kind == wire::Asset) assets::Resource::Complete(std::move(frame));
-    else CefPostTask(TID_UI, new Command(std::move(frame)));
+    else {
+      const bool input = frame.kind == wire::Input;
+      if (input) input_slots.acquire();
+      if (!CefPostTask(TID_UI, new Command(std::move(frame))) && input) input_slots.release();
+    }
   }
   CefPostTask(TID_UI, new Command(wire::Frame{}));
 }
@@ -332,6 +387,7 @@ int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& d
 #endif
   CefSettings settings;
   settings.command_line_args_disabled = true;
+  settings.windowless_rendering_enabled = wayland::Enabled();
   settings.log_severity = LOGSEVERITY_WARNING;
   CefString(&settings.resources_dir_path) = directory;
   CefString(&settings.locales_dir_path) = directory + "/locales";
@@ -352,6 +408,8 @@ int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& d
     else wire::Emit(wire::Fatal, 0, "Chromium initialization failed. Check browser.log in the app's Chromium directory.");
     return code;
   }
+  std::optional<wire::Output> writer;
+  if (wayland::Enabled()) wire::output = &writer.emplace();
   std::thread reader(Receive);
   CefRunMessageLoop();
   reader.join();
@@ -359,5 +417,6 @@ int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& d
   // Only an orderly shutdown with no remaining windows may use the CEF cleanup budget.
   if (stopping && browsers.empty() && opening.empty()) wire::Emit(wire::Finalizing, 0);
   CefShutdown();
+  wire::output = nullptr;
   return 0;
 }

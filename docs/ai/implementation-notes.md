@@ -15,7 +15,7 @@ Sharpite targets .NET 11. The system backend has native adapters for Win32 and W
 | macOS | The workflow compiles the adapter for Intel and Apple Silicon. Interactive testing on both remains a release check. |
 | Desktop APIs | [C# and generated JS/TS controls](../src/content/desktop/desktop-api.md) include opt-in window, webview, display, dialog, clipboard, browser, notification, path and app information access. Each local window has its own grants. |
 | Razor | Native AOT preview uses source-generated WebView messages and app-scoped JSON contexts. WebView 11.0.1 lacks an IPC configuration API. Retest the two accessors in `WebViewJson` on each framework update. The smoke checks cover counter rerendering and all six framework directions with JSON reflection disabled. `SHARPITE001` describes the preview. Keep upstream trim and AOT warnings visible. |
-| [Chromium preview](../src/content/desktop/chromium.md) | The opt-in sandboxed CEF backend runs HTML, Vite, Razor and Razor Interop apps on Windows x64 and Linux x64 with X11 or XWayland. System remains the default. |
+| [Chromium preview](../src/content/desktop/chromium.md) | The opt-in sandboxed CEF backend runs on Windows x64 and Linux x64. Linux uses a child window on X11 and an off-screen surface in GTK on native Wayland. System remains the default. |
 | [Razor Interop](../src/content/frontend/razor-interop.md) | React, Vue and Svelte can host exported Razor components and run inside Razor. Tests exercise updates, callbacks, disposal and remounts in both directions. |
 | Later releases | Android, installers and updates remain on the roadmap. |
 

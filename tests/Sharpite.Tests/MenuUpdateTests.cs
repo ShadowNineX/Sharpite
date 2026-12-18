@@ -5,6 +5,40 @@ namespace Sharpite.Tests;
 /// <summary>Checks native menu updates without changing the desktop.</summary>
 public sealed class MenuUpdateTests
 {
+    /// <summary>A popup command is valid only for the menu that created it, even with identical labels.</summary>
+    [Fact]
+    public void ReplacingTrayMenuInvalidatesPendingCommands()
+    {
+        var tray = new WindowsTrayMenu();
+        tray.Replace("Open\nQuit");
+        var first = tray.Generation;
+        Assert.True(tray.IsCurrent(first));
+        tray.Replace("Quit\nOpen");
+        Assert.False(tray.IsCurrent(first));
+        var second = tray.Generation;
+        tray.Replace("Quit\nOpen");
+        Assert.False(tray.IsCurrent(second));
+        tray.Replace(null);
+        Assert.False(tray.IsCurrent(tray.Generation));
+    }
+
+    /// <summary>A queued checkbox click cannot overwrite a replacement tray menu or run either action.</summary>
+    [Fact]
+    public void PendingCheckDoesNotRefreshAReplacedMenu()
+    {
+        bool stale = false, current = false;
+        var builder = SharpiteApp.CreateBuilder([]).UseTray(t => t.Menu(m => m.Checkbox("Sync", false, _ => stale = true)));
+        using var app = builder.Build();
+        var tray = builder.Tray!;
+        var previous = tray.Items;
+        tray.Menu(m => m.Item("Quit", () => current = true));
+        app.InvokeMenu(0, previous, 0);
+        Assert.False(stale);
+        Assert.False(current);
+        app.InvokeMenu(0, tray.Items, 0);
+        Assert.True(current);
+    }
+
     /// <summary>A renamed checkbox dispatches the original callback with its new state.</summary>
     [Fact]
     public void UpdatesKeepCallbacksAndCheckboxState()

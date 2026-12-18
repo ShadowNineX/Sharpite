@@ -7,6 +7,27 @@ namespace Sharpite.Tests;
 /// <summary>Checks local settings persistence and corruption handling.</summary>
 public class SettingsStoreTests
 {
+    /// <summary>Never fall back to storing application settings in an arbitrary launch directory.</summary>
+    [Fact]
+    public void RejectsRelativeStorage()
+    {
+        Assert.Throws<DirectoryNotFoundException>(() => SettingsStore.ForPath(Path.Combine("app", "settings.json")));
+    }
+
+    /// <summary>The outer settings object counts toward the nesting limit on both write and read.</summary>
+    [Fact]
+    public void OverlyDeepValuePreservesPreviousFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Sharpite-tests", Guid.NewGuid().ToString("N"), "settings.json");
+        var store = SettingsStore.ForPath(path);
+        store.WriteString("key", "original");
+        var nested = JsonElement.Parse(new string('[', 64) + "0" + new string(']', 64));
+        Assert.Throws<InvalidOperationException>(() => store.WriteJson("key", nested));
+        Assert.Equal("original", store.ReadString("key"));
+        store.WriteJson("boundary", nested[0]);
+        Assert.Equal(1, store.ReadJson("boundary")!.Value.GetArrayLength());
+    }
+
     /// <summary>Values survive reopening and concurrent updates.</summary>
     [Fact]
     public void PersistsAndHandlesConcurrentUpdates()

@@ -10,6 +10,7 @@
 #include <wrl.h>
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 static sp_event_fn events;
 static sp_asset_fn assets;
 struct Window {
@@ -102,6 +103,9 @@ static void assetReply(void *context, int status, const char *mime,
 }
 extern "C" {
 int sp_abi_version() { return SP_ABI_VERSION; }
+uintptr_t sp_webview_module() {
+  return reinterpret_cast<uintptr_t>(&__ImageBase);
+}
 int sp_extra(int id, int kind, int a, const char *) {
   auto it = windows.find(id);
   if (it == windows.end())

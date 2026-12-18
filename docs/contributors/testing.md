@@ -80,8 +80,10 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 
 ## Platform qualification
 
-Windows x64 and Linux x64 run the desktop workflow. The hosted Linux desktop uses Xvfb with D-Bus. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
+Windows x64 and Linux x64 run the desktop workflow. Linux uses Xvfb for X11 and a separate headless Weston session for Wayland. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
 
-The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Native Wayland Chromium and transparent Chromium surfaces remain outside the supported combinations. Razor Native AOT is in preview for Windows and Linux x64 with the System webview. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
+After running `eng/test-chromium.ps1`, run `dbus-run-session -- bash eng/test-wayland.sh` with Weston installed. To use your existing Wayland socket instead, append `--existing-display`. The suite clears `DISPLAY`, forces GTK to use Wayland and checks GTK drawing and input at the compositor’s scale. It verifies clicks and Unicode text insertion inside Chromium at both 1× and 2×. It runs System and Chromium with managed and Native AOT HTML apps and the managed Razor Interop demo. Check `artifacts/wayland/` for traces. Chromium runs must show a paint packet and acknowledge shutdown.
+
+The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Transparent Chromium surfaces remain unsupported. Razor Native AOT is in preview for Windows and Linux x64 with the System webview. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
 
 For manual verification, record the exact revision, OS, CPU, display server, scale, backend and result for each action. Mark unavailable hardware or untested interactions explicitly. Keep real user data out of fixtures and avoid changing a personal desktop's startup, protocol registrations or clipboard.

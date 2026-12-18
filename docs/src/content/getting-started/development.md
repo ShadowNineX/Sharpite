@@ -98,7 +98,7 @@ dotnet run
 
 ## Configure the app host
 
-`SharpiteBuilder` implements `IHostApplicationBuilder`. Its `Services`, `Configuration`, `Logging`, `Environment` and `Metrics` properties share the application's host. Default configuration includes `appsettings.json` and environment-specific settings when present. Ensure those files are included in your app output when you need them.
+`SharpiteBuilder` implements `IHostApplicationBuilder`. Its `Services`, `Configuration`, `Logging`, `Environment` and `Metrics` properties share the application's host. The host reads `appsettings.json` and environment-specific settings from the app's output directory, even when you launch it from another folder. Ensure those files are included in your app output when you need them.
 
 Register dependencies fluently with `ConfigureServices`, or add them directly to `builder.Services`. Registration alone does not expose a service to a page. Use `Expose<T>()` separately when the page needs its generated contract.
 

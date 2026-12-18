@@ -7,7 +7,7 @@ Sharpite is in **development preview**. The Windows and Linux test suites exerci
 | Platform | Default system webview | Bundled Chromium |
 | --- | --- | --- |
 | Windows x64 | WebView2 Evergreen | Supported |
-| Linux x64 | GTK 3 and WebKitGTK 4.1 | X11 or XWayland. Requires a working Chromium sandbox. |
+| Linux x64 | GTK 3 and WebKitGTK 4.1 on Wayland or X11 | [Native Wayland](../desktop/chromium.md#native-wayland) or X11. Requires a working Chromium sandbox. |
 | macOS Intel and Apple Silicon | WKWebView. The adapters compile, but interactive behavior is unverified. | Unavailable |
 
 See [desktop requirements](../getting-started/development.md#desktop-requirements) for the runtime dependencies. The [Chromium guide](../desktop/chromium.md) covers browser selection, download size and deployment.

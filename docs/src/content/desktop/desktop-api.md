@@ -190,6 +190,8 @@ Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or F1 through F24. W
 
 Windows taskbars and the macOS Dock can show normal, paused and error progress. Percentages range from 0 to 100. Use the separate indeterminate and clear methods when a percentage is unavailable or the task finishes. Clearing progress preserves the badge.
 
+Existing calls to `setProgress(-1)` and `setProgress(-2)` still clear progress and show indeterminate progress respectively. Omit the state argument when using these legacy values.
+
 ```csharp
 await app.MainWindow.SetProgressAsync(50, TaskbarProgressState.Paused);
 await app.MainWindow.SetIndeterminateProgressAsync();

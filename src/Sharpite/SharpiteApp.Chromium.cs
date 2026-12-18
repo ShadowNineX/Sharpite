@@ -14,7 +14,7 @@ public sealed partial class SharpiteApp
         switch (command)
         {
             case BrowserCommand.Open:
-                if (text != "sharpite-browser/2")
+                if (text != "sharpite-browser/3")
                     throw new InvalidDataException("Incompatible Chromium helper. Use the same version of Sharpite and its Chromium runtime package.");
                 Chromium!.Attached(id);
                 break;
@@ -37,6 +37,9 @@ public sealed partial class SharpiteApp
                 break;
             case BrowserCommand.History:
                 if (windows.TryGetValue(id, out var target)) target.SetBrowserHistory(number);
+                break;
+            case BrowserCommand.Paint or BrowserCommand.Cursor when Chromium is { Wayland: true }:
+                if (windows.ContainsKey(id)) WaylandSurface.Receive(packet);
                 break;
             case BrowserCommand.Ready or BrowserCommand.Message or BrowserCommand.Committed or
                 BrowserCommand.Failed or BrowserCommand.Provisional or BrowserCommand.Lost:

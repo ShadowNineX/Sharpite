@@ -47,7 +47,7 @@ Build the [normal desktop prerequisites](../../README.md#run-the-demos-from-sour
 | Target | Additional requirements | Build command |
 | --- | --- | --- |
 | Windows x64 | Visual Studio C++ x64 tools with CMake and Ninja | `pwsh ./eng/build-chromium.ps1` |
-| Linux x64 | X11 or XWayland, CMake 3.21+, Ninja, GCC with C++20, binutils, NSS, NSPR, ALSA and GBM | `sh eng/build-chromium.sh` |
+| Linux x64 | Wayland or X11, CMake 3.21+, Ninja, GCC with C++20, binutils, NSS, NSPR, ALSA and GBM | `sh eng/build-chromium.sh` |
 
 On Ubuntu 24.04 the additional packages are `cmake ninja-build binutils libnss3 libnspr4 libasound2t64 libgbm1`. Chromium needs a working Linux sandbox. Use a desktop that permits Chromium to create its sandbox namespaces. The GTK adapter still links WebKitGTK even when CEF renders the content.
 

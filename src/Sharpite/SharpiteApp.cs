@@ -65,24 +65,30 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     public void Run()
     {
         if (!IsUiThread) throw new InvalidOperationException("Start the app on its creating thread.");
-        var hostStarted = false;
+        var hostStarting = false;
+        Exception? failure = null;
         try
         {
             if (!StartActivation()) return;
+            hostStarting = true;
             host.StartAsync().GetAwaiter().GetResult();
-            hostStarted = true;
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             RunOnDesktopThread();
         }
         catch (Exception ex)
         {
+            failure = ex;
             Report(new("host", ex.Message, Exception: ex));
             throw;
         }
         finally
         {
             AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
-            try { if (hostStarted) host.StopAsync().GetAwaiter().GetResult(); }
+            try { if (hostStarting) host.StopAsync().GetAwaiter().GetResult(); }
+            catch (Exception stopError) when (failure is not null)
+            {
+                Report(new("host.stop", stopError.Message, Exception: stopError));
+            }
             finally { StopActivation(); }
         }
     }
@@ -130,7 +136,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             foreach (var options in builder.Definitions.Values) Create(options);
             InstallAppActions();
             if (builder.Tray is { } tray)
-                trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) != 0;
+                trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
             using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(Quit);
             Native.sp_run();

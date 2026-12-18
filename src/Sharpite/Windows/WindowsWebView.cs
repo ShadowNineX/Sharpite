@@ -20,13 +20,13 @@ internal static class WindowsWebView
     }
 
     // Preserve the adapter-path hash used by existing apps, even when hosted by dotnet.exe.
-    private static unsafe string DefaultProfile() // sonda-ignore: cs/unsafe-code -- GetModuleHandle returns a borrowed module handle.
+    private static unsafe string DefaultProfile() // sonda-ignore: cs/unsafe-code -- The loaded adapter lends its module handle for this call.
     {
         var path = new char[32768];
-        fixed (char* name = "sharpite_native.dll", buffer = path)
+        fixed (char* buffer = path)
         {
-            var module = PInvoke.GetModuleHandle(new PCWSTR(name));
-            if ((nint)module == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            var module = (HMODULE)Native.sp_webview_module();
+            if ((nint)module == 0) throw new InvalidOperationException("The WebView2 adapter is unavailable.");
             var count = PInvoke.GetModuleFileName(module, buffer, (uint)path.Length);
             if (count == 0 || count >= path.Length) throw new Win32Exception(Marshal.GetLastPInvokeError());
             // The previous native adapter used towlower in the default C locale (ASCII only).

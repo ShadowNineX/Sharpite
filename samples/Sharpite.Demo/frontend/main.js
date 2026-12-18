@@ -87,7 +87,10 @@ async function checkRoundTrip() {
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
   if (args.includes("--test-shell")) {
     await desktop.taskbar.setIndeterminateProgress();
+    await desktop.taskbar.setProgress(-1);
+    await desktop.taskbar.setProgress(-2, undefined);
     await desktop.taskbar.setProgress(20);
+    await desktop.taskbar.setProgress(30, undefined);
     await desktop.taskbar.setProgress(40, "paused");
     await desktop.taskbar.setProgress(80, "error");
     await desktop.taskbar.setBadge("2");
@@ -100,8 +103,11 @@ async function checkRoundTrip() {
       await desktop.appActions.setVisible([]);
     }
   }
-  if (!args.includes("--borderless") && (info.platform === "windows" || args.includes("--chromium"))) {
-    for (const theme of ["light", "dark", "system"]) await desktop.window.setTitleBarTheme(theme);
+  if (!args.includes("--borderless")) {
+    if (info.platform === "windows" || args.includes("--test-x11")) {
+      for (const theme of ["light", "dark"]) await desktop.window.setTitleBarTheme(theme);
+    }
+    await desktop.window.setTitleBarTheme("system");
   }
   if (info.backend !== (args.includes("--chromium") ? "Chromium" : "System"))
     throw new Error("Incorrect webview backend");

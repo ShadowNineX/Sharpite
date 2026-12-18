@@ -11,6 +11,15 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal int Arity { get; } = Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1;
     internal int RequiredArity => Parameters.Contains("?:", StringComparison.Ordinal) ? Arity - 1 : Arity;
 
+    // Desktop methods have at most one optional argument, always in the last position.
+    internal int SuppliedCount(int count, string? omitted)
+    {
+        if (count < RequiredArity || count > Arity || omitted is not null &&
+            (omitted.Length != count || omitted.AsSpan(0, RequiredArity).Contains('1')))
+            throw new ArgumentException("Invalid desktop arguments.");
+        return omitted is { Length: > 0 } && omitted[^1] == '1' ? count - 1 : count;
+    }
+
     internal static readonly (string Name, string Callback, string Type)[] Events =
     [
         ("window.changed", "onChanged", "WindowState"),

@@ -10,7 +10,7 @@ internal enum Feature
 
 internal static partial class Native
 {
-    internal const int AbiVersion = 6;
+    internal const int AbiVersion = 7;
 
     internal static void EnsureCompatible(Func<int> version)
     {

@@ -15,6 +15,8 @@ public class HostingTests
     {
         var builder = new SharpiteBuilder();
         IHostApplicationBuilder hostBuilder = builder;
+        Assert.Equal(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+            Path.TrimEndingDirectorySeparator(hostBuilder.Environment.ContentRootPath));
         hostBuilder.Configuration["test"] = "configured";
         hostBuilder.ConfigureContainer(new DefaultServiceProviderFactory(), null);
         using var app = builder.Build();
@@ -31,6 +33,27 @@ public class HostingTests
         using (builder.Build()) { }
         Assert.False(probe.Started);
         Assert.False(probe.Stopped);
+    }
+
+    /// <summary>Failed startup stops services that already started and preserves the original failure.</summary>
+    [Fact]
+    public void PartialStartupStopsServicesAndPreservesFailure()
+    {
+        var probe = new HostedProbe();
+        var builder = SharpiteApp.CreateBuilder([]);
+        builder.Services.AddSingleton<IHostedService>(probe);
+        builder.Services.AddSingleton<IHostedService>(new FailingService());
+        using var app = builder.Build();
+        var error = Assert.Throws<InvalidOperationException>(app.Run);
+        Assert.Equal("startup failed", error.Message);
+        Assert.True(probe.Started);
+        Assert.True(probe.Stopped);
+    }
+
+    private sealed class FailingService : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("startup failed");
+        public Task StopAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("shutdown failed");
     }
 
     private sealed class HostedProbe : IHostedService

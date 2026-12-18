@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <list>
 #include <set>
 #include "include/cef_parser.h"
@@ -61,7 +62,8 @@ class App final : public CefApp, public CefRenderProcessHandler, public CefBrows
     command->AppendSwitch("disable-sync");
     command->AppendSwitch("disable-back-forward-cache");
 #if defined(OS_LINUX)
-    command->AppendSwitchWithValue("ozone-platform", "x11");
+    const char* wayland = getenv("SHARPITE_CEF_WAYLAND");
+    command->AppendSwitchWithValue("ozone-platform", wayland && std::string(wayland) == "1" ? "wayland" : "x11");
 #endif
   }
 

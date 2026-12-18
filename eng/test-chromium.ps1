@@ -11,6 +11,7 @@ function Invoke-ChromiumSmoke([string] $File, [string[]] $Options) {
     $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $File).Path)
     $start.UseShellExecute = $false
     foreach ($arg in @('--chromium', '--smoke') + $Options) { $start.ArgumentList.Add($arg) }
+    if ($IsLinux -and $env:GDK_BACKEND -eq 'x11') { $start.ArgumentList.Add('--test-x11') }
     $start.Environment['SHARPITE_TRACE'] = '1'
     $start.RedirectStandardOutput = $true
     $timer = [Diagnostics.Stopwatch]::StartNew()

@@ -6,6 +6,21 @@ namespace Sharpite.Tests;
 /// <summary>Checks every desktop wire name at the managed permission and validation boundaries.</summary>
 public sealed class DesktopContractTests
 {
+    /// <summary>Explicit undefined skips an optional desktop argument, unlike an explicit null.</summary>
+    [Fact]
+    public void DesktopArgumentsRespectOmissions()
+    {
+        var progress = DesktopMethod.All.Single(m => m.Name == "taskbar.setProgress");
+        Assert.Equal(1, progress.SuppliedCount(1, null));
+        Assert.Equal(1, progress.SuppliedCount(2, "01"));
+        Assert.Equal(2, progress.SuppliedCount(2, null));
+        Assert.Throws<ArgumentException>(() => progress.SuppliedCount(2, "10"));
+        Assert.Throws<ArgumentException>(() => progress.SuppliedCount(1, "1"));
+        Assert.Throws<ArgumentException>(() => progress.SuppliedCount(2, "0"));
+        var open = DesktopMethod.All.Single(m => m.Name == "dialogs.pickFile");
+        Assert.Equal(0, open.SuppliedCount(1, "1"));
+    }
+
     private static readonly DesktopAccess All = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
 
     /// <summary>A single capability must expose precisely its own methods and subscriptions.</summary>

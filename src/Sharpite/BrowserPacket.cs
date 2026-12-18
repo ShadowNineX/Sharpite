@@ -6,7 +6,8 @@ namespace Sharpite;
 internal enum BrowserCommand
 {
     Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19,
-    Open = 100, Asset, Resize, Close, Send, Reload, Zoom, Back, Forward, Print, Inspect, Clear, History, Fatal, Finalizing
+    Open = 100, Asset, Resize, Close, Send, Reload, Zoom, Back, Forward, Print, Inspect, Clear, History, Fatal, Finalizing,
+    Paint, Input, Cursor
 }
 
 internal readonly record struct BrowserPacket(BrowserCommand Command, int WindowId, int Number, string Text, byte[] Data)

@@ -1,5 +1,8 @@
 namespace Sharpite;
 
+// Pending means GTK installed the menu but no shell is displaying it yet.
+internal enum TrayStatus { Unavailable, Active, Pending }
+
 /// <summary>Configures the tray icon, close behavior, and menu.</summary>
 public sealed class TrayOptions
 {

@@ -965,12 +965,12 @@ SP int sp_hotkey(int index, int modifiers, const char *key) {
   return 0;
 }
 SP int sp_extra(int windowId, int kind, int a, const char *text) {
+  if (kind == SP_APP_ACTIONS)
+    return setDockActions(text);
   SPWindow *w = windows[@(windowId)];
   if (!w)
     return 0;
   switch (kind) {
-  case SP_APP_ACTIONS:
-    return setDockActions(text);
   case SP_PROGRESS:
   case SP_PROGRESS_PAUSED:
   case SP_PROGRESS_ERROR:

@@ -58,7 +58,7 @@ await launch('editor', 'work');
 
 Omitting a parameter or passing `undefined` uses the C# default. Passing `null` supplies an explicit null. Use `undefined` to skip an optional argument when supplying a later one. Sharpite supplies `CancellationToken` parameters itself.
 
-With Sharpite 0.1.6, pass every argument explicitly. After upgrading the app's `Sharpite` package, rebuild the project to refresh the client and dispatcher together.
+On 0.1.6 and earlier, pass every argument explicitly. Optional arguments require Sharpite 0.1.7 or later. After upgrading the app's `Sharpite` package, rebuild the project to refresh the client and dispatcher together.
 
 ## Make a round trip
 

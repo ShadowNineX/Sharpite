@@ -81,6 +81,11 @@ int main(void) {
   // Inspect GTK's actual decoration hint without launching the browser.
   gdk_set_allowed_backends("x11");
   assert(sp_chromium_mode() && sp_init(event, asset));
+  // Xvfb has no tray manager. Replacing the menu must still succeed.
+  if (!gdk_selection_owner_get(gdk_atom_intern_static_string("_NET_SYSTEM_TRAY_S0"))) {
+    assert(sp_tray("Test", "", "Open\nQuit") == SP_TRAY_PENDING);
+    assert(sp_tray("Test", "", "Quit\nOpen") == SP_TRAY_PENDING);
+  }
   assert(sp_create_window(1, "Sharpite frame", 360, 180, "about:blank", "",
                           0, 0, "", SP_THEME_DARK));
   GList *windows = gtk_window_list_toplevels();

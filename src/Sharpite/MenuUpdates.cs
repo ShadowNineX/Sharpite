@@ -56,8 +56,9 @@ public sealed partial class SharpiteApp
     private void InstallTrayMenu(MenuBuilder menu)
     {
         var tray = builder.Tray ?? throw new InvalidOperationException("No tray is configured.");
-        if (Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) == 0) throw new InvalidOperationException("Could not update the tray menu.");
+        var status = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels);
+        if (status == TrayStatus.Unavailable) throw new InvalidOperationException("Could not update the tray menu.");
         tray.Items = menu;
-        trayActive = true;
+        trayActive = status == TrayStatus.Active;
     }
 }

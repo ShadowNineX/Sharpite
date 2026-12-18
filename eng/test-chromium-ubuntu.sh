@@ -26,3 +26,5 @@ fi
 
 # Keep the display available between demo processes, even when the last X client disconnects.
 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" pwsh -NoProfile -File ./eng/test-chromium.ps1
+# Xvfb has exited. Keep the per-executable user namespace policy until both suites finish.
+dbus-run-session -- bash ./eng/test-wayland.sh

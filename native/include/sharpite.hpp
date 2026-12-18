@@ -44,14 +44,20 @@ enum sp_event_kind {
   SP_CONTEXT = 20, // id=window, value=menu item index in decimal
   SP_OPEN_URL = 21, // id=0, value=macOS application URL
   SP_APP_ACTION = 22, // id=0, value=registered Dock command ID
-  SP_TASKBAR_READY = 23 // restore cached shell state after Explorer restarts
+  SP_TASKBAR_READY = 23, // restore cached shell state after Explorer restarts
+  SP_CHROMIUM_INPUT = 24 // native Wayland input for the windowless Chromium host
 };
-#define SP_ABI_VERSION 6
+#define SP_ABI_VERSION 7
 SP int sp_abi_version(void);
 #if defined(__linux__)
 // Select a native container without initializing the system webview.
 SP int sp_chromium_mode(void);
 SP uintptr_t sp_chromium_parent(int id, int *width, int *height);
+SP int sp_chromium_wayland(void);
+SP int sp_chromium_scale(int id);
+SP int sp_chromium_paint(int id, int full_width, int full_height, int x, int y,
+                         int width, int height, const void *bytes, int length);
+SP void sp_chromium_cursor(int id, const char *name);
 #endif
 #ifndef _WIN32
 SP int sp_theme(void); // 1 dark, 0 light, -1 unavailable
@@ -80,6 +86,7 @@ SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
 #ifdef _WIN32
 // The managed host owns the parent window and its UI thread.
+SP uintptr_t sp_webview_module(void);
 SP int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                          const wchar_t *script, int transparent, int borderless,
                          const wchar_t *folder, int width, int height);
@@ -155,9 +162,10 @@ SP void sp_reload(int id);
 SP void sp_show(int id); // restore + focus
 SP void sp_hide(int id);
 SP void sp_close(int id);
+enum sp_tray_status { SP_TRAY_UNAVAILABLE, SP_TRAY_ACTIVE, SP_TRAY_PENDING };
 SP int
 sp_tray(const char *tooltip, const char *icon_path,
-        const char *menu); // 1 if available. empty icon=app default. menu = LF
+        const char *menu); // sp_tray_status. empty icon=app default. menu = LF
                            // separated labels; '-' = separator. indexes zero
                            // based including separators. No auto items.
 SP int sp_menu(int id, const char *menu); // same labels, attach window menu

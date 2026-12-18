@@ -45,7 +45,7 @@ std::wstring menuText(HMENU menu, UINT index, MENUITEMINFOW &info) {
 }
 
 template <typename Items>
-void populate(HMENU menu, Items const &items, HWND owner) {
+void populate(HMENU menu, Items const &items, HWND owner, LPARAM generation) {
   int count = GetMenuItemCount(menu);
   if (count < 0)
     throw hresult_error(E_FAIL);
@@ -60,7 +60,7 @@ void populate(HMENU menu, Items const &items, HWND owner) {
       MenuFlyoutSubItem item;
       item.Text(label);
       item.IsEnabled(!(info.fState & (MFS_DISABLED | MFS_GRAYED)));
-      populate(info.hSubMenu, item.Items(), owner);
+      populate(info.hSubMenu, item.Items(), owner, generation);
       items.Append(item);
     } else if (info.dwItemData & 4 || info.fState & MFS_CHECKED) {
       ToggleMenuFlyoutItem item;
@@ -68,14 +68,20 @@ void populate(HMENU menu, Items const &items, HWND owner) {
       item.IsChecked((info.fState & MFS_CHECKED) != 0);
       item.IsEnabled(!(info.fState & (MFS_DISABLED | MFS_GRAYED)));
       const int id = static_cast<int>(info.wID);
-      item.Click([id, owner](auto const &, auto const &) { if (id >= 1000 && state.anchor) PostMessageW(owner, WM_COMMAND, id, 0); });
+      item.Click([id, owner, generation](auto const &, auto const &) {
+        if (id >= 1000 && state.anchor)
+          PostMessageW(owner, WM_APP + 3, id, generation);
+      });
       items.Append(item);
     } else {
       MenuFlyoutItem item;
       item.Text(label);
       item.IsEnabled(!(info.fState & (MFS_DISABLED | MFS_GRAYED)));
       const int id = static_cast<int>(info.wID);
-      item.Click([id, owner](auto const &, auto const &) { if (id >= 1000 && state.anchor) PostMessageW(owner, WM_COMMAND, id, 0); });
+      item.Click([id, owner, generation](auto const &, auto const &) {
+        if (id >= 1000 && state.anchor)
+          PostMessageW(owner, WM_APP + 3, id, generation);
+      });
       items.Append(item);
     }
   }
@@ -97,7 +103,7 @@ void sp_winui_hide() noexcept {
   state.anchor = nullptr;
 }
 
-int sp_winui_show(HWND owner, HWND anchor, HMENU source) noexcept {
+int sp_winui_show(HWND owner, HWND anchor, HMENU source, LPARAM generation) noexcept {
   sp_winui_hide();
   if (!owner || !anchor || !source)
     return 0;
@@ -114,7 +120,7 @@ int sp_winui_show(HWND owner, HWND anchor, HMENU source) noexcept {
     state.flyout.Closed([](auto const &, auto const &) {
       if (state.anchor) ShowWindow(state.anchor, SW_HIDE);
     });
-    populate(source, state.flyout.Items(), owner);
+    populate(source, state.flyout.Items(), owner, generation);
     FlyoutShowOptions options;
     options.Placement(FlyoutPlacementMode::TopEdgeAlignedLeft);
     struct OpenState { bool opened = false, failed = false; };

@@ -57,8 +57,20 @@ Run `dotnet run`. Check `app.Backend` in C# to confirm the active browser. Local
 ## Desktop requirements
 
 - **Windows x64** supports standard and custom window frames. Use System for transparent or backdrop windows.
-- **Linux x64** requires a graphical session with X11 or XWayland, [GTK 3 and WebKitGTK](../getting-started/development.md#desktop-requirements), NSS, NSPR, ALSA and GBM. Chromium requires a working sandbox. If your OS blocks sandbox creation, check the desktop's user namespace policy or use System.
-- **macOS** uses the System backend. Native Wayland embedding and transparent Chromium windows are unavailable.
+- **Linux x64** requires a Wayland or X11 session, [GTK 3 and WebKitGTK](../getting-started/development.md#desktop-requirements), NSS, NSPR, ALSA and GBM. Chromium requires a working sandbox. If your OS blocks sandbox creation, check the desktop's user namespace policy or use System.
+- **macOS** uses the System backend. Transparent Chromium windows are unavailable on all platforms.
+
+## Native Wayland
+
+Starting with Sharpite 0.1.7, both System and Chromium can run without an X server or XWayland. Keep the framework and Chromium package versions in sync. GTK normally picks the display automatically. To check a Wayland session explicitly, run this from your project directory.
+
+```sh
+env -u DISPLAY GDK_BACKEND=wayland dotnet run
+```
+
+System uses WebKitGTK directly. With Chromium, GTK displays software-rendered frames and forwards input to the sandboxed browser. Test animation-heavy views on your target hardware. Linux distributions may still install X11 client libraries as dependencies of GTK or Chromium.
+
+The compositor controls window placement, focus and decorations. Use the system title bar theme or draw your own borderless title bar. The GTK tray icon needs an X11 tray manager, so keep essential actions available in the window. Closing the last window exits normally when the tray is unavailable.
 
 ## Storage and navigation
 

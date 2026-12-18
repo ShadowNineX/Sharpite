@@ -39,6 +39,7 @@ DwmExtendFrameIntoClientArea
 DwmGetWindowAttribute
 DwmSetWindowAttribute
 EmptyClipboard
+EndMenu
 EnumDisplayMonitors
 EnumerableObjectCollection
 ExtractIconEx

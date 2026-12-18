@@ -47,7 +47,9 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
 
     internal bool? Restore()
     {
-        if (disposed || !registered || temporary) return null;
+        if (disposed || !registered) return null;
+        // Explorer lost the notification-only icon. Recreate it for the next balloon.
+        if (temporary) { Remove(); return null; }
         data.uFlags = BaseFlags;
         if (PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_MODIFY, in data) ||
             PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_ADD, in data)) return true;

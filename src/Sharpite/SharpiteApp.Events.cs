@@ -2,6 +2,20 @@ namespace Sharpite;
 
 public sealed partial class SharpiteApp
 {
+    private MenuBuilder? CurrentMenu(int id) => id == 0 ? builder.Tray?.Items : windows.GetValueOrDefault(id)?.Options.Items;
+
+    internal void InvokeMenu(int id, MenuBuilder menu, int index)
+    {
+        // A replacement may have run since the native click was queued.
+        if (!ReferenceEquals(menu, CurrentMenu(id))) return;
+        menu.Click(index, this, () =>
+        {
+            if (id == 0 && builder.Tray is { } tray)
+                trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) == TrayStatus.Active;
+            else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
+        });
+    }
+
     internal int HandleEvent(int id, int kind, string value, string source)
     {
         if (kind == 1)
@@ -26,13 +40,7 @@ public sealed partial class SharpiteApp
         }
         if (kind == 7 && int.TryParse(value, out var index))
         {
-            var menu = id == 0 ? builder.Tray?.Items : windows.GetValueOrDefault(id)?.Options.Items;
-            Post(() => menu?.Click(index, this, () =>
-            {
-                if (id == 0 && builder.Tray is { } tray)
-                    trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) != 0;
-                else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
-            }));
+            if (CurrentMenu(id) is { } menu) Post(() => InvokeMenu(id, menu, index));
             return 0;
         }
         if (kind == 21) { ReceiveOpenUrl(value); return 0; }
@@ -55,6 +63,7 @@ public sealed partial class SharpiteApp
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;
             case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
+            case 24: Chromium?.Input(id, value); break;
             case 17: window.FileDrop(value); break;
             case 19: RendererLost(window, value); break;
             case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;

@@ -8,6 +8,7 @@ internal static partial class Native
     [SupportedOSPlatformGuard("windows10.0.14393")]
     internal static bool Windows => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393);
 
+    [LibraryImport(Library)] internal static partial nint sp_webview_module();
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int sp_webview_attach(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height);

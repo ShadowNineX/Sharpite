@@ -18,18 +18,21 @@ public sealed partial class SharpiteApp
 public sealed class SettingsStore
 {
     private const int MaxFileSize = 1024 * 1024;
+    private const int MaxDepth = 64;
     private static readonly ConcurrentDictionary<string, object> Locks = new(StringComparer.OrdinalIgnoreCase);
     private readonly string path;
     private readonly object gate;
 
     internal static SettingsStore ForApp(string appId) => new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sharpite",
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Sharpite",
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(appId))), "settings.json"));
 
     internal static SettingsStore ForPath(string path) => new(path);
 
     private SettingsStore(string path)
     {
+        if (!Path.IsPathFullyQualified(path))
+            throw new DirectoryNotFoundException("The local application data directory is unavailable.");
         this.path = Path.GetFullPath(path);
         gate = Locks.GetOrAdd(this.path, static _ => new object());
     }
@@ -121,7 +124,7 @@ public sealed class SettingsStore
         if (!File.Exists(path)) return values;
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length > MaxFileSize) throw new InvalidDataException("Settings file is too large.");
-        using var document = JsonDocument.Parse(stream);
+        using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = MaxDepth });
         if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Settings must be a JSON object.");
         foreach (var property in document.RootElement.EnumerateObject())
         {
@@ -134,7 +137,7 @@ public sealed class SettingsStore
     private void Save(Dictionary<string, JsonElement> values)
     {
         using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MaxDepth }))
         {
             writer.WriteStartObject();
             foreach (var (key, value) in values) { writer.WritePropertyName(key); value.WriteTo(writer); }

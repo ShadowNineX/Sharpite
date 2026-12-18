@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Run after eng/test-chromium.ps1. Use --existing-display for a live Wayland session.
+set -euo pipefail
+unset DISPLAY WAYLAND_SOCKET
+export GDK_BACKEND=wayland XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+export SHARPITE_TRACE=1
+out=artifacts/wayland
+mkdir -p "$out"
+
+if [[ ${1:-} != --existing-display ]]; then
+  XDG_RUNTIME_DIR=$(mktemp -d)
+  export XDG_RUNTIME_DIR WAYLAND_DISPLAY=sharpite-ci
+  printf '%s\n' '[core]' 'backend=headless' 'renderer=pixman' 'xwayland=false' >"$XDG_RUNTIME_DIR/weston.ini"
+  weston --config="$XDG_RUNTIME_DIR/weston.ini" --socket="$WAYLAND_DISPLAY" --idle-time=0 \
+    --width=1440 --height=960 --log="$out/weston.log" &
+  compositor=$!
+  trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" || true' EXIT
+  for i in {1..100}; do
+    [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+    kill -0 "$compositor" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+    cat "$out/weston.log" >&2
+    exit 1
+  fi
+fi
+
+cc -std=c11 -O2 -Wno-deprecated-declarations tests/native/wayland.c \
+  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -o "$out/gtk"
+timeout 20s "$out/gtk"
+SHARPITE_TEST_BROWSER="$PWD/artifacts/chromium-tests/Sharpite.Demo/chromium/sharpite_browser" \
+  dotnet test --project tests/Wayland/Sharpite.Wayland.Tests.csproj
+
+smoke() {
+  local name=$1 backend=$2 app=$3
+  shift 3
+  local log="$out/$name-$backend.log"
+  if [[ $backend == chromium ]]; then set -- "$@" --chromium; fi
+  echo "Wayland $name ($backend)"
+  if ! timeout -k 5s 60s "$app" --smoke "$@" >"$log" 2>&1 ||
+     ! grep -q '^PASS:' "$log"; then
+    tail -50 "$log" >&2
+    return 1
+  fi
+  grep '^PASS:' "$log"
+  if [[ $backend == chromium ]]; then
+    if ! grep -Eq '^Sharpite Chromium [0-9]+ Paint [1-9]' "$log" ||
+       ! grep -q '^Sharpite Chromium shutdown .*cleanup acknowledged: True, exit code: 0$' "$log"; then
+      tail -50 "$log" >&2
+      return 1
+    fi
+  fi
+}
+
+apps=artifacts/chromium-tests
+for backend in system chromium; do
+  smoke managed "$backend" "$apps/Sharpite.Demo/Sharpite.Demo" --no-tray --two-windows
+  smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless
+  smoke interop "$backend" "$apps/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo"
+done

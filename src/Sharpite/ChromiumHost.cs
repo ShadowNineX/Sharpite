@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading.Channels;
 
 namespace Sharpite;
 
@@ -21,16 +20,16 @@ internal static partial class Native
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 internal partial class ChromiumJson : JsonSerializerContext;
 
-internal sealed record ChromiumWindow(string Parent, int Width, int Height, string Url, string Profile, bool Remote, string[] Origins);
+internal sealed record ChromiumWindow(string Parent, int Width, int Height, string Url, string Profile, bool Remote, string[] Origins, int Scale = 1);
 
 internal sealed class ChromiumHost : IDisposable
 {
     private readonly SharpiteApp app;
     private readonly Process browser;
     private readonly ChromiumShutdown shutdown = new();
-    private readonly Channel<BrowserPacket> output = Channel.CreateBounded<BrowserPacket>(
-        new BoundedChannelOptions(256) { SingleReader = true, SingleWriter = true });
-    private readonly Dictionary<int, (int Width, int Height)> sizes = [];
+    private readonly ChromiumCommands output = new();
+    private readonly Dictionary<int, (int Width, int Height, int Scale)> sizes = [];
+    internal bool Wayland { get; }
     private readonly Dictionary<int, Timer> opening = [];
     private readonly Dictionary<int, Timer> closing = [];
     private readonly HashSet<int> deferredClose = [];
@@ -49,15 +48,18 @@ internal sealed class ChromiumHost : IDisposable
             throw new InvalidOperationException($"Missing the Sharpite Chromium runtime. Install Sharpite.Chromium.{RuntimeInformation.RuntimeIdentifier} " +
                 "at the same version as Sharpite and set SharpiteBundleChromium=true.");
         if (OperatingSystem.IsLinux() && Native.sp_chromium_mode() == 0)
-            throw new PlatformNotSupportedException("Chromium cannot attach to this desktop. Linux requires X11 or XWayland.");
+            throw new PlatformNotSupportedException("Chromium cannot attach to this desktop. Linux requires Wayland or X11.");
         return file;
     }
 
     internal ChromiumHost(SharpiteApp app, string path)
     {
         this.app = app;
-        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify),
             "Sharpite", SharpiteApp.StorageKey(app.Info.Id), "Chromium");
+        if (!Path.IsPathFullyQualified(cache))
+            throw new DirectoryNotFoundException("The local application data directory is unavailable.");
         Directory.CreateDirectory(cache);
         var start = new ProcessStartInfo(path)
         {
@@ -69,6 +71,13 @@ internal sealed class ChromiumHost : IDisposable
         };
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) start.KillOnParentExit = true;
         start.Environment["SHARPITE_CEF_CACHE"] = cache;
+        Wayland = OperatingSystem.IsLinux() && Native.sp_chromium_wayland() != 0;
+        if (Wayland)
+        {
+            start.Environment["SHARPITE_CEF_WAYLAND"] = "1";
+            start.Environment.Remove("DISPLAY");
+        }
+        else start.Environment.Remove("SHARPITE_CEF_WAYLAND");
         browser = Process.Start(start) ?? throw new InvalidOperationException("Could not start Chromium.");
         reader = Task.Run(ReadLoop);
         writer = Task.Run(WriteLoop);
@@ -110,7 +119,7 @@ internal sealed class ChromiumHost : IDisposable
         try
         {
             using var stream = new BinaryWriter(browser.StandardInput.BaseStream);
-            await foreach (var packet in output.Reader.ReadAllAsync().ConfigureAwait(false))
+            await foreach (var packet in output.ReadAllAsync().ConfigureAwait(false))
                 packet.Write(stream);
         }
         catch (Exception ex) { Fail(ex); }
@@ -143,7 +152,7 @@ internal sealed class ChromiumHost : IDisposable
         }
         if (Diagnostics.Enabled && command == BrowserCommand.Send)
             Console.WriteLine($"Sharpite Chromium {id} send {text.Length}");
-        if (!output.Writer.TryWrite(new(command, id, value, text, data ?? [])))
+        if (!output.TryWrite(new(command, id, value, text, data ?? [])))
             Fail(new IOException("The Chromium command queue is full."));
     }
 
@@ -151,14 +160,15 @@ internal sealed class ChromiumHost : IDisposable
     {
         var parent = Native.sp_chromium_parent(window.Id, out var width, out var height);
         if (parent == 0) throw new InvalidOperationException("No Chromium parent window is available.");
+        int scale = Wayland ? Native.sp_chromium_scale(window.Id) : 1;
         var options = new ChromiumWindow(parent.ToString(CultureInfo.InvariantCulture), width, height,
-            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins);
+            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins, scale);
         var text = JsonSerializer.Serialize(options, ChromiumJson.Default.ChromiumWindow);
         var data = Encoding.UTF8.GetBytes(script);
         if (Encoding.UTF8.GetByteCount(text) > BrowserPacket.MaxText || data.Length > BrowserPacket.MaxAsset)
             throw new InvalidOperationException("The Chromium window configuration exceeds the transport limits.");
         var id = window.Id;
-        sizes[id] = (width, height);
+        sizes[id] = (width, height, scale);
         opening.Add(id, new Timer(_ => app.Post(() =>
         {
             if (opening.ContainsKey(id)) Fail(new TimeoutException("Chromium did not attach within 30 seconds."));
@@ -227,9 +237,18 @@ internal sealed class ChromiumHost : IDisposable
     {
         if (!sizes.TryGetValue(id, out var size) ||
             Native.sp_chromium_parent(id, out var width, out var height) == 0 ||
-            width <= 0 || height <= 0 || size == (width, height)) return;
-        sizes[id] = (width, height);
-        Send(BrowserCommand.Resize, id, width, height.ToString(CultureInfo.InvariantCulture));
+            width <= 0 || height <= 0) return;
+        int scale = Wayland ? Native.sp_chromium_scale(id) : 1;
+        if (size == (width, height, scale)) return;
+        sizes[id] = (width, height, scale);
+        Send(BrowserCommand.Resize, id, width, height.ToString(CultureInfo.InvariantCulture),
+            Wayland ? Encoding.ASCII.GetBytes(scale.ToString(CultureInfo.InvariantCulture)) : null);
+    }
+
+    internal void Input(int id, string input)
+    {
+        if (Wayland && sizes.ContainsKey(id) && !closing.ContainsKey(id) && !disposing)
+            Send(BrowserCommand.Input, id, text: input);
     }
 
     internal void Close(int id)
@@ -253,7 +272,7 @@ internal sealed class ChromiumHost : IDisposable
         var started = Stopwatch.GetTimestamp();
         disposing = true;
         CancelTimers();
-        output.Writer.TryComplete();
+        output.Complete();
         // Closing stdin requests an orderly close of every browser, then CefShutdown.
         if (!shutdown.WaitForExit(browser.WaitForExit))
         {

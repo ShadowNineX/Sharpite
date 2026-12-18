@@ -18,6 +18,11 @@ typedef struct {
   GtkWidget *menu;
   GtkWidget *context_menu;
   GtkWidget *surface;
+  cairo_surface_t *pixels;
+  GtkIMContext *input;
+  int clicks, click_x, click_y;
+  guint click_button;
+  guint32 click_time;
   WebKitWebView *view;
   gboolean ready;
   gboolean load_failed;
@@ -38,6 +43,7 @@ static SharpiteWindow *lookup(int id) {
 static int emit(int id, int kind, const char *v, const char *s) {
   return events ? events(id, kind, v, s) : 0;
 }
+#include "wayland.h"
 static gboolean wake_cb(gpointer p) {
   (void)p;
   emit(0, SP_WAKE, NULL, NULL);
@@ -96,6 +102,12 @@ static void destroyed(GtkWidget *widget, gpointer data) {
   // The view and its content manager can outlive the parent during shutdown.
   g_signal_handlers_disconnect_by_data(w->window, w);
   g_signal_handlers_disconnect_by_data(w->surface, w);
+  if (w->pixels) cairo_surface_destroy(w->pixels);
+  if (w->input) {
+    g_signal_handlers_disconnect_by_data(w->input, w);
+    gtk_im_context_set_client_window(w->input, NULL);
+    g_object_unref(w->input);
+  }
   if (w->view) {
     g_signal_handlers_disconnect_by_data(
         webkit_web_view_get_back_forward_list(w->view), w);
@@ -192,22 +204,22 @@ static void process_terminated(WebKitWebView *view,
 }
 static void theme_changed(GObject *, GParamSpec *, gpointer);
 SP int sp_chromium_mode(void) {
-#ifdef GDK_WINDOWING_X11
   if (events)
     return 0;
-  // CEF's windowed Linux child needs an XID, including on XWayland.
-  gdk_set_allowed_backends("x11");
   chromium = TRUE;
   return 1;
-#else
-  return 0;
-#endif
 }
 SP uintptr_t sp_chromium_parent(int id, int *width, int *height) {
-#ifdef GDK_WINDOWING_X11
   SharpiteWindow *w = lookup(id);
   if (!chromium || !w || !width || !height)
     return 0;
+  if (sp_chromium_wayland()) {
+    *width = gtk_widget_get_allocated_width(w->surface);
+    *height = gtk_widget_get_allocated_height(w->surface);
+    // Opaque surface ID only. No Wayland objects cross a process boundary.
+    return (uintptr_t)id;
+  }
+#ifdef GDK_WINDOWING_X11
   GdkWindow *parent = gtk_widget_get_window(w->surface);
   if (!parent || !GDK_IS_X11_WINDOW(parent))
     return 0;
@@ -226,7 +238,10 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   if (!e || !a || !gtk_init_check(NULL, NULL))
     return 0;
 #ifdef GDK_WINDOWING_X11
-  if (chromium && !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
+  if (chromium && !sp_chromium_wayland() && !GDK_IS_X11_DISPLAY(gdk_display_get_default()))
+    return 0;
+#else
+  if (chromium && !sp_chromium_wayland())
     return 0;
 #endif
   events = e;
@@ -430,12 +445,15 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   gtk_container_add(GTK_CONTAINER(w->window), w->box);
   if (chromium) {
     w->surface = gtk_drawing_area_new();
+    if (sp_chromium_wayland())
+      enable_wayland_surface(w);
 #ifdef GDK_WINDOWING_X11
-    // CEF embeds using the X11 root visual. GTK's preferred visual may
-    // differ even at the same depth, causing X11 to reject the child.
-    GdkScreen *screen = gtk_widget_get_screen(w->window);
-    Visual *visual = DefaultVisualOfScreen(gdk_x11_screen_get_xscreen(screen));
-    gtk_widget_set_visual(w->surface, gdk_x11_screen_lookup_visual(screen, visual->visualid));
+    else {
+      // The CEF child must match the X11 root visual.
+      GdkScreen *screen = gtk_widget_get_screen(w->window);
+      Visual *visual = DefaultVisualOfScreen(gdk_x11_screen_get_xscreen(screen));
+      gtk_widget_set_visual(w->surface, gdk_x11_screen_lookup_visual(screen, visual->visualid));
+    }
 #endif
     g_signal_connect(w->surface, "size-allocate", G_CALLBACK(surface_resized), w);
   } else {
@@ -459,6 +477,8 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   gtk_widget_show_all(w->window);
   if (w->view) {
     webkit_web_view_load_uri(w->view, url);
+  } else if (sp_chromium_wayland()) {
+    gtk_widget_grab_focus(w->surface);
   } else {
     // The browser connects to the X server separately. Publish the XID first.
     GdkWindow *parent = gtk_widget_get_window(w->surface);
@@ -707,7 +727,8 @@ SP int sp_tray(const char *tooltip, const char *icon_path, const char *menu) {
   tray_menu = make_menu(0, menu);
   g_signal_connect(tray, "popup-menu", G_CALLBACK(popup), tray_menu);
   gtk_status_icon_set_visible(tray, TRUE);
-  return gtk_status_icon_is_embedded(tray);
+  // GTK has installed the menu even when the X11 tray manager is restarting.
+  return gtk_status_icon_is_embedded(tray) ? SP_TRAY_ACTIVE : SP_TRAY_PENDING;
 }
 SP int sp_menu(int id, const char *menu) {
   SharpiteWindow *w = lookup(id);
