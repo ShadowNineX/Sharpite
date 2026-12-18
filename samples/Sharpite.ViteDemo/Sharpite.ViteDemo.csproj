@@ -5,6 +5,7 @@
     <SharpiteFrontend>Vite</SharpiteFrontend>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/SmokeTest.cs" Link="backend/SmokeTest.cs" />
     <ProjectReference Include="../../src/Sharpite/Sharpite.csproj" />
   </ItemGroup>
   <Import Project="../../src/Sharpite.Build/Sharpite.targets" />

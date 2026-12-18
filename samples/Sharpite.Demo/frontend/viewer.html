@@ -9,7 +9,7 @@
     const hasBridge = window.__sharpite || window.__sharpitePost || window.__sharpiteReceive;
     channel.postMessage(hasBridge ? "leaked" : "no-bridge");
     // A viewer may change its hash but must stay on the original page.
-    setTimeout(() => location.assign("/index.html"), 50);
+    location.assign("/index.html");
     setTimeout(() => channel.postMessage("stayed"), 600);
   }
 </script>

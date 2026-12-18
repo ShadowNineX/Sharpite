@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+. "$PSScriptRoot/smoke.ps1"
 Push-Location "$PSScriptRoot/.."
 try {
     $project = 'samples/Sharpite.RazorInteropDemo'
@@ -19,16 +20,7 @@ try {
 
     $extension = if ($IsWindows) { '.exe' } else { '' }
     $executable = (Resolve-Path "$project/bin/$Configuration/net11.0/Sharpite.RazorInteropDemo$extension").Path
-    $start = [Diagnostics.ProcessStartInfo]::new($executable)
-    $start.UseShellExecute = $false
-    $start.ArgumentList.Add('--smoke')
-    if ($Chromium) { $start.ArgumentList.Add('--chromium') }
-    $app = [Diagnostics.Process]::Start($start)
-    try {
-        if (-not $app.WaitForExit(60000)) {
-            $app.Kill($true)
-            throw 'The Razor Interop demo failed to close within 60 seconds.'
-        }
-        if ($app.ExitCode -ne 0) { throw "Razor Interop demo failed with exit code $($app.ExitCode)." }
-    } finally { $app.Dispose() }
+    $options = @('--smoke')
+    if ($Chromium) { $options += '--chromium' }
+    Invoke-SharpiteSmoke $executable $options
 } finally { Pop-Location }

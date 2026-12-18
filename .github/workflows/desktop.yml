@@ -112,17 +112,23 @@ jobs:
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -PublishTests
       - name: Exercise clipboard on the disposable Windows runner
         if: runner.os == 'Windows'
-        run: dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard --test-notification
+        shell: pwsh
+        run: |
+          . ./eng/smoke.ps1
+          Invoke-SharpiteSmoke dotnet @('run', '--project', 'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--no-tray', '--test-clipboard', '--test-notification')
       - name: Exercise taskbar and Jump List actions under Native AOT
         if: runner.os == 'Windows'
-        run: ./artifacts/demo-aot/Sharpite.Demo.exe --smoke --no-tray --test-shell
+        shell: pwsh
+        run: |
+          . ./eng/smoke.ps1
+          Invoke-SharpiteSmoke "$PWD/artifacts/demo-aot/Sharpite.Demo.exe" @('--smoke', '--no-tray', '--test-shell')
       - name: Exercise clipboard on an isolated Linux display
         if: runner.os == 'Linux'
         env:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
-        run: dbus-run-session -- xvfb-run -a dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard
+        run: dbus-run-session -- xvfb-run -a timeout -k 5s 90s dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard
       - name: Build and verify sandboxed Chromium on Windows
         if: runner.os == 'Windows'
         shell: pwsh

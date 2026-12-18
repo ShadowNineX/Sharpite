@@ -1,9 +1,20 @@
 async function until(condition: () => boolean, step: string) {
-  for (let attempt = 0; attempt < 160; attempt++) {
-    if (condition()) return;
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  throw new Error('Timed out waiting for ' + step);
+  if (condition()) return;
+  await new Promise<void>((resolve, reject) => {
+    const observer = new MutationObserver(() => {
+      if (!condition()) return;
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    });
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error('Timed out waiting for ' + step));
+    }, 10_000);
+    observer.observe(document.body, {
+      childList: true, subtree: true, characterData: true, attributeFilter: ['data-events']
+    });
+  });
 }
 
 async function check(owner: string, guest: string) {

@@ -42,11 +42,20 @@ On Windows, the [Windows xUnit tests](https://github.com/ShadowNineX/Sharpite/tr
 
 The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.
 
-Run `dotnet run --project samples/Sharpite.RazorDemo -- --smoke` to check the counter. The webview has 30 seconds to load and render the component. The first render starts a separate 15-second deadline for a DOM click to reach C# and for the page to display `Count: 1`. A timeout identifies the missing step. The CI runner allows 60 seconds for the whole process, including shutdown. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.CounterSmokeTests` to check deadline races and incorrect results without a browser.
+Run `dotnet run --project samples/Sharpite.RazorDemo -- --smoke` to check the counter. Substitute another demo name to test its frontend. The [shared smoke checks](../../samples/SmokeTest.cs) allow 30 seconds for startup. The first frontend signal starts one interaction deadline. A second window, a back navigation or another render cannot extend it.
+
+| Demo | Interaction time | Required result |
+| --- | --- | --- |
+| `Sharpite.Demo` | 20 seconds | The form, desktop checks, event and typed request all succeed. Add `--no-tray --two-windows` for independent routing and viewer checks. |
+| `Sharpite.ViteDemo` | 15 seconds | Clicking the button displays `Hello, Vite!` in the page. |
+| `Sharpite.RazorDemo` | 15 seconds | After the first render, a DOM click reaches C# and the page displays `Count: 1`. |
+| `Sharpite.RazorInteropDemo` | 30 seconds | All six component pairs handle updates, removal and remounts. |
+
+CI gives each demo process 90 seconds including launch and shutdown. An `OK` line marks an intermediate check. The PowerShell runner requires a final `PASS` line and a zero exit code. The Windows Snap probe keeps the app open until it has checked both icon sizes and the maximize hit target. To check timer races and early completion without a browser, run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.SmokeTestTests --filter-class Sharpite.Tests.CounterSmokeTests`.
 
 After a Debug solution build and the demo dependency install, run `pwsh -NoProfile -File ./eng/test-doctor.ps1`. The script uses a temporary app under `artifacts/doctor`. It checks SDK selection, the host webview, all three demo frontends, missing Vite dependencies, icon precedence, binding refresh and recovery, and a headless Debug session with a compiler error, a correction and a nonzero app exit.
 
-After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost, forwards a spaced argument and URL, delays its JS subscriptions and checks delivery on both sides. The check uses an isolated profile and never registers a protocol.
+After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost and forwards a spaced argument and URL. JavaScript subscribes after C# has received the link and the second process has exited successfully. The check verifies delivery on both sides, uses an isolated profile and never registers a protocol.
 
 To test the framework from a [source build](building.md), run these commands from the repository root.
 

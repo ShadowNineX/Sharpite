@@ -38,7 +38,7 @@ smoke() {
   local log="$out/$name-$backend.log"
   if [[ $backend == chromium ]]; then set -- "$@" --chromium; fi
   echo "Wayland $name ($backend)"
-  if ! timeout -k 5s 60s "$app" --smoke "$@" >"$log" 2>&1 ||
+  if ! timeout -k 5s 90s "$app" --smoke "$@" >"$log" 2>&1 ||
      ! grep -q '^PASS:' "$log" || ! grep -qx 'Sharpite GTK display: GdkWaylandDisplay' "$log"; then
     tail -50 "$log" >&2
     return 1

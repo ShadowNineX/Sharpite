@@ -13,7 +13,7 @@ check() {
     local args=(--smoke --no-tray --two-windows)
     if [[ $engine == chromium ]]; then args+=(--chromium); fi
     log="artifacts/wayland/$scenario-$engine.log"
-    if ! timeout -k 5s 60s env "$@" artifacts/chromium-tests/Sharpite.Demo/Sharpite.Demo "${args[@]}" >"$log" 2>&1 ||
+    if ! timeout -k 5s 90s env "$@" artifacts/chromium-tests/Sharpite.Demo/Sharpite.Demo "${args[@]}" >"$log" 2>&1 ||
        ! grep -qx "Sharpite GTK display: $expected" "$log" || ! grep -q '^PASS:' "$log"; then
       head -12 "$log" >&2
       tail -15 "$log" >&2

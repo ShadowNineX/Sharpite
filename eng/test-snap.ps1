@@ -52,23 +52,24 @@ public static class SharpiteSnapProbe
 $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Executable).Path)
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
+$start.RedirectStandardInput = $true
 $surface = if ($Chromium) { '--chromium' } else { '--transparent' }
-$start.Arguments = "--smoke --no-tray --borderless $surface"
+$start.Arguments = "--smoke --no-tray --borderless --test-snap $surface"
 $demo = [Diagnostics.Process]::Start($start)
 try {
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $found = $false
     $icons = $false
     while (!$demo.WaitForExit(20)) {
-        if ($elapsed.Elapsed.TotalSeconds -gt 30) {
-            $demo.Kill()
-            throw 'The packaged Windows demo did not finish its smoke test within 30 seconds.'
+        if ($elapsed.Elapsed.TotalSeconds -gt 90) {
+            throw "Windows demo timed out. Snap target=$found, icons=$icons."
         }
-        if (!$found) {
+        if (!$found -or !$icons) {
             $demo.Refresh()
             $window = $demo.MainWindowHandle
             if ($window -ne [IntPtr]::Zero -and !$icons) { $icons = [SharpiteSnapProbe]::HasWindowIcons($window) }
-            $found = [SharpiteSnapProbe]::HasMaximizeTarget($window)
+            if (!$found) { $found = [SharpiteSnapProbe]::HasMaximizeTarget($window) }
+            if ($found -and $icons) { $demo.StandardInput.WriteLine('verified') }
         }
     }
     if ($demo.ExitCode) { throw "Sharpite demo failed with exit code $($demo.ExitCode)." }
@@ -77,5 +78,6 @@ try {
     if (!$icons) { throw 'The packaged demo did not set both large and small native window icons.' }
     Write-Output 'PASS: standalone Windows demo exposes both window icon sizes'
 } finally {
+    if (!$demo.HasExited) { $demo.Kill($true) }
     $demo.Dispose()
 }

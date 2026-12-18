@@ -14,10 +14,11 @@ static gboolean inspect_dialog(gpointer data) {
   GList *windows = gtk_window_list_toplevels();
   GtkFileChooser *chooser = NULL;
   for (GList *item = windows; item; item = item->next)
-    if (GTK_IS_FILE_CHOOSER_DIALOG(item->data))
+    if (GTK_IS_FILE_CHOOSER_DIALOG(item->data) && gtk_widget_get_visible(item->data))
       chooser = GTK_FILE_CHOOSER(item->data);
   g_list_free(windows);
-  assert(chooser);
+  if (!chooser)
+    return G_SOURCE_CONTINUE;
   char *folder = gtk_file_chooser_get_current_folder(chooser);
   gboolean ready = folder && !strcmp(folder, g_get_tmp_dir());
   g_free(folder);

@@ -132,10 +132,11 @@ async function checkRoundTrip() {
   await titleChanged;
   await desktop.window.setTitle(current.title);
   const beforeZoom = devicePixelRatio;
+  const resolution = matchMedia(`(resolution: ${beforeZoom}dppx)`);
+  const zoomChanged = new Promise(resolve => resolution.addEventListener("change", resolve, { once: true }));
   await desktop.webView.setZoom(120);
   if (info.backend === "Chromium") {
-    for (let attempt = 0; attempt < 50 && devicePixelRatio === beforeZoom; attempt++)
-      await new Promise(resolve => setTimeout(resolve, 20));
+    if (devicePixelRatio === beforeZoom) await zoomChanged;
     if (devicePixelRatio === beforeZoom) throw new Error("Chromium did not apply the requested zoom");
   }
   if ((await desktop.window.getState()).zoom !== 120) throw new Error("Incorrect webview zoom");
@@ -147,18 +148,22 @@ async function checkRoundTrip() {
 }
 async function checkViewer() {
   const { windows } = desktop;
-  const wait = () => new Promise(resolve => setTimeout(resolve, 100));
-  const messages = [];
   const channel = new BroadcastChannel("sharpite-viewer-check");
-  channel.onmessage = event => messages.push(event.data);
+  const checked = new Promise(resolve => {
+    const messages = [];
+    channel.onmessage = event => {
+      messages.push(event.data);
+      if (messages.length === 2 || event.data === "leaked") resolve(messages.join());
+    };
+  });
   try {
     await windows.open("viewer", "/viewer.html#check", "Viewer", 380, 200);
     if (!(await windows.list()).includes("viewer")) throw new Error("Missing viewer");
+    const messages = await checked;
+    if (messages !== "no-bridge,stayed") throw new Error("Viewer bridge or navigation check failed: " + messages);
     if (!await windows.focus("viewer")) throw new Error("Cannot focus viewer");
-    for (let i = 0; i < 60 && messages.length < 2; i++) await wait();
-    if (messages.join() !== "no-bridge,stayed") throw new Error("Viewer bridge or navigation check failed: " + messages);
     if (!await windows.close("viewer")) throw new Error("Cannot close viewer");
-    for (let i = 0; i < 40 && (await windows.list()).includes("viewer"); i++) await wait();
+    while ((await windows.list()).includes("viewer")) await new Promise(resolve => setTimeout(resolve, 50));
     if (await windows.focus("viewer")) throw new Error("Viewer still open");
     console.log("Sharpite viewer checks passed");
   } finally {

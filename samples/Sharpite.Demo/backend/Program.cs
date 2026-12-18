@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharpite;
+using Sharpite.Samples;
 
 var builder = SharpiteApp.CreateBuilder(args)
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
@@ -34,22 +35,16 @@ if (!args.Contains("--no-tray"))
             .Item("Send test event", app => _ = app.BroadcastAsync(new Pulse("Tray")))
             .Separator().Quit("Exit demo")));
 
-using var app = builder.Build();
-if (args.Contains("--smoke"))
+if (args.Contains("--smoke") && args.Contains("--test-dev-host"))
 {
-    if (args.Contains("--test-dev-host"))
-    {
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT")))
-            throw new InvalidOperationException("The development runner did not start a live session.");
-        if (OperatingSystem.IsWindows() &&
-            !string.Equals(Path.GetFileName(Environment.ProcessPath), "Sharpite.Demo.exe", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The Windows development session lost its app identity.");
-        Console.WriteLine("PASS: live development session uses the expected desktop host");
-    }
-    Environment.ExitCode = 1;
-    _ = Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ => app.Quit());
+    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT")))
+        throw new InvalidOperationException("The development runner did not start a live session.");
+    if (OperatingSystem.IsWindows() &&
+        !string.Equals(Path.GetFileName(Environment.ProcessPath), "Sharpite.Demo.exe", StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("The Windows development session lost its app identity.");
+    Console.WriteLine("OK: live development session uses the expected desktop host");
 }
-app.Run();
+SmokeTest.Run(builder, args, 20, "native webview, generated C# call, broadcast and typed frontend request");
 
 /// <summary>Reports the field that needs a value before the app can greet the user.</summary>
 public sealed class GreetingError() : JsException<string>("name_required", "Enter a name.", "name");
@@ -74,6 +69,8 @@ public interface IDemoService
 /// <param name="app">The current desktop application.</param>
 public sealed class DemoService(SharpiteApp app) : IDemoService
 {
+    private readonly TaskCompletionSource transientClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <inheritdoc />
     public Task<string> ReadSelectionAsync() => app.MainWindow.RequestAsync(new GetSelection());
     /// <inheritdoc />
@@ -102,69 +99,96 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
 
     /// <summary>Check whether the app was launched for the automated round trip.</summary>
     [JsFunction]
-    public static bool IsSmokeTest() => Environment.GetCommandLineArgs().Contains("--smoke");
+    public bool IsSmokeTest()
+    {
+        if (app.Services.GetService<SmokeTest>() is not { } smoke) return false;
+        smoke.Begin("the main page to navigate back and finish the desktop checks");
+        return true;
+    }
 
     /// <summary>Check the bridge round trip and optionally test independent routing in a second window.</summary>
     /// <param name="value">Results reported by the frontend.</param>
     [JsFunction]
     public async Task CompleteSmokeTest(string value)
     {
-        if (!IsSmokeTest()) return;
-        if (value == "Hello, Sharpite!|C#|Sharpite")
+        if (app.Services.GetService<SmokeTest>() is not { } smoke) return;
+        var args = app.GetInitialArguments();
+        try
         {
-            if (OperatingSystem.IsWindows() && Environment.GetCommandLineArgs().Contains("--test-notification"))
+            if (value == "Hello, Sharpite!|C#|Sharpite")
             {
-                if (await app.NotifyAsync("Sharpite", "CI submission check") == NotificationResult.Unavailable) return;
-                Console.WriteLine("PASS: Windows accepted a notification without a configured tray");
-            }
-            if (Environment.GetCommandLineArgs().Contains("--test-clipboard"))
-            {
-                // Only used on disposable CI desktops. Never inspect preexisting clipboard data.
-                const string example = "Sharpite · ÅÄÖ · 日本語";
-                await app.WriteClipboardTextAsync(example);
-                if (await app.ReadClipboardTextAsync() != example) return;
-                await app.ClearClipboardAsync();
-                if (!string.IsNullOrEmpty(await app.ReadClipboardTextAsync())) return;
-                Console.WriteLine("PASS: native Unicode clipboard round trip and clear");
-            }
-            if (Environment.GetCommandLineArgs().Contains("--two-windows"))
-            {
-                app.Dispatch(() =>
+                await CheckDesktopAsync(smoke, args);
+                if (args.Contains("--two-windows"))
                 {
-                    app.OpenWindow("transient", window => window.Navigate("/?transient")).Close();
-                    app.OpenWindow("preview", window =>
-                        window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview")
-                            .AllowDesktop(DesktopAccess.WindowManagement));
-                });
-                return;
+                    smoke.WaitingFor("the preview and viewer checks");
+                    app.Dispatch(OpenPreview);
+                    return;
+                }
             }
+            else if (value == "preview" && args.Contains("--two-windows"))
+                await CheckRoutingAsync(smoke);
+            else throw new InvalidOperationException("Unexpected greeting, pulse or selected text.");
+            smoke.Pass();
         }
-        else if (value == "preview" && Environment.GetCommandLineArgs().Contains("--two-windows"))
+        catch (Exception error)
         {
-            var preview = app.GetWindow("preview");
-            await WaitForTransientCloseAsync();
-            await app.BroadcastAsync(new Pulse("All"));
-            await preview.EmitAsync(new Pulse("Preview"));
-            var states = await Task.WhenAll(
-                app.MainWindow.RequestAsync(new GetPulseState()),
-                preview.RequestAsync(new GetPulseState()));
-            if (states[0] != "2:All" || states[1] != "2:Preview") return;
-            Console.WriteLine("PASS: independent subscriptions, targeted events and requests in two windows");
+            smoke.Fail(error.Message);
         }
-        else return;
-        Console.WriteLine("PASS: native webview, generated C# call, broadcast and typed frontend request");
-        Environment.ExitCode = 0;
-        app.Quit();
     }
 
-    private async Task WaitForTransientCloseAsync()
+    private async Task CheckDesktopAsync(SmokeTest smoke, string[] args)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        if (OperatingSystem.IsWindows() && args.Contains("--test-notification"))
         {
-            if (!app.TryGetWindow("transient", out _)) return;
-            await Task.Delay(25);
+            smoke.WaitingFor("notification submission");
+            if (await app.NotifyAsync("Sharpite", "CI submission check") == NotificationResult.Unavailable)
+                throw new InvalidOperationException("Windows rejected the notification.");
+            Console.WriteLine("OK: Windows accepted a notification without a configured tray");
         }
-        throw new TimeoutException("The startup window did not close.");
+        if (args.Contains("--test-clipboard"))
+        {
+            smoke.WaitingFor("the Unicode clipboard round trip");
+            // Only used on disposable CI desktops. Never inspect preexisting clipboard data.
+            const string example = "Sharpite · ÅÄÖ · 日本語";
+            await app.WriteClipboardTextAsync(example);
+            var copied = await app.ReadClipboardTextAsync();
+            await app.ClearClipboardAsync();
+            if (copied != example || !string.IsNullOrEmpty(await app.ReadClipboardTextAsync()))
+                throw new InvalidOperationException("The clipboard did not round trip or clear.");
+            Console.WriteLine("OK: native Unicode clipboard round trip and clear");
+        }
+        if (args.Contains("--test-snap"))
+        {
+            smoke.WaitingFor("the native Snap target and both window icons");
+            if (await Task.Run(Console.ReadLine).WaitAsync(app.Stopping) != "verified")
+                throw new InvalidOperationException("The native Snap probe did not confirm the window.");
+        }
+    }
+
+    private void OpenPreview()
+    {
+        var transient = app.OpenWindow("transient", window => window.Navigate("/?transient"));
+        transient.Closed += () => transientClosed.TrySetResult();
+        transient.Close();
+        app.OpenWindow("preview", window =>
+            window.Title("Sharpite preview").Size(750, 540).Navigate("/?preview")
+                .AllowDesktop(DesktopAccess.WindowManagement));
+    }
+
+    private async Task CheckRoutingAsync(SmokeTest smoke)
+    {
+        var preview = app.GetWindow("preview");
+        smoke.WaitingFor("the transient window to close");
+        await transientClosed.Task.WaitAsync(app.Stopping);
+        smoke.WaitingFor("both windows to report their event counts");
+        await app.BroadcastAsync(new Pulse("All"));
+        await preview.EmitAsync(new Pulse("Preview"));
+        var states = await Task.WhenAll(
+            app.MainWindow.RequestAsync(new GetPulseState()),
+            preview.RequestAsync(new GetPulseState()));
+        if (states[0] != "2:All" || states[1] != "2:Preview")
+            throw new InvalidOperationException("The main and preview windows received incorrect events.");
+        Console.WriteLine("OK: independent subscriptions, targeted events and requests in two windows");
     }
 }
 

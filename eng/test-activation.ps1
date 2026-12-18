@@ -2,21 +2,40 @@
 # Exercise real apphost activation and delayed JS subscriptions using an isolated profile.
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
+. "$PSScriptRoot/smoke.ps1"
 $probe = Join-Path "$PSScriptRoot/.." ('artifacts/activation-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 Copy-Item "$PSScriptRoot/../samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/ActivationProbe.csproj"
 Set-Content "$probe/Program.cs" @'
 using Sharpite;
+using Sharpite.Samples;
 using System.Diagnostics;
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe." + args[0], "Activation probe")
     .UseSingleInstance().DeepLink("probe")
     .MainWindow(w => w.Profile("probe").AllowDesktop(DesktopAccess.Activation | DesktopAccess.Taskbar |
         DesktopAccess.AppInfo | DesktopAccess.WebViewData | DesktopAccess.WindowState | DesktopAccess.Theme));
 using var app = builder.Build();
-Check.Host = app;
-app.Error += error => Console.WriteLine(error.Message);
+if (args.Length != 1)
+{
+    app.WindowReady += _ => throw new InvalidOperationException("The secondary launch opened another window.");
+    app.Run();
+    return;
+}
+Environment.ExitCode = 1;
+using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
+{
+    if (error is null)
+    {
+        Console.WriteLine("PASS: delayed subscribers received activation and deep link after secondary exit");
+        Environment.ExitCode = 0;
+    }
+    else Console.Error.WriteLine($"Activation failed after {Check.LastStage}: {error}");
+    app.Quit();
+});
+Check.Smoke = smoke;
+app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 app.WindowReady += w => {
-    if (args.Length != 1) throw new InvalidOperationException("The secondary launch opened another window.");
+    if (!smoke.Begin("the secondary launch to forward arguments, send a deep link and exit")) return;
     Check.Stage("primary window ready");
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
     start.ArgumentList.Add(args[0]);
@@ -26,36 +45,42 @@ app.WindowReady += w => {
     _ = ObserveExitAsync(secondary);
 };
 app.Activated += values => { Check.Activated = values.Length == 3 && values[1] == "file with spaces"; };
-app.DeepLinkOpened += link => { Check.Link = link == "probe://open/12"; };
-// A fresh runner can spend much of the first launch creating a WebView2 profile.
-using var watchdog = new CancellationTokenSource();
-_ = WatchAsync(watchdog.Token);
+app.DeepLinkOpened += link => {
+    if (link == "probe://open/12") Check.Link.TrySetResult();
+    else smoke.Fail("Unexpected deep link.");
+};
 app.Run();
-watchdog.Cancel();
-if (args.Length == 1) Environment.ExitCode = Check.Passed ? 0 : 1;
 
 static async Task ObserveExitAsync(Process child)
 {
     using (child)
     {
-        await child.WaitForExitAsync();
-        Console.WriteLine($"Activation secondary exited with {child.ExitCode}.");
+        try
+        {
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(25));
+            if (child.ExitCode != 0) Check.Smoke.Fail($"Secondary exited with code {child.ExitCode}.");
+            else Check.Exited.TrySetResult();
+        }
+        catch (TimeoutException)
+        {
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            Check.Smoke.Fail("The secondary app did not exit.");
+        }
     }
-}
-
-async Task WatchAsync(CancellationToken token)
-{
-    try { await Task.Delay(TimeSpan.FromSeconds(60), token); }
-    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
-    Console.Error.WriteLine($"Activation timeout after {Check.LastStage}. Arguments={Check.Activated}, deep link={Check.Link}.");
-    app.Quit();
 }
 
 /// <summary>Exercise the generated desktop client via a second real launch.</summary>
 public static class Check {
-    internal static SharpiteApp Host = null!;
-    internal static volatile bool Activated, Link, Passed;
+    internal static SmokeTest Smoke = null!;
+    internal static volatile bool Activated;
+    internal static readonly TaskCompletionSource Link = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal static readonly TaskCompletionSource Exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal static volatile string LastStage = "starting the desktop host";
+    /// <summary>Subscribe only after the native host has received the link and the sender has exited.</summary>
+    [JsFunction] public static async Task WaitForForwarding(CancellationToken cancellationToken) {
+        await Task.WhenAll(Link.Task, Exited.Task).WaitAsync(cancellationToken);
+        Smoke.WaitingFor("the delayed frontend subscriptions and desktop checks");
+    }
     /// <summary>Report an integration checkpoint without logging user arguments.</summary>
     [JsFunction] public static void Stage(string name) {
         LastStage = name;
@@ -63,20 +88,18 @@ public static class Check {
     }
     /// <summary>Return the frontend result to the primary process.</summary>
     [JsFunction] public static void Finish(bool ok) {
-        Passed = ok && Activated && Link;
-        Console.WriteLine($"Activation: JS={ok} arguments={Activated} link={Link}");
-        Host.Quit();
+        if (ok && Activated && Link.Task.IsCompletedSuccessfully && Exited.Task.IsCompletedSuccessfully) Smoke.Pass();
+        else Smoke.Fail($"JS={ok}, arguments={Activated}, link={Link.Task.IsCompletedSuccessfully}, exited={Exited.Task.IsCompletedSuccessfully}");
     }
 }
 '@
 Set-Content "$probe/frontend/index.html" @'
 <!DOCTYPE html><html><body>Sharpite activation probe<script type="module">
-import {desktop, finish, stage} from "./sharpite/bindings.js";
+import {desktop, finish, stage, waitForForwarding} from "./sharpite/bindings.js";
 try {
   const values = await desktop.activation.getInitialArguments();
   await stage("initial arguments received");
-  // Subscribe after the child has had a chance to exit.
-  await new Promise(resolve => setTimeout(resolve, 700));
+  await waitForForwarding();
   const later = new Promise(resolve => desktop.activation.onActivated(resolve));
   const link = new Promise(resolve => desktop.activation.onDeepLink(resolve));
   await stage("activation listeners attached");
@@ -104,5 +127,4 @@ try {
 '@
 dotnet build $probe -c Release -m:1 -p:UseSharedCompilation=false -v:q
 $suffix = if ($IsWindows) { '.exe' } else { '' }
-& "$probe/bin/Release/net11.0/ActivationProbe$suffix" ([Guid]::NewGuid().ToString('N'))
-exit $LASTEXITCODE
+Invoke-SharpiteSmoke "$probe/bin/Release/net11.0/ActivationProbe$suffix" @([Guid]::NewGuid().ToString('N'))

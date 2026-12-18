@@ -12,7 +12,7 @@ async function main() {
   const smoke = await isSmokeTest();
   const fail = (error: unknown) => {
     document.querySelector('output')!.textContent = String(error);
-    if (smoke) void completeSmoke(String(error));
+    if (smoke) void completeSmoke('Failed: ' + String(error));
   };
   window.addEventListener('unhandledrejection', event => fail(event.reason));
   window.addEventListener('error', event => fail(event.message));
@@ -22,14 +22,14 @@ async function main() {
     startVue(document.querySelector('[data-owner="Vue"]')!);
     mount(Owner, { target: document.querySelector('[data-owner="Svelte"]')! });
     if (smoke) {
-      let result = 'ok';
       if (import.meta.env.DEV && location.search === '?check-navigation') {
         const { checkNavigation } = await import('./navigation');
-        await checkNavigation();
-        result = 'ok:navigation';
+        await checkNavigation(checkAll);
+        await completeSmoke('ok:navigation');
+      } else {
+        await checkAll();
+        await completeSmoke('ok');
       }
-      await checkAll();
-      await completeSmoke(result);
     }
   } catch (error) { fail(error); }
 }

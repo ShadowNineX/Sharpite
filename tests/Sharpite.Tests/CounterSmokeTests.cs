@@ -12,7 +12,7 @@ public sealed class CounterSmokeTests
     [InlineData(false)]
     public void FirstRenderStartsAFreshInteractionDeadline(bool navigationFirst)
     {
-        var clock = new Deadlines();
+        var clock = new SmokeClock();
         var results = new List<string?>();
         using var smoke = new CounterSmoke(clock, results.Add);
         if (navigationFirst) smoke.PageLoaded();
@@ -38,7 +38,7 @@ public sealed class CounterSmokeTests
     [InlineData(true, true, true, "updated count")]
     public void ReportsStalledStep(bool loaded, bool rendered, bool clicked, string expected)
     {
-        var clock = new Deadlines();
+        var clock = new SmokeClock();
         var results = new List<string?>();
         using var smoke = new CounterSmoke(clock, results.Add);
         if (loaded) smoke.PageLoaded();
@@ -56,7 +56,7 @@ public sealed class CounterSmokeTests
     public void RequiresUpdatedDom()
     {
         var results = new List<string?>();
-        using var smoke = new CounterSmoke(new Deadlines(), results.Add);
+        using var smoke = new CounterSmoke(new SmokeClock(), results.Add);
         Assert.True(smoke.BeginClick());
         smoke.Clicked();
         smoke.Rendered("Count: 0");
@@ -67,29 +67,12 @@ public sealed class CounterSmokeTests
     [Fact]
     public void KeepsOriginalError()
     {
-        var clock = new Deadlines();
+        var clock = new SmokeClock();
         var results = new List<string?>();
         using var smoke = new CounterSmoke(clock, results.Add);
         smoke.Fail("navigation failed");
         smoke.Fail("cancelled");
         clock.Fire(0);
         Assert.Equal("navigation failed", Assert.Single(results));
-    }
-
-    private sealed class Deadlines : TimeProvider
-    {
-        private readonly List<Action> callbacks = [];
-        internal List<TimeSpan> Durations { get; } = [];
-
-        // A callback already queued on a worker may execute after disposal.
-        internal void Fire(int index) => callbacks[index]();
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            Assert.Equal(Timeout.InfiniteTimeSpan, period);
-            Durations.Add(dueTime);
-            callbacks.Add(() => callback(state));
-            return System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        }
     }
 }

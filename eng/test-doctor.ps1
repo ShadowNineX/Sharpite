@@ -27,6 +27,13 @@ function Start-SharpiteCommand([string[]] $Arguments) {
     return [Diagnostics.Process]::Start($start)
 }
 
+function Stop-SharpiteCommand([Diagnostics.Process] $Command) {
+    try {
+        if (!$Command.HasExited) { $Command.Kill($true) }
+        if (!$Command.WaitForExit(5000)) { throw 'The test CLI process did not stop.' }
+    } finally { $Command.Dispose() }
+}
+
 function Wait-SharpiteOutput([Diagnostics.Process] $Command, [string] $Until) {
     $log = [Text.StringBuilder]::new()
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -161,11 +168,9 @@ try {
             throw "Watch did not recover and remove the old export. $refresh"
         }
     } finally {
-        if (!$watch.HasExited) { $watch.Kill($true) }
-        $watch.WaitForExit()
-        $watch.Dispose()
+        Stop-SharpiteCommand $watch
     }
-    if ($errors.GetAwaiter().GetResult() -notmatch 'Binding refresh failed') { throw 'Missing watch retry message.' }
+    if ($errors.WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult() -notmatch 'Binding refresh failed') { throw 'Missing watch retry message.' }
 
     $failure = & {
         $PSNativeCommandUseErrorActionPreference = $false
@@ -217,14 +222,12 @@ return 17;
         Set-Content $source 'using Sharpite; public static class Api { [JsFunction] public static string Revised() => "done"; [JsFunction] public static int Added() => 42; }'
         $recovery = Wait-SharpiteOutput $session 'Ready: done'
         if (!$session.WaitForExit(60000) -or $session.ExitCode -ne 17) { throw 'Dev session did not propagate the app exit code.' }
-        if ($errors.GetAwaiter().GetResult() -notmatch 'Build failed' -or
+        if ($errors.WaitAsync([TimeSpan]::FromSeconds(5)).GetAwaiter().GetResult() -notmatch 'Build failed' -or
             $recovery -notmatch 'Updated TypeScript declarations' -or (Get-Content $types -Raw) -notmatch '\badded\b') {
             throw "Missing retry or binding diagnostics. $recovery"
         }
     } finally {
-        if (!$session.HasExited) { $session.Kill($true) }
-        $session.WaitForExit()
-        $session.Dispose()
+        Stop-SharpiteCommand $session
     }
     Push-Location $nested
     try {

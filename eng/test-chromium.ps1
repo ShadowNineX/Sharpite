@@ -7,40 +7,26 @@ $PSNativeCommandUseErrorActionPreference = $true
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $extension = if ($IsWindows) { '.exe' } else { '' }
 
+. "$PSScriptRoot/smoke.ps1"
+
 function Invoke-ChromiumSmoke([string] $File, [string[]] $Options) {
-    $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $File).Path)
-    $start.UseShellExecute = $false
-    foreach ($arg in @('--chromium', '--smoke') + $Options) { $start.ArgumentList.Add($arg) }
-    if ($IsLinux -and $env:GDK_BACKEND -eq 'x11') { $start.ArgumentList.Add('--test-x11') }
-    $start.Environment['SHARPITE_TRACE'] = '1'
-    $start.RedirectStandardOutput = $true
+    $arguments = @('--chromium', '--smoke') + $Options
+    if ($IsLinux -and $env:GDK_BACKEND -eq 'x11') { $arguments += '--test-x11' }
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $app = [Diagnostics.Process]::Start($start)
-    try {
-        $trace = $app.StandardOutput.ReadToEndAsync()
-        if (!$app.WaitForExit(60000)) {
-            $app.Kill($true)
-            throw "$File failed to close within 60 seconds."
+    $lines = Invoke-SharpiteSmoke (Resolve-Path $File).Path $arguments -TraceChromium
+    $lines -match '^(OK|PASS):|^Sharpite Chromium (\d+ (Open|Close) |shutdown )' | Write-Host
+    if (!($lines -match '^Sharpite Chromium shutdown .*cleanup acknowledged: True, exit code: 0$')) {
+        throw "$File did not acknowledge Chromium cleanup and exit successfully."
+    }
+    if ($Options -contains '--two-windows') {
+        # Include the transient window and both windows still open at Quit.
+        $opened = @($lines -match '^Sharpite Chromium \d+ Open ' -replace ' Open .*$', '' | Sort-Object)
+        $closed = @($lines -match '^Sharpite Chromium \d+ Close ' -replace ' Close .*$', '' | Sort-Object)
+        if ($opened.Count -lt 3 -or ($opened -join ',') -ne ($closed -join ',')) {
+            throw "$File did not acknowledge every Chromium child before shutdown."
         }
-        $lines = $trace.GetAwaiter().GetResult() -split '\r?\n'
-        $lines -match '^PASS:|^Sharpite Chromium (\d+ (Open|Close) |shutdown )' | Write-Host
-        if ($app.ExitCode) {
-            $lines | Select-Object -Last 20 | Write-Host
-            throw "$File exited with code $($app.ExitCode)."
-        }
-        if (!($lines -match '^Sharpite Chromium shutdown .*cleanup acknowledged: True, exit code: 0$')) {
-            throw "$File did not acknowledge Chromium cleanup and exit successfully."
-        }
-        if ($Options -contains '--two-windows') {
-            # Include the transient window and both windows still open at Quit.
-            $opened = @($lines -match '^Sharpite Chromium \d+ Open ' -replace ' Open .*$', '' | Sort-Object)
-            $closed = @($lines -match '^Sharpite Chromium \d+ Close ' -replace ' Close .*$', '' | Sort-Object)
-            if ($opened.Count -lt 3 -or ($opened -join ',') -ne ($closed -join ',')) {
-                throw "$File did not acknowledge every Chromium child before shutdown."
-            }
-        }
-        Write-Host "$File ran the Chromium smoke test in $($timer.ElapsedMilliseconds) ms."
-    } finally { $app.Dispose() }
+    }
+    Write-Host "$File ran the Chromium smoke test in $($timer.ElapsedMilliseconds) ms."
 }
 
 # Run after eng/build.ps1 and the platform build-chromium script.
@@ -80,7 +66,9 @@ try {
     $previous = $env:SHARPITE_TEST_NAVIGATION
     try {
         $env:SHARPITE_TEST_NAVIGATION = '1'
-        dotnet run --project samples/Sharpite.RazorInteropDemo -p:SharpiteBundleChromium=true -- --chromium --smoke --check-navigation
+        dotnet build samples/Sharpite.RazorInteropDemo -p:SharpiteBundleChromium=true
+        Invoke-SharpiteSmoke dotnet @('run', '--project', 'samples/Sharpite.RazorInteropDemo', '--no-build',
+            '-p:SharpiteBundleChromium=true', '--', '--chromium', '--smoke', '--check-navigation')
     } finally { $env:SHARPITE_TEST_NAVIGATION = $previous }
 } finally {
     Pop-Location
