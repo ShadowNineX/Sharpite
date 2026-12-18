@@ -36,7 +36,7 @@ The Windows and Linux `-PublishTests` jobs launch the Razor and Razor Interop de
 
 `eng/test-chromium.ps1` requires a cleanup acknowledgement and a zero exit code from each published demo. With `SHARPITE_TRACE=1` the shutdown line records both values and the elapsed time. The five-second window detach and helper response checks stay independent. Once the helper leaves the message loop it has up to 15 seconds total to finish shutting down.
 
-On Windows, `eng/test-desktop-native.ps1` checks two native title bars, per-window overrides and system change messages without changing desktop settings. The framed HTML demo exercises the typed frontend setter on both browser backends.
+On Windows, the [Windows xUnit tests](https://github.com/ShadowNineX/Sharpite/tree/main/tests/Sharpite.Tests/Windows) check two native title bars, per-window overrides and system change messages without changing desktop settings. The framed HTML demo exercises the typed frontend setter on both browser backends.
 
 `RazorInteropTests` requests the embedded Blazor script and module manifest before the browser commits navigation. Both must load without creating a renderer. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.RazorInteropTests` to check this ordering without a desktop.
 

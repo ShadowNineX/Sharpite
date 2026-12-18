@@ -76,7 +76,16 @@ public sealed partial class SharpiteApp
         }
         ScheduleActivations();
     }
-    private void ActivationReady() { lock (activationGate) Volatile.Write(ref activationReady, 1); ScheduleActivations(); }
+    private void ActivationReady()
+    {
+        lock (activationGate)
+        {
+            if (activationReady != 0) return;
+            Volatile.Write(ref activationReady, 1);
+        }
+        InvokeAppAction(InitialAppAction, initial: true);
+        ScheduleActivations();
+    }
     private void ScheduleActivations()
     {
         if (Volatile.Read(ref activationReady) == 0 || Volatile.Read(ref activationStopped) != 0) return;
@@ -104,6 +113,7 @@ public sealed partial class SharpiteApp
                 foreach (Action<string[]> handler in handlers.GetInvocationList())
                     ActivationCallback(() => handler((string[])args.Clone()));
             ActivationCallback(() => Broadcast("activation.activated", args));
+            InvokeAppAction(builder.AppActions?.FromArguments(args));
             foreach (var link in FindDeepLinks(args)) NotifyDeepLink(link);
         }
         while (Volatile.Read(ref activationStopped) == 0 && pendingOpenUrls.TryDequeue(out var url))

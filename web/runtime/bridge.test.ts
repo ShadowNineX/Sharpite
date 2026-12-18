@@ -78,6 +78,25 @@ function createBridge(razor = false) {
   return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload };
 }
 
+it('distinguishes skipped parameters from explicit nulls on the wire', async () => {
+  const { client, postMessage, receive, reply, result } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  for (const [args, omitted] of [
+    [['id'], undefined],
+    [['id', null], undefined],
+    [['id', undefined], '01'],
+    [['id', undefined, false], '010'],
+  ] as const) {
+    const pending = client.invoke('launch', [...args]);
+    const message = JSON.parse(postMessage.mock.lastCall![0]);
+    expect(message.omitted).toBe(omitted);
+    expect(message.data).toEqual(JSON.parse(JSON.stringify(args)));
+    receive(JSON.stringify({ ...reply, name: 'launch', id: message.id, data: true }));
+    await expect(pending).resolves.toBe(true);
+  }
+});
+
 describe('Chromium transport', () => {
   function load(allowed: boolean, main: boolean) {
     const post = vi.fn<(text: string) => void>();

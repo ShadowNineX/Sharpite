@@ -164,16 +164,11 @@ public sealed partial class SharpiteApp
 
     internal bool Startup(int mode)
     {
-        if (!OperatingSystem.IsWindows() || Folder(Environment.SpecialFolder.Startup) is not { } folder ||
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10) || Folder(Environment.SpecialFolder.Startup) is not { } folder ||
             Environment.ProcessPath is not { } target ||
             string.Equals(Path.GetFileName(target), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
             throw new PlatformNotSupportedException("Startup requires a Windows apphost.");
         var path = Path.Combine(folder, $"Sharpite-{StorageKey(Info.Id)}.lnk");
-        return Native.sp_startup(path, target, mode) switch
-        {
-            1 => true,
-            0 => false,
-            _ => throw new InvalidOperationException("The startup shortcut is inaccessible or belongs to another installation.")
-        };
+        return WindowsShell.Startup(path, target, mode);
     }
 }

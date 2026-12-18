@@ -39,6 +39,8 @@ document.querySelector('#copy-path')?.addEventListener('click', async () => {
 
 The [desktop API reference](../desktop/desktop-api.md#api-reference) lists the grant for each method. Repeated `AllowDesktop` calls add permissions.
 
+Grant `Settings` only to pages you trust with every saved preference. The settings file contains plain JSON. Keep credentials in an appropriate secret store. With `AppActions`, a page can show or hide tasks that C# registered. Treat a task ID like any other launch argument. Check authorization inside the handler before performing a sensitive action.
+
 Your own exports are a separate route to C#. Registering a dependency in `builder.Services` keeps it internal. Adding `[JsFunction]` or `Expose<T>()` makes a contract available to the bridge. A service that reads a file or launches a process must check the request itself, even when the page has no desktop grants. Validate inputs and the user's authority in C# before doing the work. TypeScript declarations help the editor and cannot enforce these checks at runtime.
 
 ## Navigation and remote allowlists

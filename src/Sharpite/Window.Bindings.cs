@@ -42,6 +42,8 @@ public sealed partial class Window
             "shortcuts" => DesktopAccess.Shortcuts,
             "menus" => DesktopAccess.Menus,
             "taskbar" => DesktopAccess.Taskbar,
+            "appActions" => DesktopAccess.AppActions,
+            "settings" => DesktopAccess.Settings,
             "storage" => DesktopAccess.WebViewData,
             "devTools" => DesktopAccess.DevTools,
             "startup" => DesktopAccess.Startup,
@@ -130,7 +132,7 @@ public sealed partial class Window
                 return StringResult(Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "", folder).SingleOrDefault());
             case "dialogs.saveFile": return StringResult(Native.Dialog(Id, DialogKind.SaveFile, "Save file",
                 DesktopInput.FileName(Text()), FileOptions(1)).SingleOrDefault());
-            case "clipboard.readText": return StringResult(Native.ReadClipboard());
+            case "clipboard.readText": return StringResult(SharpiteApp.ReadClipboard());
             case "clipboard.writeText": SharpiteApp.WriteClipboard(Text()); break;
             case "clipboard.clear": SharpiteApp.WriteClipboard(null); break;
             case "browser.openUrl": SharpiteApp.OpenBrowser(Text()); break;
@@ -155,9 +157,33 @@ public sealed partial class Window
             case "menus.popup":
                 ShowContextMenu(MenuBuilder.FromJson(args[0], id => sender.DesktopEvent("desktop:menus.selected", id)));
                 break;
-            case "taskbar.setProgress": Extra(Feature.Progress, Number()); break;
+            case "taskbar.setProgress":
+                var percent = Number();
+                var progress = args.GetArrayLength() == 1 ? Feature.Progress : ProgressFeature(percent, Text(1) switch
+                {
+                    "normal" => TaskbarProgressState.Normal,
+                    "paused" => TaskbarProgressState.Paused,
+                    "error" => TaskbarProgressState.Error,
+                    _ => throw new ArgumentException("Unknown taskbar progress state.")
+                });
+                Extra(progress, percent);
+                break;
+            case "taskbar.setIndeterminateProgress": Extra(Feature.Progress, -2); break;
+            case "taskbar.clearProgress": Extra(Feature.Progress, -1); break;
             case "taskbar.setBadge": Extra(Feature.Badge, text: Text()); break;
             case "taskbar.flash": Extra(Feature.Flash, Flag() ? 1 : 0); break;
+            case "appActions.list":
+                return JsonSerializer.SerializeToElement(app.GetAppActions(), BridgeJson.Default.StringArray);
+            case "appActions.getInitial": return StringResult(app.InitialAppAction);
+            case "appActions.setVisible":
+                if (args[0].GetArrayLength() > 10) throw new ArgumentException("Too many task IDs.");
+                app.SetVisibleAppActions(args[0].EnumerateArray().Select(id => id.GetString()
+                    ?? throw new ArgumentException("Expected a task ID.")).ToArray());
+                break;
+            case "settings.read": return app.Settings.ReadJson(Text()) ?? JsonElement.Parse("null");
+            case "settings.write": app.Settings.WriteJson(Text(), args[1]); break;
+            case "settings.remove": return Boolean(app.Settings.Remove(Text()));
+            case "settings.clear": app.Settings.Clear(); break;
             case "window.setTitleBarTheme":
                 Extra(Feature.TitleBarTheme, (int)(Text() switch
                 {

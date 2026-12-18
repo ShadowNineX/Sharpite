@@ -24,8 +24,8 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_control(int id, WindowControl command, int a, int b, string text);
 
-    [LibraryImport(Library)]
-    internal static partial int sp_inspect(int id, out NativeWindowInfo info);
+    [LibraryImport(Library, EntryPoint = "sp_inspect")]
+    private static partial int sp_inspect_native(int id, out NativeWindowInfo info);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     private static partial void sp_dialog_ex(int id, DialogKind kind, string title, string text,
@@ -45,6 +45,12 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     {
         var directory = options?.ValidateDirectory();
         var extensions = (options as FileDialogOptions)?.Filter(kind);
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000))
+        {
+            try { return WindowsDialogs.Show(id, kind, DesktopInput.Text(options?.Title ?? title), DesktopInput.Text(text), directory, extensions); }
+            catch (COMException ex) { throw new InvalidOperationException("The desktop operation failed.", ex); }
+        }
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         return ReadStrings(context => sp_dialog_ex(id, kind, DesktopInput.Text(options?.Title ?? title),
             DesktopInput.Text(text), directory, extensions, context, &OnText));
     }

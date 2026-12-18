@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Sharpite;
 
@@ -19,7 +20,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     // the UI thread is opening or closing another one.
     private readonly ConcurrentDictionary<int, Window> windows = new();
     private readonly CancellationTokenSource stopped = new();
-    private readonly ServiceProvider services;
+    private readonly IServiceProvider services;
+    private readonly Microsoft.Extensions.Hosting.IHost host;
     private readonly SharpiteBuilder builder;
     private readonly List<Task> disposals = [];
     private Task? cleanupTask;
@@ -36,7 +38,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     /// <param name="args">Application arguments supplied to activation and deep-link handlers.</param>
     /// <returns>A new builder.</returns>
     public static SharpiteBuilder CreateBuilder(string[]? args = null) =>
-        new() { Arguments = args?.ToArray() ?? Environment.GetCommandLineArgs().Skip(1).ToArray() };
+        new(args);
     /// <summary>Gets the root service provider. Resolve scoped services from a scope rather than this provider.</summary>
     public IServiceProvider Services => services;
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
@@ -48,8 +50,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         this.builder = builder;
         Backend = builder.Backend;
         Info = GetInfo(builder);
+        Settings = SettingsStore.ForApp(builder.AppId);
+        builder.Services.AddSingleton(Settings);
         builder.Services.AddSingleton(this);
-        services = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        host = builder.BuildHost();
+        services = host.Services;
     }
 
     /// <summary>Starts the desktop host and blocks until its event loop exits.</summary>
@@ -60,9 +65,12 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     public void Run()
     {
         if (!IsUiThread) throw new InvalidOperationException("Start the app on its creating thread.");
+        var hostStarted = false;
         try
         {
             if (!StartActivation()) return;
+            host.StartAsync().GetAwaiter().GetResult();
+            hostStarted = true;
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             RunOnDesktopThread();
         }
@@ -74,7 +82,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         finally
         {
             AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
-            StopActivation();
+            try { if (hostStarted) host.StopAsync().GetAwaiter().GetResult(); }
+            finally { StopActivation(); }
         }
     }
 
@@ -109,7 +118,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load();
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
-            if (NativeCallbacks.Initialize() == 0)
+            if (NativeCallbacks.Initialize(browser is not null) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             running = true;
             if (browser is not null) Chromium = new(this, browser);
@@ -119,9 +128,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             foreach (var shortcut in builder.Shortcuts)
                 RegisterShortcut(shortcut.Key, shortcut.Value, null);
             foreach (var options in builder.Definitions.Values) Create(options);
+            InstallAppActions();
             if (builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) != 0;
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
+            using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(Quit);
             Native.sp_run();
         }
         catch (DllNotFoundException ex)
@@ -140,6 +151,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 shortcuts.Clear();
                 Native.sp_quit();
             }
+            if (running && Native.Windows) WindowsHost.Shutdown();
             running = false;
             StopWork();
             Chromium?.Dispose();
@@ -232,7 +244,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private async Task CleanupAsync()
     {
         StopWork();
-        await using var provider = services.ConfigureAwait(false);
+        await using var provider = (IAsyncDisposable)host;
         using var lifetime = stopped;
         using var store = assets;
         await Task.WhenAll(disposals).ConfigureAwait(false);

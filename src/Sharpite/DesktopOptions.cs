@@ -50,7 +50,11 @@ public enum DesktopAccess
     /// <summary>Show or hide all app windows and request application shutdown.</summary>
     AppLifecycle = 1 << 20,
     /// <summary>List, focus and close named local windows and open display-only local pages.</summary>
-    WindowManagement = 1 << 21
+    WindowManagement = 1 << 21,
+    /// <summary>Observe registered Jump List and Dock actions and choose which ones are visible.</summary>
+    AppActions = 1 << 22,
+    /// <summary>Read and modify persistent app settings. Grant only to trusted local pages.</summary>
+    Settings = 1 << 23
 }
 
 internal static class DesktopInput

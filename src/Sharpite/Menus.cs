@@ -36,7 +36,7 @@ internal readonly record struct Accelerator(int Modifiers, string Key)
 public sealed partial class MenuBuilder
 {
     private sealed record Entry(string Label, Action<SharpiteApp>? Click, int Flags = 0, int Depth = 0,
-        Accelerator? Shortcut = null, Action<bool>? Toggle = null);
+        Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null);
     private readonly List<Entry> entries = [];
 
     internal string Labels => entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
@@ -50,7 +50,38 @@ public sealed partial class MenuBuilder
             string.IsNullOrWhiteSpace(entry.Label) || entry.Label.Any(char.IsControl) ||
             (entry.Label == "-" && entry.Flags != 1))
             throw new ArgumentException("Invalid menu label, depth or item count.");
+        if (entry.Id is not null && entries.Any(e => e.Id == entry.Id))
+            throw new ArgumentException("Duplicate menu item ID.");
         entries.Add(entry);
+    }
+
+    /// <summary>Assigns a stable ID to the most recently added item.</summary>
+    /// <param name="id">A nonempty, single-line identifier unique within the menu.</param>
+    /// <returns>This menu.</returns>
+    public MenuBuilder Id(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        if (id.Length > 128 || id.Any(char.IsControl)) throw new ArgumentException("Invalid menu item ID.", nameof(id));
+        if (entries.Count == 0 || entries[^1].Flags == 1) throw new InvalidOperationException("Add an item before assigning an ID.");
+        if (entries.Take(entries.Count - 1).Any(e => e.Id == id)) throw new ArgumentException("Duplicate menu item ID.", nameof(id));
+        entries[^1] = entries[^1] with { Id = id };
+        return this;
+    }
+
+    internal MenuBuilder Updated(string id, string? label, bool? enabled, bool? isChecked)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var index = entries.FindIndex(e => e.Id == id);
+        if (index < 0) throw new KeyNotFoundException($"No menu item named '{id}'.");
+        var item = entries[index];
+        if (isChecked.HasValue && item.Toggle is null) throw new InvalidOperationException("The menu item is not a checkbox.");
+        var flags = item.Flags;
+        if (enabled.HasValue) flags = enabled.Value ? flags & ~16 : flags | 16;
+        if (isChecked.HasValue) flags = isChecked.Value ? flags | 8 : flags & ~8;
+        var copy = new MenuBuilder();
+        for (var i = 0; i < entries.Count; i++)
+            copy.Add(i == index ? item with { Label = label ?? item.Label, Flags = flags } : entries[i]);
+        return copy;
     }
 
     /// <summary>Adds a window menu command with a keyboard accelerator such as Ctrl+Shift+S.</summary>
@@ -81,6 +112,8 @@ public sealed partial class MenuBuilder
         var child = new MenuBuilder();
         configure(child);
         if (child.entries.Count == 0) throw new ArgumentException("A submenu needs at least one entry.", nameof(configure));
+        if (child.entries.Any(item => item.Id is not null && entries.Any(existing => existing.Id == item.Id)))
+            throw new ArgumentException("Duplicate menu item ID.", nameof(configure));
         Add(new(label, null, Flags: 2));
         foreach (var item in child.entries) Add(item with { Depth = item.Depth + 1 });
         return this;
@@ -90,6 +123,7 @@ public sealed partial class MenuBuilder
     {
         if ((uint)index >= entries.Count) return;
         var item = entries[index];
+        if ((item.Flags & 16) != 0) return;
         if (item.Toggle is { } toggle)
         {
             entries[index] = item with { Flags = item.Flags ^ 8 };
@@ -148,7 +182,14 @@ public sealed partial class Window
         try
         {
             contextMenu = menu;
-            if (Native.sp_context_menu(Id, menu.Labels) != 0) return;
+            if (OperatingSystem.IsWindowsVersionAtLeast(10))
+            {
+                var index = WindowsMenu.Context(Id, menu.Labels);
+                if (index >= 0) { ContextSelected(index); return; }
+                contextMenu = null;
+                if (index == -1) return;
+            }
+            else if (!OperatingSystem.IsWindows() && Native.sp_context_menu(Id, menu.Labels) != 0) return;
             contextMenu = null;
             throw new PlatformNotSupportedException("Context menus are unavailable.");
         }

@@ -22,6 +22,8 @@ internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Se
 
     internal IParameterSymbol[] Parameters { get; } = Method.Parameters.Where(p => !IsCancellationToken(p)).ToArray();
 
+    internal int RequiredCount => Array.FindLastIndex(Parameters, p => !p.IsOptional) + 1;
+
     internal bool IsAsync { get; } = Method.ReturnType is INamedTypeSymbol type &&
         type.ContainingNamespace.ToDisplayString() == "System.Threading.Tasks" && type.Name is "Task" or "ValueTask";
 

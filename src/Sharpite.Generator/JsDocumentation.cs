@@ -23,7 +23,7 @@ internal static class JsDocumentation
         {
             var element = root?.Elements("param").FirstOrDefault(p => (string?)p.Attribute("name") == parameter.Name);
             var description = DocumentationText(element);
-            if (description.Length != 0) lines.Add($"@param {name} {description}");
+            if (description.Length != 0) lines.Add($"@param {(parameter.IsOptional ? $"[{name}]" : name)} {description}");
         }
         var returns = DocumentationText(root?.Element("returns"));
         if (returns.Length != 0) lines.Add("@returns " + returns);

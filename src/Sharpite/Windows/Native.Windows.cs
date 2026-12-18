@@ -1,0 +1,52 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+
+namespace Sharpite;
+
+internal static partial class Native
+{
+    [SupportedOSPlatformGuard("windows10.0.14393")]
+    internal static bool Windows => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int sp_webview_attach(int id, nint parent, string url, string initJs,
+        int transparent, int borderless, string folder, int width, int height);
+    [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
+    [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
+
+    internal static nint sp_win32_dispatch() => Windows ? WindowsHost.Dispatcher : 0;
+    internal static nint sp_win32_window(int id) => Windows && WindowsHost.Find(id) is { } frame ? (nint)frame.Handle : 0;
+
+    internal static int sp_create_window(int id, string title, int width, int height, string url,
+        string initJs, int transparent, int borderless, string profile, TitleBarTheme theme) => Windows
+        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme)
+        : sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
+
+    internal static void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle)
+    {
+        if (Windows) WindowsHost.Find(id)?.MaximizeRegion(left, top, right, bottom, toggle);
+    }
+
+    internal static int sp_inspect(int id, out NativeWindowInfo info)
+    {
+        if (!Windows) return sp_inspect_native(id, out info);
+        info = new() { Zoom = 100 };
+        if (WindowsHost.Find(id) is not { } frame) return 0;
+        if (!WindowsHost.Chromium && sp_inspect_native(id, out info) == 0) return 0;
+        info.Fullscreen = frame.Fullscreen ? 1 : 0;
+        info.Resizable = frame.Resizable ? 1 : 0;
+        return 1;
+    }
+
+    internal static int sp_extra(int id, Feature feature, int value, string text)
+    {
+        if (Windows)
+        {
+            if (feature == Feature.TitleBarTheme)
+                return WindowsHost.Find(id)?.ApplyTheme((TitleBarTheme)value) == true ? 1 : 0;
+            if (feature == Feature.Drops) return WindowsHost.SetDrops(id, value != 0) ? 1 : 0;
+            if (WindowsHost.Chromium) return 0;
+        }
+        return sp_extra_native(id, feature, value, text);
+    }
+}

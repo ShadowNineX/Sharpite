@@ -12,26 +12,68 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         delegate* unmanaged<int, byte*, nint, delegate* unmanaged<nint, int, byte*, byte*, int, void>, void> assets);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_app_icon(string? entryPath, byte* image, int length);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_create_window(int id, string title, int width, int height, string url,
+    [LibraryImport(Library, EntryPoint = "sp_create_window", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_create_window_native(int id, string title, int width, int height, string url,
         string initJs, int transparent, int borderless, string profile, TitleBarTheme titleBarTheme);
-    [LibraryImport(Library)] internal static partial void sp_window_action(int id, WindowAction action);
-    [LibraryImport(Library)] internal static partial void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle);
+    [LibraryImport(Library, EntryPoint = "sp_window_action")] private static partial void sp_window_action_native(int id, WindowAction action);
+    internal static void sp_window_action(int id, WindowAction action)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) WindowsWindow.Action(id, action);
+        else if (!OperatingSystem.IsWindows()) sp_window_action_native(id, action);
+    }
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_send(int id, string message);
-    [LibraryImport(Library)] internal static partial void sp_run();
-    [LibraryImport(Library)] internal static partial void sp_wake();
-    [LibraryImport(Library)] internal static partial void sp_quit();
-    [LibraryImport(Library)] internal static partial void sp_show(int id);
-    [LibraryImport(Library)] internal static partial void sp_hide(int id);
-    [LibraryImport(Library)] internal static partial void sp_close(int id);
+    [LibraryImport(Library, EntryPoint = "sp_run")] private static partial void sp_run_native();
+    internal static void sp_run()
+    {
+        if (Windows) WindowsHost.Run();
+        else sp_run_native();
+    }
+    [LibraryImport(Library, EntryPoint = "sp_wake")] private static partial void sp_wake_native();
+    internal static void sp_wake()
+    {
+        if (Windows) WindowsHost.Wake();
+        else sp_wake_native();
+    }
+    [LibraryImport(Library, EntryPoint = "sp_quit")] private static partial void sp_quit_native();
+    internal static void sp_quit()
+    {
+        if (Windows) WindowsHost.Quit();
+        else sp_quit_native();
+    }
+    [LibraryImport(Library, EntryPoint = "sp_show")] private static partial void sp_show_native(int id);
+    [LibraryImport(Library, EntryPoint = "sp_hide")] private static partial void sp_hide_native(int id);
+    [LibraryImport(Library, EntryPoint = "sp_close")] private static partial void sp_close_native(int id);
+    internal static void sp_show(int id)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) WindowsWindow.Show(id);
+        else if (!OperatingSystem.IsWindows()) sp_show_native(id);
+    }
+    internal static void sp_hide(int id)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) WindowsWindow.Hide(id);
+        else if (!OperatingSystem.IsWindows()) sp_hide_native(id);
+    }
+    internal static void sp_close(int id)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) WindowsWindow.Close(id);
+        else if (!OperatingSystem.IsWindows()) sp_close_native(id);
+    }
     [LibraryImport(Library)] internal static partial void sp_reload(int id);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_tray(string tooltip, string iconPath, string menu);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_menu(int id, string menu);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial NotificationResult sp_notify(string title, string body);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void sp_alert(int id, string title, string body);
+    [LibraryImport(Library, EntryPoint = "sp_tray", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_tray_native(string tooltip, string iconPath, string menu);
+    [LibraryImport(Library, EntryPoint = "sp_menu", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_menu_native(int id, string menu);
+    [LibraryImport(Library, EntryPoint = "sp_notify", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial NotificationResult sp_notify_native(string title, string body);
+    internal static NotificationResult sp_notify(string title, string body) => Windows
+        ? WindowsHost.Notify(title, body) : sp_notify_native(title, body);
+    [LibraryImport(Library, EntryPoint = "sp_alert", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void sp_alert_native(int id, string title, string body);
+    internal static void sp_alert(int id, string title, string body)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000)) WindowsDialogs.Alert(id, title, body);
+        else if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        else sp_alert_native(id, title, body);
+    }
 }

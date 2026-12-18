@@ -8,11 +8,13 @@ Install the .NET 11 SDK selected by [global.json](../../global.json), PowerShell
 
 | Platform | Requirements |
 | --- | --- |
-| Windows x64 | Visual Studio C++ x64 build tools, Windows SDK and WebView2 Evergreen |
+| Windows x64 | Visual Studio C++ x64 build tools with a Windows SDK and WebView2 Evergreen |
 | Ubuntu x64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session |
 | macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. Interactive qualification is pending. |
 
 For the optional browser build, see [Compile the Chromium helper](#compile-the-chromium-helper). A managed System app built from the HTML or Razor template doesn't need the frontend tools once the packages are built.
+
+The Windows native build also needs C++/WinRT headers from the Windows SDK. Restore the locked Windows App SDK packages before compiling the Windows 11 tray integration. At runtime the modern tray menu requires Windows App Runtime 2. Sharpite falls back to the classic menu when that runtime is unavailable and uses the classic menu on Windows 10.
 
 ## Run a sample
 

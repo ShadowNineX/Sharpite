@@ -1,0 +1,219 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.HiDpi;
+using Windows.Win32.UI.WindowsAndMessaging;
+
+namespace Sharpite;
+
+// Only Wake crosses threads. The UI STA owns all HWNDs, COM objects and registrations.
+[SupportedOSPlatform("windows10.0.14393")]
+internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code -- Win32 WNDPROC and CREATESTRUCTW require native pointers.
+{
+    private static readonly Dictionary<int, WindowsFrame> frames = [];
+    private static readonly Dictionary<HWND, WindowsFrame> handles = [];
+    private static readonly HashSet<int> drops = [];
+    private static DPI_AWARENESS_CONTEXT previousDpi;
+    private static volatile nint dispatcher;
+    private static bool initialized, quitting, pumping;
+    private static int theme;
+    private static uint taskbarCreated, taskbarButtonCreated;
+
+    internal static bool Chromium { get; private set; }
+    internal static nint Dispatcher => dispatcher;
+    internal static WindowsFrame? Find(int id) => frames.GetValueOrDefault(id);
+    internal static WindowsFrame? Find(HWND hwnd) => handles.GetValueOrDefault(hwnd);
+    internal static int Emit(int id, int kind, string value = "") => SharpiteApp.WindowsEvent(id, kind, value);
+
+    internal static int Initialize(bool chromium)
+    {
+        if (initialized || PInvoke.OleInitialize().Failed) return 0;
+        initialized = true;
+        Chromium = chromium;
+        quitting = false;
+        try
+        {
+            previousDpi = PInvoke.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            theme = WindowsFrame.ReadTheme();
+            taskbarCreated = PInvoke.RegisterWindowMessage("TaskbarCreated");
+            taskbarButtonCreated = PInvoke.RegisterWindowMessage("TaskbarButtonCreated");
+            fixed (char* name = "SharpiteWindow", title = "")
+            {
+                WNDCLASSW cls = new()
+                {
+                    lpfnWndProc = &WindowProc,
+                    hInstance = (HINSTANCE)PInvoke.GetModuleHandle(default(PCWSTR)),
+                    hCursor = PInvoke.LoadCursor(default(HINSTANCE), new PCWSTR((char*)32512)),
+                    lpszClassName = name
+                };
+                if (!WindowsFrame.RegisterSnapClass() ||
+                    (PInvoke.RegisterClass(&cls) == 0 && Marshal.GetLastPInvokeError() != (int)WIN32_ERROR.ERROR_CLASS_ALREADY_EXISTS)) return 0;
+                // A hidden top-level window receives Explorer and theme broadcasts.
+                dispatcher = (nint)PInvoke.CreateWindowEx(0, name, title, 0, 0, 0, 0, 0, default, default, cls.hInstance, null);
+                return dispatcher == 0 ? 0 : 1;
+            }
+        }
+        finally { if (dispatcher == 0) Shutdown(); }
+    }
+
+    internal static int Create(int id, string title, int width, int height, string url, string initJs,
+        int transparent, int borderless, string profile, TitleBarTheme titleBarTheme)
+    {
+        if (id <= 0 || !initialized || quitting) return 0;
+        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme);
+        if (!frames.TryAdd(id, frame)) return 0;
+        bool created = false;
+        try
+        {
+            if (!frame.Create(title, width, height, Chromium) || !frames.ContainsKey(id)) return 0;
+            if (!Chromium)
+            {
+                if (Parent(id, out int w, out int h) == 0 || Native.sp_webview_attach(id, (nint)frame.Handle,
+                    url, initJs, transparent, borderless, WindowsWebView.ProfileDirectory(profile), w, h) == 0) return 0;
+            }
+            created = true;
+            return 1;
+        }
+        finally
+        {
+            if (!created && frames.Remove(id) && !frame.Handle.IsNull) PInvoke.DestroyWindow(frame.Handle);
+        }
+    }
+
+    internal static nuint Parent(int id, out int width, out int height)
+    {
+        width = height = 0;
+        if (Find(id) is not { } frame || !PInvoke.GetClientRect(frame.Handle, out var r)) return 0;
+        width = r.right - r.left;
+        height = r.bottom - r.top;
+        return (nuint)(nint)frame.Handle;
+    }
+
+    internal static bool SetDrops(int id, bool enable)
+    {
+        if (Find(id) is not { } frame) return false;
+        if (drops.Contains(id) == enable) return true;
+        if (!Chromium && Native.sp_extra_native(id, Feature.Drops, enable ? 1 : 0, "") == 0) return false;
+        if (!WindowsDropTarget.Set(id, frame.Handle, enable))
+        {
+            if (!Chromium) Native.sp_extra_native(id, Feature.Drops, enable ? 0 : 1, "");
+            return false;
+        }
+        if (enable) drops.Add(id);
+        else drops.Remove(id);
+        return true;
+    }
+
+    internal static void Wake()
+    {
+        nint target = dispatcher;
+        if (target != 0) PInvoke.PostMessage((HWND)target, PInvoke.WM_APP + 1, default, default);
+    }
+
+    internal static void Run()
+    {
+        pumping = true;
+        try
+        {
+            if (quitting) return;
+            while (true)
+            {
+                int result = (int)PInvoke.GetMessage(out var msg, default, 0, 0);
+                if (result < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (result == 0) break;
+                HWND root = PInvoke.GetAncestor(msg.hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
+                if (Find(root) is { } frame && (nint)frame.Accelerators != 0 &&
+                    PInvoke.TranslateAccelerator(root, frame.Accelerators, &msg) != 0) continue;
+                PInvoke.TranslateMessage(in msg);
+                PInvoke.DispatchMessage(in msg);
+            }
+        }
+        finally { pumping = false; Shutdown(); }
+    }
+
+    internal static void Quit()
+    {
+        if (quitting || !initialized) return;
+        quitting = true;
+        foreach (var frame in frames.Values.ToArray()) PInvoke.DestroyWindow(frame.Handle);
+        CloseTray();
+        if (pumping) PInvoke.PostQuitMessage(0);
+    }
+
+    internal static void Shutdown()
+    {
+        if (!initialized) return;
+        Quit();
+        var target = (HWND)Interlocked.Exchange(ref dispatcher, 0);
+        if (!target.IsNull) PInvoke.DestroyWindow(target);
+        WindowsIcons.Release();
+        if ((nint)previousDpi != 0) PInvoke.SetThreadDpiAwarenessContext(previousDpi);
+        PInvoke.OleUninitialize();
+        initialized = false;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static LRESULT WindowProc(HWND hwnd, uint msg, WPARAM wp, LPARAM lp)
+    {
+        try
+        {
+            if (msg == PInvoke.WM_NCCREATE)
+            {
+                var id = (int)(nint)((CREATESTRUCTW*)(nint)lp)->lpCreateParams;
+                if (id != 0 && Find(id) is { } created)
+                {
+                    created.Handle = hwnd;
+                    handles.Add(hwnd, created);
+                }
+            }
+            if ((nint)hwnd == dispatcher && Dispatch(msg, wp, lp)) return default;
+            if (Find(hwnd) is { } frame && (frame.HandleMessage(msg, wp, lp) ?? Process(frame, msg, wp)) is { } result)
+                return result;
+        }
+        catch (Exception ex)
+        {
+            // An exception crossing a native window procedure would terminate the process.
+            Console.Error.WriteLine($"Sharpite window message {msg} failed: {ex.Message}");
+            if (msg == PInvoke.WM_NCCREATE) return default;
+        }
+        return PInvoke.DefWindowProc(hwnd, msg, wp, lp);
+    }
+
+    private static LRESULT? Process(WindowsFrame frame, uint msg, WPARAM wp)
+    {
+        int id = frame.Id;
+        if (taskbarButtonCreated != 0 && msg == taskbarButtonCreated) Emit(id, 23);
+        switch (msg)
+        {
+            case PInvoke.WM_MOVE:
+            case PInvoke.WM_SIZE:
+                Emit(id, 15);
+                if (!Chromium && Parent(id, out int width, out int height) != 0)
+                    Native.sp_webview_bounds(id, msg == PInvoke.WM_MOVE ? 1 : 0, width, height);
+                if (msg == PInvoke.WM_SIZE) return (LRESULT)0;
+                break;
+            case PInvoke.WM_SHOWWINDOW:
+            case PInvoke.WM_ACTIVATE:
+                Emit(id, 15);
+                break;
+            case PInvoke.WM_COMMAND:
+                Select(id, (int)((nuint)wp & 0xffff));
+                return (LRESULT)0;
+            case PInvoke.WM_CLOSE:
+                if (quitting || Emit(id, 5) == 0) PInvoke.DestroyWindow(frame.Handle);
+                return (LRESULT)0;
+            case PInvoke.WM_DESTROY:
+                handles.Remove(frame.Handle);
+                frames.Remove(id);
+                if (drops.Remove(id)) WindowsDropTarget.Set(id, frame.Handle, false);
+                if ((nint)frame.Accelerators != 0) PInvoke.DestroyAcceleratorTable(frame.Accelerators);
+                if (!Chromium) Native.sp_webview_detach(id);
+                Emit(id, 6);
+                return (LRESULT)0;
+        }
+        return null;
+    }
+}

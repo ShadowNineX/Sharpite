@@ -55,6 +55,8 @@ internal sealed class ClientEmitter
         ts.Append("""
             export type SystemTheme = 'light' | 'dark' | 'unknown';
             export type TitleBarTheme = 'system' | 'light' | 'dark';
+            export type TaskbarProgressState = 'normal' | 'paused' | 'error';
+            export type SettingValue = null | boolean | number | string | readonly SettingValue[] | { readonly [key: string]: SettingValue };
             export type WindowBackdrop = 'none' | 'blur' | 'mica' | 'acrylic';
             export type NotificationResult = 'submitted' | 'bannerMayBeHidden' | 'unavailable';
             export type FolderDialogOptions = { title?: string; initialDirectory?: string | null };
@@ -182,7 +184,8 @@ internal sealed class ClientEmitter
     private static string Signature(ExportedMethod export, string separator = ": ")
     {
         var parameters = JavaScriptNames.ParameterNames(export.Parameters)
-            .Select(item => item.Name + ": " + TypeScriptTypes.Format(item.Parameter.Type));
+            .Select((item, index) => item.Name + (index >= export.RequiredCount ? "?: " : ": ") +
+                TypeScriptTypes.Format(item.Parameter.Type));
         var arguments = string.Join(", ", parameters);
         return $"({arguments}){separator}Promise<{ResultType(export)}>";
     }

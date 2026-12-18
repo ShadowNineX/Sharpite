@@ -32,7 +32,6 @@ try {
     dotnet build Sharpite.slnx --no-restore -m:1 -p:UseSharedCompilation=false
     if ($Test) {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
-        if ($IsWindows) { pwsh -NoProfile -File ./eng/test-desktop-native.ps1 }
         if ($IsLinux -and $env:DISPLAY) {
             $gtk = (pkg-config --cflags --libs gtk+-3.0).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
             cc -std=c11 tests/native/title-bar-x11.c "-Lartifacts/native/$rid" -lsharpite_native "-Wl,-rpath,$PWD/artifacts/native/$rid" @gtk -o artifacts/title-bar-x11
@@ -60,13 +59,13 @@ try {
         dotnet publish samples/Sharpite.RazorDemo @publish -o artifacts/razor-managed
         dotnet artifacts/razor-managed/Sharpite.RazorDemo.dll --smoke
         $exe = if ($IsWindows) { '.exe' } else { '' }
-        dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -o artifacts/demo-aot
+        dotnet publish samples/Sharpite.Demo @publish -r $rid -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -o artifacts/demo-aot
         if ($IsWindows) {
             & ./eng/test-snap.ps1 -Executable ./artifacts/demo-aot/Sharpite.Demo.exe
         } else {
             & "./artifacts/demo-aot/Sharpite.Demo$exe" --smoke --no-tray
         }
-        dotnet publish samples/Sharpite.ViteDemo @publish -r $rid -p:PublishAot=true -p:SharpiteObfuscateJavaScript=true -p:SharpiteMinifyHtmlCss=true -o artifacts/vite-aot
+        dotnet publish samples/Sharpite.ViteDemo @publish -r $rid -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -p:SharpiteObfuscateJavaScript=true -p:SharpiteMinifyHtmlCss=true -o artifacts/vite-aot
         & "./artifacts/vite-aot/Sharpite.ViteDemo$exe" --smoke
         foreach ($demo in 'Sharpite.RazorDemo', 'Sharpite.RazorInteropDemo') {
             $output = "artifacts/razor-aot/$demo"

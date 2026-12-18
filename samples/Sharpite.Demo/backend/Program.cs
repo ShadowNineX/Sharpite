@@ -17,6 +17,12 @@ if (args.Contains("--smoke"))
         .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle | DesktopAccess.WindowManagement | DesktopAccess.Paths)
         .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })
             .Separator().Checkbox("Checked", true, _ => { }).Disabled("Disabled"))));
+if (args.Contains("--smoke") && args.Contains("--test-shell") && OperatingSystem.IsWindows())
+{
+    builder.MainWindow(window => window.AllowDesktop(DesktopAccess.Taskbar | DesktopAccess.AppActions));
+    if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+        builder.UseAppActions(tasks => tasks.Item("new", "New document").Item("open", "Open document"));
+}
 if (args.Contains("--transparent"))
     builder.MainWindow(window => window.TransparentBackground().Navigate("/?transparent"));
 builder.Services.AddSingleton<DemoService>();
@@ -88,10 +94,11 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
 
     /// <summary>Format a greeting for the name entered on the page.</summary>
     /// <param name="name">Name from the form.</param>
+    /// <param name="ending">Optional punctuation. Pass null to leave it off.</param>
     /// <returns>A greeting with surrounding whitespace removed from the name.</returns>
     [JsFunction, JsThrows<GreetingError>]
-    public static string Greet(string name) => string.IsNullOrWhiteSpace(name)
-        ? throw new GreetingError() : $"Hello, {name.Trim()}!";
+    public static string Greet(string name, string? ending = "!") => string.IsNullOrWhiteSpace(name)
+        ? throw new GreetingError() : $"Hello, {name.Trim()}{ending}";
 
     /// <summary>Check whether the app was launched for the automated round trip.</summary>
     [JsFunction]

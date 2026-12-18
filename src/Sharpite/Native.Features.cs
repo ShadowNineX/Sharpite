@@ -2,11 +2,15 @@ using System.Runtime.InteropServices;
 
 namespace Sharpite;
 
-internal enum Feature { Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData, TitleBarTheme }
+internal enum Feature
+{
+    Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData, TitleBarTheme,
+    ProgressPaused, ProgressError, AppActions
+}
 
 internal static partial class Native
 {
-    internal const int AbiVersion = 4;
+    internal const int AbiVersion = 6;
 
     internal static void EnsureCompatible(Func<int> version)
     {
@@ -22,15 +26,17 @@ internal static partial class Native
     }
 
     [LibraryImport(Library)] internal static partial int sp_abi_version();
-    [LibraryImport(Library)] internal static partial int sp_theme();
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_app_icon_file(string path);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_hotkey(int index, int modifiers, string? key);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_startup(string shortcut, string target, int enable);
+    [LibraryImport(Library, EntryPoint = "sp_theme")] private static partial int sp_theme_native();
+    internal static int sp_theme() => Windows ? WindowsFrame.ReadTheme() : sp_theme_native();
+    [LibraryImport(Library, EntryPoint = "sp_app_icon_file", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_app_icon_file_native(string path);
+    internal static int sp_app_icon_file(string path) => Windows ? WindowsIcons.UseFile(path) : sp_app_icon_file_native(path);
+    internal static int sp_hotkey(int index, int modifiers, string? key) => OperatingSystem.IsWindowsVersionAtLeast(10)
+        ? WindowsShortcuts.Set(index, modifiers, key) : OperatingSystem.IsWindows() ? 0 : sp_hotkey_native(index, modifiers, key);
+    [LibraryImport(Library, EntryPoint = "sp_hotkey", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_hotkey_native(int index, int modifiers, string? key);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_context_menu(int id, string menu);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int sp_extra(int id, Feature feature, int value, string text);
+    [LibraryImport(Library, EntryPoint = "sp_extra", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_extra_native(int id, Feature feature, int value, string text);
 }

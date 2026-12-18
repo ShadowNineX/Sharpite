@@ -120,6 +120,8 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 
     internal static DisplayInfo[] Displays(int id)
     {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return WindowsDisplays.Get(id);
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows 10 version 1607 or later is required.");
         List<DisplayInfo> result = [];
         var handle = GCHandle.Alloc(result);
         try

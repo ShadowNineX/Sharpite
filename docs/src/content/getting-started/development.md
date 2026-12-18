@@ -96,6 +96,24 @@ dotnet run
 - Both the HTML and Vite starters know where to find the declarations. Hover over `greet` in an editor with JavaScript or TypeScript support to see the C# summary and parameter documentation. Import from `/sharpite/bindings.js` in HTML or `@sharpite/bindings` in Vite.
 - [Development tools](../reference/tooling.md) covers `sharpite doctor`, automatic binding refresh, `sharpite bindings --watch` and compiler diagnostics. Doctor checks SDK selection, webview prerequisites and the project frontend.
 
+## Configure the app host
+
+`SharpiteBuilder` implements `IHostApplicationBuilder`. Its `Services`, `Configuration`, `Logging`, `Environment` and `Metrics` properties share the application's host. Default configuration includes `appsettings.json` and environment-specific settings when present. Ensure those files are included in your app output when you need them.
+
+Register dependencies fluently with `ConfigureServices`, or add them directly to `builder.Services`. Registration alone does not expose a service to a page. Use `Expose<T>()` separately when the page needs its generated contract.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Sharpite;
+
+var builder = SharpiteApp.CreateBuilder(args)
+    .ConfigureServices(services => services.AddSingleton<MyService>());
+using var app = builder.Build();
+app.Run();
+```
+
+The host starts registered hosted services when the primary desktop app runs and stops them when its event loop exits. Dispose the app after `Run` returns to release the service provider. Building and disposing an app without running it does not start hosted services. The arguments supplied to `CreateBuilder` are reserved for app activation and are not implicitly added to host configuration.
+
 ## Register a service
 
 Use a service to group related methods or inject dependencies through a constructor. For a standalone helper, the starter's `[JsFunction]` is enough. [Compare the two approaches](../frontend/bindings.md#choose-between-jsfunction-and-expose).

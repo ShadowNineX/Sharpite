@@ -11,7 +11,10 @@ namespace Sharpite;
 internal static partial class Native
 {
     [LibraryImport(Library)] internal static partial int sp_chromium_mode();
-    [LibraryImport(Library)] internal static partial nuint sp_chromium_parent(int id, out int width, out int height);
+    [LibraryImport(Library, EntryPoint = "sp_chromium_parent")]
+    private static partial nuint sp_chromium_parent_native(int id, out int width, out int height);
+    internal static nuint sp_chromium_parent(int id, out int width, out int height) => Windows
+        ? WindowsHost.Parent(id, out width, out height) : sp_chromium_parent_native(id, out width, out height);
 }
 
 [JsonSerializable(typeof(ChromiumWindow))]
@@ -45,7 +48,7 @@ internal sealed class ChromiumHost : IDisposable
         if (!File.Exists(file))
             throw new InvalidOperationException($"Missing the Sharpite Chromium runtime. Install Sharpite.Chromium.{RuntimeInformation.RuntimeIdentifier} " +
                 "at the same version as Sharpite and set SharpiteBundleChromium=true.");
-        if (Native.sp_chromium_mode() == 0)
+        if (OperatingSystem.IsLinux() && Native.sp_chromium_mode() == 0)
             throw new PlatformNotSupportedException("Chromium cannot attach to this desktop. Linux requires X11 or XWayland.");
         return file;
     }

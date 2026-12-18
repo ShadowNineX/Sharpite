@@ -6,17 +6,33 @@ namespace Sharpite;
 
 public sealed partial class SharpiteApp
 {
+    internal static int WindowsEvent(int id, int kind, string value)
+    {
+        try { return current?.HandleEvent(id, kind, value, "") ?? 0; }
+        catch (Exception error)
+        {
+            current?.Report(new($"callback {kind}", error.Message, Exception: error));
+            return 0;
+        }
+    }
+
     // The native ABI needs unmanaged function pointers. Callbacks copy data before returning.
     private static unsafe class NativeCallbacks // sonda-ignore: cs/unsafe-code
     {
-        internal static int Initialize() => Native.sp_init(&OnEvent, &OnAsset);
+        internal static int Initialize(bool chromium)
+        {
+            if (!OperatingSystem.IsWindows()) return Native.sp_init(&OnEvent, &OnAsset);
+            if (!Native.Windows) throw new PlatformNotSupportedException("Windows 10 version 1607 or later is required.");
+            if (!chromium && Native.sp_init(&OnEvent, &OnAsset) == 0) return 0;
+            return WindowsHost.Initialize(chromium);
+        }
 
         internal static void SetAppIcon()
         {
-            if (OperatingSystem.IsWindows())
+            if (Native.Windows)
             {
                 // With UseAppHost=false the icon belongs to the entry DLL.
-                Native.sp_app_icon(Environment.GetCommandLineArgs()[0], null, 0);
+                WindowsIcons.Load(Environment.GetCommandLineArgs()[0]);
                 return;
             }
 

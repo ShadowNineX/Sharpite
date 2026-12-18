@@ -20,6 +20,79 @@ static NSString *str(const char *s) {
 static int emit(int i, int k, NSString *v, NSString *s) {
   return events ? events(i, k, v.UTF8String, s.UTF8String) : 0;
 }
+@interface SPDockView : NSView
+@property int progress;
+@property int state;
+@property CGFloat phase;
+@end
+@implementation SPDockView
+- (void)drawRect:(NSRect)dirty {
+  (void)dirty;
+  [NSApp.applicationIconImage drawInRect:self.bounds];
+  NSRect bar = NSMakeRect(self.bounds.size.width * .1, self.bounds.size.height * .08,
+                          self.bounds.size.width * .8, self.bounds.size.height * .1);
+  [[NSColor colorWithWhite:0 alpha:.75] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:bar.size.height / 2 yRadius:bar.size.height / 2] fill];
+  bar = NSInsetRect(bar, 2, 2);
+  if (self.progress < 0) {
+    CGFloat width = bar.size.width;
+    bar.size.width *= .35;
+    bar.origin.x += (width - bar.size.width) * self.phase;
+  } else {
+    bar.size.width *= self.progress / 100.0;
+  }
+  [(self.state == 2 ? NSColor.systemRedColor : self.state == 1 ? NSColor.systemOrangeColor : NSColor.systemBlueColor) setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:bar.size.height / 2 yRadius:bar.size.height / 2] fill];
+}
+@end
+@interface SPDockDelegate : NSObject <NSApplicationDelegate>
+@property(nonatomic, weak) id<NSApplicationDelegate> previous;
+@property(nonatomic, strong) NSMenu *menu;
+@end
+@implementation SPDockDelegate
+- (NSMenu *)applicationDockMenu:(NSApplication *)sender {
+  if (self.menu) return self.menu;
+  if ([self.previous respondsToSelector:@selector(applicationDockMenu:)])
+    return [self.previous applicationDockMenu:sender];
+  return nil;
+}
+- (void)action:(NSMenuItem *)item { if (!quitting) emit(0, SP_APP_ACTION, item.representedObject, nil); }
+- (BOOL)respondsToSelector:(SEL)selector { return [super respondsToSelector:selector] || [self.previous respondsToSelector:selector]; }
+- (id)forwardingTargetForSelector:(SEL)selector { return [self.previous respondsToSelector:selector] ? self.previous : [super forwardingTargetForSelector:selector]; }
+@end
+static SPDockDelegate *dockDelegate;
+static SPDockView *dockView;
+static NSView *previousDockView;
+static NSTimer *dockTimer;
+static void stopDockTimer(void) {
+  [dockTimer invalidate];
+  dockTimer = nil;
+}
+static int setDockActions(const char *text) {
+  NSString *input = text ? [NSString stringWithUTF8String:text] : @"";
+  if (!input) return 0;
+  NSMenu *menu = [NSMenu new];
+  NSArray<NSString *> *lines = input.length ? [input componentsSeparatedByString:@"\n"] : @[];
+  if (lines.count > 10) return 0;
+  NSCharacterSet *invalidId = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"] invertedSet];
+  NSMutableSet<NSString *> *ids = [NSMutableSet set];
+  for (NSString *line in lines) {
+    NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
+    if (parts.count != 2) return 0;
+    NSString *ident = parts[0], *title = parts[1];
+    if (!ident.length || ident.length > 64 || [ident rangeOfCharacterFromSet:invalidId].location != NSNotFound ||
+        !title.length || title.length > 128 || [title rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        ![title isEqualToString:[title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]] ||
+        [ids containsObject:ident]) return 0;
+    [ids addObject:ident];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(action:) keyEquivalent:@""];
+    item.target = dockDelegate;
+    item.representedObject = ident;
+    [menu addItem:item];
+  }
+  dockDelegate.menu = menu.numberOfItems ? menu : nil;
+  return 1;
+}
 static BOOL local(NSURL *u) {
   return [u.scheme.lowercaseString isEqualToString:@"sharpite"] &&
          [u.host.lowercaseString isEqualToString:@"localhost"];
@@ -352,6 +425,9 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
   assets = a;
   windows = [NSMutableDictionary new];
   [NSApplication sharedApplication];
+  dockDelegate = [SPDockDelegate new];
+  dockDelegate.previous = NSApp.delegate;
+  NSApp.delegate = dockDelegate;
   [NSDistributedNotificationCenter.defaultCenter
       addObserverForName:@"AppleInterfaceThemeChangedNotification"
                   object:nil
@@ -523,6 +599,16 @@ SP void sp_wake(void) {
 }
 SP void sp_quit(void) {
   quitting = YES;
+  stopDockTimer();
+  if (dockView) {
+    NSApp.dockTile.contentView = previousDockView;
+    [NSApp.dockTile display];
+    dockView = nil;
+    previousDockView = nil;
+  }
+  if (NSApp.delegate == dockDelegate)
+    NSApp.delegate = dockDelegate.previous;
+  dockDelegate = nil;
   [NSAppleEventManager.sharedAppleEventManager
       removeEventHandlerForEventClass:kInternetEventClass
                            andEventID:kAEGetURL];
@@ -883,6 +969,45 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
   if (!w)
     return 0;
   switch (kind) {
+  case SP_APP_ACTIONS:
+    return setDockActions(text);
+  case SP_PROGRESS:
+  case SP_PROGRESS_PAUSED:
+  case SP_PROGRESS_ERROR:
+    if ((kind == SP_PROGRESS && (a < -2 || a > 100)) ||
+        (kind != SP_PROGRESS && (a < 0 || a > 100)))
+      return 0;
+    if (kind == SP_PROGRESS && a == -1) {
+      stopDockTimer();
+      if (dockView) {
+        NSApp.dockTile.contentView = previousDockView;
+        dockView = nil;
+        previousDockView = nil;
+        [NSApp.dockTile display];
+      }
+      return 1;
+    }
+    if (!dockView) {
+      previousDockView = NSApp.dockTile.contentView;
+      dockView = [[SPDockView alloc] initWithFrame:NSMakeRect(0, 0, NSApp.dockTile.size.width, NSApp.dockTile.size.height)];
+      NSApp.dockTile.contentView = dockView;
+    }
+    dockView.progress = a;
+    dockView.state = kind == SP_PROGRESS_ERROR ? 2 : kind == SP_PROGRESS_PAUSED ? 1 : 0;
+    if (a == -2 && !dockTimer) {
+      dockTimer = [NSTimer scheduledTimerWithTimeInterval:.05 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        dockView.phase += .025;
+        if (dockView.phase > 1) dockView.phase = 0;
+        [dockView setNeedsDisplay:YES];
+        [NSApp.dockTile display];
+      }];
+    } else if (a != -2) {
+      stopDockTimer();
+    }
+    [dockView setNeedsDisplay:YES];
+    [NSApp.dockTile display];
+    return 1;
   case SP_TITLE_BAR_THEME:
     return setTitleBarTheme(w.window, a);
   case SP_DROPS:

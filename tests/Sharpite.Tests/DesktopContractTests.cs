@@ -30,6 +30,8 @@ public sealed class DesktopContractTests
     [InlineData(DesktopAccess.Shortcuts, "shortcuts")]
     [InlineData(DesktopAccess.Menus, "menus")]
     [InlineData(DesktopAccess.Taskbar, "taskbar")]
+    [InlineData(DesktopAccess.AppActions, "appActions")]
+    [InlineData(DesktopAccess.Settings, "settings")]
     [InlineData(DesktopAccess.WebViewData, "storage")]
     [InlineData(DesktopAccess.DevTools, "devTools")]
     [InlineData(DesktopAccess.Startup, "startup")]

@@ -74,7 +74,8 @@ internal static class ContractValidator
             "any" or "bigint" or "boolean" or "never" or "number" or "object" or "string" or "symbol" or "undefined" or "unknown" or
             "globalThis" or "then" or "__proto__" or "events" or "requests" or "desktop" or
             "WindowState" or "AppInfo" or "DesktopPaths" or "DisplayInfo" or
-            "SystemTheme" or "TitleBarTheme" or "WindowBackdrop" or "NotificationResult" or "MenuItem" or
+            "SystemTheme" or "TitleBarTheme" or "TaskbarProgressState" or "SettingValue" or
+            "WindowBackdrop" or "NotificationResult" or "MenuItem" or
             "FileDialogOptions" or "FolderDialogOptions" ||
         name.TrimEnd('_') == "sharpiteDesktop";
 

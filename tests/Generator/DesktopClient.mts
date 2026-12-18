@@ -85,7 +85,18 @@ const examples = {
       { separator: true }, { label: 'Locked', disabled: true }] }]], null],
     onSelected: ['menus.selected', 'wrap'],
   },
-  taskbar: { setProgress: [[37], null], setBadge: [['9+'], null], flash: [[false], null] },
+  taskbar: {
+    setProgress: [[37, 'paused'], null], setIndeterminateProgress: noArgs, clearProgress: noArgs,
+    setBadge: [['9+'], null], flash: [[false], null],
+  },
+  appActions: {
+    list: [[], ['compose', 'open']], getInitial: [[], 'compose'],
+    setVisible: [[['open']], null], onInvoked: ['appActions.invoked', 'open'],
+  },
+  settings: {
+    read: [['prefs'], { large: true }], write: [['prefs', { large: false, sizes: [1, 2] }], null],
+    remove: [['prefs'], true], clear: noArgs,
+  },
   storage: { getProfile: [[], 'profile-A'], clear: [['cookies'], null] },
   devTools: { open: noArgs },
   startup: { isEnabled: [[], false], setEnabled: [[false], true] },

@@ -47,8 +47,8 @@ interface PendingCall {
   const requests = new Map<string, Callback>();
   let nextId = 0;
   let razor: ((value: string) => void) | undefined;
-  const post = (kind: string, name: string, data?: unknown, id = 0) =>
-    send(JSON.stringify({ kind, name, data, id, documentId, secret }));
+  const post = (kind: string, name: string, data?: unknown, id = 0, omitted?: string) =>
+    send(JSON.stringify({ kind, name, data, id, documentId, secret, omitted }));
   const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win')))) : undefined;
   if (SHARPITE_TRACE) {
     const report = (message: string) => post("clientError", "", message.slice(0, 2048));
@@ -130,7 +130,11 @@ interface PendingCall {
           post("cancel", name, null, id);
         }, 30000);
         pending.set(id, { name, resolve, reject, timer });
-        try { post("invoke", name, args, id); }
+        try {
+          // JSON.stringify converts skipped positions to null. Preserve explicit null separately.
+          const omitted = args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
+          post("invoke", name, args, id, omitted);
+        }
         catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
       });
     },

@@ -40,3 +40,24 @@ var plist = DeepLinkManifest.MacOS("myapp");
 ## Handle links in a page
 
 Local windows granted `DesktopAccess.Activation` can read `desktop.activation.getInitialArguments()` and `getInitialDeepLinks()`. Use `onActivated` and `onDeepLink` for subsequent launches. Up to 128 events per kind are buffered while a granted window waits for a listener. The buffer expires with the document.
+
+## Application actions
+
+Register actions to populate Windows Jump List tasks and the macOS Dock menu. Use a stable app identity and single-instance forwarding so a Windows task can reach the running instance.
+
+```csharp
+var builder = SharpiteApp.CreateBuilder(args)
+    .Identity("org.example.myapp", "My App")
+    .UseSingleInstance()
+    .UseAppActions(actions => actions
+        .Item("new", "New document", app => Console.WriteLine("New document"))
+        .Item("open", "Open document"));
+
+using var app = builder.Build();
+app.AppActionInvoked += id => Console.WriteLine(id);
+app.Run();
+```
+
+Register up to ten unique, case-sensitive IDs. An ID contains at most 64 ASCII letters, digits, hyphens or underscores. Labels are single-line and at most 128 characters. `InitialAppAction` reports a recognized action that launched the process. The optional callback runs for a recognized initial or later action. `AppActionInvoked` reports later actions. Treat launch arguments as untrusted input and validate any data your handler uses.
+
+`SetVisibleAppActionsAsync` replaces the visible tasks with a subset of registered IDs in the requested order. Passing no IDs clears the menu. A trusted local page can use `DesktopAccess.AppActions` with `desktop.appActions.list()`, `getInitial()`, `setVisible(ids)` and `onInvoked(callback)`. The page can choose only among actions registered by the host. A remote page cannot receive this grant.

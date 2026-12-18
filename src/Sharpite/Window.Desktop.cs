@@ -66,7 +66,7 @@ public sealed partial class Window
         app.Post(() =>
         {
             changeQueued = false;
-            if (Native.sp_inspect(Id, out var info) == 0) return;
+            if (!TryInspect(out var info)) return;
             var state = Snapshot(info);
             if (state == lastState) return;
             lastState = state;
@@ -92,7 +92,14 @@ public sealed partial class Window
         app.Chromium is null ? i.CanBack != 0 : (browserHistory & 1) != 0,
         app.Chromium is null ? i.CanForward != 0 : (browserHistory & 2) != 0);
 
-    private WindowState Inspect() => Native.sp_inspect(Id, out var i) == 0
+    private bool TryInspect(out NativeWindowInfo info)
+    {
+        if (Native.sp_inspect(Id, out info) == 0) return false;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return WindowsWindow.Inspect(Id, ref info);
+        return !OperatingSystem.IsWindows();
+    }
+
+    private WindowState Inspect() => !TryInspect(out var i)
         ? throw new InvalidOperationException("The window is no longer available.") : Snapshot(i);
 
     /// <summary>Reads the current native window and webview state on the UI thread.</summary>
@@ -110,6 +117,16 @@ public sealed partial class Window
                 _ => BrowserCommand.Print
             }, Id, a);
             if (command == WindowControl.Zoom) browserZoom = a;
+        }
+        else if (OperatingSystem.IsWindows() && command is >= WindowControl.Title and <= WindowControl.Topmost)
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393) || !WindowsWindow.Control(Id, command, a, b, text))
+                throw new InvalidOperationException($"Window operation '{command}' is unavailable.");
+        }
+        else if (Native.Windows && command is >= WindowControl.Resizable and <= WindowControl.MaxSize)
+        {
+            if (WindowsHost.Find(Id)?.Control(command, a, b) != true)
+                throw new InvalidOperationException($"Window operation '{command}' is unavailable.");
         }
         else if (Native.sp_control(Id, command, a, b, text) == 0)
             throw new InvalidOperationException($"Window operation '{command}' is unavailable.");

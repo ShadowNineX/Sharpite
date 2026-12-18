@@ -1,10 +1,14 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Diagnostics.Metrics;
 
 namespace Sharpite;
 
 /// <summary>Configures services, windows, and desktop features before building an app.</summary>
-public sealed partial class SharpiteBuilder
+public sealed partial class SharpiteBuilder : IHostApplicationBuilder
 {
     internal readonly HashSet<Type> Exports = [];
     internal readonly Dictionary<string, WindowOptions> Definitions = new(StringComparer.Ordinal)
@@ -14,7 +18,50 @@ public sealed partial class SharpiteBuilder
     internal TrayOptions? Tray;
     internal Func<Window, IComponentHost>? ComponentFactory;
     /// <summary>Gets the app service registrations. Registration alone does not expose a service to JavaScript.</summary>
-    public IServiceCollection Services { get; } = new ServiceCollection();
+    public IServiceCollection Services => Host.Services;
+    /// <summary>Gets the underlying application host builder for configuration and logging.</summary>
+    public IHostApplicationBuilder Host => host;
+    private readonly HostApplicationBuilder host;
+
+    /// <summary>Creates a builder using the process arguments for activation.</summary>
+    public SharpiteBuilder() : this(null) { }
+
+    internal SharpiteBuilder(string[]? args)
+    {
+        Arguments = args?.ToArray() ?? System.Environment.GetCommandLineArgs().Skip(1).ToArray();
+        host = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        host.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions { ValidateScopes = true }));
+    }
+
+    /// <summary>Gets the host configuration.</summary>
+    public ConfigurationManager Configuration => host.Configuration;
+    IConfigurationManager IHostApplicationBuilder.Configuration => Configuration;
+    /// <summary>Gets the host environment.</summary>
+    public IHostEnvironment Environment => host.Environment;
+    /// <summary>Gets the logging configuration.</summary>
+    public ILoggingBuilder Logging => host.Logging;
+    /// <summary>Gets the metrics configuration.</summary>
+    public IMetricsBuilder Metrics => host.Metrics;
+    /// <summary>Gets properties shared with host configuration callbacks.</summary>
+    public IDictionary<object, object> Properties => ((IHostApplicationBuilder)host).Properties;
+    /// <summary>Configures a custom dependency injection container.</summary>
+    /// <typeparam name="TContainerBuilder">The container builder type.</typeparam>
+    /// <param name="factory">The service provider factory.</param>
+    /// <param name="configure">Optional container configuration.</param>
+    public void ConfigureContainer<TContainerBuilder>(IServiceProviderFactory<TContainerBuilder> factory, Action<TContainerBuilder>? configure = null) where TContainerBuilder : notnull =>
+        host.ConfigureContainer(factory, configure);
+
+    /// <summary>Configures registrations in the shared application service collection.</summary>
+    /// <param name="configure">The service registration callback.</param>
+    /// <returns>This builder.</returns>
+    public SharpiteBuilder ConfigureServices(Action<IServiceCollection> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(Services);
+        return this;
+    }
+
+    internal IHost BuildHost() => host.Build();
     /// <summary>Exposes the generated public contract of a registered service to permitted documents.</summary>
     /// <typeparam name="T">The registered service contract type.</typeparam>
     /// <returns>This builder.</returns>

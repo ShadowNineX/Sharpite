@@ -62,6 +62,9 @@ async function checkRoundTrip() {
     document.querySelector("form").requestSubmit();
   });
   const current = await desktop.window.getState();
+  if (await greet("Demo") !== "Hello, Demo!" || await greet("Demo", undefined) !== "Hello, Demo!" ||
+      await greet("Demo", null) !== "Hello, Demo" || await greet("Demo", ".") !== "Hello, Demo.")
+    throw new Error("Optional binding arguments did not round trip");
   if (current.name !== "main" || current.width <= 0 || current.height <= 0) throw new Error("Missing window state");
   const displays = await desktop.screen.getDisplays();
   if (!displays.some(d => d.bounds.width > 0 && d.scalePercent > 0)) throw new Error("Missing display");
@@ -82,6 +85,21 @@ async function checkRoundTrip() {
   }
   const args = await desktop.activation.getInitialArguments();
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
+  if (args.includes("--test-shell")) {
+    await desktop.taskbar.setIndeterminateProgress();
+    await desktop.taskbar.setProgress(20);
+    await desktop.taskbar.setProgress(40, "paused");
+    await desktop.taskbar.setProgress(80, "error");
+    await desktop.taskbar.setBadge("2");
+    await desktop.taskbar.clearProgress();
+    await desktop.taskbar.setBadge("");
+    const tasks = await desktop.appActions.list();
+    if (tasks.length) {
+      if (tasks.join(",") !== "new,open") throw new Error("Jump List actions missing");
+      await desktop.appActions.setVisible(["open"]);
+      await desktop.appActions.setVisible([]);
+    }
+  }
   if (!args.includes("--borderless") && (info.platform === "windows" || args.includes("--chromium"))) {
     for (const theme of ["light", "dark", "system"]) await desktop.window.setTitleBarTheme(theme);
   }

@@ -113,6 +113,9 @@ jobs:
       - name: Exercise clipboard on the disposable Windows runner
         if: runner.os == 'Windows'
         run: dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard --test-notification
+      - name: Exercise taskbar and Jump List actions under Native AOT
+        if: runner.os == 'Windows'
+        run: ./artifacts/demo-aot/Sharpite.Demo.exe --smoke --no-tray --test-shell
       - name: Exercise clipboard on an isolated Linux display
         if: runner.os == 'Linux'
         env:

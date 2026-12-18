@@ -1,6 +1,7 @@
 #pragma once
 // Shared by the C++, Objective-C and C system webview adapters.
 #include <stdint.h>
+#include <stddef.h>
 #if defined(_WIN32)
 #define SP __declspec(dllexport)
 #else
@@ -41,15 +42,18 @@ enum sp_event_kind {
   SP_HOTKEY = 18, // id=0, value=registration index in decimal
   SP_PROCESS_LOST = 19, // id=window, value=diagnostic; host decides recovery
   SP_CONTEXT = 20, // id=window, value=menu item index in decimal
-  SP_OPEN_URL = 21 // id=0, value=macOS application URL
+  SP_OPEN_URL = 21, // id=0, value=macOS application URL
+  SP_APP_ACTION = 22, // id=0, value=registered Dock command ID
+  SP_TASKBAR_READY = 23 // restore cached shell state after Explorer restarts
 };
-#define SP_ABI_VERSION 4
+#define SP_ABI_VERSION 6
 SP int sp_abi_version(void);
-#if defined(_WIN32) || defined(__linux__)
+#if defined(__linux__)
 // Select a native container without initializing the system webview.
 SP int sp_chromium_mode(void);
 SP uintptr_t sp_chromium_parent(int id, int *width, int *height);
 #endif
+#ifndef _WIN32
 SP int sp_theme(void); // 1 dark, 0 light, -1 unavailable
 // Modifiers: Alt 1, Control 2, Shift 4, Super/Win 8. Key = single ASCII A-Z/0-9 or F1..F24.
 SP int sp_hotkey(int index, int modifiers, const char *key); // NULL key unregisters
@@ -57,6 +61,7 @@ SP int sp_hotkey(int index, int modifiers, const char *key); // NULL key unregis
 // Flags: 1 separator, 2 submenu, 4 checkbox, 8 checked, 16 disabled.
 // Index = 0-based row including separators and submenu roots. Plain label rows accepted for compatibility.
 SP int sp_context_menu(int id, const char *menu); // popup at cursor; command = SP_CONTEXT
+#endif
 enum sp_extra_kind {
   SP_DROPS = 1, // a: enable
   SP_PROGRESS, // a: -1 none, -2 indeterminate, 0..100 percent
@@ -65,25 +70,37 @@ enum sp_extra_kind {
   SP_BACKDROP, // a: 0 none, 1 blur, 2 mica, 3 acrylic
   SP_DEVTOOLS, // a: 1 open, 0 close
   SP_CLEAR_DATA, // a: 1 cache, 2 cookies, 3 both
-  SP_TITLE_BAR_THEME // a: sp_title_bar_theme
+  SP_TITLE_BAR_THEME, // a: sp_title_bar_theme
+  SP_PROGRESS_PAUSED, SP_PROGRESS_ERROR, // a: 0..100 percent
+  SP_APP_ACTIONS // text: ID TAB title rows separated by LF, empty clears
 };
 enum sp_title_bar_theme { SP_THEME_SYSTEM, SP_THEME_LIGHT, SP_THEME_DARK };
 SP int sp_extra(int id, int kind, int a, const char *text); // 1 accepted, 0 unavailable
 SP int sp_init(sp_event_fn event_cb,
                sp_asset_fn asset_cb); // 1 success, 0 failure
-// Before creating windows. Windows uses the entry PE's icon group, GTK and
-// AppKit decode the embedded image. Neither input is retained.
+#ifdef _WIN32
+// The managed host owns the parent window and its UI thread.
+SP int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
+                         const wchar_t *script, int transparent, int borderless,
+                         const wchar_t *folder, int width, int height);
+SP void sp_webview_bounds(int id, int moved, int width, int height);
+SP void sp_webview_detach(int id);
+#else
+// GTK and AppKit decode the embedded image. Neither input is retained.
 SP void sp_app_icon(const char *entry_path, const void *image, int length);
-SP int sp_app_icon_file(const char *path); // absolute .ico (Windows) or .png
+SP int sp_app_icon_file(const char *path); // absolute .png
 // Show the window and inject init_js at document start. Returns 1 on success.
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
                         int borderless, const char *profile, int title_bar_theme);
+#endif
 enum sp_window_command {
   SP_DRAG = 1, SP_MINIMIZE = 2, SP_MAXIMIZE = 3, SP_RESTORE = 4,
   SP_TOGGLE_MAXIMIZE = 5
 };
+#ifndef _WIN32
 SP void sp_window_action(int id, int action);
+#endif
 // Logical window sizes. Screen positions use the platform desktop coordinate
 // space (physical pixels on Windows). Booleans are 0 or 1. Zoom is percent.
 enum sp_control_kind {
@@ -104,6 +121,7 @@ typedef struct sp_display_info {
 } sp_display_info;
 typedef void (*sp_display_fn)(void *ctx, const char *name, const sp_display_info *info);
 // Reports each display synchronously, in desktop coordinates.
+#ifndef _WIN32
 SP int sp_displays(int id, void *ctx, sp_display_fn reply);
 // Synchronous replies. One 200 per path/text (UTF-8), 204 for cancel/no
 // text, 500 for failure. Alert and confirm use text as the dialog body,
@@ -120,12 +138,6 @@ SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
 SP void sp_clipboard_read(void *ctx, sp_reply_fn reply);
 SP int sp_clipboard_write(const char *text); // NULL clears the clipboard
 SP int sp_open_url(const char *url); // absolute http(s) URL checked by host
-#ifdef _WIN32
-// Startup link owned by target. Enable 1 creates, 0 removes, -1 queries.
-SP int sp_startup(const char *shortcut, const char *target, int enable);
-// Physical client pixels. An empty rectangle removes the native hit target.
-SP void sp_maximize_region(int id, int left, int top, int right, int bottom,
-                           int toggle);
 #endif
 // Only serve https://sharpite.localhost/ on Windows; sharpite://localhost/ on
 // Mac and Linux. JS -> host string via window.chrome.webview.postMessage(str)
@@ -133,30 +145,36 @@ SP void sp_maximize_region(int id, int left, int top, int right, int bottom,
 // globalThis.__sharpiteReceive(JSON-escaped string) in main frame; Windows may
 // instead use PostWebMessageAsString.
 SP void sp_send(int id, const char *message);
+#ifndef _WIN32
 SP void sp_run(void);    // returns after sp_quit
 SP void sp_wake(void);   // THREAD SAFE: enqueue SP_WAKE onto UI
 SP void sp_quit(void);   // force close all and exit loop, bypass SP_CLOSING
+#endif
+SP void sp_reload(int id);
+#ifndef _WIN32
 SP void sp_show(int id); // restore + focus
 SP void sp_hide(int id);
 SP void sp_close(int id);
-SP void sp_reload(int id);
 SP int
 sp_tray(const char *tooltip, const char *icon_path,
         const char *menu); // 1 if available. empty icon=app default. menu = LF
                            // separated labels; '-' = separator. indexes zero
                            // based including separators. No auto items.
 SP int sp_menu(int id, const char *menu); // same labels, attach window menu
+#endif
 // Submission status only. The desktop controls banner visibility.
 enum sp_notification_result {
   SP_NOTIFICATION_UNAVAILABLE = 0,
   SP_NOTIFICATION_SUBMITTED = 1,
   SP_NOTIFICATION_QUIET = 2
 };
+#ifndef _WIN32
 SP int sp_notify(const char *title, const char *body);
 SP void sp_alert(int id, const char *title, const char *body);
 SP void sp_pick_file(
     int id, void *ctx,
     sp_reply_fn reply); // sync modal reply 200 UTF8 path, 204 cancelled
+#endif
 #ifdef __cplusplus
 }
 #endif

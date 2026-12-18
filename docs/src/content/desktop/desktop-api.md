@@ -177,7 +177,9 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `Activation` | `activation.getInitialArguments()`, `getInitialDeepLinks()`, `onActivated(fn)`, `onDeepLink(fn)` | [Single instance and protocol registration](activation.md). Arguments may contain sensitive data. |
 | `Menus` | `menus.popup(items)`, `menus.onSelected(fn)` | `window.ShowContextMenuAsync(menu => …)`. A submenu has children. A selectable row has an ID. Cancellation emits no selection. |
 | `Shortcuts` | `shortcuts.register(combo)`, `unregister(combo)`, `onPressed(fn)` | `builder.GlobalShortcut(combo, action)`, `app.RegisterGlobalShortcutAsync` and `UnregisterGlobalShortcutAsync`. Windows only. JS registrations belong to one document and expire on navigation. |
-| `Taskbar` | `taskbar.setProgress(percent)`, `setBadge(text)`, `flash(enabled)` | `window.SetProgressAsync`, `SetBadgeAsync`, `FlashAsync`. Windows supports progress from 0 to 100, -1 to clear and -2 for indeterminate. An empty badge clears it. macOS supports badges and attention. Linux supports urgency. |
+| `Taskbar` | `taskbar.setProgress(percent, state?)`, `setIndeterminateProgress()`, `clearProgress()`, `setBadge(text)`, `flash(enabled)` | `window.SetProgressAsync`, `SetIndeterminateProgressAsync`, `ClearProgressAsync`, `SetBadgeAsync`, `FlashAsync`. Progress state can be normal, paused or error. Platform support varies. |
+| `AppActions` | `appActions.list()`, `getInitial()`, `setVisible(ids)`, `onInvoked(fn)` | Registered Windows Jump List and macOS Dock actions. See [application actions](activation.md#application-actions). |
+| `Settings` | `settings.read(key)`, `write(key, value)`, `remove(key)`, `clear()` | `app.Settings` stores app-local JSON values. Grant only to trusted pages that need access to all settings. |
 | `Window` | `window.setBackdrop(kind)` | `w.Backdrop(WindowBackdrop.Mica)` requests transparency. `window.SetBackdropAsync` changes the background at runtime. On [Windows 11 build 22621 and later](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type), blur and Acrylic both request Desktop Acrylic. Mica requests the main window material. OS settings determine the visible effect. |
 | `WindowState` | `windowState.save()`, `windowState.reset()` | `window.SaveStateAsync()`, `ResetStateAsync()`. Enable `w.PersistState()` for automatic restore and close-time save. Reset skips the next automatic save until reopened or explicitly saved. |
 | `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`. Acceptance starts asynchronous profile-wide clearing. Clearing cookies can sign out other windows in the same profile. |
@@ -185,6 +187,14 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Windows apphost only. Explicitly enabling creates a per-user Startup shortcut to that executable. Disabling checks the target before removal. No registry writes. |
 
 Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or F1 through F24. Window menu accelerators are local to the active window. Windows reserves the Windows key for global combinations. A global shortcut already owned by another app can fail. The tray and window menu support submenus, disabled entries and checkboxes. A custom tray menu replaces the defaults. With a secondary window still open, Open recreates a destroyed main window from its original definition.
+
+Windows taskbars and the macOS Dock can show normal, paused and error progress. Percentages range from 0 to 100. Use the separate indeterminate and clear methods when a percentage is unavailable or the task finishes. Clearing progress preserves the badge.
+
+```csharp
+await app.MainWindow.SetProgressAsync(50, TaskbarProgressState.Paused);
+await app.MainWindow.SetIndeterminateProgressAsync();
+await app.MainWindow.ClearProgressAsync();
+```
 
 Named profiles use an app ID and profile name. The unnamed profile keeps the engine default. On macOS named profiles require macOS 14 or later. Treat a shared profile as shared browser storage. Persistent placement is stored under the local application data directory in `Sharpite`, keyed by app ID and window name. An unavailable display falls back to centering. Wayland may ignore positioning requests.
 
@@ -249,6 +259,34 @@ builder.UseTray(tray => tray
     .Tooltip("Notes")
     .Menu(menu => menu.Open("Show notes").Separator().Quit("Exit notes")));
 ```
+
+On Windows 11 the tray menu uses WinUI 3 when Windows App Runtime 2 is available. If it cannot initialize, Sharpite uses a classic menu. Windows 10 uses the classic menu. The tray icon and its actions remain available through either path.
+
+Assign an ID to a menu item when it needs later updates. `UpdateMenuItemAsync` and `UpdateTrayMenuItemAsync` change the label, enabled state or checkbox state while retaining the callback. `SetMenuAsync` and `SetTrayMenuAsync` replace the whole menu.
+
+```csharp
+builder.UseTray(tray => tray.Menu(menu => menu
+    .Checkbox("Sync", true, enabled => Console.WriteLine(enabled)).Id("sync")
+    .Quit()));
+
+// After the app starts
+await app.UpdateTrayMenuItemAsync("sync", isChecked: false);
+```
+
+### Persistent settings
+
+`app.Settings` provides per-app local storage keyed by the stable app identity. Accessing the store does not write a file. The store creates its directory on the first write. String, Boolean and integer helpers cover common values. Generic `Read<T>` and `Write<T>` accept `JsonTypeInfo<T>` from your application's JSON serialization context. The store is also available through dependency injection.
+
+```csharp
+app.Settings.WriteString("theme", "dark");
+string? theme = app.Settings.ReadString("theme");
+app.Settings.WriteBoolean("showHints", true);
+app.Settings.Remove("showHints");
+```
+
+Files are limited to 1 MiB and keys to 256 characters. The store synchronizes access within the process and replaces the file through a temporary file. It reports malformed or oversized files instead of overwriting them. It does not coordinate writes from separate processes. Settings are plain local data, so keep secrets in a suitable credential store.
+
+Grant `DesktopAccess.Settings` only to a trusted local page. The grant permits reading, writing, removing and clearing all settings for the app. A missing key reads as `null` in JavaScript. Values must be JSON-compatible.
 
 ### Managing local windows
 

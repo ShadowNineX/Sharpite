@@ -24,13 +24,18 @@ internal sealed class CSharpEmitter
 
         var target = service == null ? Type(method.ContainingType)
             : $"(({Type(service)})(services.GetService(typeof({Type(service)})) ?? throw new global::System.InvalidOperationException(\"Missing service\")))";
+        var required = export.RequiredCount;
+        var optional = required != parameters.Length;
         var arguments = method.Parameters.Select(p => ExportedMethod.IsCancellationToken(p) ? "ct"
-            : $"global::System.Text.Json.JsonSerializer.Deserialize(args[{Array.IndexOf(parameters, p)}], SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(p.Type)}>())!");
+            : Argument(p, Array.IndexOf(parameters, p), required));
         var call = $"{target}.@{method.Name}({string.Join(", ", arguments)})";
         var serviceType = service == null ? "null" : $"typeof({Type(service)})";
         body.Append($"global::Sharpite.GeneratedBindings.Method({JsonSerializer.Serialize(name)}, {serviceType}, ")
-            .Append($"{explicitExport.ToString().ToLowerInvariant()}, async (services, args, ct) => {{ ")
-            .Append($"if (args.ValueKind != global::System.Text.Json.JsonValueKind.Array || args.GetArrayLength() != {parameters.Length}) ")
+            .Append($"{explicitExport.ToString().ToLowerInvariant()}, async (services, args, {(optional ? "omitted, " : "")}ct) => {{ ")
+            .Append("if (args.ValueKind != global::System.Text.Json.JsonValueKind.Array || ")
+            .Append(optional
+                ? $"args.GetArrayLength() is < {required} or > {parameters.Length}) "
+                : $"args.GetArrayLength() != {parameters.Length}) ")
             .Append("throw new global::System.ArgumentException(\"Invalid argument count\"); ");
         if (result == null) body.Append($"{(task ? "await " : "")}{call}; return global::System.Text.Json.JsonElement.Parse(\"null\");");
         else body.Append($"var value = {(task ? "await " : "")}{call}; return global::System.Text.Json.JsonSerializer.SerializeToElement(value!, SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(result)}>());");
@@ -47,6 +52,15 @@ internal sealed class CSharpEmitter
             }
             else body.Append($"global::Sharpite.GeneratedBindings.Error<{exception}>({argumentsPrefix});\n");
         }
+    }
+
+    private static string Argument(IParameterSymbol parameter, int index, int required)
+    {
+        var type = Type(parameter.Type);
+        var read = $"global::System.Text.Json.JsonSerializer.Deserialize(args[{index}], SharpiteJsonContext.Default.Options.GetTypeInfo<{type}>())!";
+        if (index < required) return read;
+        var fallback = OptionalDefaults.Expression(parameter, type);
+        return $"(args.GetArrayLength() <= {index} || omitted?[{index}] == '1' ? {fallback} : {read})";
     }
 
     internal void WriteEvent(string name, INamedTypeSymbol message)

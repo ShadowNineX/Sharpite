@@ -7,7 +7,11 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Sharpite;
 
 internal sealed record Envelope(string Kind, string Name = "", long Id = 0, JsonElement? Data = null,
-    string? Error = null, string? DocumentId = null, string? Secret = null);
+    string? Error = null, string? DocumentId = null, string? Secret = null)
+{
+    // Page-to-host only. JSON arrays otherwise collapse undefined and null into the same value.
+    public string? Omitted { get; init; }
+}
 
 internal readonly record struct MaximizeRegion(int Left, int Top, int Right, int Bottom, bool Toggle);
 
@@ -109,12 +113,13 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                     return;
                 }
                 if (target is null ||
-                    data is not { ValueKind: JsonValueKind.Array } args || calls.Count >= 256)
+                    data is not { ValueKind: JsonValueKind.Array } args || calls.Count >= 256 ||
+                    message.Omitted is { } mask && (mask.Length != args.GetArrayLength() || mask.AsSpan().ContainsAnyExcept('0', '1')))
                 {
                     Send(new("reply", name, key, Error: "invalid_call"));
                     return;
                 }
-                calls.Add(key, new(name, token => InvokeAsync(target, args, key, name, token), clock ?? TimeProvider.System));
+                calls.Add(key, new(name, token => InvokeAsync(target, args, message.Omitted, key, name, token), clock ?? TimeProvider.System));
                 break;
             case "result" or "failure":
                 if (!requests.TryGetValue(key, out var pending) || pending.Name != name) break;
@@ -126,13 +131,15 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
     }
 
-    private async Task InvokeAsync(Export target, JsonElement args, long key, string name, CancellationToken token)
+    private async Task InvokeAsync(Export target, JsonElement args, string? omitted, long key, string name, CancellationToken token)
     {
         Envelope reply;
         try
         {
             token.ThrowIfCancellationRequested();
-            var value = await target.Invoke(scope.ServiceProvider, args, token).ConfigureAwait(false);
+            var value = await (omitted is not null && target.InvokeOptional is { } optional
+                ? optional(scope.ServiceProvider, args, omitted, token)
+                : target.Invoke(scope.ServiceProvider, args, token)).ConfigureAwait(false);
             reply = new("reply", name, key, value);
         }
         catch (OperationCanceledException) { reply = new("reply", name, key, Error: "cancelled"); }

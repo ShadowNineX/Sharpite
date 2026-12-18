@@ -33,7 +33,10 @@ public interface IEvent;
 public interface IRequest<TResult>;
 
 internal sealed record Export(Type? Service, bool Explicit,
-    Func<IServiceProvider, JsonElement, CancellationToken, ValueTask<JsonElement>> Invoke);
+    Func<IServiceProvider, JsonElement, CancellationToken, ValueTask<JsonElement>> Invoke)
+{
+    internal Func<IServiceProvider, JsonElement, string?, CancellationToken, ValueTask<JsonElement>>? InvokeOptional { get; init; }
+}
 internal sealed record Contract(string Name, JsonTypeInfo Payload, JsonTypeInfo? Result);
 
 /// <summary>Registration surface used by the generated module initializer.</summary>
@@ -52,6 +55,18 @@ public static partial class GeneratedBindings
     public static void Method(string name, Type? service, bool explicitExport,
         Func<IServiceProvider, JsonElement, CancellationToken, ValueTask<JsonElement>> invoke) =>
         Methods.Add(name, new(service, explicitExport, invoke));
+
+    /// <summary>Registers a generated invoker that distinguishes skipped JavaScript arguments from explicit nulls.</summary>
+    /// <param name="name">Wire name of the method.</param>
+    /// <param name="service">The exposed service type, if any.</param>
+    /// <param name="explicitExport">Whether the method is exported independently of service exposure.</param>
+    /// <param name="invoke">Receives the services, argument array, optional omission mask and cancellation token.</param>
+    public static void Method(string name, Type? service, bool explicitExport,
+        Func<IServiceProvider, JsonElement, string?, CancellationToken, ValueTask<JsonElement>> invoke) =>
+        Methods.Add(name, new(service, explicitExport, (services, args, ct) => invoke(services, args, null, ct))
+        {
+            InvokeOptional = invoke
+        });
 
     /// <summary>Registers a generated event contract.</summary>
     /// <typeparam name="T">Event payload type.</typeparam>

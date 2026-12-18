@@ -84,6 +84,9 @@ public sealed partial class WindowOptions
 public sealed partial class Window
 {
     private bool inspectorRequested;
+    private Feature taskbarProgress = Feature.Progress;
+    private int taskbarProgressValue = -1;
+    private string taskbarBadge = "";
 
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
@@ -107,7 +110,8 @@ public sealed partial class Window
     {
         var wireName = DesktopMethod.Prefix + name;
         if (!PermitsEvent(wireName)) return;
-        if (name.StartsWith("activation.", StringComparison.Ordinal) && document?.Observes(wireName) != true)
+        if ((name.StartsWith("activation.", StringComparison.Ordinal) || name == "appActions.invoked") &&
+            document?.Observes(wireName) != true)
         {
             if (!pendingLaunches.TryGetValue(wireName, out var queue)) pendingLaunches.Add(wireName, queue = new());
             if (queue.Count == 128) queue.Dequeue();
@@ -125,7 +129,8 @@ public sealed partial class Window
 
     private void Extra(Feature kind, int value = 0, string text = "")
     {
-        if (kind == Feature.Progress && value is < -2 or > 100)
+        if ((kind == Feature.Progress && value is < -2 or > 100) ||
+            (kind is Feature.ProgressPaused or Feature.ProgressError && value is < 0 or > 100))
             throw new ArgumentOutOfRangeException(nameof(value));
         if (kind == Feature.Backdrop && !Enum.IsDefined((WindowBackdrop)value))
             throw new ArgumentOutOfRangeException(nameof(value));
@@ -138,14 +143,39 @@ public sealed partial class Window
             browser.Send(kind == Feature.DevTools ? BrowserCommand.Inspect : BrowserCommand.Clear, Id, value);
             return;
         }
-        if (Native.sp_extra(Id, kind, value, DesktopInput.Text(text)) == 0)
+        if (!ApplyFeature(kind, value, DesktopInput.Text(text)))
             throw new PlatformNotSupportedException($"The desktop could not perform {kind}.");
+    }
+
+    private bool ApplyFeature(Feature kind, int value, string text)
+    {
+        if (OperatingSystem.IsWindows() && kind is Feature.Progress or Feature.ProgressPaused or Feature.ProgressError or Feature.Badge or Feature.Flash or Feature.Backdrop)
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) return false;
+            if (!WindowsTaskbar.Apply(Native.sp_win32_window(Id), kind, value, text)) return false;
+            if (kind is Feature.Progress or Feature.ProgressPaused or Feature.ProgressError)
+            {
+                taskbarProgress = kind;
+                taskbarProgressValue = value;
+            }
+            else if (kind == Feature.Badge) taskbarBadge = text;
+            return true;
+        }
+        return Native.sp_extra(Id, kind, value, text) != 0;
+    }
+
+    internal void RestoreTaskbar()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) return;
+        nint handle = Native.sp_win32_window(Id);
+        if (taskbarProgressValue != -1) WindowsTaskbar.Apply(handle, taskbarProgress, taskbarProgressValue, "");
+        if (taskbarBadge.Length != 0) WindowsTaskbar.Apply(handle, Feature.Badge, 0, taskbarBadge);
     }
 
     private void ConfigureFeatures()
     {
         if (Options.Drops) Extra(Feature.Drops, 1);
-        if (Options.Surface != WindowBackdrop.None && Native.sp_extra(Id, Feature.Backdrop, (int)Options.Surface, "") == 0)
+        if (Options.Surface != WindowBackdrop.None && !ApplyFeature(Feature.Backdrop, (int)Options.Surface, ""))
             app.Report(new("backdrop", $"{Options.Surface} is unavailable.", Name));
         if (Options.RememberState) RestorePlacement();
     }

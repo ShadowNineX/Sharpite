@@ -36,6 +36,30 @@ const message = await greeter.greet('Alex');
 
 For a client you can import by relative path, [export the bindings to a directory](../reference/tooling.md#export-bindings-to-a-directory).
 
+## Optional arguments
+
+Give a C# parameter a default value to let callers omit it. A nullable parameter such as `string? accountId` still requires an argument until you supply a default.
+
+```csharp
+[JsFunction]
+public static string Launch(string id, string? accountId = null) =>
+    accountId is null ? id : $"{id}/{accountId}";
+```
+
+The generated signature is `launch(id: string, accountId?: string | null): Promise<string>`. These calls also work on methods registered through `.Expose<T>()`.
+
+```ts
+import { launch } from '@sharpite/bindings';
+
+await launch('editor');
+await launch('editor', null);
+await launch('editor', 'work');
+```
+
+Omitting a parameter or passing `undefined` uses the C# default. Passing `null` supplies an explicit null. Use `undefined` to skip an optional argument when supplying a later one. Sharpite supplies `CancellationToken` parameters itself.
+
+With Sharpite 0.1.6, pass every argument explicitly. After upgrading the app's `Sharpite` package, rebuild the project to refresh the client and dispatcher together.
+
 ## Make a round trip
 
 | What you need | C# | Page |

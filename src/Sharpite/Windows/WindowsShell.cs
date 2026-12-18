@@ -1,0 +1,208 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.FileSystem;
+using Windows.Win32.System.Com;
+using Windows.Win32.System.Com.StructuredStorage;
+using Windows.Win32.System.Variant;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.Shell.Common;
+using Windows.Win32.UI.Shell.PropertiesSystem;
+using Windows.Win32.UI.WindowsAndMessaging;
+
+namespace Sharpite;
+
+[SupportedOSPlatform("windows10.0")]
+// The shell uses unmanaged COM pointers. Each acquired interface is released on its owning STA.
+internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
+{
+    internal static void OpenUrl(string url)
+    {
+        // ShellExecute returns a status code in the HINSTANCE slot, never an owned library.
+        fixed (char* verb = "open", address = url)
+        {
+            var result = PInvoke.ShellExecute(default, verb, address, default, default, SHOW_WINDOW_CMD.SW_SHOWNORMAL);
+            if ((nint)result <= 32) throw new InvalidOperationException("Could not open the default browser.");
+        }
+    }
+
+    internal static string? Downloads()
+    {
+        var folder = PInvoke.FOLDERID_Downloads;
+        PWSTR path = default;
+        var result = PInvoke.SHGetKnownFolderPath(&folder, KNOWN_FOLDER_FLAG.KF_FLAG_DONT_VERIFY, default, &path);
+        try { return result.Succeeded ? path.ToString() : null; }
+        finally { Marshal.FreeCoTaskMem((nint)path.Value); }
+    }
+
+    // Called on the desktop STA. Never adopt a shortcut with arguments or a different target.
+    internal static bool Startup(string path, string target, int mode)
+    {
+        if (!Path.IsPathFullyQualified(path) || !Path.IsPathFullyQualified(target) || mode is < -1 or > 1)
+            throw new ArgumentException("Expected an absolute shortcut path, executable path and valid startup mode.");
+        try
+        {
+            ShellLink.CreateInstance(out IShellLinkW* link).ThrowOnFailure();
+            try
+            {
+                if (CheckExisting(link, path, target, remove: mode == 0)) return mode != 0;
+                if (mode != 1) return false;
+
+                link->QueryInterface(out IPersistFile* file).ThrowOnFailure();
+                try
+                {
+                    link->SetPath(target);
+                    var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+                    try
+                    {
+                        file->Save(temporary, true);
+                        File.Move(temporary, path);
+                    }
+                    finally { File.Delete(temporary); }
+                    return true;
+                }
+                finally { file->Release(); }
+            }
+            finally { link->Release(); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or ArgumentException)
+        {
+            throw new InvalidOperationException("The startup shortcut is inaccessible or invalid.", ex);
+        }
+    }
+
+    // Validate and remove through one locked handle. A rename or reparse point cannot
+    // redirect deletion to a different file between the ownership check and removal.
+    private static bool CheckExisting(IShellLinkW* link, string path, string target, bool remove)
+    {
+        var access = FILE_ACCESS_RIGHTS.FILE_GENERIC_READ | (remove ? FILE_ACCESS_RIGHTS.DELETE : 0);
+        using var handle = PInvoke.CreateFile(path, (uint)access, FILE_SHARE_MODE.FILE_SHARE_READ, null,
+            FILE_CREATION_DISPOSITION.OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT, null);
+        if (handle.IsInvalid)
+        {
+            if ((WIN32_ERROR)Marshal.GetLastPInvokeError() is WIN32_ERROR.ERROR_FILE_NOT_FOUND or WIN32_ERROR.ERROR_PATH_NOT_FOUND)
+                return false;
+            throw new InvalidOperationException("Cannot access the startup shortcut.");
+        }
+        if (!PInvoke.GetFileInformationByHandle(handle, out var info) ||
+            ((FileAttributes)info.dwFileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new InvalidOperationException("The startup shortcut is not a regular file.");
+
+        using var file = new FileStream(handle, FileAccess.Read);
+        if (file.Length is <= 0 or > 1024 * 1024) throw new InvalidOperationException("Invalid startup shortcut size.");
+        var bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        var stream = PInvoke.SHCreateMemStream(bytes);
+        if (stream == null) throw new InvalidOperationException("Cannot open startup shortcut data.");
+        try
+        {
+            link->QueryInterface(out IPersistStream* persisted).ThrowOnFailure();
+            try { persisted->Load(stream); }
+            finally { persisted->Release(); }
+        }
+        finally { stream->Release(); }
+        ValidateTarget(link, target);
+        if (remove)
+        {
+            FILE_DISPOSITION_INFO disposition = new() { DeleteFile = true };
+            if (!PInvoke.SetFileInformationByHandle(handle, FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfo,
+                MemoryMarshal.AsBytes(new ReadOnlySpan<FILE_DISPOSITION_INFO>(in disposition))))
+                throw new InvalidOperationException("Cannot remove the startup shortcut.");
+        }
+        return true;
+    }
+
+    private static void ValidateTarget(IShellLinkW* link, string target)
+    {
+        Span<char> buffer = new char[32768];
+        fixed (char* path = buffer)
+            link->GetPath(path, buffer.Length, null, (uint)SLGP_FLAGS.SLGP_RAWPATH).ThrowOnFailure();
+        var length = buffer.IndexOf('\0');
+        if (length < 0 || !target.AsSpan().Equals(buffer[..length], StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The startup shortcut belongs to another installation.");
+        buffer.Clear();
+        link->GetArguments(buffer);
+        if (buffer[0] != '\0') throw new InvalidOperationException("The startup shortcut has unexpected arguments.");
+    }
+
+    internal static void SetJumpList((string Id, string Title)[] actions)
+    {
+        var executable = Environment.ProcessPath;
+        if (executable is null || Path.GetDirectoryName(executable) is not { } directory ||
+            string.Equals(Path.GetFileName(executable), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            throw new PlatformNotSupportedException("Jump List tasks require a Windows apphost.");
+        try
+        {
+            DestinationList.CreateInstance(out ICustomDestinationList* list).ThrowOnFailure();
+            try
+            {
+                uint slots;
+                var iid = IObjectArray.IID_Guid;
+                IObjectArray* removed;
+                list->BeginList(&slots, &iid, (void**)&removed);
+                try
+                {
+                    if (actions.Length > 0) AddTasks(list, actions, executable, directory);
+                    list->CommitList();
+                }
+                catch
+                {
+                    list->AbortList();
+                    throw;
+                }
+                finally { if (removed != null) removed->Release(); }
+            }
+            finally { list->Release(); }
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException or ArgumentException)
+        {
+            throw new PlatformNotSupportedException("Windows could not update this application's Jump List.", ex);
+        }
+    }
+
+    private static void AddTasks(ICustomDestinationList* list, (string Id, string Title)[] actions,
+        string executable, string directory)
+    {
+        EnumerableObjectCollection.CreateInstance(out IObjectCollection* tasks).ThrowOnFailure();
+        try
+        {
+            foreach (var (id, title) in actions)
+            {
+                ShellLink.CreateInstance(out IShellLinkW* link).ThrowOnFailure();
+                try
+                {
+                    link->SetPath(executable);
+                    link->SetArguments($"--sharpite-action={id}");
+                    link->SetWorkingDirectory(directory);
+                    link->SetIconLocation(executable, 0);
+                    SetTitle(link, title);
+                    tasks->AddObject((IUnknown*)link);
+                }
+                finally { link->Release(); }
+            }
+            // IObjectCollection inherits IObjectArray.
+            list->AddUserTasks((IObjectArray*)tasks);
+        }
+        finally { tasks->Release(); }
+    }
+
+    private static void SetTitle(IShellLinkW* link, string title)
+    {
+        link->QueryInterface(out IPropertyStore* properties).ThrowOnFailure();
+        try
+        {
+            var key = PInvoke.PKEY_Title;
+            fixed (char* text = title)
+            {
+                // SetValue copies the string. The borrowed pointer is valid only for this call.
+                PROPVARIANT value = default;
+                value.vt = VARENUM.VT_LPWSTR;
+                value.pwszVal = text;
+                properties->SetValue(&key, &value);
+            }
+            properties->Commit();
+        }
+        finally { properties->Release(); }
+    }
+}

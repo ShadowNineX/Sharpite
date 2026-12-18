@@ -36,6 +36,7 @@ public sealed partial class SharpiteApp
             return 0;
         }
         if (kind == 21) { ReceiveOpenUrl(value); return 0; }
+        if (kind == 22 && id == 0) { Post(() => InvokeAppAction(value)); return 0; }
         if (kind == 16 && value is "dark" or "light")
         {
             Broadcast("theme.changed", value);
@@ -57,6 +58,7 @@ public sealed partial class SharpiteApp
             case 17: window.FileDrop(value); break;
             case 19: RendererLost(window, value); break;
             case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
+            case 23: window.RestoreTaskbar(); break;
             case 12 or 13:
                 Report(new("navigation", value, window.Name));
                 window.NavigationFailed(provisional: kind == 13);
