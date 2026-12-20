@@ -7,6 +7,8 @@
     <Title>Sharpite CLI</Title>
     <Description>Run a Sharpite desktop app with file watching and Vite HMR, generate bindings, diagnose prerequisites and bundle published applications.</Description>
     <PackageTags>$(PackageTags);dotnet-tool;cli;vite</PackageTags>
+    <_SpMsiWebView2X64>$(MSBuildThisFileDirectory)../../artifacts/native/win-x64/sharpite_msi_webview2.dll</_SpMsiWebView2X64>
+    <_SpMsiWebView2Arm64>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/sharpite_msi_webview2.dll</_SpMsiWebView2Arm64>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
@@ -15,5 +17,11 @@
     <Compile Include="../Sharpite/AssociationExtension.cs" Link="AssociationExtension.cs" />
     <Compile Include="../Sharpite/UpdateManifest.cs" Link="UpdateManifest.cs" />
     <Compile Include="../Sharpite/MacMachO.cs" Link="MacMachO.cs" />
+    <EmbeddedResource Include="$(_SpMsiWebView2X64)" LogicalName="Sharpite.MsiWebView2.x64" Condition="Exists('$(_SpMsiWebView2X64)')" />
+    <EmbeddedResource Include="$(_SpMsiWebView2Arm64)" LogicalName="Sharpite.MsiWebView2.arm64" Condition="Exists('$(_SpMsiWebView2Arm64)')" />
   </ItemGroup>
+  <Target Name="RequireMsiWebView2Checkers" BeforeTargets="PrepareForBuild" Condition="'$(SharpiteRequireAllRuntimes)' == 'true'">
+    <Error Condition="!Exists('$(_SpMsiWebView2X64)')" Text="The win-x64 MSI WebView2 version checker has not been built." />
+    <Error Condition="!Exists('$(_SpMsiWebView2Arm64)')" Text="The win-arm64 MSI WebView2 version checker has not been built." />
+  </Target>
 </Project>

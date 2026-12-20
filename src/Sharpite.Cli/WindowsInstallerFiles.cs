@@ -9,11 +9,13 @@ internal sealed record WindowsInstallManifest(string Id, string Name, string Pub
     string Executable, Guid? UpgradeCode = null, string Scope = "currentUser", string? Icon = null,
     string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null);
 
-internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null);
+internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
+    string? MinimumVersion = null);
 
 /// <summary>Validates and stages input shared by the Windows installer builders.</summary>
 internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, string source, DirectoryInfo staging,
-    string payload, string target, IReadOnlyList<string> relativeFiles, string? icon, string? webView2Installer) : IDisposable
+    string payload, string target, IReadOnlyList<string> relativeFiles, string? icon, string? webView2Installer,
+    string? webView2MinimumVersion) : IDisposable
 {
     internal const string WebView2RuntimeKey = @"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
@@ -31,6 +33,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
     internal IReadOnlyList<string> RelativeFiles { get; } = relativeFiles;
     internal string? IconPath { get; } = icon;
     internal string? WebView2InstallerPath { get; } = webView2Installer;
+    internal string? WebView2MinimumVersion { get; } = webView2MinimumVersion;
     internal string ShortcutName => IsWindowsLeaf(Manifest.Name) ? Manifest.Name : Manifest.Id;
 
     internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token)
@@ -39,6 +42,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             File.ReadAllText(manifestPath), BundleFiles.ManifestJson) ??
             throw new InvalidDataException("Expected a Windows installer manifest object.");
         Validate(application);
+        var minimum = NormalizeWebView2MinimumVersion(application.WebView2?.MinimumVersion);
         var publish = BundleFiles.ResolveDirectory(Path.GetFullPath(input));
         if (!Directory.Exists(publish)) throw new DirectoryNotFoundException($"Published app directory '{publish}' was not found.");
         var staging = Directory.CreateTempSubdirectory("sharpite-windows-installer-");
@@ -68,13 +72,37 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
                 stagedIcon = Path.Combine(staging.FullName, "product.ico");
                 CopyFile(path, stagedIcon);
             }
-            return new(application, publish, staging, payload, target, files, stagedIcon, prerequisite);
+            return new(application, publish, staging, payload, target, files, stagedIcon, prerequisite, minimum);
         }
         catch
         {
             staging.Delete(recursive: true);
             throw;
         }
+    }
+
+    private static string? NormalizeWebView2MinimumVersion(string? value)
+    {
+        if (value is null) return null;
+        if (!value.All(character => char.IsAsciiDigit(character) || character == '.') ||
+            !Version.TryParse(value, out var version) || version.Revision < 0 || version == new Version(0, 0, 0, 0) ||
+            version.Major > ushort.MaxValue || version.Minor > ushort.MaxValue || version.Build > ushort.MaxValue ||
+            version.Revision > ushort.MaxValue)
+            throw new ArgumentException("Set webView2.minimumVersion to a positive four-part version with components from 0 to 65535.");
+        return version.ToString(4);
+    }
+
+    internal string StageWebView2MsiHelper()
+    {
+        using var resource = typeof(WindowsInstallerFiles).Assembly.GetManifestResourceStream($"Sharpite.MsiWebView2.{Target}") ??
+            throw new InvalidOperationException($"This Sharpite CLI build is missing the MSI WebView2 version checker for win-{Target}. " +
+                "Use the packaged CLI or build the matching Windows native artifacts before building the CLI from source.");
+        var helper = Path.Combine(StagingDirectory, "sharpite_msi_webview2.dll");
+        using (var file = new FileStream(helper, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            resource.CopyTo(file);
+        if (ReadTarget(helper, isLibrary: true) != Target)
+            throw new InvalidDataException("The MSI WebView2 version checker does not match the application architecture.");
+        return helper;
     }
 
     private static string? StageWebView2Installer(WindowsWebView2Installer? settings, string publish, string staging,

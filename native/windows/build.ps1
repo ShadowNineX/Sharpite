@@ -41,6 +41,9 @@ if ($LASTEXITCODE -ne 0) { throw "Native build failed ($LASTEXITCODE)." }
 $updateHost = 'call "{0}" -arch={1} -host_arch={2} >nul && cl /nologo /std:c++17 /EHsc /MT /W4 "{3}/update_host.cpp" /Fo"{4}\update_host.obj" /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup /MACHINE:{5} /OUT:"{4}\sharpite_update.exe" bcrypt.lib shell32.lib ole32.lib advapi32.lib' -f $devcmd, $Architecture, $hostArchitecture, $PSScriptRoot, $OutputDirectory, $Architecture.ToUpperInvariant()
 & cmd.exe /d /s /c $updateHost
 if ($LASTEXITCODE -ne 0) { throw "Windows update helper build failed ($LASTEXITCODE)." }
+$msiWebView2 = 'call "{0}" -arch={1} -host_arch={2} >nul && cl /nologo /std:c++17 /EHsc /MT /LD /W4 "{3}/msi_webview2.cpp" /Fo"{4}\msi_webview2.obj" /link /MACHINE:{5} /OUT:"{4}\sharpite_msi_webview2.dll" /IMPLIB:"{4}\sharpite_msi_webview2.lib" msi.lib advapi32.lib' -f $devcmd, $Architecture, $hostArchitecture, $PSScriptRoot, $OutputDirectory, $Architecture.ToUpperInvariant()
+& cmd.exe /d /s /c $msiWebView2
+if ($LASTEXITCODE -ne 0) { throw "MSI WebView2 version checker build failed ($LASTEXITCODE)." }
 foreach ($file in 'LICENSE.txt', 'NOTICE.txt') {
     Copy-Item -LiteralPath (Join-Path $package "../../$file") -Destination $OutputDirectory -Force
 }

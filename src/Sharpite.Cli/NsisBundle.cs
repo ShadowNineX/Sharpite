@@ -178,7 +178,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
             """);
         AppendPathCheck(nsi, "");
         AppendPathCheck(nsi, "un.");
-        if (files.WebView2InstallerPath is not null) AppendWebView2Prerequisite(nsi, machine);
+        if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
+            AppendWebView2Prerequisite(nsi, machine, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
         AppendInstall(nsi, files, paths, folders, shortcut, startMenu, appPath, identity, token);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
         return nsi.ToString();
@@ -205,35 +206,57 @@ internal sealed class NsisBundle(ProcessRunner processes)
         FunctionEnd
         """);
 
-    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine)
+    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool embed, string? minimumVersion)
     {
         nsi.AppendLine($$"""
 
-            Function IsPositiveWebView2Version
+            Function IsSupportedWebView2Version
                 StrCpy $1 0 ; result
                 StrCpy $2 0 ; index
                 StrCpy $3 0 ; component separators
                 StrCpy $4 0 ; digits in the current component
                 StrCpy $5 0 ; nonzero digit seen
+            """);
+        if (minimumVersion is not null)
+            nsi.AppendLine("    StrCpy $8 0 ; numeric component\n    StrCpy $9 0 ; first unequal component result");
+        nsi.AppendLine("""
             evergreen_version_next:
                 StrCpy $6 $0 1 $2
-                StrCmp $6 "" evergreen_version_end
+                StrCmp $6 "" evergreen_version_component
                 IntOp $2 $2 + 1
-                StrCmp $6 "." evergreen_version_separator
+                StrCmp $6 "." evergreen_version_component
                 IntFmt $7 "%u" $6
                 StrCmp $6 $7 0 evergreen_version_done
                 IntOp $4 $4 + 1
+            """);
+        if (minimumVersion is not null)
+            nsi.AppendLine("""
+                    IntOp $8 $8 * 10
+                    IntOp $8 $8 + $7
+                    IntCmp $8 65535 0 0 evergreen_version_done
+                """);
+        nsi.AppendLine("""
                 StrCmp $6 "0" evergreen_version_next
                 StrCpy $5 1
                 Goto evergreen_version_next
-            evergreen_version_separator:
+            evergreen_version_component:
                 StrCmp $4 0 evergreen_version_done
+            """);
+        if (minimumVersion is not null) AppendMinimumWebView2Comparison(nsi, minimumVersion.Split('.'));
+        nsi.AppendLine("""
+                StrCmp $6 "" evergreen_version_end
+                StrCmp $3 3 evergreen_version_done
                 StrCpy $4 0
                 IntOp $3 $3 + 1
+            """);
+        if (minimumVersion is not null) nsi.AppendLine("    StrCpy $8 0");
+        nsi.AppendLine("""
                 Goto evergreen_version_next
             evergreen_version_end:
                 StrCmp $3 3 0 evergreen_version_done
-                StrCmp $4 0 evergreen_version_done
+            """);
+        if (minimumVersion is not null) nsi.AppendLine("    StrCmp $9 -1 evergreen_version_done");
+        nsi.AppendLine($$"""
                 StrCpy $1 $5
             evergreen_version_done:
             FunctionEnd
@@ -242,13 +265,13 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 SetRegView 32
                 ReadRegStr $0 HKLM "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
                 SetRegView 64
-                Call IsPositiveWebView2Version
+                Call IsSupportedWebView2Version
             """);
         if (!machine)
             nsi.AppendLine($$"""
                     ${If} $1 != 1
                         ReadRegStr $0 HKCU "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
-                        Call IsPositiveWebView2Version
+                        Call IsSupportedWebView2Version
                     ${EndIf}
                 """);
         nsi.AppendLine($$"""
@@ -259,6 +282,21 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${If} $1 == 1
                     Return
                 ${EndIf}
+            """);
+        var product = minimumVersion is null ? "the Microsoft Edge WebView2 Runtime" :
+            $"Microsoft Edge WebView2 Runtime {minimumVersion} or later";
+        if (!embed)
+        {
+            nsi.AppendLine($$"""
+                    MessageBox MB_OK|MB_ICONSTOP "This setup requires {{product}}. Update the Runtime, then run setup again." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                FunctionEnd
+                """);
+            return;
+        }
+        var installationStatus = minimumVersion is null ? "Installing" : "Installing or updating";
+        nsi.AppendLine($$"""
 
                 ; GetTokenInformation(TokenElevation) on the actual process, including run-as-administrator.
                 System::Call 'advapi32::OpenProcessToken(p -1, i 8, *p .r0) i.r1'
@@ -334,7 +372,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 IfErrors evergreen_cleanup_failed
                 File "/oname={{WebView2Installer}}" "{{WebView2Installer}}"
                 IfErrors evergreen_cleanup_failed
-                DetailPrint "Installing the Microsoft Edge WebView2 Runtime."
+                DetailPrint "{{installationStatus}} the Microsoft Edge WebView2 Runtime."
                 ClearErrors
                 ExecWait '"$R0\{{WebView2Installer}}" /silent /install' $R3
                 IfErrors evergreen_cleanup_failed
@@ -348,7 +386,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             evergreen_cleanup_failed:
                 Call RemoveWebView2Staging
             evergreen_failed:
-                MessageBox MB_OK|MB_ICONSTOP "Setup could not install the Microsoft Edge WebView2 Runtime. Install or repair the Runtime, then run setup again." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP "Setup could not install {{product}}. Install or repair the Runtime, then run setup again." /SD IDOK
                 SetErrorLevel 1
                 Abort
             evergreen_done:
@@ -363,6 +401,27 @@ internal sealed class NsisBundle(ProcessRunner processes)
             FunctionEnd
             """);
     }
+
+    private static void AppendMinimumWebView2Comparison(StringBuilder nsi, string[] minimum) => nsi.AppendLine($$"""
+            ; Keep parsing after the first unequal component so a malformed pv cannot satisfy the floor.
+            StrCmp $9 0 0 evergreen_version_compared
+            StrCmp $3 0 evergreen_compare_major
+            StrCmp $3 1 evergreen_compare_minor
+            StrCmp $3 2 evergreen_compare_build
+            IntCmp $8 {{minimum[3]}} evergreen_version_compared evergreen_version_less evergreen_version_more
+        evergreen_compare_major:
+            IntCmp $8 {{minimum[0]}} evergreen_version_compared evergreen_version_less evergreen_version_more
+        evergreen_compare_minor:
+            IntCmp $8 {{minimum[1]}} evergreen_version_compared evergreen_version_less evergreen_version_more
+        evergreen_compare_build:
+            IntCmp $8 {{minimum[2]}} evergreen_version_compared evergreen_version_less evergreen_version_more
+        evergreen_version_less:
+            StrCpy $9 -1
+            Goto evergreen_version_compared
+        evergreen_version_more:
+            StrCpy $9 1
+        evergreen_version_compared:
+        """);
 
     private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
         string shortcut, string startMenu, string appPath, string identity, CancellationToken token)
@@ -392,7 +451,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
             uninstaller_checked:
             """);
         AppendProtocolPreflight(nsi, app);
-        if (files.WebView2InstallerPath is not null) nsi.AppendLine("    Call EnsureWebView2Runtime");
+        if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
+            nsi.AppendLine("    Call EnsureWebView2Runtime");
         nsi.AppendLine($$"""
                 ClearErrors
                 WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"

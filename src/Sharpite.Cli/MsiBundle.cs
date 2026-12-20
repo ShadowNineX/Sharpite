@@ -12,6 +12,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
     private const string InstallFolder = "INSTALLFOLDER";
     private const string ExecutableFile = "ApplicationExecutable";
     private const string ProductIcon = "ProductIcon.ico";
+    private const string InstallEvergreen = "InstallWebView2Evergreen";
+    private const string NewProduct = "NOT Installed AND NOT (REMOVE~=\"ALL\")";
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, string? acceptWixEula,
         CancellationToken token)
@@ -86,8 +88,12 @@ internal sealed class MsiBundle(ProcessRunner processes)
             package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", icon)),
                 Element("Property", new XAttribute("Id", "ARPPRODUCTICON"), new XAttribute("Value", ProductIcon)));
         }
-        if (files.WebView2InstallerPath is { } webView2Installer)
-            AddWebView2Prerequisite(package, webView2Installer, perUser);
+        var execute = Element("InstallExecuteSequence");
+        if (files.WebView2MinimumVersion is { } minimum)
+            AddWebView2Minimum(package, execute, files, minimum, perUser);
+        else if (files.WebView2InstallerPath is { } webView2Installer)
+            AddWebView2Prerequisite(package, execute, webView2Installer, perUser);
+        if (execute.HasElements) package.Add(execute);
         var install = Element("Directory", new XAttribute("Id", InstallFolder), Attribute("Name", manifest.Id));
         package.Add(Element("StandardDirectory", new XAttribute("Id", "ProgramMenuFolder")), Element("StandardDirectory",
             new XAttribute("Id", perUser ? "LocalAppDataFolder" : "ProgramFiles64Folder"), install));
@@ -132,27 +138,18 @@ internal sealed class MsiBundle(ProcessRunner processes)
         return new XDocument(Element("Wix", package));
     }
 
-    private static void AddWebView2Prerequisite(XElement package, string installer, bool perUser)
+    private static void AddWebView2Prerequisite(XElement package, XElement execute, string installer, bool perUser)
     {
         const string machineVersion = "SHARPITE_WEBVIEW2_MACHINE_VERSION";
         const string userVersion = "SHARPITE_WEBVIEW2_USER_VERSION";
-        const string binary = "WebView2RuntimeInstaller";
-        const string action = "InstallWebView2Evergreen";
-        var condition = $"NOT Installed AND NOT (REMOVE~=\"ALL\") AND {Missing(machineVersion)}";
+        var condition = $"{NewProduct} AND {Missing(machineVersion)}";
         package.Add(Search(machineVersion, "HKLM"));
         if (perUser)
         {
             package.Add(Search(userVersion, "HKCU"));
             condition += $" AND {Missing(userVersion)}";
         }
-
-        // Keep removal within the app transaction and provision before the new app's files.
-        package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", installer)),
-            Element("CustomAction", new XAttribute("Id", action), new XAttribute("BinaryRef", binary),
-                new XAttribute("ExeCommand", "/silent /install"), new XAttribute("Execute", "deferred"),
-                new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")),
-            Element("InstallExecuteSequence", Element("Custom", new XAttribute("Action", action),
-                new XAttribute("After", "RemoveExistingProducts"), new XAttribute("Condition", condition))));
+        AddWebView2Installer(package, execute, installer, perUser, condition);
 
         static string Missing(string property) => $"(NOT {property} OR {property} = \"0.0.0.0\")";
 
@@ -161,6 +158,57 @@ internal sealed class MsiBundle(ProcessRunner processes)
                 Element("RegistrySearch", new XAttribute("Id", property), new XAttribute("Root", hive),
                     Attribute("Key", WindowsInstallerFiles.WebView2RuntimeKey), new XAttribute("Name", "pv"),
                     new XAttribute("Type", "raw"), new XAttribute("Bitness", "always32")));
+    }
+
+    private static void AddWebView2Minimum(XElement package, XElement execute, WindowsInstallerFiles files,
+        string minimum, bool perUser)
+    {
+        const string helper = "WebView2MinimumHelper";
+        const string check = "CheckWebView2Minimum";
+        const string verify = "VerifyWebView2Minimum";
+        const string setData = "SetVerifyWebView2MinimumData";
+        var scope = perUser ? "user" : "machine";
+        var needsRuntime = $"{NewProduct} AND NOT (SharpiteWebView2Ready = \"1\")";
+        package.Add(Element("Binary", new XAttribute("Id", helper), Attribute("SourceFile", files.StageWebView2MsiHelper())),
+            Element("Property", new XAttribute("Id", "SharpiteWebView2Minimum"), Attribute("Value", minimum)),
+            Element("Property", new XAttribute("Id", "SharpiteWebView2Scope"), new XAttribute("Value", scope)),
+            Element("CustomAction", new XAttribute("Id", check), new XAttribute("BinaryRef", helper),
+                new XAttribute("DllEntry", check), new XAttribute("Execute", "immediate"), new XAttribute("Return", "check")));
+        execute.Add(Element("Custom", new XAttribute("Action", check), new XAttribute("Before", "LaunchConditions"),
+            new XAttribute("Condition", NewProduct)));
+
+        if (files.WebView2InstallerPath is not { } installer)
+        {
+            // LaunchConditions also runs in the UI sequence, where the private check result is unavailable.
+            const string require = "RequireWebView2Minimum";
+            package.Add(Element("CustomAction", new XAttribute("Id", require), Attribute("Error",
+                $"Install or update the Microsoft Edge WebView2 Evergreen Runtime to {minimum} or later, then retry.")));
+            execute.Add(Element("Custom", new XAttribute("Action", require), new XAttribute("After", "LaunchConditions"),
+                new XAttribute("Condition", needsRuntime)));
+            return;
+        }
+
+        AddWebView2Installer(package, execute, installer, perUser, needsRuntime);
+        package.Add(Element("SetProperty", new XAttribute("Id", verify), new XAttribute("Action", setData),
+                Attribute("Value", $"{scope}|{minimum}"), new XAttribute("After", InstallEvergreen),
+                new XAttribute("Sequence", "execute"), new XAttribute("Condition", needsRuntime)),
+            Element("CustomAction", new XAttribute("Id", verify), new XAttribute("BinaryRef", helper),
+                new XAttribute("DllEntry", verify), new XAttribute("Execute", "deferred"),
+                new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")));
+        execute.Add(Element("Custom", new XAttribute("Action", verify), new XAttribute("After", setData),
+            new XAttribute("Condition", needsRuntime)));
+    }
+
+    private static void AddWebView2Installer(XElement package, XElement execute, string installer, bool perUser, string condition)
+    {
+        const string binary = "WebView2RuntimeInstaller";
+        package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", installer)),
+            Element("CustomAction", new XAttribute("Id", InstallEvergreen), new XAttribute("BinaryRef", binary),
+                new XAttribute("ExeCommand", "/silent /install"), new XAttribute("Execute", "deferred"),
+                new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")));
+        // Keep removal within the app transaction and provision before the new app's files.
+        execute.Add(Element("Custom", new XAttribute("Action", InstallEvergreen),
+            new XAttribute("After", "RemoveExistingProducts"), new XAttribute("Condition", condition)));
     }
 
     private static XElement GetDirectory(string relative, Dictionary<string, XElement> directories)
