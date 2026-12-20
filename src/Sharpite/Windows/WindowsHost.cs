@@ -53,6 +53,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                     (PInvoke.RegisterClass(&cls) == 0 && Marshal.GetLastPInvokeError() != (int)WIN32_ERROR.ERROR_CLASS_ALREADY_EXISTS)) return 0;
                 // A hidden top-level window receives Explorer and theme broadcasts.
                 dispatcher = (nint)PInvoke.CreateWindowEx(0, name, title, 0, 0, 0, 0, 0, default, default, cls.hInstance, null);
+                if (dispatcher != 0) WindowsShortcuts.Attach(dispatcher);
                 return dispatcher == 0 ? 0 : 1;
             }
         }
@@ -138,6 +139,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     {
         if (quitting || !initialized) return;
         quitting = true;
+        WindowsShortcuts.Detach();
         foreach (var frame in frames.Values.ToArray()) PInvoke.DestroyWindow(frame.Handle);
         CloseTray();
         if (pumping) PInvoke.PostQuitMessage(0);

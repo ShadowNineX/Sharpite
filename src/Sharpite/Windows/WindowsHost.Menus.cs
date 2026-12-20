@@ -126,11 +126,13 @@ internal static partial class WindowsHost
         switch (msg)
         {
             case PInvoke.WM_APP + 1: Emit(0, 1); return true;
-            case PInvoke.WM_HOTKEY: Emit(0, 18, ((int)(nuint)wp).ToString(CultureInfo.InvariantCulture)); return true;
+            case PInvoke.WM_HOTKEY: WindowsShortcuts.Press(wp, lp); return true;
             case PInvoke.WM_APP + 3:
                 if (trayMenu.IsCurrent((nint)lp)) Select(0, (int)(nuint)wp);
                 return true;
             case PInvoke.WM_TIMER when (nuint)wp == 42: tray?.Expire(); return true;
+            case PInvoke.WM_TIMER when (nuint)wp == WindowsShortcuts.ReleaseTimer: WindowsShortcuts.Poll(); return true;
+            case PInvoke.WM_WTSSESSION_CHANGE: WindowsShortcuts.SessionChanged(wp); return true;
             case PInvoke.WM_APP + 2:
                 if ((uint)(nint)lp == PInvoke.WM_RBUTTONUP) ShowTray();
                 else if ((uint)(nint)lp is PInvoke.NIN_BALLOONHIDE or PInvoke.NIN_BALLOONTIMEOUT or PInvoke.NIN_BALLOONUSERCLICK)
@@ -146,6 +148,7 @@ internal static partial class WindowsHost
                 }
                 break;
             case PInvoke.WM_CLOSE: return true;
+            case PInvoke.WM_NCDESTROY: WindowsShortcuts.Detach(); break;
         }
         return false;
     }

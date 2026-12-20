@@ -51,7 +51,7 @@ internal static class Program
         var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.shortcuts." + keyId, "Shortcut probe")
             .UseBackend(chromium ? WebViewBackend.Chromium : WebViewBackend.System)
             .CaptureFrontendErrors()
-            .GlobalShortcut(ShortcutProbe.Accelerator(ShortcutProbe.StartupKey), ShortcutProbe.StartupPressed)
+            .GlobalShortcut(ShortcutProbe.Accelerator(ShortcutProbe.StartupKey), ShortcutProbe.StartupPressed, ShortcutProbe.StartupReleased)
             .MainWindow(w => w.Title(ShortcutProbe.MainTitle).Size(530, 320)
                 .AllowDesktop(DesktopAccess.Window | DesktopAccess.Shortcuts))
             .Window("peer", w => w.Title("Shortcut probe peer").Size(420, 280)
@@ -88,6 +88,8 @@ public static class ShortcutProbe
     private static readonly TaskCompletionSource Denied = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static int startupPresses;
     private static int managedPresses;
+    private static int startupReleases;
+    private static int managedReleases;
     internal static string MainTitle = "";
     internal static ushort PageKey;
     internal static ushort StartupKey;
@@ -98,6 +100,7 @@ public static class ShortcutProbe
 
     internal static string Accelerator(ushort key) => $"Ctrl+Alt+Shift+F{key - 0x6F}";
     internal static void StartupPressed() => Interlocked.Increment(ref startupPresses);
+    internal static void StartupReleased() => Interlocked.Increment(ref startupReleases);
 
     internal static void ReserveKeys()
     {
@@ -166,6 +169,9 @@ public static class ShortcutProbe
         App.RegisterGlobalShortcutsAsync([Accelerator(PageKey), Accelerator(BatchKey)], combo =>
         {
             if (combo == Accelerator(PageKey)) Interlocked.Increment(ref managedPresses);
+        }, combo =>
+        {
+            if (combo == Accelerator(PageKey)) Interlocked.Increment(ref managedReleases);
         });
     /// <summary>Lists the keys registered through the managed API.</summary>
     [JsFunction] public static Task<string[]> ListManaged() => App.GetRegisteredGlobalShortcutsAsync();
@@ -177,6 +183,9 @@ public static class ShortcutProbe
     /// <summary>Reports the number of presses the named managed callback observed.</summary>
     [JsFunction] public static int ManagedPressCount(bool startup) =>
         startup ? Volatile.Read(ref startupPresses) : Volatile.Read(ref managedPresses);
+    /// <summary>Reports the number of releases the named managed callback observed.</summary>
+    [JsFunction] public static int ManagedReleaseCount(bool startup) =>
+        startup ? Volatile.Read(ref startupReleases) : Volatile.Read(ref managedReleases);
     /// <summary>Presses the preselected accelerator after confirming the isolated app owns the foreground.</summary>
     [JsFunction] public static async Task Press(bool startup)
     {
@@ -278,7 +287,7 @@ import {
   desktop, getKeys, testsInput, isOwnedByApp, removeAppShortcut, releaseBlocker, verifyPageKeyFree,
   verifyBatchKeyFree, signalRegistration, waitForRegistration, reportBoundary, prepareMain,
   registerManaged, listManaged, removeManagedBatchKey, removeAllManaged,
-  managedPressCount, press, checkpoint, finish
+  managedPressCount, managedReleaseCount, press, checkpoint, finish
 } from './sharpite/bindings.js';
 
 const shortcuts = desktop.shortcuts;
@@ -344,16 +353,18 @@ try {
 
     if (checkInput) {
       const seen = [];
-      shortcuts.onPressed(accelerator => seen.push(accelerator));
+      shortcuts.onPressed(accelerator => seen.push('pressed:' + accelerator));
+      shortcuts.onReleased(accelerator => seen.push('released:' + accelerator));
       await delay(125);
       await press(false);
-      await reach(() => seen.length > 0, 'page shortcut did not emit');
+      await reach(() => seen.length >= 2, 'page shortcut did not emit press and release');
       await delay(150);
-      require(seen.length === 1 && seen[0] === pageKey, 'page callback count or accelerator payload differed');
+      require(seen.join() === 'pressed:' + pageKey + ',released:' + pageKey, 'page callback order, count or accelerator differed');
       await press(true);
       await reach(async () => await managedPressCount(true) === 1, 'startup shortcut did not trigger');
-      require(seen.length === 1, 'page received the managed shortcut event');
-      await checkpoint('Verified exact one document event and separate startup callback.');
+      await reach(async () => await managedReleaseCount(true) === 1, 'startup shortcut did not release');
+      require(seen.length === 2, 'page received a managed shortcut event');
+      await checkpoint('Verified ordered document press/release and separate startup callbacks.');
     }
     require(await shortcuts.unregister(alias), 'page could not release its key');
     require(!await shortcuts.isRegistered(pageKey) && !await shortcuts.unregister(pageKey), 'released page registration persisted');
@@ -388,9 +399,11 @@ try {
     if (checkInput) {
       await press(false);
       await reach(async () => await managedPressCount(false) === 1, 'dynamic managed shortcut did not trigger');
+      await reach(async () => await managedReleaseCount(false) === 1, 'dynamic managed shortcut did not release');
       await delay(100);
-      require(await managedPressCount(false) === 1, 'dynamic managed shortcut duplicate press');
-      await checkpoint('Verified dynamic managed callback.');
+      require(await managedPressCount(false) === 1 && await managedReleaseCount(false) === 1,
+        'dynamic managed shortcut duplicated a callback');
+      await checkpoint('Verified dynamic managed press and release callbacks.');
     }
     require(await removeAllManaged() === 2 && (await listManaged()).length === 0,
       'managed bulk release did not clear app-owned shortcuts');
