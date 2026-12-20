@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch] $RequireAllRuntimes,
+    [switch] $IncludeAndroid,
     [switch] $NoRestore,
     [string] $Version,
     [string] $OutputDirectory = "$PSScriptRoot/../artifacts/packages"
@@ -27,15 +28,21 @@ try {
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
         'Sharpite.Cli' = @('tools/net11.0/any/DotnetToolSettings.xml', 'tools/net11.0/any/Sharpite.Cli.dll',
             'tools/net11.0/any/System.CommandLine.dll')
-        'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json')
+        'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json',
+            'content/android/.template.config/template.json', 'content/android/.template.config/dotnetcli.host.json')
+        'Sharpite.Android' = @('lib/net11.0-android37.0/Sharpite.Android.dll', 'lib/net11.0-android37.0/Sharpite.Android.xml')
     }
     if ($RequireAllRuntimes) {
-        $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/linux-x64/native/libsharpite_native.so',
+        $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/win-arm64/native/sharpite_native.dll',
+            'runtimes/linux-x64/native/libsharpite_native.so',
             'runtimes/osx-x64/native/libsharpite_native.dylib', 'runtimes/osx-arm64/native/libsharpite_native.dylib',
+            'tools/update/win-x64/sharpite_update.exe', 'tools/update/win-arm64/sharpite_update.exe',
             'notices/webview2/NOTICE.txt', 'notices/webview2/LICENSE.txt')
     }
 
-    foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates') {
+    $packageIds = @('Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates')
+    if ($IncludeAndroid) { $packageIds += 'Sharpite.Android' }
+    foreach ($id in $packageIds) {
         $project = if ($id -eq 'Sharpite.Templates') { "templates/$id.csproj" } else { "src/$id/$id.csproj" }
         dotnet pack $project @options
         $zip = [IO.Compression.ZipFile]::OpenRead("$output/$id.$Version.nupkg")
@@ -43,9 +50,31 @@ try {
             foreach ($path in @('LICENSE', 'README.md', 'sharpite.png', 'THIRD-PARTY-NOTICES.md') + $expected[$id]) {
                 if (!$zip.GetEntry($path).Length) { throw "$id is missing $path." }
             }
-            if ($id -eq 'Sharpite' -and $zip.GetEntry('runtimes/win-x64/native/sharpite_native.dll')) {
-                foreach ($notice in 'LICENSE.txt', 'NOTICE.txt') {
-                    if (!$zip.GetEntry("notices/webview2/$notice").Length) { throw "Missing WebView2 $notice." }
+            if ($id -eq 'Sharpite') {
+                foreach ($architecture in 'x64', 'arm64') {
+                    $adapter = $zip.GetEntry("runtimes/win-$architecture/native/sharpite_native.dll")
+                    if ($adapter) {
+                        foreach ($notice in 'LICENSE.txt', 'NOTICE.txt') {
+                            if (!$zip.GetEntry("notices/webview2/$notice").Length) { throw "Missing WebView2 $notice." }
+                        }
+                    }
+                    $expectedMachine = if ($architecture -eq 'arm64') { [Reflection.PortableExecutable.Machine]::Arm64 }
+                        else { [Reflection.PortableExecutable.Machine]::Amd64 }
+                    foreach ($entry in @($adapter, $zip.GetEntry("tools/update/win-$architecture/sharpite_update.exe"))) {
+                        if (!$entry) { continue }
+                        $image = [IO.MemoryStream]::new()
+                        try {
+                            $content = $entry.Open()
+                            try { $content.CopyTo($image) } finally { $content.Dispose() }
+                            $image.Position = 0
+                            $pe = [Reflection.PortableExecutable.PEReader]::new($image)
+                            try {
+                                if ($pe.PEHeaders.CoffHeader.Machine -ne $expectedMachine) {
+                                    throw "$($entry.FullName) is not a $expectedMachine image."
+                                }
+                            } finally { $pe.Dispose() }
+                        } finally { $image.Dispose() }
+                    }
                 }
             }
             if ($id -eq 'Sharpite.Templates') {
@@ -61,8 +90,8 @@ try {
                     }
                 }
                 $starters = @($zip.Entries.FullName -match '/StarterProject\.csproj$')
-                if ($starters.Count -ne 4) { throw "Unexpected starter projects in package: $starters" }
-                foreach ($name in 'html', 'vite', 'razor', 'razor-interop') {
+                if ($starters.Count -ne 5) { throw "Unexpected starter projects in package: $starters" }
+                foreach ($name in 'html', 'vite', 'razor', 'razor-interop', 'android') {
                     if (!$zip.GetEntry("content/$name/StarterProject.csproj")) { throw "Missing $name starter." }
                 }
             }
@@ -75,6 +104,12 @@ try {
             }
             if ($env:GITHUB_SHA -and $metadata.repository.commit -ne $env:GITHUB_SHA) {
                 throw "Incorrect source commit in $id."
+            }
+            if ($id -eq 'Sharpite.Android') {
+                $dependency = $metadata.dependencies.group.dependency
+                if ($dependency.id -cne 'Sharpite' -or $dependency.version -cne $Version) {
+                    throw "Expected Sharpite $Version as the Android adapter dependency."
+                }
             }
             if ($zip.Entries.FullName -match '(^|/)(node_modules|obj|bin|chromium)/|(^|/)\.env($|\.)') {
                 throw "Unexpected build outputs in $id."

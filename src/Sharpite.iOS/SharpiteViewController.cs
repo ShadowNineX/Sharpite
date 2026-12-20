@@ -1,0 +1,156 @@
+using Foundation;
+using Microsoft.Extensions.Hosting;
+using UIKit;
+
+namespace Sharpite.iOS;
+
+/// <summary>Hosts a packaged Sharpite frontend in an iOS scene's system WebView.</summary>
+public abstract class SharpiteViewController : UIViewController
+{
+    private readonly CancellationTokenSource stopping = new();
+    private IHost? host;
+    private EmbeddedWebView? session;
+    private IosWebView? webView;
+    private Task startup = Task.CompletedTask;
+    private Task? shutdown;
+
+    /// <summary>Configures dependency injection, hosted services and generated binding exports for this scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    protected abstract void ConfigureSharpite(SharpiteBuilder builder);
+
+    /// <summary>Gets the scene's root service provider after creation.</summary>
+    protected IServiceProvider Services => host?.Services ?? throw new InvalidOperationException("The scene host is unavailable.");
+
+    /// <inheritdoc />
+    public override void ViewDidLoad()
+    {
+        base.ViewDidLoad();
+        if (shutdown is not null || host is not null) return;
+        try
+        {
+            var builder = new SharpiteBuilder([], Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            ConfigureSharpite(builder);
+            var app = host = builder.BuildHost();
+            var bridge = session = new(AssetStore.LoadEmbedded(GetType().Assembly), app.Services, builder.Exports,
+                BeginInvokeOnMainThread, IosWebView.Origin);
+            var browser = webView = new IosWebView(bridge, ShowWebViewError);
+            View = browser.View;
+            startup = StartAsync(app, browser, stopping.Token);
+        }
+        catch (Exception error) { ShowStartupError(error); }
+    }
+
+    /// <summary>Retires the page and stops the scene's managed host.</summary>
+    /// <remarks>Call on the main thread when the scene disconnects. Create a new controller when it reconnects.</remarks>
+    public Task StopAsync()
+    {
+        if (!NSThread.IsMain) throw new InvalidOperationException("Stop the Sharpite scene on the main thread.");
+        return shutdown ??= StopCoreAsync();
+    }
+
+    /// <summary>Emits an event to the connected document on the main thread.</summary>
+    /// <typeparam name="T">Generated event payload type.</typeparam>
+    /// <param name="payload">Event data.</param>
+    protected Task EmitAsync<T>(T payload) where T : IEvent => OnMainThread(() =>
+    {
+        session?.Document?.Emit(payload);
+        return Task.FromResult(true);
+    });
+
+    /// <summary>Requests a typed response from the connected document.</summary>
+    /// <typeparam name="TResult">The frontend response type.</typeparam>
+    /// <param name="request">Generated request payload.</param>
+    /// <param name="cancellationToken">Cancels the pending request.</param>
+    /// <param name="timeout">Maximum wait, which defaults to 30 seconds.</param>
+    protected Task<TResult> RequestAsync<TResult>(IRequest<TResult> request,
+        CancellationToken cancellationToken = default, TimeSpan? timeout = null) =>
+        OnMainThread(() => (session?.Document ?? throw new InvalidOperationException("No connected document."))
+            .RequestAsync(request, timeout ?? TimeSpan.FromSeconds(30), cancellationToken));
+
+    private async Task StartAsync(IHost app, IosWebView browser, CancellationToken token)
+    {
+        try
+        {
+            await app.StartAsync(token).ConfigureAwait(false);
+            BeginInvokeOnMainThread(() =>
+            {
+                if (token.IsCancellationRequested || webView != browser) return;
+                using var url = new NSUrl(IosWebView.Origin.AbsoluteUri);
+                using var request = new NSUrlRequest(url);
+                browser.View.LoadRequest(request);
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            BeginInvokeOnMainThread(() => { if (!token.IsCancellationRequested) ShowStartupError(error); });
+        }
+    }
+
+    private Task<T> OnMainThread<T>(Func<Task<T>> work)
+    {
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvokeOnMainThread(async () =>
+        {
+            try { result.TrySetResult(await work().ConfigureAwait(false)); }
+            catch (OperationCanceledException error) { result.TrySetCanceled(error.CancellationToken); }
+            catch (Exception error) { result.TrySetException(error); }
+        });
+        return result.Task;
+    }
+
+    private void ReplaceWebView(UIView replacement)
+    {
+        var browser = webView;
+        webView = null;
+        browser?.Close();
+        View = replacement;
+        if (browser is not null)
+        {
+            browser.View.Dispose();
+            browser.Dispose();
+        }
+    }
+
+    private void ShowStartupError(Exception error)
+    {
+        Console.Error.WriteLine(error);
+        ShowWebViewError("Sharpite could not start this app.");
+    }
+
+    private void ShowWebViewError(string message) => ReplaceWebView(new UILabel
+    {
+        Text = message,
+        Lines = 0,
+        TextAlignment = UITextAlignment.Center,
+        BackgroundColor = UIColor.SystemBackground,
+        TextColor = UIColor.Label
+    });
+
+    private async Task StopCoreAsync()
+    {
+        var cancellation = stopping.CancelAsync();
+        if (webView is not null) ReplaceWebView(new UIView());
+        try
+        {
+            try { await Task.WhenAll(startup, cancellation).ConfigureAwait(false); }
+            finally { if (session is { } bridge) await bridge.DisposeAsync().ConfigureAwait(false); }
+        }
+        finally
+        {
+            try
+            {
+                if (host is { } app)
+                {
+                    try { await app.StopAsync().ConfigureAwait(false); }
+                    finally
+                    {
+                        if (app is IAsyncDisposable asyncApp) await asyncApp.DisposeAsync().ConfigureAwait(false);
+                        else app.Dispose();
+                    }
+                }
+            }
+            finally { stopping.Dispose(); }
+        }
+    }
+}

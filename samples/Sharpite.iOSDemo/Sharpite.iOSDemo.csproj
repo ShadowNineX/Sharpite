@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>org.sharpite.iosdemo</ApplicationId>
+    <ApplicationTitle>Sharpite Mobile Demo</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Sharpite.AndroidDemo/Greeter.cs" Link="Greeter.cs" />
+    <ProjectReference Include="../../src/Sharpite.iOS/Sharpite.iOS.csproj" />
+  </ItemGroup>
+  <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
+  <Target Name="StageMobileFrontend" BeforeTargets="SharpiteGenerate">
+    <PropertyGroup>
+      <SharpiteFrontendDirectory>$(IntermediateOutputPath)mobile-frontend</SharpiteFrontendDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DemoFrontend Include="../Sharpite.AndroidDemo/frontend/index.html;../Sharpite.AndroidDemo/frontend/main.js" />
+      <FileWrites Include="@(_DemoFrontend->'$(SharpiteFrontendDirectory)/%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DemoFrontend)" DestinationFolder="$(SharpiteFrontendDirectory)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

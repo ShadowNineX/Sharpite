@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/template",
+  "author": "Sharpite",
+  "identity": "Sharpite.Templates.Android",
+  "name": "Sharpite Android app",
+  "shortName": "sharpite-android",
+  "description": "Build an Android app with a system WebView, HTML and generated C# bindings.",
+  "classifications": ["Android", "Mobile", "HTML", "Sharpite"],
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "StarterProject",
+  "defaultName": "SharpiteAndroidApp",
+  "preferNameDirectory": true,
+  "constraints": {
+    "sdk": { "type": "sdk-version", "args": "[11.0.100,)" }
+  },
+  "symbols": {
+    "applicationId": {
+      "type": "parameter",
+      "datatype": "string",
+      "isRequired": true,
+      "description": "A unique Android application ID, such as com.example.myapp.",
+      "replaces": "com.example.sharpiteapp"
+    }
+  },
+  "primaryOutputs": [{ "path": "StarterProject.csproj" }]
+}

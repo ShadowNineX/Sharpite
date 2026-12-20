@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello, Android</title>
+  <script src="/_sharpite/bridge.js"></script>
+  <script type="module" src="/main.js"></script>
+  <style>
+    :root { color-scheme: light dark; font: 1.125rem system-ui, sans-serif; }
+    main { max-width: 24rem; margin: 2rem auto 0; padding: 1rem; }
+    form { display: grid; gap: .75rem; }
+    input, button { font: inherit; padding: .6rem .75rem; }
+    output { display: block; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Hello, Android</h1>
+    <form>
+      <label for="name">Your name</label>
+      <input id="name" name="name" value="Sharpite" maxlength="80">
+      <button type="submit">Greet from C#</button>
+    </form>
+    <output aria-live="polite"></output>
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <IsPackable>true</IsPackable>
+    <Title>Sharpite Android WebView host</Title>
+    <Description>Build Android apps with a .NET 11 activity, a packaged web frontend and generated C# bindings.</Description>
+    <PackageTags>$(PackageTags);android;mobile</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+</Project>

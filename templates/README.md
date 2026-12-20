@@ -1,4 +1,4 @@
-# Sharpite desktop templates
+# Sharpite app templates
 
 Start with the .NET 11 SDK and a [supported desktop webview](https://shadowninex.github.io/Sharpite/development/). Install the templates once from NuGet.org, then create and run an HTML app.
 
@@ -30,3 +30,5 @@ Sharpite uses your system webview by default. On Windows and Linux x64, add `--b
 Choose your own folders with `dotnet new sharpite -n MyApp --frontend vue --backend-dir src --frontend-dir web`. Run `dotnet tool install --global Sharpite.Cli` once to use `sharpite dev` directly. Use `sharpite bindings -o web/src/generated --typescript` from the project root to export a TypeScript client.
 
 See the [development guide](https://shadowninex.github.io/Sharpite/development/) for live reload, C# services and typed events.
+
+With a local Android package build and the .NET 11 Android workload, run `dotnet new sharpite-android -n MyApp --application-id com.example.myapp` to create an Android app with embedded HTML and generated C# bindings. Follow the [Android setup guide](https://shadowninex.github.io/Sharpite/nuget/#create-an-android-app) for package restore and device setup.

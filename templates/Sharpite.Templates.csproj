@@ -2,9 +2,9 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <PackageId>Sharpite.Templates</PackageId>
-    <Title>Sharpite desktop app templates</Title>
-    <Description>Create a .NET 11 desktop project with C# and HTML, Vite, React, Vue, Svelte, interactive Razor or Razor Interop.</Description>
-    <PackageTags>$(PackageTags);dotnet-new;templates;desktop;CSharp;HTML;Vite;Razor;React;Vue;Svelte</PackageTags>
+    <Title>Sharpite app templates</Title>
+    <Description>Create a .NET 11 desktop project with HTML, Vite, React, Vue, Svelte, Razor or Razor Interop, or an Android project with HTML.</Description>
+    <PackageTags>$(PackageTags);dotnet-new;templates;desktop;android;CSharp;HTML;Vite;Razor;React;Vue;Svelte</PackageTags>
     <PackageType>Template</PackageType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <_Stage>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', 'templates'))</_Stage>

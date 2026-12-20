@@ -1,0 +1,59 @@
+name: Qualify iOS WebView
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/qualify-ios.yml
+      - eng/test-ios-simulator.sh
+      - global.json
+      - samples/Sharpite.AndroidDemo/Greeter.cs
+      - samples/Sharpite.AndroidDemo/frontend/**
+      - samples/Sharpite.iOSDemo/**
+      - src/Sharpite.iOS/**
+      - src/Sharpite.Build/Sharpite.targets
+      - src/Sharpite.Generator/**
+      - src/Sharpite/Asset*.cs
+      - src/Sharpite/BridgeScript.cs
+      - src/Sharpite/Document.cs
+      - src/Sharpite/EmbeddedWebView.cs
+      - web/runtime/**
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Restore iOS and frontend dependencies
+        run: |
+          dotnet workload install ios --skip-manifest-update
+          bun install --cwd web --frozen-lockfile
+      - name: Verify the shared mobile greeting on iOS
+        shell: bash
+        run: |
+          device=$(xcrun simctl list devices available -j | node -e '
+            const devices = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;
+            const simulator = Object.entries(devices)
+              .filter(([runtime]) => runtime.includes(".iOS-27-"))
+              .sort(([a], [b]) => b.localeCompare(a, "en", { numeric: true }))
+              .flatMap(([, matches]) => matches)
+              .find(device => device.name.startsWith("iPhone") && device.isAvailable);
+            if (!simulator) throw new Error("An iOS 27 iPhone simulator is required.");
+            console.log(simulator.udid);
+          ')
+          xcrun simctl bootstatus "$device" -b
+          sh eng/test-ios-simulator.sh "$device"

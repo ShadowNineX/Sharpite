@@ -2,7 +2,8 @@
 param(
     [string] $Packages = "$PSScriptRoot/../artifacts/packages",
     [string] $Version,
-    [switch] $RequireChromium
+    [switch] $RequireChromium,
+    [switch] $SmokeWindowsSystem
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +60,17 @@ dotnet new list sharpite --language 'C#'
 dotnet new sharpite --help
 dotnet new sharpite --dry-run --no-restore --no-update-check -n DryRun -o "$test/DryRun"
 if (Test-Path "$test/DryRun/DryRun.csproj") { throw 'Dry run wrote a project.' }
+dotnet new sharpite-android --help
+dotnet new sharpite-android -n 'Packaged.Android' --application-id org.sharpite.packaged --no-update-check
+$android = [xml](Get-Content "$test/Packaged.Android/Packaged.Android.csproj" -Raw)
+if ($android.Project.PropertyGroup.TargetFramework -cne 'net11.0-android' -or
+    $android.Project.PropertyGroup.ApplicationId -cne 'org.sharpite.packaged' -or
+    @($android.Project.ItemGroup.PackageReference).Count -ne 2 -or
+    'Sharpite' -cnotin $android.Project.ItemGroup.PackageReference.Include -or
+    'Sharpite.Android' -cnotin $android.Project.ItemGroup.PackageReference.Include -or
+    @($android.Project.ItemGroup.PackageReference | Where-Object Version -CNE $Version).Count) {
+    throw "Android starter did not generate the expected package references, target and application ID."
+}
 dotnet tool install Sharpite.Cli --version $Version --tool-path "$test/tools" --configfile "$test/NuGet.Config"
 $cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
 & $cli --help
@@ -220,6 +232,44 @@ foreach ($kind in 'html', 'razor') {
 }
 if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.chromium.*') {
     throw 'System starters must not download Chromium.'
+}
+if ($SmokeWindowsSystem) {
+    if (!$IsWindows) { throw 'The packaged WebView2 smoke test requires Windows.' }
+    $app = "$test/Examplehtml"
+    Set-Content "$app/backend/Program.cs" @'
+using System.Runtime.InteropServices;
+using Sharpite;
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .MainWindow(window => window.AllowDesktop(DesktopAccess.OsInfo))
+    .Expose<PackageSmoke, PackageSmoke>()
+    .Build();
+app.Run();
+
+public sealed class PackageSmoke(SharpiteApp app)
+{
+    public void Finish(string platform, string architecture, bool denied)
+    {
+        var rid = RuntimeInformation.RuntimeIdentifier;
+        var expected = Environment.GetCommandLineArgs()[^1];
+        bool passed = rid == expected && platform == "windows" && $"win-{architecture}" == expected && denied;
+        Environment.ExitCode = passed ? 0 : 1;
+        Console.WriteLine(passed ? $"PASS: installed Sharpite WebView2 package on {rid}"
+            : $"FAIL: expected {expected}, observed {rid}, browser received {platform}/{architecture}, grant denied: {denied}.");
+        app.Quit();
+    }
+}
+'@
+    Set-Content "$app/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Package smoke</title><script type="module" src="./verify.js"></script>'
+    Set-Content "$app/frontend/verify.js" @'
+import { desktop, packageSmoke } from './sharpite/bindings.js';
+
+const info = await desktop.os.getInfo();
+const denied = await desktop.app.getInfo().then(() => false, error => error.message === 'forbidden');
+await packageSmoke.finish(info.platform, info.architecture, denied);
+'@
+    . "$root/eng/smoke.ps1"
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-restore', '--', $rid)
 }
 if (!$RequireChromium) { return }
 
