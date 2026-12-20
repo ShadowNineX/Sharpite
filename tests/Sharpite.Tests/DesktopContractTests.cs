@@ -21,6 +21,21 @@ public sealed class DesktopContractTests
         Assert.Equal(0, open.SuppliedCount(1, "1"));
     }
 
+    /// <summary>Invalid batch entries are rejected before reaching the native shortcut registrar.</summary>
+    [Fact]
+    public async Task ShortcutBatchValidatesEveryAcceleratorBeforeRegistration()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        Assert.Throws<ArgumentException>(() => app.RegisterShortcuts(["Ctrl+F18", "A"], _ => { }, null));
+        Assert.Throws<InvalidOperationException>(() => app.RegisterShortcuts(["Ctrl+F18", "CONTROL + f18"], _ => { }, null));
+        Assert.Throws<ArgumentException>(() =>
+        {
+            _ = app.RegisterGlobalShortcutsAsync(Enumerable.Repeat("Ctrl+F18", SharpiteApp.MaxShortcuts + 1), _ => { });
+        });
+        app.RegisterShortcuts([], _ => { }, null);
+        Assert.Empty(app.GetRegisteredShortcuts(null));
+    }
+
     private static readonly DesktopAccess All = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
 
     /// <summary>A single capability must expose precisely its own methods and subscriptions.</summary>

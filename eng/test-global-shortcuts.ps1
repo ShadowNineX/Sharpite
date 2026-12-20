@@ -1,7 +1,9 @@
 #Requires -Version 7.3
+param([switch] $SkipInput, [switch] $Chromium)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows) { throw 'This global shortcut probe requires an interactive Windows session with WebView2.' }
+if (!$IsWindows) { throw 'This global shortcut probe requires Windows.' }
 
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
@@ -35,18 +37,19 @@ internal static class Program
         {
             foreach (var key in File.ReadAllLines(args[1]).Select(ushort.Parse))
                 ShortcutProbe.VerifyFree(key);
-            Console.WriteLine("PASS: Win32 released both remaining accelerators after application shutdown.");
+            Console.WriteLine("PASS: Win32 released all test accelerators after application shutdown.");
             return;
         }
 
         var keyId = Guid.ParseExact(args[0], "N").ToString("N");
         ShortcutProbe.MainTitle = $"Sharpite Shortcut Probe {keyId}";
-        ShortcutProbe.PageKey = ShortcutProbe.Reserve();
-        ShortcutProbe.StartupKey = ShortcutProbe.Reserve(ShortcutProbe.PageKey);
-        ShortcutProbe.ReleaseStartupBlocker();
-        File.WriteAllLines(args[1], [ShortcutProbe.PageKey.ToString(), ShortcutProbe.StartupKey.ToString()]);
+        ShortcutProbe.CheckInput = !args.Contains("--skip-input");
+        ShortcutProbe.ReserveKeys();
+        File.WriteAllLines(args[1], [ShortcutProbe.PageKey.ToString(), ShortcutProbe.StartupKey.ToString(), ShortcutProbe.BatchKey.ToString()]);
 
+        bool chromium = args.Contains("--chromium");
         var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.shortcuts." + keyId, "Shortcut probe")
+            .UseBackend(chromium ? WebViewBackend.Chromium : WebViewBackend.System)
             .CaptureFrontendErrors()
             .GlobalShortcut(ShortcutProbe.Accelerator(ShortcutProbe.StartupKey), ShortcutProbe.StartupPressed)
             .MainWindow(w => w.Title(ShortcutProbe.MainTitle).Size(530, 320)
@@ -62,7 +65,7 @@ internal static class Program
             if (error is null)
             {
                 Environment.ExitCode = 0;
-                Console.WriteLine("PASS: global shortcuts through Windows WebView2.");
+                Console.WriteLine($"PASS: global shortcuts through Windows {(chromium ? "Chromium" : "WebView2")}.");
             }
             else Console.Error.WriteLine(error);
             app.Quit();
@@ -88,24 +91,35 @@ public static class ShortcutProbe
     internal static string MainTitle = "";
     internal static ushort PageKey;
     internal static ushort StartupKey;
+    internal static ushort BatchKey;
+    internal static bool CheckInput;
     internal static SharpiteApp App = null!;
     internal static SmokeTest Smoke = null!;
 
     internal static string Accelerator(ushort key) => $"Ctrl+Alt+Shift+F{key - 0x6F}";
     internal static void StartupPressed() => Interlocked.Increment(ref startupPresses);
 
-    internal static ushort Reserve(ushort exclude = 0)
+    internal static void ReserveKeys()
+    {
+        PageKey = Reserve(PageBlocker);
+        StartupKey = Reserve(StartupBlocker, PageKey);
+        ReleaseStartupBlocker();
+        BatchKey = Reserve(StartupBlocker, PageKey, StartupKey);
+        ReleaseStartupBlocker();
+    }
+
+    private static ushort Reserve(int id, params ushort[] excluded)
     {
         foreach (var number in new[] { 18, 19, 20, 21, 22, 23, 24, 13, 14, 15, 16, 17 })
         {
             var key = (ushort)(0x6F + number);
-            if (key == exclude) continue;
-            if (RegisterHotKey(0, exclude == 0 ? PageBlocker : StartupBlocker, Modifiers, key)) return key;
+            if (excluded.Contains(key)) continue;
+            if (RegisterHotKey(0, id, Modifiers, key)) return key;
         }
         throw new InvalidOperationException("No available rare shortcut for the isolated probe.");
     }
 
-    internal static void ReleaseStartupBlocker()
+    private static void ReleaseStartupBlocker()
     {
         if (!UnregisterHotKey(0, StartupBlocker)) throw new InvalidOperationException("Startup blocker could not be released.");
     }
@@ -116,8 +130,10 @@ public static class ShortcutProbe
         if (!UnregisterHotKey(0, StartupBlocker)) throw new InvalidOperationException("Release check could not relinquish its blocker.");
     }
 
-    /// <summary>Returns the isolated page and managed accelerator strings.</summary>
-    [JsFunction] public static string[] GetKeys() => [Accelerator(PageKey), Accelerator(StartupKey)];
+    /// <summary>Returns the isolated page, startup and batch accelerator strings.</summary>
+    [JsFunction] public static string[] GetKeys() => [Accelerator(PageKey), Accelerator(StartupKey), Accelerator(BatchKey)];
+    /// <summary>Reports whether the probe will test physical hotkey delivery using synthetic input.</summary>
+    [JsFunction] public static bool TestsInput() => CheckInput;
     /// <summary>Queries managed ownership using the public managed API.</summary>
     [JsFunction] public static Task<bool> IsOwnedByApp(string accelerator) => App.IsGlobalShortcutRegisteredAsync(accelerator);
     /// <summary>Tries to remove the application-owned shortcut through the public managed API.</summary>
@@ -129,6 +145,8 @@ public static class ShortcutProbe
     });
     /// <summary>Confirms the OS lets an unrelated Win32 owner reserve the page key.</summary>
     [JsFunction] public static Task VerifyPageKeyFree() => Ui(() => VerifyFree(PageKey));
+    /// <summary>Confirms the OS can reserve the third accelerator after rollback or release.</summary>
+    [JsFunction] public static Task VerifyBatchKeyFree() => Ui(() => VerifyFree(BatchKey));
     /// <summary>Signals the peer document to test isolation.</summary>
     [JsFunction] public static void SignalRegistration() => Registered.TrySetResult();
     /// <summary>Waits for the main document to register its accelerator.</summary>
@@ -141,11 +159,21 @@ public static class ShortcutProbe
         await Task.WhenAll(Peer.Task, Denied.Task).WaitAsync(TimeSpan.FromSeconds(10));
         App.GetWindow("peer").Close();
         App.GetWindow("denied").Close();
-        App.GetWindow("main").Focus();
+        if (CheckInput) App.GetWindow("main").Focus();
     }
-    /// <summary>Registers a managed shortcut with the public managed API.</summary>
+    /// <summary>Registers two shortcuts with the public managed batch API.</summary>
     [JsFunction] public static Task RegisterManaged() =>
-        App.RegisterGlobalShortcutAsync(Accelerator(PageKey), () => Interlocked.Increment(ref managedPresses));
+        App.RegisterGlobalShortcutsAsync([Accelerator(PageKey), Accelerator(BatchKey)], combo =>
+        {
+            if (combo == Accelerator(PageKey)) Interlocked.Increment(ref managedPresses);
+        });
+    /// <summary>Lists the keys registered through the managed API.</summary>
+    [JsFunction] public static Task<string[]> ListManaged() => App.GetRegisteredGlobalShortcutsAsync();
+    /// <summary>Releases the managed batch key and a duplicate alias in one call.</summary>
+    [JsFunction] public static Task<int> RemoveManagedBatchKey() =>
+        App.UnregisterGlobalShortcutsAsync([Accelerator(BatchKey), Accelerator(BatchKey).ToLowerInvariant()]);
+    /// <summary>Releases the app-owned set using the managed API.</summary>
+    [JsFunction] public static Task<int> RemoveAllManaged() => App.UnregisterAllGlobalShortcutsAsync();
     /// <summary>Reports the number of presses the named managed callback observed.</summary>
     [JsFunction] public static int ManagedPressCount(bool startup) =>
         startup ? Volatile.Read(ref startupPresses) : Volatile.Read(ref managedPresses);
@@ -244,16 +272,18 @@ Set-Content -LiteralPath "$probe/frontend/index.html" @'
 <html lang="en">
 <head><meta charset="utf-8"><title>Shortcut probe</title></head>
 <body>
-<p>Testing two isolated Windows global shortcuts.</p>
+<p>Testing isolated Windows global shortcuts.</p>
 <script type="module">
 import {
-  desktop, getKeys, isOwnedByApp, removeAppShortcut, releaseBlocker, verifyPageKeyFree,
-  signalRegistration, waitForRegistration, reportBoundary, prepareMain, registerManaged,
+  desktop, getKeys, testsInput, isOwnedByApp, removeAppShortcut, releaseBlocker, verifyPageKeyFree,
+  verifyBatchKeyFree, signalRegistration, waitForRegistration, reportBoundary, prepareMain,
+  registerManaged, listManaged, removeManagedBatchKey, removeAllManaged,
   managedPressCount, press, checkpoint, finish
 } from './sharpite/bindings.js';
 
 const shortcuts = desktop.shortcuts;
-const [pageKey, startupKey] = await getKeys();
+const [pageKey, startupKey, batchKey] = await getKeys();
+const checkInput = await testsInput();
 const name = (await desktop.window.getState()).name;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function require(condition, label) { if (!condition) throw new Error(label); }
@@ -275,11 +305,16 @@ async function reach(callback, label) {
 try {
   if (name === 'denied') {
     await reject(() => shortcuts.isRegistered(pageKey), 'forbidden', 'lookup without grant');
+    await reject(() => shortcuts.list(), 'forbidden', 'list without grant');
+    await reject(() => shortcuts.registerMany([batchKey]), 'forbidden', 'batch without grant');
     await reportBoundary(name);
   } else if (name === 'peer') {
     await waitForRegistration();
     require(!await shortcuts.isRegistered(pageKey), 'peer document observed another registration');
     require(!await shortcuts.unregister(pageKey), 'peer document removed another registration');
+    require((await shortcuts.list()).length === 0 && await shortcuts.unregisterAll() === 0,
+      'peer document listed or released shortcuts owned by the main document');
+    require(await shortcuts.unregisterMany([pageKey, startupKey]) === 0, 'peer batch removed a shortcut owned elsewhere');
     await reportBoundary(name);
   } else if (!sessionStorage.getItem('secondDocument')) {
     require(await isOwnedByApp(startupKey), 'startup registration missing');
@@ -287,6 +322,14 @@ try {
     require(!await shortcuts.unregister(startupKey), 'page removed app-owned startup registration');
     await reject(() => shortcuts.register(pageKey), 'desktop_unavailable', 'native registration collision');
     require(!await shortcuts.isRegistered(pageKey), 'failed OS registration remained visible');
+    await reject(() => shortcuts.registerMany([batchKey, pageKey]), 'desktop_unavailable', 'native batch collision');
+    require((await shortcuts.list()).length === 0, 'failed batch left a registered shortcut');
+    await verifyBatchKeyFree();
+    await reject(() => shortcuts.registerMany([batchKey, batchKey.toLowerCase()]), 'call_failed', 'duplicate batch alias');
+    await reject(() => shortcuts.registerMany([batchKey, 1]), 'call_failed', 'batch argument type');
+    await reject(() => shortcuts.registerMany(Array(129).fill(batchKey)), 'call_failed', 'batch size limit');
+    await shortcuts.registerMany([]);
+    require((await shortcuts.list()).length === 0, 'a rejected or empty batch changed ownership');
     await releaseBlocker();
 
     await shortcuts.register(pageKey);
@@ -299,21 +342,33 @@ try {
     await prepareMain();
     await checkpoint(`Verified ${startupKey} startup ownership and ${pageKey} OS and in-app collisions, lookup and page isolation.`);
 
-    const seen = [];
-    shortcuts.onPressed(accelerator => seen.push(accelerator));
-    await delay(125);
-    await press(false);
-    await reach(() => seen.length > 0, 'page shortcut did not emit');
-    await delay(150);
-    require(seen.length === 1 && seen[0] === pageKey, 'page callback count or accelerator payload differed');
-    await press(true);
-    await reach(async () => await managedPressCount(true) === 1, 'startup shortcut did not trigger');
-    require(seen.length === 1, 'page received the managed shortcut event');
+    if (checkInput) {
+      const seen = [];
+      shortcuts.onPressed(accelerator => seen.push(accelerator));
+      await delay(125);
+      await press(false);
+      await reach(() => seen.length > 0, 'page shortcut did not emit');
+      await delay(150);
+      require(seen.length === 1 && seen[0] === pageKey, 'page callback count or accelerator payload differed');
+      await press(true);
+      await reach(async () => await managedPressCount(true) === 1, 'startup shortcut did not trigger');
+      require(seen.length === 1, 'page received the managed shortcut event');
+      await checkpoint('Verified exact one document event and separate startup callback.');
+    }
     require(await shortcuts.unregister(alias), 'page could not release its key');
     require(!await shortcuts.isRegistered(pageKey) && !await shortcuts.unregister(pageKey), 'released page registration persisted');
     await verifyPageKeyFree();
+    await shortcuts.registerMany([alias, batchKey]);
+    const listed = await shortcuts.list();
+    require(listed.length === 2 && listed.includes(alias) && listed.includes(batchKey), 'batch listing did not preserve spelling or scope');
+    await reject(() => shortcuts.unregisterMany([batchKey, 'invalid']), 'call_failed', 'batch removal validation');
+    require(await shortcuts.isRegistered(batchKey), 'invalid batch removal mutated a valid registration');
+    require(await shortcuts.unregisterMany([startupKey, pageKey, alias]) === 1, 'batch removal did not count distinct owned keys');
+    require(await shortcuts.unregisterAll() === 1 && (await shortcuts.list()).length === 0, 'bulk release did not clear the page');
+    require(await isOwnedByApp(startupKey), 'bulk release cleared an app-owned shortcut');
+    await verifyBatchKeyFree();
     await shortcuts.register(pageKey);
-    await checkpoint('Verified exact one document event and separate startup callback, then native release on unregister.');
+    await checkpoint('Verified batch rollback, listing, release counts and native unregister.');
     sessionStorage.setItem('secondDocument', 'yes');
     location.reload();
   } else {
@@ -324,13 +379,24 @@ try {
     require(await shortcuts.unregister(pageKey), 'new document could not release key');
     await registerManaged();
     require(await isOwnedByApp(pageKey), 'dynamic managed registration missing');
+    const managed = await listManaged();
+    require(managed.length === 3 && managed.includes(batchKey), 'managed batch lookup missed a registration');
+    require(await removeManagedBatchKey() === 1, 'managed batch removal counted aliases twice');
+    await verifyBatchKeyFree();
     require(!await shortcuts.isRegistered(pageKey), 'page observed dynamic managed registration');
     require(!await shortcuts.unregister(pageKey), 'page removed dynamic managed registration');
-    await press(false);
-    await reach(async () => await managedPressCount(false) === 1, 'dynamic managed shortcut did not trigger');
-    await delay(100);
-    require(await managedPressCount(false) === 1, 'dynamic managed shortcut duplicate press');
-    await checkpoint('Verified native release on navigation, re-registration and dynamic managed callback.');
+    if (checkInput) {
+      await press(false);
+      await reach(async () => await managedPressCount(false) === 1, 'dynamic managed shortcut did not trigger');
+      await delay(100);
+      require(await managedPressCount(false) === 1, 'dynamic managed shortcut duplicate press');
+      await checkpoint('Verified dynamic managed callback.');
+    }
+    require(await removeAllManaged() === 2 && (await listManaged()).length === 0,
+      'managed bulk release did not clear app-owned shortcuts');
+    await verifyPageKeyFree();
+    await registerManaged();
+    await checkpoint('Verified native release on navigation, managed bulk release and re-registration.');
     await finish(null);
   }
 } catch (error) { await finish(`${name} ${String(error)}`); }
@@ -340,13 +406,17 @@ try {
 '@
 
 # Only the probe process receives the isolated WebView2 profile override.
-dotnet build "$probe/ShortcutProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q
+$properties = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+dotnet build "$probe/ShortcutProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @properties
 $originalProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 try {
     $env:WEBVIEW2_USER_DATA_FOLDER = "$probe/profile"
     $exe = "$probe/bin/Release/net11.0/ShortcutProbe.exe"
     $marker = "$probe/accelerators.txt"
-    Invoke-SharpiteSmoke $exe @($key, $marker) -TimeoutSeconds 60
+    $options = @($key, $marker)
+    if ($SkipInput) { $options += '--skip-input' }
+    if ($Chromium) { $options += '--chromium' }
+    Invoke-SharpiteSmoke $exe $options -TimeoutSeconds 60
     Invoke-SharpiteSmoke $exe @('--verify-free', $marker) -TimeoutSeconds 10
 } finally {
     $env:WEBVIEW2_USER_DATA_FOLDER = $originalProfile

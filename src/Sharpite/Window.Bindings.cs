@@ -30,6 +30,7 @@ namespace Sharpite;
 [JsonSerializable(typeof(FileRootEntry))]
 [JsonSerializable(typeof(FileRootEntry[]))]
 [JsonSerializable(typeof(FileOpenOptions))]
+[JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(long))]
 [JsonSerializable(typeof(FileRootChange))]
 [JsonSerializable(typeof(FileWatchOptions))]
@@ -241,11 +242,18 @@ public sealed partial class Window
             case "activation.getInitialFiles":
                 return JsonSerializer.SerializeToElement(app.GetInitialFiles(), BridgeJson.Default.StringArray);
             case "shortcuts.register":
-                var key = Text();
-                app.RegisterShortcut(key, () => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);
+            case "shortcuts.registerMany":
+                string[] accelerators = method == "shortcuts.register" ? [Text()] : ReadShortcutBatch(args[0]);
+                app.RegisterShortcuts(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);
                 break;
             case "shortcuts.unregister": return Boolean(app.UnregisterShortcut(Text(), sender));
             case "shortcuts.isRegistered": return Boolean(app.IsShortcutRegistered(Text(), sender));
+            case "shortcuts.unregisterMany":
+            case "shortcuts.unregisterAll":
+                var released = app.UnregisterShortcuts(method == "shortcuts.unregisterMany" ? ReadShortcutBatch(args[0]) : null, sender);
+                return JsonSerializer.SerializeToElement(released, DesktopJson.Default.Int32);
+            case "shortcuts.list":
+                return JsonSerializer.SerializeToElement(app.GetRegisteredShortcuts(sender), BridgeJson.Default.StringArray);
             case "menus.popup":
                 ShowContextMenu(MenuBuilder.FromJson(args[0], id => sender.DesktopEvent("desktop:menus.selected", id)));
                 break;
@@ -313,5 +321,14 @@ public sealed partial class Window
             default: throw new InvalidOperationException("Unknown desktop operation.");
         }
         return JsonElement.Parse("null");
+    }
+
+    private static string[] ReadShortcutBatch(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > SharpiteApp.MaxShortcuts)
+            throw new ArgumentException($"Expected an array of up to {SharpiteApp.MaxShortcuts} accelerators.");
+        return value.EnumerateArray().Select(accelerator => accelerator.ValueKind == JsonValueKind.String
+            ? DesktopInput.Text(accelerator.GetString()!)
+            : throw new ArgumentException("Expected an accelerator.")).ToArray();
     }
 }

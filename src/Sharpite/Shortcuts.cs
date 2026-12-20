@@ -16,13 +16,23 @@ public sealed partial class SharpiteBuilder
 
 public sealed partial class SharpiteApp
 {
-    private sealed record Shortcut(Accelerator Key, Action Invoke, Document? Owner);
+    internal const int MaxShortcuts = 128;
+    private sealed record Shortcut(string Name, Accelerator Key, Action Invoke, Document? Owner);
     private readonly Dictionary<int, Shortcut> shortcuts = [];
     private int nextShortcut;
 
     /// <summary>Registers a system-wide shortcut for this app until released or the event loop stops.</summary>
     public Task RegisterGlobalShortcutAsync(string accelerator, Action pressed) =>
         DispatchAsync(() => RegisterShortcut(accelerator, pressed, null));
+
+    /// <summary>Registers a group of app-owned shortcuts and passes each triggered accelerator to the callback.</summary>
+    /// <remarks>A failed registration releases entries added by this call. Entries the desktop cannot release remain registered.</remarks>
+    public Task RegisterGlobalShortcutsAsync(IEnumerable<string> accelerators, Action<string> pressed)
+    {
+        ArgumentNullException.ThrowIfNull(pressed);
+        var names = SnapshotShortcuts(accelerators);
+        return DispatchAsync(() => RegisterShortcuts(names, pressed, null));
+    }
 
     /// <summary>Releases a shortcut owned by the application, returning false if it was not registered.</summary>
     public Task<bool> UnregisterGlobalShortcutAsync(string accelerator) =>
@@ -33,17 +43,66 @@ public sealed partial class SharpiteApp
     public Task<bool> IsGlobalShortcutRegisteredAsync(string accelerator) =>
         OnUiAsync(() => IsShortcutRegistered(accelerator, null));
 
+    /// <summary>Releases the specified app-owned shortcuts and returns the number released.</summary>
+    public Task<int> UnregisterGlobalShortcutsAsync(IEnumerable<string> accelerators)
+    {
+        var names = SnapshotShortcuts(accelerators);
+        return OnUiAsync(() => UnregisterShortcuts(names, null));
+    }
+
+    /// <summary>Releases all app-owned shortcuts and returns the number released.</summary>
+    public Task<int> UnregisterAllGlobalShortcutsAsync() => OnUiAsync(() => UnregisterShortcuts(null, null));
+
+    /// <summary>Returns the original accelerator strings of the app-owned shortcuts.</summary>
+    public Task<string[]> GetRegisteredGlobalShortcutsAsync() => OnUiAsync(() => GetRegisteredShortcuts(null));
+
+    private static string[] SnapshotShortcuts(IEnumerable<string> accelerators)
+    {
+        ArgumentNullException.ThrowIfNull(accelerators);
+        var names = accelerators.Take(MaxShortcuts + 1).ToArray();
+        if (names.Length > MaxShortcuts) throw new ArgumentException("Too many shortcuts in a batch.", nameof(accelerators));
+        return names;
+    }
+
     internal void RegisterShortcut(string accelerator, Action pressed, Document? owner)
     {
         ArgumentNullException.ThrowIfNull(pressed);
-        var key = Accelerator.Parse(accelerator);
-        if (key.Modifiers == 0 && key.Key.Length == 1) throw new ArgumentException("Global letters and digits require a modifier.");
-        if (shortcuts.Values.Any(s => s.Key == key)) throw new InvalidOperationException("Shortcut already registered.");
-        if (shortcuts.Count >= 128) throw new InvalidOperationException("Too many active shortcuts.");
+        RegisterShortcuts([accelerator], _ => pressed(), owner);
+    }
+
+    internal void RegisterShortcuts(string[] accelerators, Action<string> pressed, Document? owner)
+    {
+        if (accelerators.Length > MaxShortcuts - shortcuts.Count) throw new InvalidOperationException("Too many active shortcuts.");
+        if (accelerators.Length == 0) return;
+        var keys = shortcuts.Values.Select(shortcut => shortcut.Key).ToHashSet();
+        var planned = new List<Shortcut>(accelerators.Length);
+        foreach (var name in accelerators)
+        {
+            var key = Accelerator.Parse(name);
+            if (key.Modifiers == 0 && key.Key.Length == 1) throw new ArgumentException("Global letters and digits require a modifier.");
+            if (!keys.Add(key)) throw new InvalidOperationException("Shortcut already registered.");
+            planned.Add(new(name, key, () => pressed(name), owner));
+        }
+
+        var installed = new List<int>(planned.Count);
+        try
+        {
+            foreach (var shortcut in planned) installed.Add(InstallShortcut(shortcut));
+        }
+        catch
+        {
+            foreach (var index in installed) TryRemoveShortcut(index);
+            throw;
+        }
+    }
+
+    private int InstallShortcut(Shortcut shortcut)
+    {
         do { nextShortcut = nextShortcut % 0xbfff + 1; } while (shortcuts.ContainsKey(nextShortcut));
-        if (Native.sp_hotkey(nextShortcut, key.Modifiers, key.Key) == 0)
+        if (Native.sp_hotkey(nextShortcut, shortcut.Key.Modifiers, shortcut.Key.Key) == 0)
             throw new PlatformNotSupportedException("Global shortcut unavailable or already in use.");
-        shortcuts.Add(nextShortcut, new(key, pressed, owner));
+        shortcuts.Add(nextShortcut, shortcut);
+        return nextShortcut;
     }
 
     internal bool IsShortcutRegistered(string accelerator, Document? owner)
@@ -57,12 +116,27 @@ public sealed partial class SharpiteApp
         var key = Accelerator.Parse(accelerator);
         foreach (var (index, shortcut) in shortcuts)
         {
-            if (shortcut.Owner != owner || shortcut.Key != key) continue;
-            if (Native.sp_hotkey(index, 0, null) == 0) return false;
-            return shortcuts.Remove(index);
+            if (shortcut.Owner == owner && shortcut.Key == key) return TryRemoveShortcut(index);
         }
         return false;
     }
+
+    internal int UnregisterShortcuts(string[]? accelerators, Document? owner)
+    {
+        var keys = accelerators?.Select(Accelerator.Parse).ToHashSet();
+        int released = 0;
+        foreach (var (index, shortcut) in shortcuts)
+        {
+            if (shortcut.Owner == owner && (keys is null || keys.Contains(shortcut.Key)) && TryRemoveShortcut(index))
+                released++;
+        }
+        return released;
+    }
+
+    internal string[] GetRegisteredShortcuts(Document? owner) => shortcuts.Values
+        .Where(shortcut => shortcut.Owner == owner).Select(shortcut => shortcut.Name).Order(StringComparer.Ordinal).ToArray();
+
+    private bool TryRemoveShortcut(int index) => Native.sp_hotkey(index, 0, null) != 0 && shortcuts.Remove(index);
 
     internal void ReleaseShortcuts(Document owner)
     {
