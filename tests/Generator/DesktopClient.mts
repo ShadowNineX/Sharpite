@@ -113,6 +113,7 @@ const examples = {
     unregisterMany: [[['Ctrl+Shift+K', 'Alt+F9']], 2],
     unregisterAll: [[], 1], list: [[], ['Ctrl+Shift+K']],
     onPressed: ['shortcuts.pressed', 'Ctrl+Shift+K'],
+    onReleased: ['shortcuts.released', 'Ctrl+Shift+K'],
   },
   menus: {
     popup: [[[{ label: 'Options', children: [{ id: 'wrap', label: 'Wrap', checked: false },

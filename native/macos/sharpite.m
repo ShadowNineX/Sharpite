@@ -1464,24 +1464,42 @@ SP int sp_theme(void) {
 }
 static const OSType hotKeySignature = 'SHpt';
 static EventHandlerRef hotKeyHandler;
-static NSMutableDictionary<NSNumber *, NSValue *> *hotKeys;
+static UInt32 nextHotKeyToken;
 
-static OSStatus hotKeyPressed(EventHandlerCallRef next, EventRef event, void *data) {
+@interface SPHotKey : NSObject
+@property int index;
+@property UInt32 token;
+@property EventHotKeyRef reference;
+@property BOOL pressed;
+@end
+@implementation SPHotKey
+@end
+
+static NSMutableDictionary<NSNumber *, SPHotKey *> *hotKeys;
+
+static OSStatus hotKeyChanged(EventHandlerCallRef next, EventRef event, void *data) {
   (void)next;
   (void)data;
   EventHotKeyID identifier;
+  UInt32 kind = GetEventKind(event);
   if (quitting ||
+      (kind != kEventHotKeyPressed && kind != kEventHotKeyReleased) ||
       GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
                         sizeof(identifier), NULL, &identifier) != noErr ||
-      identifier.signature != hotKeySignature || !hotKeys[@(identifier.id)])
+      identifier.signature != hotKeySignature)
     return eventNotHandledErr;
-  emit(0, SP_HOTKEY, [@(identifier.id) stringValue], nil);
+  SPHotKey *hotKey = hotKeys[@(identifier.id)];
+  if (!hotKey) return eventNotHandledErr;
+  BOOL pressed = kind == kEventHotKeyPressed;
+  if (hotKey.pressed == pressed) return noErr;
+  hotKey.pressed = pressed;
+  emit(0, pressed ? SP_HOTKEY : SP_HOTKEY_RELEASED, [@(hotKey.index) stringValue], nil);
   return noErr;
 }
 
 static void stopHotKeys(void) {
-  for (NSValue *value in hotKeys.objectEnumerator)
-    UnregisterEventHotKey(value.pointerValue);
+  for (SPHotKey *hotKey in hotKeys.objectEnumerator)
+    UnregisterEventHotKey(hotKey.reference);
   hotKeys = nil;
   if (hotKeyHandler) {
     RemoveEventHandler(hotKeyHandler);
@@ -1549,11 +1567,16 @@ static BOOL hotKeyCode(const char *key, UInt32 *code) {
 SP int sp_hotkey(int index, int modifiers, const char *key) {
   if (!NSThread.isMainThread || !events || quitting || index < 0 || index > 0xbfff)
     return 0;
-  NSNumber *identifier = @(index);
-  EventHotKeyRef previous = hotKeys[identifier].pointerValue;
+  SPHotKey *previous = nil;
+  for (SPHotKey *hotKey in hotKeys.objectEnumerator) {
+    if (hotKey.index == index) {
+      previous = hotKey;
+      break;
+    }
+  }
   if (!key) {
-    if (!previous || UnregisterEventHotKey(previous) != noErr) return 0;
-    [hotKeys removeObjectForKey:identifier];
+    if (!previous || UnregisterEventHotKey(previous.reference) != noErr) return 0;
+    [hotKeys removeObjectForKey:@(previous.token)];
     return 1;
   }
   UInt32 code;
@@ -1565,19 +1588,28 @@ SP int sp_hotkey(int index, int modifiers, const char *key) {
   EventTargetRef target = GetApplicationEventTarget();
   if (!target) return 0;
   if (!hotKeyHandler) {
-    EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
+    EventTypeSpec kinds[] = {
+        {kEventClassKeyboard, kEventHotKeyPressed},
+        {kEventClassKeyboard, kEventHotKeyReleased}};
     EventHandlerRef handler = NULL;
-    if (InstallEventHandler(target, hotKeyPressed, 1, &pressed, NULL, &handler) != noErr)
+    if (InstallEventHandler(target, hotKeyChanged, 2, kinds, NULL, &handler) != noErr)
       return 0;
     hotKeyHandler = handler;
   }
-  EventHotKeyID event = {hotKeySignature, (UInt32)index};
+  // Give each registration its own native token so a queued event for an old
+  // registration cannot reach a new shortcut that uses the same managed index.
+  do { nextHotKeyToken++; } while (hotKeys[@(nextHotKeyToken)]);
+  EventHotKeyID event = {hotKeySignature, nextHotKeyToken};
   EventHotKeyRef reference = NULL;
   if (RegisterEventHotKey(code, nativeModifiers, event, target, kEventHotKeyNoOptions,
                          &reference) != noErr || !reference)
     return 0;
+  SPHotKey *hotKey = [SPHotKey new];
+  hotKey.index = index;
+  hotKey.token = event.id;
+  hotKey.reference = reference;
   if (!hotKeys) hotKeys = [NSMutableDictionary new];
-  hotKeys[identifier] = [NSValue valueWithPointer:reference];
+  hotKeys[@(hotKey.token)] = hotKey;
   return 1;
 }
 SP int sp_extra(int windowId, int kind, int a, const char *text) {

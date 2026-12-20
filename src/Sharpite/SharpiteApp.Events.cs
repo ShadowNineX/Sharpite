@@ -51,9 +51,17 @@ public sealed partial class SharpiteApp
             ThemeChanged?.Invoke(value == "dark" ? SystemTheme.Dark : SystemTheme.Light);
             return 0;
         }
-        if (kind == 18 && int.TryParse(value, out var hotkey))
+        if (id == 0 && (kind is 18 or 25) && int.TryParse(value, out var hotkey))
         {
-            Post(() => shortcuts.GetValueOrDefault(hotkey)?.Invoke());
+            if (shortcuts.TryGetValue(hotkey, out var shortcut))
+            {
+                var callback = kind == 18 ? shortcut.Pressed : shortcut.Released;
+                if (callback is not null)
+                    Post(() =>
+                    {
+                        if (ReferenceEquals(shortcut, shortcuts.GetValueOrDefault(hotkey))) callback();
+                    });
+            }
             return 0;
         }
         if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;

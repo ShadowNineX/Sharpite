@@ -52,6 +52,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         ("theme.changed", "onChanged", "SystemTheme"),
         ("files.dropped", "onDropped", "string"),
         ("shortcuts.pressed", "onPressed", "string"),
+        ("shortcuts.released", "onReleased", "string"),
         ("menus.selected", "onSelected", "string"),
         ("appActions.invoked", "onInvoked", "string"),
         ("log.entry", "onEntry", "DesktopLogEntry"),

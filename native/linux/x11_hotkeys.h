@@ -12,6 +12,13 @@ typedef struct {
 
 static GdkWindow *hotkey_root;
 static GList *hotkeys;
+static gboolean hotkey_detectable_repeat;
+
+static void emit_hotkey(int kind, int registration) {
+  char index[16];
+  g_snprintf(index, sizeof index, "%d", registration);
+  emit(0, kind, index, NULL);
+}
 
 static gboolean is_repeat_release(const XKeyEvent *key) {
   // Servers without detectable autorepeat send a release/press pair with the
@@ -19,7 +26,7 @@ static gboolean is_repeat_release(const XKeyEvent *key) {
   if (!XEventsQueued(key->display, QueuedAfterReading)) return FALSE;
   XEvent next;
   XPeekEvent(key->display, &next);
-  return next.type == KeyPress && next.xkey.window == key->window &&
+  return next.type == KeyPress && !next.xkey.send_event && next.xkey.window == key->window &&
          next.xkey.keycode == key->keycode && next.xkey.time == key->time;
 }
 
@@ -27,7 +34,7 @@ static GdkFilterReturn hotkey_event(GdkXEvent *native, GdkEvent *event, gpointer
   (void)event;
   (void)unused;
   const XEvent *x = native;
-  if ((x->type != KeyPress && x->type != KeyRelease) || x->xkey.send_event)
+  if (quitting || (x->type != KeyPress && x->type != KeyRelease) || x->xkey.send_event)
     return GDK_FILTER_CONTINUE;
 
   const XKeyEvent *key = &x->xkey;
@@ -38,7 +45,10 @@ static GdkFilterReturn hotkey_event(GdkXEvent *native, GdkEvent *event, gpointer
     SharpiteHotkey *hotkey = p->data;
     if (hotkey->code != key->keycode) continue;
     if (hotkey->pressed) {
-      if (x->type == KeyRelease && !is_repeat_release(key)) hotkey->pressed = FALSE;
+      if (x->type == KeyRelease && (hotkey_detectable_repeat || !is_repeat_release(key))) {
+        hotkey->pressed = FALSE;
+        emit_hotkey(SP_HOTKEY_RELEASED, hotkey->index);
+      }
       return GDK_FILTER_REMOVE;
     }
     if ((state & ~hotkey->locks) == hotkey->modifiers) match = hotkey;
@@ -47,9 +57,7 @@ static GdkFilterReturn hotkey_event(GdkXEvent *native, GdkEvent *event, gpointer
 
   match->pressed = TRUE;
   match->pressed_at = key->time;
-  char index[16];
-  g_snprintf(index, sizeof index, "%d", match->index);
-  emit(0, SP_HOTKEY, index, NULL);
+  emit_hotkey(SP_HOTKEY, match->index);
   return GDK_FILTER_REMOVE;
 }
 
@@ -155,6 +163,7 @@ static int set_hotkey(int index, int modifiers, const char *key) {
   }
   if (!hotkeys) {
     hotkey_root = root;
+    hotkey_detectable_repeat = XkbGetDetectableAutoRepeat(xdisplay, NULL);
     gdk_window_add_filter(hotkey_root, hotkey_event, NULL);
   }
   hotkeys = g_list_prepend(hotkeys, g_memdup2(&candidate, sizeof candidate));

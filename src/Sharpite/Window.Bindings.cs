@@ -244,7 +244,8 @@ public sealed partial class Window
             case "shortcuts.register":
             case "shortcuts.registerMany":
                 string[] accelerators = method == "shortcuts.register" ? [Text()] : ReadShortcutBatch(args[0]);
-                app.RegisterShortcuts(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);
+                app.RegisterShortcuts(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender,
+                    key => sender.DesktopEvent("desktop:shortcuts.released", key));
                 break;
             case "shortcuts.unregister": return Boolean(app.UnregisterShortcut(Text(), sender));
             case "shortcuts.isRegistered": return Boolean(app.IsShortcutRegistered(Text(), sender));

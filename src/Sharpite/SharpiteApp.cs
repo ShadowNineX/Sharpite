@@ -184,7 +184,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (builder.IconPath is { } icon && Native.sp_app_icon_file(icon) == 0)
                 throw new InvalidOperationException($"Could not load application icon '{icon}'.");
             foreach (var shortcut in builder.Shortcuts)
-                RegisterShortcut(shortcut.Key, shortcut.Value, null);
+                RegisterShortcut(shortcut.Key, shortcut.Value.Pressed, null, shortcut.Value.Released);
             foreach (var options in builder.Definitions.Values) Create(options);
             InstallAppActions();
             if (builder.Tray is { } tray)

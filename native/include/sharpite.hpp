@@ -76,7 +76,8 @@ enum sp_event_kind {
   SP_OPEN_URL = 21, // id=0, value=macOS application URL, returns whether accepted
   SP_APP_ACTION = 22, // id=0, value=registered Dock command ID
   SP_TASKBAR_READY = 23, // restore cached shell state after Explorer restarts
-  SP_CHROMIUM_INPUT = 24 // native Wayland input for the windowless Chromium host
+  SP_CHROMIUM_INPUT = 24, // native Wayland input for the windowless Chromium host
+  SP_HOTKEY_RELEASED = 25 // id=0, value=registration index in decimal
 };
 #define SP_ABI_VERSION 19
 SP int sp_abi_version(void);
