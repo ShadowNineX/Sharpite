@@ -64,6 +64,113 @@ sharpite doctor --project "My App"
 sharpite dev --project "My App" -- "first argument"
 ```
 
+## Parse desktop application arguments
+
+Add [System.CommandLine](https://www.nuget.org/packages/System.CommandLine/3.0.0) to your app project with `dotnet add package System.CommandLine --version 3.0.0`. Parse the app's arguments before building the desktop host so help, version output and invalid input can exit without opening a window. With single-instance mode, use the same parser for `Activated` tokens. [System.CommandLine parsing and invocation](https://learn.microsoft.com/en-us/dotnet/standard/commandline/model-binding) · [Sharpite activation](../desktop/activation.md).
+
+In the HTML starter, replace `backend/Program.cs` with this example. The root command and `preview` subcommand both accept `--zoom` (`-z`) and `--compact` (`-c`). The short command name `show` is an alias for `preview`.
+
+```csharp
+using Sharpite;
+using System.CommandLine;
+using System.Globalization;
+
+var (initial, exitCode) = ParseLaunch(args);
+if (initial is null) return exitCode;
+LaunchPage.Apply(initial);
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .Identity("org.example.launch-settings", "Launch Settings")
+    .UseSingleInstance()
+    .MainWindow(window => window.Title("Launch Settings"))
+    .Build();
+app.Activated += tokens =>
+{
+    var (next, _) = ParseLaunch(tokens, showDiagnostics: false);
+    if (next is not null) LaunchPage.Apply(next);
+};
+app.Run();
+return Environment.ExitCode;
+
+static (LaunchOptions? Options, int ExitCode) ParseLaunch(string[] tokens, bool showDiagnostics = true)
+{
+    var zoom = new Option<int>("--zoom", "-z")
+    {
+        Description = "Zoom percentage from 50 to 200.", DefaultValueFactory = _ => 100, Recursive = true,
+        CustomParser = result =>
+        {
+            if (result.Tokens.Count != 1 || !int.TryParse(result.Tokens[0].Value, CultureInfo.InvariantCulture, out var value))
+            {
+                result.AddError("Use a whole number for zoom.");
+                return 0;
+            }
+            if (value is < 50 or > 200) result.AddError("Use a zoom from 50 to 200.");
+            return value;
+        }
+    };
+    var compact = new Option<bool>("--compact", "-c") { Description = "Open in compact mode.", Recursive = true };
+    var preview = new Command("preview", "Open in preview mode.");
+    preview.Aliases.Add("show");
+    var command = new RootCommand("Launch Settings") { zoom, compact, preview };
+    LaunchOptions? options = null;
+    command.SetAction(result => { options = new(result.GetValue(zoom), result.GetValue(compact), false); });
+    preview.SetAction(result => { options = new(result.GetValue(zoom), result.GetValue(compact), true); });
+    var parsed = command.Parse(tokens, new ParserConfiguration { ResponseFileTokenReplacer = null });
+    var exitCode = parsed.Invoke(new InvocationConfiguration
+    {
+        Output = showDiagnostics ? Console.Out : TextWriter.Null,
+        Error = showDiagnostics ? Console.Error : TextWriter.Null
+    });
+    return (options, exitCode);
+}
+
+/// <summary>App-selected settings that can be read by the packaged page.</summary>
+/// <param name="ZoomPercent">The initial zoom percentage.</param>
+/// <param name="Compact">Whether compact mode is enabled.</param>
+/// <param name="Preview">Whether the preview subcommand was selected.</param>
+public sealed record LaunchOptions(int ZoomPercent, bool Compact, bool Preview);
+
+/// <summary>Shares the latest accepted launch settings with the packaged page.</summary>
+public static class LaunchPage
+{
+    private static LaunchOptions current = new(100, false, false);
+    internal static void Apply(LaunchOptions options) => Volatile.Write(ref current, options);
+
+    /// <summary>Returns the settings from the most recent accepted app launch.</summary>
+    [JsFunction]
+    public static LaunchOptions GetLaunchOptions() => Volatile.Read(ref current);
+}
+```
+
+Run `dotnet run -- preview -z 125 -c` to open the app with those settings. Run `dotnet run -- preview --help` for subcommand usage and `dotnet run -- --zoom 300` to see the validation error. An already-running instance receives valid launch tokens through `Activated` and updates the settings returned by the binding. The parser disables response-file expansion and suppresses command output during activation.
+
+Replace the starter's `frontend/index.html` with the page below. It loads the new binding directly, so the starter's `frontend/main.js` greeting module is no longer loaded.
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>Launch Settings</title>
+<button type="button">Refresh settings</button>
+<output></output>
+<script type="module">
+  import { getLaunchOptions } from '/sharpite/bindings.js';
+
+  async function render() {
+    const options = await getLaunchOptions();
+    document.querySelector('output').textContent = JSON.stringify(options);
+  }
+
+  document.querySelector('button').addEventListener('click', render);
+  await render();
+</script>
+```
+
+Each call returns the latest accepted settings. The page receives the fields in `LaunchOptions`, and this recipe leaves the `DesktopAccess.Activation` grant disabled. If you publish a Windows GUI executable with `OutputType` set to `WinExe`, provide an app-specific path for diagnostics or a console companion if users need help and error text in their terminal.
+
+Run `pwsh ./eng/test-desktop-app-arguments.ps1` from a Sharpite checkout to build this recipe and check its help, version, and validation paths. Add `-Desktop` inside a graphical session to exercise the generated binding and single-instance forwarding.
+
+This recipe covers typed defaults, aliases, boolean flags, validation, help, version and subcommands using app-owned C# definitions. Tauri CLI 2.5.0 also supplies a declarative CLI schema in `tauri.conf.json` and a permission-controlled generic `getMatches()` frontend API. [Tauri CLI plugin](https://v2.tauri.app/plugin/cli/) · [Tauri CLI 2.5.0](https://v2.tauri.app/release/cli/v2.5.0/).
+
 ## Command not found
 
 If PowerShell says `The term 'sharpite' is not recognized` or your shell says `command not found`, run `dotnet tool list --global`. Look for `sharpite.cli` with the command `sharpite`. If it's missing, [install the CLI](#use-the-global-command). Installing the templates alone only enables `dotnet new sharpite`.
