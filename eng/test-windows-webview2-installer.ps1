@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $RuntimeInstaller,
     [ValidateSet('embeddedBootstrapper', 'offlineInstaller')] [string] $Mode = 'embeddedBootstrapper',
     [ValidateSet('currentUser', 'perMachine')] [string] $Scope = 'currentUser',
-    [string] $Executable = 'Sharpite.Demo.exe'
+    [string] $Executable = 'Sharpite.Demo.exe',
+    [string] $MinimumVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +38,7 @@ $manifest = @{
     upgradeCode = [Guid]::NewGuid().ToString()
     webView2 = @{ mode = $Mode; installer = $installer; sha256 = $digest }
 }
+if ($MinimumVersion) { $manifest.webView2.minimumVersion = $MinimumVersion }
 $manifestPath = Join-Path $probe 'manifest.json'
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
 $nsis = Join-Path $probe 'setup.exe'
@@ -77,6 +79,18 @@ if ([int] $provision.Sequence -le [int] $initialize.Sequence -or
     [int] $provision.Sequence -ge [int] $installFiles.Sequence -or
     $provision.Condition -notmatch 'NOT Installed' -or $provision.Condition -notmatch 'REMOVE') {
     throw 'The MSI prerequisite must run before app files on new installs and upgrades.'
+}
+if ($MinimumVersion) {
+    $launch = $sequence.SelectSingleNode("*[local-name()='LaunchConditions']")
+    $check = $sequence.SelectSingleNode("*[local-name()='Custom' and @Action='CheckWebView2Minimum']")
+    $recheck = $sequence.SelectSingleNode("*[local-name()='Custom' and @Action='VerifyWebView2Minimum']")
+    $floor = $package.SelectSingleNode("//*[local-name()='Property' and @Id='SharpiteWebView2Minimum']")
+    if (!$check -or !$recheck -or !$floor -or $floor.Value -ne ([version] $MinimumVersion).ToString(4) -or
+        [int] $check.Sequence -ge [int] $launch.Sequence -or
+        [int] $recheck.Sequence -le [int] $provision.Sequence -or [int] $recheck.Sequence -ge [int] $installFiles.Sequence -or
+        $recheck.Condition -ne $provision.Condition -or $provision.Condition -notmatch 'SharpiteWebView2Ready') {
+        throw 'The MSI must check the minimum version before provisioning and recheck it before installing app files.'
+    }
 }
 
 $badManifest = $manifest.Clone()

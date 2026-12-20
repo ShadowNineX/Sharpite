@@ -109,13 +109,13 @@ Ship the completed publish, including external frontend assets, sidecars and any
 
 #### Include the Evergreen WebView2 installer
 
-For a Windows System app that uses Evergreen WebView2, add a `webView2` object to the shared NSIS and MSI manifest. Both modes embed a Microsoft setup executable you supply at package build time.
+For a Windows System app that uses Evergreen WebView2, add a `webView2` object to the shared NSIS and MSI manifest. The two embedded modes include a Microsoft setup executable you supply at package build time.
 
 | `mode` | Microsoft executable to supply | Network access on the install machine |
 | --- | --- | --- |
-| `embeddedBootstrapper` | **Evergreen Bootstrapper**. Microsoft selects the runtime architecture when setup runs. | Microsoft download access when Evergreen is missing. |
+| `embeddedBootstrapper` | **Evergreen Bootstrapper**. Microsoft selects the runtime architecture when setup runs. | Microsoft download access when setup needs to install or update Evergreen. |
 | `offlineInstaller` | **Evergreen Standalone Installer** for your app architecture, x64 or ARM64. | The embedded installer contains the runtime for offline setup. |
-| `skip` | No executable. Omitting `webView2` or setting it to `null` has the same effect. | Provision Evergreen separately if your app uses it. |
+| `skip` | No executable. With no minimum version, omitting `webView2` or setting it to `null` has the same effect. | Provision Evergreen separately if your app uses it. |
 
 Download from Microsoft and verify the executable's Authenticode signature and publisher through your release process. Keep the prerequisite `.exe` outside the publish directory passed to `--input`. Use `(Get-FileHash -LiteralPath 'prerequisites/MicrosoftEdgeWebView2RuntimeInstallerX64.exe' -Algorithm SHA256).Hash` to get the digest of the verified file. Put the 64 hexadecimal digits in `sha256` and use an absolute `installer` path or one relative to the manifest. The bundler validates the executable format and verifies the staged bytes against the digest. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature) · [Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
 
@@ -131,7 +131,20 @@ Download from Microsoft and verify the executable's Authenticode signature and p
 
 During install or upgrade, setup reads the Evergreen `pv` registration to decide whether to run the prerequisite. A `currentUser` setup checks the machine and current user's registrations. A `perMachine` setup checks the machine registration. When necessary, setup runs the embedded Microsoft installer with `/silent /install` before installing the new app files. Microsoft chooses the runtime installation scope based on the process's elevation. The embedded executable serves as a temporary prerequisite, and app removal leaves the shared runtime installed. [Microsoft Evergreen detection and deployment](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#deploying-the-evergreen-webview2-runtime).
 
-Both installer formats treat any nonzero prerequisite exit code as a setup failure. NSIS also checks for Evergreen again after a successful exit. MSI runs the prerequisite for a fresh installation or major upgrade and skips it during same-product repair and removal. [MSI executable action return codes](https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-type-2).
+Both installer formats treat any nonzero prerequisite exit code as a setup failure. NSIS also checks for Evergreen again after a successful exit. MSI runs the prerequisite policy for a fresh installation or major upgrade and skips it during same-product repair and removal. [MSI executable action return codes](https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-type-2).
+
+Set `webView2.minimumVersion` to enforce an Evergreen version during setup. Use four numeric components separated by periods. Each component may range from 0 to 65,535 and the complete version must be greater than `0.0.0.0`.
+
+```json
+{
+  "webView2": {
+    "mode": "skip",
+    "minimumVersion": "159.0.4402.72"
+  }
+}
+```
+
+In this example, setup requires the selected scope to have Evergreen 159.0.4402.72 or newer. Setup compares the registered components numerically and treats a malformed version as missing. If Evergreen is missing or too old, skip mode stops setup and asks the user to install an eligible runtime. Add the same field to an embedded mode to run the supplied Microsoft installer when the requirement is unmet. Setup checks the registered version again before installing the app files, so the supplied installer must produce a version that meets the minimum. Omitting `minimumVersion` keeps the presence check for embedded modes. [Microsoft Evergreen version detection](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed).
 
 ### Package for Windows with MSIX
 
