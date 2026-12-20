@@ -7,6 +7,7 @@
 | `dotnet new sharpite` | Install the project templates with `dotnet new install Sharpite.Templates`. |
 | `bun sharpite dev` or `bun run dev` | Run `bun install` in a Vite-based starter's `frontend/` folder. |
 | `sharpite dev` | [Install the global command](#use-the-global-command) to run it from any project subfolder. |
+| `sharpite completions <shell>` | Generate command completions for your shell. |
 | `sharpite bundle deb` | Run on Linux with `dpkg-deb`, a published app and a [Debian manifest](publishing.md#package-for-debian-and-ubuntu). |
 | `sharpite bundle rpm` | Run on Linux with `rpmbuild`, a published app and an [RPM manifest](publishing.md#package-for-fedora-with-rpm). |
 | `sharpite bundle pacman` | Run on Linux with `makepkg`, a published app and an [Arch package manifest](publishing.md#package-for-arch-linux). |
@@ -63,6 +64,26 @@ Sharpite searches the current folder and its parents for the nearest `.csproj`. 
 sharpite doctor --project "My App"
 sharpite dev --project "My App" -- "first argument"
 ```
+
+## Enable shell completions
+
+Run `sharpite completions <shell>` with the global command installed. Use `bash`, `elvish`, `fish`, `powershell` or `zsh`. `--shell` and `-s` also accept the shell name. The command writes a script to standard output. Save or load that script using your shell's completion setup.
+
+In Bash, load the script for the current session.
+
+```bash
+sharpite completions bash > sharpite.bash
+source ./sharpite.bash
+```
+
+In PowerShell, dot-source the generated script.
+
+```powershell
+sharpite completions powershell > sharpite-completions.ps1
+. ./sharpite-completions.ps1
+```
+
+The scripts use the installed CLI to suggest commands, subcommands, options and shell names. Arguments following `--` are passed to the app and are outside the CLI's suggestions.
 
 ## Parse desktop application arguments
 

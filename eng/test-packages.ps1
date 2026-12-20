@@ -74,6 +74,27 @@ if ($android.Project.PropertyGroup.TargetFramework -cne 'net11.0-android' -or
 dotnet tool install Sharpite.Cli --version $Version --tool-path "$test/tools" --configfile "$test/NuGet.Config"
 $cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
 & $cli --help
+$shellMarkers = @{
+    bash = 'complete -o default'
+    elvish = 'edit:completion:arg-completer[sharpite]'
+    fish = 'complete -c sharpite'
+    powershell = 'Register-ArgumentCompleter -Native'
+    zsh = '#compdef sharpite'
+}
+foreach ($shell in $shellMarkers.Keys) {
+    $script = (& $cli completions $shell) -join "`n"
+    if (!$script.Contains($shellMarkers[$shell])) { throw "Missing completion script for $shell." }
+}
+if ((& $cli completions -s fish) -cnotcontains "complete -c sharpite -a '(__sharpite_complete)'") {
+    throw 'The shell option alias did not generate Fish completions.'
+}
+if ('--runtime' -cnotin (& $cli __complete 'x--r' bundle appimage) -or
+    '-d' -cnotin (& $cli __complete 'x-d' bindings) -or
+    '--shell=powershell' -cnotin (& $cli __complete 'x--shell=po' completions) -or
+    @(& $cli __complete 'x--' dev --).Count -or
+    @(& $cli __complete 'xses').Count) {
+    throw 'Unexpected CLI completion candidates.'
+}
 & $cli doctor
 $viteFrontends = @('vite', 'react', 'vue', 'svelte', 'razor-interop')
 foreach ($frontend in @('html', 'razor') + $viteFrontends) {

@@ -17,8 +17,14 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             Run dev, doctor or bindings from the app folder or any subfolder.
             """)
         {
-            Dev(args), Bindings(), Doctor(), Bundle(), UpdateCommands.Create(), Assets(), Session()
+            Dev(args), Bindings(), Doctor(), Bundle(), UpdateCommands.Create(), ShellCompletion.Create(), Assets(), Session()
         };
+
+        if (args is [ShellCompletion.Request, var prefix, .. var previous] && prefix.StartsWith('x'))
+        {
+            ShellCompletion.WriteCandidates(root, prefix[1..], previous);
+            return 0;
+        }
 
         // Preserve literal @-prefixed arguments and SDK options such as -p:Name=Value.
         var parser = new ParserConfiguration { ResponseFileTokenReplacer = null, EnablePosixBundling = false };
