@@ -89,13 +89,13 @@ public sealed class LinuxStartupTests
         using var fixture = new Fixture();
         Assert.True(fixture.Set(1));
         var legacy = File.ReadAllText(fixture.Entry);
-        string[] initial = ["--quiet", "", "space quoted", "%f %%", "$HOME", "東京"];
+        string[] initial = ["--quiet", "", "space quoted", "%f %%", "alpha=beta", "東京"];
         Assert.True(fixture.Set(1, initial));
 
         var original = File.ReadAllText(fixture.Entry);
         var executable = LinuxStartup.QuoteExec(Fixture.Executable);
         var encoded = """
-            "--quiet" "" "space\squoted" "%%f\s%%%%" "\\$HOME" "東京"
+            "--quiet" "" "space\squoted" "%%f\s%%%%" "alpha=beta" "東京"
             """;
         Assert.Contains($"\nExec={executable} {encoded}\n", original, StringComparison.Ordinal);
         Assert.True(fixture.Set(1, initial));
@@ -113,6 +113,27 @@ public sealed class LinuxStartupTests
         Assert.True(fixture.Set(1, "--next"));
         Assert.False(fixture.Set(0));
         Assert.False(File.Exists(fixture.Entry));
+    }
+
+    /// <summary>Arguments the systemd XDG generator mishandles never change the startup entry.</summary>
+    [Theory]
+    [InlineData("C:\\Some Path\\File")]
+    [InlineData("$HOME")]
+    [InlineData("literal`tick")]
+    [SupportedOSPlatform("linux")]
+    public void RejectsNonportableArgumentsWithoutChangingStartup(string argument)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        Assert.Throws<ArgumentException>(() => fixture.Set(1, argument));
+        Assert.False(Directory.Exists(fixture.Autostart));
+
+        Assert.True(fixture.Set(1, "--original"));
+        var original = File.ReadAllText(fixture.Entry);
+        Assert.Throws<ArgumentException>(() => fixture.Set(1, argument));
+        Assert.Equal(original, File.ReadAllText(fixture.Entry));
+        Assert.True(fixture.Set(-1, argument));
+        Assert.False(fixture.Set(0, argument));
     }
 
     /// <summary>Entries with edited argument text resist both replacement and removal.</summary>

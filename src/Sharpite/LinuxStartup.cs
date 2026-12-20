@@ -38,6 +38,7 @@ internal static partial class LinuxStartup
 
         try
         {
+            var command = mode == 1 ? BuildExec(target, arguments) : null;
             if (mode == 1)
                 Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             else if (!EntryExists(directory)) return false;
@@ -61,9 +62,8 @@ internal static partial class LinuxStartup
                 File.Delete(path);
                 return false;
             }
-            if (mode != 1) return previous is not null;
+            if (command is null) return previous is not null;
 
-            var command = BuildExec(target, arguments);
             if (string.Equals(previous, command, StringComparison.Ordinal)) return true;
 
             var display = string.IsNullOrWhiteSpace(name) ? appId : name;
@@ -103,6 +103,9 @@ internal static partial class LinuxStartup
         {
             if (argument.Length > MaxEntrySize || command.Length > MaxEntrySize)
                 throw new IOException("The startup entry is too large.");
+            // systemd's XDG generator cannot preserve these escapes from a desktop entry's Exec line.
+            if (argument.IndexOfAny(['\\', '$', '`']) >= 0)
+                throw new ArgumentException("Linux startup arguments cannot contain a backslash, dollar sign or backtick.", nameof(arguments));
             if (argument.Any(character => char.IsControl(character) && character is not ('\n' or '\r' or '\t')))
                 throw new ArgumentException("The Linux startup argument contains an unsupported control character.", nameof(arguments));
             command.Append(' ').Append(QuoteExecToken(argument));
