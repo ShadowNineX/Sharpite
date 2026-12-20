@@ -32,6 +32,14 @@ Candidate `0.1.0-desktopcheck.3` used the runtime from `4f5c2c0` and the starter
 
 Launch the generated Vite, React, Vue and Svelte starters in Release and use **Say hello** with the default name. Each window should display **Hello, Tails!** after submission. All four passed on WebView2 Evergreen 159.0.4402.72 with Windows UI Automation and a separate disposable browser profile for each app.
 
+## CLI shell completion qualification
+
+With `sharpite` on `PATH`, generate a script for each shell and load it in a disposable session. Check `sharpite bu` for `bundle`, `sharpite bundle ap` for matching packaging subcommands and `sharpite completions --shell po` for `powershell`. Check that suggestions stop after `sharpite dev --` and that an unsupported shell exits with code 2. [Generate shell completions](../src/content/reference/tooling.md#enable-shell-completions).
+
+The installed Windows candidate `0.1.0-desktopcheck.5` generated scripts for all five shells and passed the package probe's parser checks. PowerShell 7.7.0 returned `--runtime` for `bundle appimage`, completed the positional shell name and the attached `--shell=powershell` value, and returned no CLI suggestions after `--`. [Installed package probe](../../eng/test-packages.ps1).
+
+Bash 5.3.9, Fish 4.2.1, Zsh 5.9 and Elvish 0.21.0 passed live completion checks with the native Linux x64 CLI on Ubuntu 26.04.1 WSL. Bash handled both empty and partial attached shell values when Readline split `--shell=`. Zsh completed top-level and nested commands, aliases, and spaced and attached shell values through its actual Tab widget. The generated Zsh script redirects unused standard input, which resolved the apphost initialization failure in the isolated editor session. macOS shells and ARM64 CLI packages still need qualification.
+
 ## Android WebView qualification
 
 The [source demo](../../samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj) targets .NET 11 for Android with API 24 as the minimum device version. Build it separately from the desktop solution. Use the Android workload, a compatible Android SDK and Java SDK, and an Android emulator or device with an up-to-date System WebView. [Install .NET for Android](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/net-android) · [Install Android build dependencies](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/dependencies).
@@ -287,6 +295,8 @@ The probe passed on Windows x64 WebView2, WebView2 Native AOT and Chromium, and 
 
 Run `pwsh -NoProfile -File eng/test-filesystem.ps1` to exercise named-root permissions, relative paths, UTF-8 and binary data, copy, rename, listing and removal. Watch checks cover cancellation, file and directory groups, atomic replacement, renames and recursion. The probe also checks streamed reads and writes, random access, truncation, hard-link write rejection, and cleanup after navigation. The asset checks exercise byte ranges and stream a whole file beyond 64 MiB after canceling an earlier request for the same URL. Use `-Chromium` to select the staged engine or `-CheckIdle` to verify that an idle watch and open file survive the bridge's usual deadline. The probe creates files inside its own artifact directory.
 
+The append-handle check writes 16 distinct 4,096-byte records through two concurrent handles. It verifies all records and the existing file prefix, unchanged handle cursors, and rejection of reads on a write-only handle, truncation and mutation through a hard link. On Windows x64, WebView2 Evergreen 159.0.4402.72 and bundled Chromium both passed as managed Release and with `-NativeAot`. The self-contained Linux x64 build passed over XWayland and native Wayland on Ubuntu 26.04.1 WSLg with GTK 3.24.52 and WebKitGTK 2.52.6. Both Linux runs also checked symlink and named-pipe denial.
+
 Run `pwsh -NoProfile -File eng/test-asset-middleware.ps1` to verify middleware order, packaged fallback, URI rewriting, headers, `HEAD`, binary POST, and cancellation when the requesting window closes. The probe generates responses larger than 64 MiB with known and unknown lengths. It verifies incremental delivery on Chromium and WebKit and completed file staging on WebView2. Add `-DiskDevelopment` to serve the frontend from the source directory. Add `-ViteDevelopment` after building the web packages to use the normal Vite launcher and verify SPA fallback, forwarded POST bodies and headers, same-origin redirects, and a dependency hot update without reloading the page. Use `-Chromium` to exercise browser-request aborts before headers and during an active response body.
 
 Run `pwsh -NoProfile -File eng/test-resource-schemes.ps1` to exercise two named origins, CORS preflight and binary POST, `HEAD`, generated bindings in a window served by a registered scheme, and cancellation when that window closes. Use `-Development` to start the sample's installed Vite on loopback. Use `-Chromium` to verify browser-request cancellation in the staged Chromium engine.
@@ -337,6 +347,14 @@ The live Windows x64 probe passed on a WebView2 window that started framed, a tr
 Run `pwsh -NoProfile -File ./eng/test-window-state.ps1` to exercise the generated decoration API and persistence from seed to restart. Add `-Chromium` to select the bundled engine and `-NativeAot` to publish a native executable. Windows x64 passed with both engines in managed Release and Native AOT. [Window state smoke test](../../eng/test-window-state.ps1).
 
 The Linux x64 native probe passed on Ubuntu 26.04.1 WSL with GTK 3.24.52 and WebKitGTK 2.52.6. Isolated Xvfb verified requested frame state, changes from both initial frame styles, state notifications, unchanged resize policy and X11 title-theme hints. WSLg XWayland also confirmed fullscreen entry, a frame change while fullscreen, the retained request after fullscreen exit and restoration of the previous dark title-theme hint. These probes verified GTK state and X11 hints. Compositor-drawn appearance and AppKit still need native checks.
+
+## Windows global shortcut qualification
+
+Run `pwsh -NoLogo -NoProfile -File eng/test-global-shortcuts.ps1` in an interactive Windows session with WebView2. The probe creates its own app identity and profile. It sends its test shortcuts only while the matching probe window owns keyboard focus. [Global shortcut probe](../../eng/test-global-shortcuts.ps1).
+
+Use a disposable app with a managed shortcut and two local pages that have `DesktopAccess.Shortcuts`. Verify each owner's `isRegistered` result, callback delivery, explicit removal and removal when its page reloads. Include an ungranted page to check grant denial. Release every registered shortcut at the end of the run. [Sharpite shortcut API](../src/content/desktop/desktop-api.md#desktop-integration) · [Windows global shortcuts](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
+
+A Windows x64 fixture on WebView2 Evergreen 159.0.4402.72 verified the builder registration, a dynamic managed callback and exactly-once frontend delivery. A Win32 reservation caused `desktop_unavailable` and left no registration. An app-local duplicate was rejected. The owning page queried and removed its registration. An authorized peer received `false` for both operations, and an ungranted query returned `forbidden`. The probe reserved the native key again after frontend removal and after a document reload. A fresh apphost reserved both managed keys after the original host quit.
 
 ## Sonda quality checks
 
