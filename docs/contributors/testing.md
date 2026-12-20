@@ -263,6 +263,8 @@ After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activati
 
 The full activation fixture passed on Windows x64 WebView2 and bundled Chromium, including activation, hostname grants, window placement save and reset, cache-clear submission and taskbar requests. The earlier helper build with CEF 156 exited during cache clearing with a null completion callback. Rebuilding the helper with a completion callback resolved the failure in the Chromium run. [CEF cache-clear report](https://github.com/chromiumembedded/cef/issues/4376).
 
+A fresh Windows x64 Native AOT publish of `Sharpite.Demo` with JSON reflection disabled passed `--smoke --no-tray --two-windows --test-size-constraints` on WebView2 and bundled Chromium. Both runs exercised targeted events and requests, size-constraint changes and invalid-constraint rejection. The web type check and all 88 web tests also passed.
+
 Run `pwsh -NoProfile -File eng/test-restart.ps1` after building the CLI and desktop adapter. The probe covers the generated `desktop.app.restart()` call from an apphost and `dotnet app.dll`. The default Debug run also exercises C# `RestartAsync()` under `sharpite dev`, where Sharpite starts its development supervisor. The probe verifies hosted service stop and disposal before the replacement starts, a new single-instance process, the preserved working directory, and exact argument delivery including a deep link. It also exercises named store grants, change delivery from C# and JavaScript, and restoration of buffered store edits in the replacement process.
 
 These three launch paths passed on Windows x64 WebView2 and bundled Chromium. Use `-Chromium` to select the staged runtime. A WebView2 Vite variant of the restart probe verified that the replacement retained the same loopback server origin. The named store checks also passed in a Windows x64 WebView2 Native AOT app and a Linux x64 self-contained WebKitGTK apphost on Ubuntu 26.04 WSLg over Wayland and X11. Linux Chromium, macOS and ARM64 qualification remain open.
@@ -311,6 +313,16 @@ pwsh -File eng/test-razor-interop.ps1
 ```
 
 The test builds the app, runs the TypeScript and Svelte checks, opens a desktop window and exits automatically. It checks initial props, one callback per click, updates without replacing the child, removal, stale clicks and remounts in all six directions. Use `dotnet run --project samples/Sharpite.RazorInteropDemo -- --smoke` to run the same interactions through Vite. With a matching Chromium bundle already built, use `pwsh -File eng/test-razor-interop.ps1 -Chromium`.
+
+## Window state qualification
+
+Run `pwsh -NoProfile -File ./eng/test-window-state.ps1` after building the Windows desktop adapter. The probe builds a Release app and runs its seed and restart phases under a fresh app identity. [Window state smoke test](../../eng/test-window-state.ps1).
+
+Use a disposable app identity and two named windows with different [persistence selections](../src/content/desktop/desktop-api.md#choose-which-window-state-to-restore). For a size-only window, move and resize it, close the app, and verify on restart that the size was restored while normal placement was used. Repeat with position, maximized, visible and fullscreen selections. Check that the windows restore independently and that excluding a part leaves the launch behavior for that part in effect. Test a placement file from an earlier Sharpite version to verify its size, position and maximized state still load.
+
+Exercise explicit save, restore and reset from C#. Repeat the generated frontend calls with and without `DesktopAccess.WindowState`, and check that restore uses the window's configured parts. After resetting, close and reopen the window and check that its configured initial state is restored. For a hidden main window, verify that the tray can reopen it. Repeat with a display disconnected and an active Wayland session when checking how the OS applies stored position.
+
+The Windows x64 Release fixture ran twice under one disposable app identity with WebView2 Evergreen 159.0.4402.72 installed. The first launch verified that the secondary window saved only size and visibility and that the main window kept its normal bounds after entering fullscreen and hiding. On restart, the secondary window restored hidden at the saved size and the main window reopened visible in fullscreen without an active tray. Leaving fullscreen recovered its normal bounds. The generated `desktop.windowState.restore()` call restored fullscreen and the remembered normal bounds after a resize and move. The same fixture verified denial without the grant and a `false` result with the grant but no configured parts. Managed tests also covered remote-origin rejection. Active tray, mixed-DPI displays, Linux and macOS still need native checks for these selections.
 
 ## Sonda quality checks
 

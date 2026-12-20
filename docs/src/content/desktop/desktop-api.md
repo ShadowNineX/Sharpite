@@ -310,7 +310,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `AppActions` | `appActions.list()`, `getInitial()`, `setVisible(ids)`, `onInvoked(fn)` | Registered Windows Jump List and macOS Dock actions. See [application actions](activation.md#application-actions). |
 | `Settings` | `settings.read(key)`, `write(key, value)`, `remove(key)`, `clear()` | `app.Settings` stores app-local JSON values. Grant only to trusted pages that need access to all settings. |
 | `Window` | `window.setBackdrop(kind)` | `w.Backdrop(WindowBackdrop.Mica)` requests transparency. `window.SetBackdropAsync` changes the background at runtime. On [Windows 11 build 22621 and later](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type), blur and Acrylic both request Desktop Acrylic. Mica requests the main window material. OS settings determine the visible effect. |
-| `WindowState` | `windowState.save()`, `windowState.reset()` | `window.SaveStateAsync()`, `ResetStateAsync()`. Enable `w.PersistState()` for automatic restore and close-time save. Reset skips the next automatic save until reopened or explicitly saved. |
+| `WindowState` | `windowState.save()`, `windowState.restore()`, `windowState.reset()` | `window.SaveStateAsync()`, `RestoreStateAsync(parts?)`, `ResetStateAsync()`. See [Choose which window state to restore](#choose-which-window-state-to-restore). |
 | `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`. Acceptance starts asynchronous profile-wide clearing. Clearing cookies can sign out other windows in the same profile. |
 | `DevTools` | `devTools.open()` | `w.OpenDevTools()` on first load, or `window.OpenDevToolsAsync()`. Windows and Linux only. |
 | `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Use a stable installed application. See [Start when the user signs in](#start-when-the-user-signs-in). |
@@ -442,6 +442,23 @@ builder.UseTray(tray => tray.Menu(menu => menu
 // After the app starts
 await app.UpdateTrayMenuItemAsync("sync", isChecked: false);
 ```
+
+### Choose which window state to restore
+
+`w.PersistState()` saves and restores normal size, position and maximized state. Pass `WindowStateParts` to select the state you want to carry across runs. For example, restore the user's window size and fullscreen choice while letting the desktop place the window on each launch.
+
+```csharp
+builder.MainWindow(w => w.Title("Editor")
+    .PersistState(WindowStateParts.Size | WindowStateParts.Fullscreen));
+```
+
+The selectable parts are `Size`, `Position`, `Maximized`, `Visible` and `Fullscreen`. `All` enables all five and `None` disables automatic persistence. Sharpite uses the app identity and window name to find the stored state, so each named window can have its own selection. Stored state from earlier versions supplies the original size, position and maximized values. A selected part with no saved value uses the app's normal launch behavior. Wayland compositors can ignore a restored absolute position.
+
+Restoring a hidden main window requires an active tray. Keep a tray action that reopens the window. A native window can appear briefly before its saved hidden state is applied.
+
+Call `window.SaveStateAsync()` to save immediately or `window.ResetStateAsync()` to clear saved state. `window.RestoreStateAsync()` applies the configured parts and returns whether any saved state could be applied. Pass an explicit selection to override the default for that call. When automatic persistence is off, the managed default uses size, position and maximized state. Return a window to its normal state before restoring saved geometry manually.
+
+Grant `DesktopAccess.WindowState` to expose `desktop.windowState.save()`, `.restore()` and `.reset()` to a local page. The frontend `restore()` uses the host's automatic persistence selection and resolves to `false` if none of its saved parts can be applied. Reset skips the next automatic save until the window reopens or you explicitly save.
 
 ### Persistent settings
 
