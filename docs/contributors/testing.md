@@ -322,6 +322,16 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 | Interactive Razor and Razor Interop apps | DOM clicks, both mounting directions in React, Vue and Svelte, prop changes, callbacks, stale clicks and remounts | Edit a live component, test forms, keyboard focus and the expected HMR or reload behavior. |
 | Tooling and shipping | Doctor, activation, generated declarations, template installation, embedded and external assets, Native AOT HTML, Vite, Razor and Razor Interop, minification and optional obfuscation | Test the packaged app offline on a clean target with no developer tools. |
 
+## Linux login startup qualification
+
+Use a published apphost in a stable path with an opt-in `DesktopAccess.Startup` window and an isolated, absolute `XDG_CONFIG_HOME`. Check that `desktop.startup.isEnabled()` starts out false. Enable startup, verify that the generated `autostart/Sharpite-*.desktop` file references the apphost, and relaunch the same build to check that startup remains enabled. Use `gio launch <entry>` to verify desktop-entry parsing and the executable target directly. Disable startup and confirm the entry is gone. Check an existing entry with a different target and verify its original contents are preserved. [Desktop startup grant](../src/content/desktop/desktop-api.md#start-when-the-user-signs-in).
+
+The self-contained Linux x64 app passed on Ubuntu 26.04.1 LTS under WSL with WebKitGTK 2.52.6, Xvfb, D-Bus and a disposable XDG profile. An ungranted window left the startup directory absent. The granted window and C# API checked initial state, repeated enabling and disabling, and preservation of a conflicting desktop entry. GIO 2.88.0 launched the exact registered apphost with zero arguments, including when its path contained a space, dollar sign, hash and backtick. A path containing `%f` was rejected and left no entry. Four focused xUnit cases passed on Linux.
+
+The bundled Linux x64 AppImage passed in extraction mode in the same session. The fixture verified grant denial, registration, removal and collision preservation. GIO launched the original AppImage at its stable path, which contained spaces, with zero arguments.
+
+Verify actual sign-in separately in a disposable desktop session that reads the isolated XDG profile. Enable startup, sign out, sign in and check the launched app's identity. Disable startup and repeat the sign-in to check removal. AppImage FUSE mode, installed distribution packages, ARM64 and additional desktop sessions still need native checks.
+
 ## Platform qualification
 
 Windows x64 and Linux x64 run the desktop workflow. Linux uses Xvfb for X11 and a separate headless Weston session for Wayland. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.

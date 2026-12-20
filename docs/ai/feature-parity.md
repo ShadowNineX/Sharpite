@@ -68,7 +68,7 @@ Compare the [Wails CLI](https://v3.wails.io/reference/cli/), [Wails 3.1.0 toolin
 
 | Capability | Sharpite | Remaining evidence or work |
 | --- | --- | --- |
-| New app, dev, doctor, binding generation and Debug UI | Present | Prove all starters from an installed release and qualify hot reload, debugger attach and generated type changes. |
+| New app, dev, doctor, binding generation and Debug UI | Present | The local Windows x64 candidate `0.1.0-desktopcheck.1` installed from isolated NuGet and npm feeds. All seven desktop starters generated bindings and built in Debug and Release. HTML and Razor published single GUI EXEs, and the installed HTML dev session reached C# through WebView2 Evergreen 159.0.4402.72. Qualify the other desktop targets, full hot reload, debugger attachment and generated type changes. [Installed package probe](../../eng/test-packages.ps1). |
 | Build orchestration and platform configuration | Partial | MSBuild and `dotnet publish` drive builds. Verify configurable hooks, separate target settings, cross-builds, portable app bundles and CLI entry points. |
 | Templates, migration, completions, inspection and icon generation | Partial | Seven desktop starters, an Android HTML starter and an upgrade guide exist. The Android template installs from the local package feed and builds outside the framework checkout. Supply documented custom templates, completion and diagnostics workflows, project migration where applicable and platform icon assets from a source image. [Android starter](../src/content/getting-started/nuget.md#create-an-android-app) · [Tauri project setup](https://v2.tauri.app/start/create-project/). |
 | Testing SDK and app CI | Partial | Framework project tests and smoke runners exist. Provide test doubles and a reusable WebDriver or equivalent end-to-end app workflow on supported platforms. |
@@ -98,7 +98,7 @@ The [Tauri plugin support table](https://v2.tauri.app/plugin/#support-table) def
 
 | Integration | Sharpite | Remaining evidence or work |
 | --- | --- | --- |
-| Autostart | Partial | Windows startup shortcut exists. Qualify macOS and Linux login start and removal on disposable profiles. |
+| Autostart | Partial | Against Tauri Autostart 2.7.0, Sharpite uses a per-user Windows shortcut or Linux XDG desktop entry through the app startup API and the `Startup` grant. Ubuntu 26.04.1 WSL x64, WebKitGTK 2.52.6 and GIO 2.88.0 verified scoped enable/disable, idempotency, collision preservation and launching a standalone apphost and extraction-mode AppImage with zero arguments. The AppImage entry targeted the original installed image. Qualify actual sign-in, AppImage FUSE mode, ARM64 and installed packages. Add macOS login startup and configured launch arguments. [Sharpite startup](../src/content/desktop/desktop-api.md#start-when-the-user-signs-in) · [Qualification](../contributors/testing.md#linux-login-startup-qualification) · [Tauri Autostart 2.7.0](https://v2.tauri.app/release/autostart/v2.7.0/). |
 | Barcode scanner | Open | Camera permission, scanning, cancellation and resume on Android/iOS. |
 | Biometrics | Partial | Against Tauri Biometric 2.5.0, opted-in Android and iOS hosts offer system readiness checks and native authentication prompts. Separate grants control checks, prompts and eligibility for OS device credentials. Managed tests cover grant isolation, prompt exclusivity, validation and cancellation. The signed Android 17 (API 37) x86_64 demo on WebView 145.0.7632.218 verified unavailable authentication before enrollment, ready status after synthetic enrollment, native cancellation, successful fingerprint authentication and explicit system PIN fallback. The iOS adapter and demo compiled against Microsoft.iOS 27.2 and generated both frontend bindings. Qualify iOS native prompts and Android versions and hardware beyond the fixture. Add macOS Touch ID and Android biometric-protected encryption and decryption through the platform keystore. [Sharpite biometrics](../src/content/frontend/bindings.md#mobile-biometrics) · [Qualification](../contributors/testing.md#mobile-biometric-qualification) · [Tauri Biometric 2.5.0](https://v2.tauri.app/release/biometric/v2.5.0/). |
 | CLI argument parsing | Partial | Initial and forwarded raw arguments exist. Add a supported typed parser workflow for app authors. |
@@ -131,6 +131,8 @@ The [Tauri plugin support table](https://v2.tauri.app/plugin/#support-table) def
 | System tray and window customization | Partial | First-party recipes. Qualify them with the runtime integration work above. |
 
 ## Implementation order
+
+Prioritize the desktop app development and distribution workflows. Resume mobile integration work after desktop reaches the applicable parity acceptance checks.
 
 1. Qualify the current desktop hosts and shell behavior. Add missing desktop ARM64 adapters and repeatable macOS runtime checks.
 2. Provide app distribution workflows and establish install, launch, upgrade and removal evidence. Build the updater on that packaging contract.

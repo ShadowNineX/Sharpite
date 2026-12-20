@@ -259,7 +259,7 @@ If the frontend sets its own Content Security Policy, allow the asset origin in 
 
 ## Desktop integration
 
-Use a stable ID for profile storage, activation, saved placement and the optional Windows startup shortcut. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
+Use a stable ID for profile storage, activation, saved placement and the optional sign-in startup entry. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
 
 ```csharp
 using Sharpite;
@@ -313,7 +313,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `WindowState` | `windowState.save()`, `windowState.reset()` | `window.SaveStateAsync()`, `ResetStateAsync()`. Enable `w.PersistState()` for automatic restore and close-time save. Reset skips the next automatic save until reopened or explicitly saved. |
 | `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`. Acceptance starts asynchronous profile-wide clearing. Clearing cookies can sign out other windows in the same profile. |
 | `DevTools` | `devTools.open()` | `w.OpenDevTools()` on first load, or `window.OpenDevToolsAsync()`. Windows and Linux only. |
-| `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Windows apphost only. Explicitly enabling creates a per-user Startup shortcut to that executable. Disabling checks the target before removal. No registry writes. |
+| `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Use a stable installed application. See [Start when the user signs in](#start-when-the-user-signs-in). |
 
 Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or F1 through F24. Window menu accelerators are local to the active window. Windows reserves the Windows key for global combinations. A global shortcut already owned by another app can fail. The tray and window menu support submenus, disabled entries and checkboxes. A custom tray menu replaces the defaults. With a secondary window still open, Open recreates a destroyed main window from its original definition.
 
@@ -328,6 +328,16 @@ await app.MainWindow.ClearProgressAsync();
 ```
 
 Named profiles use an app ID and profile name. The unnamed profile keeps the engine default. On macOS named profiles require macOS 14 or later. Treat a shared profile as shared browser storage. Persistent placement is stored under the local application data directory in `Sharpite`, keyed by app ID and window name. An unavailable display falls back to centering. Wayland may ignore positioning requests.
+
+### Start when the user signs in
+
+Use `builder.Identity(...)` with a stable app ID. Grant `DesktopAccess.Startup` to a local window that exposes a launch-at-sign-in preference. Read `desktop.startup.isEnabled()` when opening the preference and call `desktop.startup.setEnabled(enabled)` when the user changes it. In C#, call `app.IsStartupEnabledAsync()` and `app.SetStartupEnabledAsync(enabled)`. The methods return the app's enabled state.
+
+On Windows, run from a stable installed apphost. Enabling creates a per-user Startup shortcut to that executable. Disabling checks the target before removal. The operation uses the Startup folder without registry writes.
+
+On Linux, Sharpite uses a per-user `Sharpite-<storage-key>.desktop` entry in `$XDG_CONFIG_HOME/autostart`. If the variable is absent or relative, Sharpite uses `~/.config/autostart`. Run from a stable apphost or AppImage. The entry points to the installed executable or original AppImage and launches it without arguments. Development sessions and `dotnet app.dll` are unavailable for login startup. Use a printable ASCII executable path without `=` or `%`. Login launch requires a desktop session that processes XDG autostart entries. [XDG autostart specification](https://specifications.freedesktop.org/autostart/latest/) · [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/) · [Desktop Entry `Exec` key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
+
+Sharpite checks the current user's ownership and launch target before changing a Linux entry. An existing entry with a mismatched target or unexpected arguments is preserved and the operation fails.
 
 ### Diagnostics and recovery
 
