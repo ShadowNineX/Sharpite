@@ -4,7 +4,8 @@ namespace Sharpite.Cli;
 
 /// <summary>Routes public commands and private MSBuild invocations.</summary>
 internal sealed class CommandLine(ProjectCommands projects, Packaging packaging, DevelopmentSession development,
-    DebianBundle debian, RpmBundle rpm, MacBundle mac, AppImageBundle appImage, PacmanBundle pacman)
+    DebianBundle debian, RpmBundle rpm, MacBundle mac, AppImageBundle appImage, PacmanBundle pacman,
+    NsisBundle nsis, MsiBundle msi)
 {
     internal async Task<int> RunAsync(string[] args, CancellationToken token)
     {
@@ -99,6 +100,8 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
     {
         BundleCommand("deb", "Bundle a published Linux app using dpkg-deb.", "Published Linux app directory.", debian.BuildAsync),
         BundleCommand("rpm", "Bundle a published Linux app using rpmbuild.", "Published Linux app directory.", rpm.BuildAsync),
+        BundleCommand("nsis", "Build a Windows setup executable using NSIS.", "Published Windows app directory.", nsis.BuildAsync, "exe"),
+        WindowsInstaller(),
         Pacman(),
         AppImage(),
         BundleCommand("app", "Assemble a published macOS app into an application bundle.", "Published macOS app directory.", mac.BuildAsync),
@@ -135,12 +138,30 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         return command;
     }
 
+    private Command WindowsInstaller()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Published Windows app directory." };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
+        var output = new Option<string>("--output", "-o") { Description = "Destination .msi path. Defaults to the current directory." };
+        var acceptEula = new Option<string>("--accept-wix-eula")
+        {
+            Description = "Pass the WiX EULA ID you explicitly accept, such as wix7."
+        };
+        var command = new Command("msi", "Build a Windows Installer package using WiX.")
+        {
+            input, manifest, output, acceptEula
+        };
+        command.SetAction((result, token) => msi.BuildAsync(result.GetRequiredValue(input),
+            result.GetRequiredValue(manifest), result.GetValue(output), result.GetValue(acceptEula), token));
+        return command;
+    }
+
     private static Command BundleCommand(string format, string description, string source,
-        Func<string, string, string?, CancellationToken, Task<int>> build)
+        Func<string, string, string?, CancellationToken, Task<int>> build, string? extension = null)
     {
         var input = new Option<string>("--input") { Required = true, Description = source };
         var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
-        var output = new Option<string>("--output", "-o") { Description = $"Destination .{format} path. Defaults to the current directory." };
+        var output = new Option<string>("--output", "-o") { Description = $"Destination .{extension ?? format} path. Defaults to the current directory." };
         var command = new Command(format, description) { input, manifest, output };
         command.SetAction((result, token) => build(result.GetRequiredValue(input),
             result.GetRequiredValue(manifest), result.GetValue(output), token));

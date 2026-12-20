@@ -1,0 +1,255 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml.Linq;
+
+namespace Sharpite.Cli;
+
+/// <summary>Builds a Windows Installer package from a staged application using WiX.</summary>
+internal sealed class MsiBundle(ProcessRunner processes)
+{
+    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
+    private const string InstallFolder = "INSTALLFOLDER";
+    private const string ExecutableFile = "ApplicationExecutable";
+    private const string ProductIcon = "ProductIcon.ico";
+
+    internal async Task<int> BuildAsync(string input, string manifestPath, string? output, string? acceptWixEula,
+        CancellationToken token)
+    {
+        if (acceptWixEula is not (null or "wix7"))
+            throw new ArgumentException("The supported WiX EULA identifier is wix7.");
+        var wix = processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.");
+        using var files = WindowsInstallerFiles.Stage(input, manifestPath, token);
+        if (files.Manifest.UpgradeCode is not { } upgradeCode || upgradeCode == Guid.Empty)
+            throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
+
+        var majorVersion = await ReadWixMajorVersionAsync(wix, token);
+        var destination = files.ResolveDestination(output, ".msi");
+        var authoring = Path.Combine(files.StagingDirectory, "package.wxs");
+        CreateAuthoring(files, upgradeCode, token).Save(authoring);
+        var pending = Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.msi");
+        try
+        {
+            List<string> args = ["build", authoring, "-arch", files.Target, "-intermediatefolder",
+                files.StagingDirectory, "-pdbtype", "none", "-o", pending];
+            if (majorVersion == 7 && acceptWixEula == "wix7") args.AddRange(["-acceptEula", acceptWixEula]);
+            var status = await processes.RunAsync(new ProcessStartInfo(wix, args)
+            {
+                WorkingDirectory = files.StagingDirectory,
+            }, token);
+            if (status != 0) return status;
+            token.ThrowIfCancellationRequested();
+            File.Move(pending, destination);
+            Console.WriteLine(destination);
+            return 0;
+        }
+        finally { File.Delete(pending); }
+    }
+
+    private async Task<int> ReadWixMajorVersionAsync(string wix, CancellationToken token)
+    {
+        using var tool = processes.Start(new ProcessStartInfo(wix, ["--version"]) { RedirectStandardOutput = true });
+        var output = tool.StandardOutput.ReadToEndAsync(token);
+        var status = await tool.SafeHandle.WaitForExitOrKillOnCancellationAsync(token);
+        token.ThrowIfCancellationRequested();
+        var version = (await output).Trim();
+        var dot = version.IndexOf('.');
+        if (status.ExitCode != 0 || dot < 1 || !int.TryParse(version.AsSpan(0, dot), out var major) || major < 5)
+            throw new InvalidOperationException("Could not read the version of wix. Use the WiX 5 or later command-line tool.");
+        return major;
+    }
+
+    private static XDocument CreateAuthoring(WindowsInstallerFiles files, Guid upgradeCode, CancellationToken token)
+    {
+        var manifest = files.Manifest;
+        var perUser = manifest.Scope == "currentUser";
+        var registryRoot = perUser ? "HKCU" : "HKLM";
+        var markerKey = $@"Software\Sharpite\Installer\{upgradeCode:N}";
+        var scopeKey = $"{manifest.Scope}/";
+        // A rebuild of the same version is maintenance rather than a second product at the same install location.
+        var productCode = StableGuid(upgradeCode, scopeKey + "product/" + manifest.Version);
+        var package = Element("Package", Attribute("Name", manifest.Name), Attribute("Manufacturer", manifest.Publisher),
+            Attribute("Version", manifest.Version), Attribute("ProductCode", productCode.ToString("B")),
+            Attribute("UpgradeCode", upgradeCode.ToString("B")), new XAttribute("Scope", perUser ? "perUser" : "perMachine"),
+            new XAttribute("InstallerVersion", "500"),
+            Element("MajorUpgrade", new XAttribute("Schedule", "afterInstallInitialize"),
+                new XAttribute("DowngradeErrorMessage", "A newer version of [ProductName] is already installed.")),
+            Element("Launch", new XAttribute("Condition", perUser ? "Installed OR NOT ALLUSERS" : "Installed OR ALLUSERS = 1"),
+                new XAttribute("Message", perUser ? "This package installs only for the current user."
+                    : "This package installs only for all users.")),
+            Element("MediaTemplate", new XAttribute("EmbedCab", "yes")),
+            Element("Property", new XAttribute("Id", "ARPNOMODIFY"), new XAttribute("Value", "1")),
+            Element("SetProperty", new XAttribute("Id", "ARPINSTALLLOCATION"), new XAttribute("Value", "[INSTALLFOLDER]"),
+                new XAttribute("After", "CostFinalize"), new XAttribute("Sequence", "execute")));
+        if (files.IconPath is { } icon)
+        {
+            package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", icon)),
+                Element("Property", new XAttribute("Id", "ARPPRODUCTICON"), new XAttribute("Value", ProductIcon)));
+        }
+        var install = Element("Directory", new XAttribute("Id", InstallFolder), Attribute("Name", manifest.Id));
+        package.Add(Element("StandardDirectory", new XAttribute("Id", "ProgramMenuFolder")), Element("StandardDirectory",
+            new XAttribute("Id", perUser ? "LocalAppDataFolder" : "ProgramFiles64Folder"), install));
+
+        var feature = Element("Feature", new XAttribute("Id", "Application"), Attribute("Title", manifest.Name),
+            new XAttribute("Level", "1"));
+        package.Add(feature);
+        var directories = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase) { [""] = install };
+        foreach (var relative in files.RelativeFiles)
+        {
+            token.ThrowIfCancellationRequested();
+            var directory = GetDirectory(Path.GetDirectoryName(relative) ?? "", directories);
+            var isExecutable = relative.Equals(manifest.Executable, StringComparison.Ordinal);
+            var identity = relative.Replace('\\', '/').ToUpperInvariant();
+            var id = isExecutable ? ExecutableFile : "File_" + IdPart(identity);
+            var file = Element("File", new XAttribute("Id", id), Attribute("Name", Path.GetFileName(relative)),
+                Attribute("Source", Path.Combine(files.PayloadDirectory, relative)), new XAttribute("KeyPath", perUser ? "no" : "yes"));
+            var component = Component("Payload_" + IdPart(identity), StableGuid(upgradeCode, scopeKey + "file/" + identity), feature);
+            component.Add(file);
+            if (perUser) component.Add(RegistryValue(registryRoot, markerKey, id, "1", keyPath: true, type: "integer"));
+            if (isExecutable)
+            {
+                file.Add(CreateShortcut(files, advertised: !perUser));
+                if (manifest.Schemes is { Length: > 0 } || manifest.FileAssociations is { Length: > 0 })
+                    AddShellRegistration(package, component, registryRoot, markerKey, manifest, upgradeCode);
+            }
+            directory.Add(component);
+        }
+
+        if (perUser)
+        {
+            var folders = Component("CreatedDirectories", StableGuid(upgradeCode, scopeKey + "directories"), feature);
+            folders.Add(RegistryValue(registryRoot, markerKey, "Directories", "1", keyPath: true, type: "integer"));
+            foreach (var directory in directories.Values.Reverse())
+            {
+                var id = (string)directory.Attribute("Id")!;
+                folders.Add(Element("RemoveFolder", new XAttribute("Id", "Remove_" + id),
+                    new XAttribute("Directory", id), new XAttribute("On", "uninstall")));
+            }
+            install.Add(folders);
+        }
+        return new XDocument(Element("Wix", package));
+    }
+
+    private static XElement GetDirectory(string relative, Dictionary<string, XElement> directories)
+    {
+        if (directories.TryGetValue(relative, out var existing)) return existing;
+        var parent = GetDirectory(Path.GetDirectoryName(relative) ?? "", directories);
+        var identity = relative.Replace('\\', '/').ToUpperInvariant();
+        var created = Element("Directory", new XAttribute("Id", "Directory_" + IdPart(identity)),
+            Attribute("Name", Path.GetFileName(relative)));
+        parent.Add(created);
+        directories.Add(relative, created);
+        return created;
+    }
+
+    private static XElement CreateShortcut(WindowsInstallerFiles files, bool advertised)
+    {
+        var shortcut = Element("Shortcut", new XAttribute("Id", "ApplicationStartMenu"),
+            Attribute("Name", files.ShortcutName), Attribute("Description", files.Manifest.Name),
+            new XAttribute("Directory", "ProgramMenuFolder"), new XAttribute("WorkingDirectory", InstallFolder),
+            new XAttribute("Advertise", advertised ? "yes" : "no"));
+        if (files.IconPath is not null) shortcut.Add(new XAttribute("Icon", ProductIcon));
+        return shortcut;
+    }
+
+    private static void AddShellRegistration(XElement package, XElement component, string root, string markerKey,
+        WindowsInstallManifest manifest, Guid upgradeCode)
+    {
+        const string classes = @"Software\Classes\";
+        var name = MsiLiteral(manifest.Name);
+        var capabilities = markerKey + @"\Capabilities";
+        component.Add(RegistryValue(root, capabilities, "ApplicationName", name),
+            RegistryValue(root, capabilities, "ApplicationDescription", name),
+            RegistryValue(root, @"Software\RegisteredApplications", manifest.Id, capabilities));
+
+        foreach (var scheme in manifest.Schemes ?? [])
+        {
+            var normalized = scheme.ToLowerInvariant();
+            var progId = "Sharpite.Url." + IdPart($"{upgradeCode:N}/{normalized}");
+            var key = classes + normalized;
+            var owner = upgradeCode.ToString("N");
+            RequireOwnedProtocol(package, root, key, normalized, owner);
+            AddOpenCommand(component, root, key, "URL:" + name);
+            AddOpenCommand(component, root, classes + progId, "URL:" + name);
+            component.Add(RegistryValue(root, key, "URL Protocol", ""),
+                RegistryValue(root, key, "SharpiteOwner", owner),
+                RegistryValue(root, classes + progId, "URL Protocol", ""),
+                RegistryValue(root, capabilities + @"\URLAssociations", normalized, progId));
+        }
+        foreach (var association in manifest.FileAssociations ?? [])
+        {
+            var progId = "Sharpite.File." + IdPart($"{upgradeCode:N}/{association.MimeType.ToUpperInvariant()}");
+            AddOpenCommand(component, root, classes + progId, MsiLiteral(association.Name));
+            foreach (var extension in association.Extensions)
+            {
+                var normalized = "." + extension.ToLowerInvariant();
+                component.Add(RegistryValue(root, classes + normalized + @"\OpenWithProgids", progId, ""),
+                    RegistryValue(root, capabilities + @"\FileAssociations", normalized, progId));
+            }
+        }
+    }
+
+    private static void RequireOwnedProtocol(XElement package, string root, string key, string scheme, string owner)
+    {
+        var id = IdPart(scheme);
+        var command = "PROTOCOL_COMMAND_" + id;
+        var otherCommand = "OTHER_PROTOCOL_COMMAND_" + id;
+        var marker = "PROTOCOL_OWNER_" + id;
+        var commandKey = key + @"\shell\open\command";
+        package.Add(Search(command, root, commandKey, null),
+            Search(otherCommand, root == "HKCU" ? "HKLM" : "HKCU", commandKey, null),
+            Search(marker, root, key, "SharpiteOwner"),
+            Element("Launch", new XAttribute("Condition",
+                    $"Installed OR (NOT {command} AND NOT {otherCommand}) OR ({command} AND {marker} = \"{owner}\")"),
+                Attribute("Message", $"Another application already handles the {scheme} URL scheme.")));
+
+        static XElement Search(string property, string hive, string path, string? name) =>
+            Element("Property", new XAttribute("Id", property), new XAttribute("Secure", "yes"),
+                Element("RegistrySearch", new XAttribute("Id", property), new XAttribute("Root", hive),
+                    Attribute("Key", path), name is null ? null : Attribute("Name", name), new XAttribute("Type", "raw")));
+    }
+
+    private static void AddOpenCommand(XElement component, string root, string key, string displayName) =>
+        component.Add(RegistryValue(root, key, null, displayName),
+            RegistryValue(root, key + @"\DefaultIcon", null, $"\"[#{ExecutableFile}]\",0"),
+            RegistryValue(root, key + @"\shell\open\command", null, $"\"[#{ExecutableFile}]\" \"%1\""));
+
+    private static XElement RegistryValue(string root, string key, string? name, string value,
+        bool keyPath = false, string type = "string") =>
+        Element("RegistryValue", new XAttribute("Root", root), Attribute("Key", key),
+            name is null ? null : Attribute("Name", name), new XAttribute("Type", type), Attribute("Value", value),
+            keyPath ? new XAttribute("KeyPath", "yes") : null);
+
+    private static XElement Component(string id, Guid guid, XElement feature)
+    {
+        feature.Add(Element("ComponentRef", new XAttribute("Id", id)));
+        return Element("Component", new XAttribute("Id", id), new XAttribute("Guid", guid.ToString("B")));
+    }
+
+    private static XElement Element(string name, params object?[] children) => new(Wix + name, children);
+
+    private static XAttribute Attribute(string name, string value) =>
+        new(name, value.Replace("$", "$$", StringComparison.Ordinal).Replace("!(", "!!(", StringComparison.Ordinal));
+
+    private static string MsiLiteral(string value)
+    {
+        var text = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (c is '[' or ']') text.Append("[\\").Append(c).Append(']');
+            else text.Append(c);
+        }
+        return text.ToString();
+    }
+
+    private static string IdPart(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)).AsSpan(0, 12));
+
+    private static Guid StableGuid(Guid upgradeCode, string value)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{upgradeCode:N}/{value}"));
+        hash[6] = (byte)((hash[6] & 15) | 0x80);
+        hash[8] = (byte)((hash[8] & 63) | 0x80);
+        return new Guid(hash.AsSpan(0, 16), bigEndian: true);
+    }
+}

@@ -1,0 +1,477 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Sharpite.Cli;
+
+/// <summary>Builds a Windows setup executable with the stock NSIS toolchain.</summary>
+internal sealed class NsisBundle(ProcessRunner processes)
+{
+    private const string CompiledInstaller = "sharpite-package.exe";
+    private const string Uninstaller = "uninstall.exe";
+
+    internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
+    {
+        string compiler = processes.FindTool("makensis") ??
+            throw new FileNotFoundException("Install NSIS 3 and add its makensis executable to PATH.");
+        using var files = WindowsInstallerFiles.Stage(input, manifestPath, token);
+        if (files.RelativeFiles.Any(path => path.Split(Path.DirectorySeparatorChar)[0]
+            .Equals(Uninstaller, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"The NSIS installer reserves '{Uninstaller}' at the top level of the publish directory.");
+        string destination = files.ResolveDestination(output, ".exe", "-setup");
+        string working = Directory.CreateDirectory(Path.Combine(files.StagingDirectory, "nsis")).FullName;
+        var sources = Directory.CreateDirectory(Path.Combine(working, "payload"));
+        for (int i = 0; i < files.RelativeFiles.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            // Only fixed numeric filenames enter the compiler's File directives as sources.
+            File.Move(Path.Combine(files.PayloadDirectory, files.RelativeFiles[i]), Path.Combine(sources.FullName, SourceName(i)));
+        }
+        if (files.IconPath is { } icon) File.Copy(icon, Path.Combine(working, "product.ico"));
+        File.WriteAllText(Path.Combine(working, "setup.nsi"), Generate(files, token), new UTF8Encoding(true));
+
+        string option = OperatingSystem.IsWindows() ? "/" : "-";
+        var start = new ProcessStartInfo(compiler, [option + "NOCONFIG", option + "WX", option + "V3", "setup.nsi"])
+        {
+            WorkingDirectory = working
+        };
+        int status = await processes.RunAsync(start, token);
+        if (status != 0) return status;
+        token.ThrowIfCancellationRequested();
+        await PublishAsync(Path.Combine(working, CompiledInstaller), destination, token);
+        Console.WriteLine(destination);
+        return 0;
+    }
+
+    private static async Task PublishAsync(string compiled, string destination, CancellationToken token)
+    {
+        string pending = Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.exe");
+        bool created = false;
+        try
+        {
+            using (var source = File.OpenRead(compiled))
+            using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                await source.CopyToAsync(output, token);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(pending, destination);
+        }
+        finally { if (created) File.Delete(pending); }
+    }
+
+    private static string SourceName(int index) => FormattableString.Invariant($"{index:D8}.bin");
+
+    private static string Quote(string text) => $"\"{text}\"";
+
+    // The preprocessor expands ${...} and $%...% before NSIS's runtime string parser.
+    // A trusted definition introduces the dollar after the parser passes its original position.
+    private static string RuntimeText(string value) => value.Replace("$", "${SHARPITE_RUNTIME_DOLLAR}", StringComparison.Ordinal)
+        .Replace("\"", "$\\\"", StringComparison.Ordinal);
+
+    private static string VersionText(string value) => value.Replace("$", "${SHARPITE_LITERAL_DOLLAR}", StringComparison.Ordinal)
+        .Replace("\"", "$\\\"", StringComparison.Ordinal);
+
+    private static string Destination(string folder, string relative) => Quote(folder + "\\" + RuntimeText(relative));
+
+    private static string FileId(string path) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+
+    private static string Generate(WindowsInstallerFiles files, CancellationToken token)
+    {
+        var app = files.Manifest;
+        bool machine = app.Scope == "perMachine";
+        string install = Destination(machine ? "$PROGRAMFILES64" : "$LOCALAPPDATA\\Programs", app.Id);
+        string startMenu = "$SMPROGRAMS\\" + app.Id;
+        string shortcut = Destination(startMenu, files.ShortcutName + ".lnk");
+        string appPath = Destination("$INSTDIR", app.Executable);
+        string identity = app.UpgradeCode?.ToString("D") ?? app.Id;
+        string arch = files.Target == "arm64" ? "IsNativeARM64" : "IsNativeAMD64";
+        var paths = files.RelativeFiles.Select(path => path.Replace(Path.DirectorySeparatorChar, '\\')).ToArray();
+        var folders = paths.SelectMany(ParentFolders).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
+        var nsi = new StringBuilder();
+        nsi.AppendLine($$"""
+            Unicode true
+            !define SHARPITE_RUNTIME_DOLLAR "$$"
+            !define SHARPITE_LITERAL_DOLLAR "$"
+            Name "{{RuntimeText(app.Name)}}"
+            OutFile "{{CompiledInstaller}}"
+            InstallDir {{install}}
+            RequestExecutionLevel {{(machine ? "admin" : "user")}}
+            SetCompressor lzma
+            SetOverwrite try
+            !include "MUI2.nsh"
+            !include "x64.nsh"
+            !include "WinVer.nsh"
+            !include "FileFunc.nsh"
+            !define ROOT {{(machine ? "HKLM" : "HKCU")}}
+            !define OWNER "Software\Sharpite\NSIS\{{app.Id}}"
+            !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Sharpite.NSIS.{{app.Id}}"
+            !define BUILD "{{Guid.NewGuid():N}}"
+            Var OldBuild
+            Var Pruning
+            VIProductVersion "{{app.Version}}.0"
+            VIAddVersionKey /LANG=1033 "ProductName" "{{VersionText(app.Name)}}"
+            VIAddVersionKey /LANG=1033 "FileDescription" "{{VersionText(app.Name)}} Setup"
+            VIAddVersionKey /LANG=1033 "CompanyName" "{{VersionText(app.Publisher)}}"
+            VIAddVersionKey /LANG=1033 "FileVersion" "{{app.Version}}"
+            VIAddVersionKey /LANG=1033 "ProductVersion" "{{app.Version}}"
+            VIAddVersionKey /LANG=1033 "LegalCopyright" ""
+            """);
+        if (files.IconPath is not null) nsi.AppendLine("Icon \"product.ico\"\nUninstallIcon \"product.ico\"");
+        nsi.AppendLine($$"""
+            !insertmacro MUI_PAGE_WELCOME
+            !insertmacro MUI_PAGE_INSTFILES
+            !insertmacro MUI_PAGE_FINISH
+            !insertmacro MUI_UNPAGE_CONFIRM
+            !insertmacro MUI_UNPAGE_INSTFILES
+            !insertmacro MUI_LANGUAGE "English"
+
+            Function .onInit
+                ${IfNot} ${AtLeastWin10}
+                ${OrIfNot} ${{{arch}}}
+                    MessageBox MB_OK|MB_ICONSTOP "This setup requires Windows 10 or later on {{files.Target}}." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+                SetShellVarContext {{(machine ? "all" : "current")}}
+                SetRegView 64
+                StrCpy $INSTDIR {{install}}
+                ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
+                ${If} $0 != ""
+                ${AndIf} $0 != "{{identity}}"
+                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+                ReadRegStr $OldBuild ${ROOT} "${OWNER}" "Build"
+            FunctionEnd
+
+            Function un.onInit
+                SetShellVarContext {{(machine ? "all" : "current")}}
+                SetRegView 64
+                StrCpy $INSTDIR {{install}}
+                ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
+                ReadRegStr $1 ${ROOT} "${OWNER}" "Build"
+                ${If} $0 != "{{identity}}"
+                ${OrIf} $1 != "${BUILD}"
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+                StrCpy $Pruning 0
+                ${un.GetParameters} $0
+                ClearErrors
+                ${un.GetOptions} $0 "/SHARPITE_PRUNE" $1
+                ${IfNot} ${Errors}
+                    ReadRegStr $1 ${ROOT} "${OWNER}" "PendingBuild"
+                    ${If} $1 == ""
+                    ${OrIf} $1 == "${BUILD}"
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $Pruning 1
+                ${EndIf}
+            FunctionEnd
+            """);
+        AppendPathCheck(nsi, "");
+        AppendPathCheck(nsi, "un.");
+        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, appPath, identity, token);
+        AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
+        return nsi.ToString();
+    }
+
+    private static IEnumerable<string> ParentFolders(string path)
+    {
+        for (int separator = path.IndexOf('\\'); separator >= 0; separator = path.IndexOf('\\', separator + 1))
+            yield return path[..separator];
+    }
+
+    private static void AppendPathCheck(StringBuilder nsi, string prefix) => nsi.AppendLine($$"""
+
+        Function {{prefix}}CheckPath
+            System::Call 'kernel32::GetFileAttributesW(w r10)i.r0'
+            ${If} $0 != -1
+                IntOp $0 $0 & 0x400
+                ${If} $0 != 0
+                    MessageBox MB_OK|MB_ICONSTOP "Setup found a symbolic link or junction in an installation path." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+            ${EndIf}
+        FunctionEnd
+        """);
+
+    private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
+        string shortcut, string startMenu, string appPath, string identity, CancellationToken token)
+    {
+        var app = files.Manifest;
+        string shortcutId = FileId(files.ShortcutName);
+        nsi.AppendLine("\nSection");
+        AppendSafetyChecks(nsi, app, paths, folders, shortcut, startMenu, "");
+        for (int i = 0; i < paths.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            string path = Destination("$INSTDIR", paths[i]);
+            nsi.AppendLine($$"""
+                    IfFileExists {{path}} 0 preflight_{{i}}
+                    ReadRegStr $0 ${ROOT} "${OWNER}\Files" "{{FileId(paths[i])}}"
+                    StrCmp $0 "" unowned
+                preflight_{{i}}:
+                """);
+        }
+        nsi.AppendLine($$"""
+                IfFileExists {{shortcut}} 0 menu_checked
+                ReadRegStr $0 ${ROOT} "${OWNER}\Shortcuts" "{{shortcutId}}"
+                StrCmp $0 "" unowned
+            menu_checked:
+                IfFileExists "$INSTDIR\{{Uninstaller}}" 0 uninstaller_checked
+                StrCmp $OldBuild "" unowned
+            uninstaller_checked:
+            """);
+        AppendProtocolPreflight(nsi, app);
+        nsi.AppendLine($$"""
+                ClearErrors
+                WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"
+                WriteRegStr ${ROOT} "${OWNER}" "PendingBuild" "${BUILD}"
+                IfErrors failed
+            """);
+        for (int i = 0; i < paths.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            string path = paths[i];
+            int lastSeparator = path.LastIndexOf('\\');
+            string directory = lastSeparator >= 0 ? Destination("$INSTDIR", path[..lastSeparator]) : Quote("$INSTDIR");
+            string name = path[(lastSeparator + 1)..];
+            nsi.AppendLine($$"""
+                    ClearErrors
+                    SetOutPath {{directory}}
+                    IfErrors failed
+                    File "/oname={{RuntimeText(name)}}" "payload{{Path.DirectorySeparatorChar}}{{SourceName(i)}}"
+                    IfErrors failed
+                    WriteRegStr ${ROOT} "${OWNER}\Files" "{{FileId(path)}}" "${BUILD}"
+                    IfErrors failed
+                """);
+        }
+        nsi.AppendLine($$"""
+                ClearErrors
+                SetOutPath "$INSTDIR"
+                CreateDirectory "{{startMenu}}"
+                CreateShortcut {{shortcut}} {{appPath}}
+                IfErrors failed
+                WriteRegStr ${ROOT} "${OWNER}\Shortcuts" "{{shortcutId}}" "${BUILD}"
+                IfErrors failed
+            """);
+        AppendAssociations(nsi, files, uninstall: false);
+        nsi.AppendLine($$"""
+                ${If} $OldBuild != ""
+                ${AndIf} $OldBuild != "${BUILD}"
+                ${AndIf} ${FileExists} "$INSTDIR\{{Uninstaller}}"
+                    ExecWait '"$INSTDIR\{{Uninstaller}}" /S /SHARPITE_PRUNE _?=$INSTDIR' $0
+                    IfErrors failed
+                    StrCmp $0 0 +2
+                    Goto failed
+                ${EndIf}
+                ClearErrors
+                WriteUninstaller "$INSTDIR\{{Uninstaller}}"
+                WriteRegStr ${ROOT} "${ARP}" "DisplayName" "{{RuntimeText(app.Name)}}"
+                WriteRegStr ${ROOT} "${ARP}" "Publisher" "{{RuntimeText(app.Publisher)}}"
+                WriteRegStr ${ROOT} "${ARP}" "DisplayVersion" "{{app.Version}}"
+                WriteRegStr ${ROOT} "${ARP}" "DisplayIcon" {{appPath}}
+                WriteRegStr ${ROOT} "${ARP}" "InstallLocation" "$INSTDIR"
+                WriteRegStr ${ROOT} "${ARP}" "UninstallString" '$\"$INSTDIR\{{Uninstaller}}$\"'
+                WriteRegStr ${ROOT} "${ARP}" "QuietUninstallString" '$\"$INSTDIR\{{Uninstaller}}$\" /S'
+                WriteRegDWORD ${ROOT} "${ARP}" "NoModify" 1
+                WriteRegDWORD ${ROOT} "${ARP}" "NoRepair" 1
+                IfErrors failed
+                WriteRegStr ${ROOT} "${OWNER}" "Build" "${BUILD}"
+                IfErrors failed
+                DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                Goto done
+            unowned:
+                MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
+                SetErrorLevel 1
+                Abort
+            failed:
+                MessageBox MB_OK|MB_ICONSTOP "Setup could not write or update the installed files. Close the app and run setup again." /SD IDOK
+                SetErrorLevel 1
+                Abort
+            done:
+            SectionEnd
+            """);
+    }
+
+    private static void AppendSafetyChecks(StringBuilder nsi, WindowsInstallManifest app, string[] paths, string[] folders,
+        string shortcut, string startMenu, string prefix)
+    {
+        string installParent = app.Scope == "perMachine" ? "$PROGRAMFILES64" : "$LOCALAPPDATA\\Programs";
+        IEnumerable<string> checkPaths = [Quote(installParent), Quote("$INSTDIR"), Quote("$SMPROGRAMS"), Quote(startMenu), shortcut,
+            Destination("$INSTDIR", Uninstaller), .. folders.Concat(paths).Select(path => Destination("$INSTDIR", path))];
+        foreach (string path in checkPaths)
+            nsi.AppendLine($"    StrCpy $R0 {path}\n    Call {prefix}CheckPath");
+    }
+
+    private static void AppendUninstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
+        string shortcut, string startMenu, CancellationToken token)
+    {
+        nsi.AppendLine("\nSection \"Uninstall\"");
+        AppendSafetyChecks(nsi, files.Manifest, paths, folders, shortcut, startMenu, "un.");
+        for (int i = 0; i < paths.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            string path = Destination("$INSTDIR", paths[i]);
+            string fileId = FileId(paths[i]);
+            nsi.AppendLine($$"""
+                    ReadRegStr $0 ${ROOT} "${OWNER}\Files" "{{fileId}}"
+                    StrCmp $0 "${BUILD}" 0 skip_file_{{i}}
+                    IfFileExists {{path}} 0 forget_file_{{i}}
+                    ClearErrors
+                    Delete {{path}}
+                    IfErrors failed
+                forget_file_{{i}}:
+                    DeleteRegValue ${ROOT} "${OWNER}\Files" "{{fileId}}"
+                skip_file_{{i}}:
+                """);
+        }
+        foreach (string folder in folders.Reverse()) nsi.AppendLine($"    RMDir {Destination("$INSTDIR", folder)}");
+        string shortcutId = FileId(files.ShortcutName);
+        nsi.AppendLine($$"""
+                ReadRegStr $0 ${ROOT} "${OWNER}\Shortcuts" "{{shortcutId}}"
+                ${If} $0 == "${BUILD}"
+                    IfFileExists {{shortcut}} 0 forget_shortcut
+                    ClearErrors
+                    Delete {{shortcut}}
+                    IfErrors failed
+                forget_shortcut:
+                    DeleteRegValue ${ROOT} "${OWNER}\Shortcuts" "{{shortcutId}}"
+                ${EndIf}
+                RMDir "{{startMenu}}"
+            """);
+        AppendAssociations(nsi, files, uninstall: true);
+        nsi.AppendLine($$"""
+                ${If} $Pruning == 0
+                    DeleteRegKey ${ROOT} "${ARP}"
+                    DeleteRegValue ${ROOT} "${OWNER}" "Identity"
+                    DeleteRegValue ${ROOT} "${OWNER}" "Build"
+                    DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                    DeleteRegKey /ifempty ${ROOT} "${OWNER}\Files"
+                    DeleteRegKey /ifempty ${ROOT} "${OWNER}\Shortcuts"
+                    DeleteRegKey /ifempty ${ROOT} "${OWNER}"
+                    Delete "$INSTDIR\{{Uninstaller}}"
+                    RMDir "$INSTDIR"
+                ${EndIf}
+                SetErrorLevel 0
+                Goto done
+            failed:
+                MessageBox MB_OK|MB_ICONSTOP "Setup could not remove an installed file. Close the app and try again." /SD IDOK
+                SetErrorLevel 1
+                Abort
+            done:
+            SectionEnd
+            """);
+    }
+
+    private static void AppendProtocolPreflight(StringBuilder nsi, WindowsInstallManifest app)
+    {
+        foreach (string scheme in app.Schemes ?? [])
+        {
+            string key = "Software\\Classes\\" + scheme;
+            nsi.AppendLine($$"""
+                    ReadRegStr $0 ${ROOT} "{{key}}" "SharpiteOwner"
+                    ${If} $0 == "{{app.Id}}"
+                        ReadRegStr $0 ${ROOT} "{{key}}\shell\open\command" ""
+                        ReadRegStr $1 ${ROOT} "{{key}}" "SharpiteCommand"
+                        ${If} $0 == ""
+                        ${OrIf} $0 != $1
+                            Goto unowned
+                        ${EndIf}
+                    ${Else}
+                        ClearErrors
+                        EnumRegValue $0 HKCU "{{key}}" 0
+                        IfErrors +2
+                        Goto unowned
+                        ClearErrors
+                        EnumRegKey $0 HKCU "{{key}}" 0
+                        IfErrors +2
+                        Goto unowned
+                        ClearErrors
+                        EnumRegValue $0 HKLM "{{key}}" 0
+                        IfErrors +2
+                        Goto unowned
+                        ClearErrors
+                        EnumRegKey $0 HKLM "{{key}}" 0
+                        IfErrors +2
+                        Goto unowned
+                    ${EndIf}
+                """);
+        }
+    }
+
+    private static void AppendAssociations(StringBuilder nsi, WindowsInstallerFiles files, bool uninstall)
+    {
+        var app = files.Manifest;
+        string executable = "$\\\"$INSTDIR\\" + RuntimeText(app.Executable) + "$\\\"";
+        string command = Quote(executable + " $\\\"%1$\\\"");
+        string icon = Quote(executable + ",0");
+        foreach (string scheme in app.Schemes ?? [])
+            AppendClass(nsi, app.Id, "Software\\Classes\\" + scheme, "URL:" + app.Name, command, icon,
+                protocol: true, extension: null, progId: null, uninstall);
+        foreach (var association in app.FileAssociations ?? [])
+            foreach (string extension in association.Extensions)
+            {
+                string progId = "Sharpite.NSIS." + FileId(app.Id + "." + extension)[..24];
+                AppendClass(nsi, app.Id, "Software\\Classes\\" + progId, association.Name, command, icon,
+                    protocol: false, extension, progId, uninstall);
+            }
+        if (app.Schemes is { Length: > 0 } || app.FileAssociations is { Length: > 0 })
+            nsi.AppendLine("    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'");
+    }
+
+    private static void AppendClass(StringBuilder nsi, string appId, string key, string name, string command, string icon,
+        bool protocol, string? extension, string? progId, bool uninstall)
+    {
+        if (!uninstall)
+        {
+            nsi.AppendLine($$"""
+                    ClearErrors
+                    WriteRegStr ${ROOT} "{{key}}" "" "{{RuntimeText(name)}}"
+                    WriteRegStr ${ROOT} "{{key}}" "SharpiteOwner" "{{appId}}"
+                    WriteRegStr ${ROOT} "{{key}}" "SharpiteBuild" "${BUILD}"
+                    WriteRegStr ${ROOT} "{{key}}" "SharpiteCommand" {{command}}
+                    WriteRegStr ${ROOT} "{{key}}\DefaultIcon" "" {{icon}}
+                    WriteRegStr ${ROOT} "{{key}}\shell\open\command" "" {{command}}
+                """);
+            if (protocol) nsi.AppendLine($"    WriteRegStr ${{ROOT}} \"{key}\" \"URL Protocol\" \"\"");
+            else nsi.AppendLine($"    WriteRegStr ${{ROOT}} \"Software\\Classes\\.{extension}\\OpenWithProgids\" \"{progId}\" \"\"");
+            nsi.AppendLine("    IfErrors failed");
+            return;
+        }
+
+        nsi.AppendLine($$"""
+                ReadRegStr $0 ${ROOT} "{{key}}" "SharpiteOwner"
+                ReadRegStr $1 ${ROOT} "{{key}}" "SharpiteBuild"
+                ReadRegStr $2 ${ROOT} "{{key}}\shell\open\command" ""
+                ${If} $0 == "{{appId}}"
+                ${AndIf} $1 == "${BUILD}"
+                ${AndIf} $2 == {{command}}
+            """);
+        if (protocol) nsi.AppendLine($"        DeleteRegValue ${{ROOT}} \"{key}\" \"URL Protocol\"");
+        else nsi.AppendLine($$"""
+                    DeleteRegValue ${ROOT} "Software\Classes\.{{extension}}\OpenWithProgids" "{{progId}}"
+                    DeleteRegKey /ifempty ${ROOT} "Software\Classes\.{{extension}}\OpenWithProgids"
+                """);
+        nsi.AppendLine($$"""
+                    DeleteRegValue ${ROOT} "{{key}}" "SharpiteBuild"
+                    DeleteRegValue ${ROOT} "{{key}}" "SharpiteOwner"
+                    DeleteRegValue ${ROOT} "{{key}}" "SharpiteCommand"
+                    DeleteRegValue ${ROOT} "{{key}}" ""
+                    DeleteRegValue ${ROOT} "{{key}}\DefaultIcon" ""
+                    DeleteRegValue ${ROOT} "{{key}}\shell\open\command" ""
+                    DeleteRegKey /ifempty ${ROOT} "{{key}}\shell\open\command"
+                    DeleteRegKey /ifempty ${ROOT} "{{key}}\shell\open"
+                    DeleteRegKey /ifempty ${ROOT} "{{key}}\shell"
+                    DeleteRegKey /ifempty ${ROOT} "{{key}}\DefaultIcon"
+                    DeleteRegKey /ifempty ${ROOT} "{{key}}"
+                ${EndIf}
+            """);
+    }
+}
