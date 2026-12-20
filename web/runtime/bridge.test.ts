@@ -265,6 +265,28 @@ it('sends one cancellation when a stream item exceeds the read deadline', async 
   } finally { vi.useRealTimers(); }
 });
 
+it.each(['desktop:shortcuts.register', 'desktop:shortcuts.registerMany'])(
+  'waits for portal consent at %s and forwards an explicit abort', async (name) => {
+    vi.useFakeTimers();
+    try {
+      const { client, postMessage, receive, reply, result } = createBridge();
+      receive(JSON.stringify({ ...reply, data: 'hello' }));
+      await result;
+      const controller = new AbortController();
+      const args = name.endsWith('Many') ? [['Ctrl+F18']] : ['Ctrl+F18'];
+      const registration = client.invoke(name, args, undefined, controller.signal);
+      const rejection = expect(registration).rejects.toMatchObject({ name: 'AbortError' });
+      const call = JSON.parse(postMessage.mock.lastCall![0]);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(JSON.parse(postMessage.mock.lastCall![0])).toEqual(call);
+      controller.abort();
+      await rejection;
+      expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({
+        kind: 'cancel', name, id: call.id, documentId: call.documentId
+      });
+    } finally { vi.useRealTimers(); }
+  });
+
 it('counts active streams and unary calls against the same document limit', async () => {
   const { client, postMessage, receive, reply, result } = createBridge();
   const streams = Array.from({ length: 255 }, () => client.stream('read', []));

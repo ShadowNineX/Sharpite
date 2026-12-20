@@ -14,6 +14,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string FileOpen = "fs.open";
     internal const string ShellExecute = "shell.execute";
     internal const string ShellSpawn = "shell.spawn";
+    internal const string ShortcutRegister = "shortcuts.register";
+    internal const string ShortcutRegisterMany = "shortcuts.registerMany";
     internal const string PickFileWithAccess = "dialogs.pickFileWithAccess";
     internal const string PickFilesWithAccess = "dialogs.pickFilesWithAccess";
     internal const string PickFolderWithAccess = "dialogs.pickFolderWithAccess";
@@ -170,10 +172,10 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("activation.getInitialArguments", Result: "string[]"),
         new("activation.getInitialDeepLinks", Result: "string[]"),
         new("activation.getInitialFiles", Result: "string[]"),
-        new("shortcuts.register", "accelerator: string"),
+        new(ShortcutRegister, "accelerator: string, signal?: globalThis.AbortSignal", WireArity: 1),
         new("shortcuts.unregister", "accelerator: string", "boolean"),
         new("shortcuts.isRegistered", "accelerator: string", "boolean"),
-        new("shortcuts.registerMany", "accelerators: readonly string[]"),
+        new(ShortcutRegisterMany, "accelerators: readonly string[], signal?: globalThis.AbortSignal", WireArity: 1),
         new("shortcuts.unregisterMany", "accelerators: readonly string[]", "number"),
         new("shortcuts.unregisterAll", Result: "number"),
         new("shortcuts.list", Result: "string[]"),

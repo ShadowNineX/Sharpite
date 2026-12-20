@@ -46,6 +46,7 @@ static GtkStatusIcon *tray;
 static GtkWidget *tray_menu;
 static gboolean quitting;
 static gboolean chromium;
+static gboolean portal_hotkeys_selected;
 static sp_asset_request_fn asset_request;
 static gboolean asset_middleware;
 static char **resource_schemes;
@@ -79,6 +80,7 @@ static int emit(int id, int kind, const char *v, const char *s) {
 }
 #include "wayland.h"
 #include "x11_hotkeys.h"
+#include "portal_hotkeys.h"
 static gboolean wake_cb(gpointer p) {
   (void)p;
   emit(0, SP_WAKE, NULL, NULL);
@@ -759,6 +761,8 @@ SP void sp_run(void) { gtk_main(); }
 static gboolean quit_cb(gpointer unused) {
   (void)unused;
   clear_hotkeys();
+  clear_portal_hotkeys();
+  portal_hotkeys_selected = FALSE;
   if (windows) {
     GList *vals = g_hash_table_get_values(windows);
     for (GList *p = vals; p; p = p->next)
@@ -1670,7 +1674,22 @@ static void drop_received(GtkWidget *widget, GdkDragContext *drag, gint x,
   }
   gtk_drag_finish(drag, accepted, FALSE, time);
 }
+SP int sp_use_hotkey_portal(const char *app_id) {
+  GdkDisplay *display = gdk_display_get_default();
+  if (!events || !display || quitting) return 0;
+#ifdef GDK_WINDOWING_WAYLAND
+  portal_hotkeys_selected = GDK_IS_WAYLAND_DISPLAY(display);
+#endif
+#ifdef GDK_WINDOWING_X11
+  if (GDK_IS_X11_DISPLAY(display)) portal_hotkeys_selected = is_xwayland(display);
+#endif
+  if (portal_hotkeys_selected) configure_portal_hotkeys(app_id);
+  return portal_hotkeys_selected;
+}
+
 SP int sp_hotkey(int index, int modifiers, const char *key) {
+  if (portal_hotkeys_selected)
+    return key ? start_portal_hotkey(index, modifiers, key) : remove_portal_hotkey(index);
   return set_hotkey(index, modifiers, key);
 }
 SP int sp_extra(int id, int kind, int a, const char *text) {

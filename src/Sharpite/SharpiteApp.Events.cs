@@ -51,10 +51,17 @@ public sealed partial class SharpiteApp
             ThemeChanged?.Invoke(value == "dark" ? SystemTheme.Dark : SystemTheme.Light);
             return 0;
         }
-        if (id == 0 && (kind is 18 or 25) && int.TryParse(value, out var hotkey))
+        if (id == 0 && (kind is 18 or 25 or 26 or 27) && int.TryParse(value, out var hotkey))
         {
-            if (shortcuts.TryGetValue(hotkey, out var shortcut))
+            if (kind is 26 or 27) ReceivePortalShortcut(kind, hotkey, source);
+            else if (shortcuts.TryGetValue(hotkey, out var shortcut))
             {
+                if (usesHotkeyPortal)
+                {
+                    // A portal binding can activate before the rest of its batch is confirmed.
+                    if (kind == 25 && !shortcut.PortalPressObserved) return 0;
+                    shortcut.PortalPressObserved = kind == 18;
+                }
                 var callback = kind == 18 ? shortcut.Pressed : shortcut.Released;
                 if (callback is not null)
                     Post(() =>

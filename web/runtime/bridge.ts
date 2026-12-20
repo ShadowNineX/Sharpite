@@ -370,7 +370,8 @@ interface StreamRead {
       if (callsFull()) return reject(new Error("too_many_calls"));
       const id = ++nextId;
       const noDeadline = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print" ||
-        name === "desktop:menus.popup" || name === 'desktop:updater.download';
+        name === 'desktop:menus.popup' || name === 'desktop:updater.download' ||
+        name === 'desktop:shortcuts.register' || name === 'desktop:shortcuts.registerMany';
       const cancel = (error: Error) => {
         if (pending.get(id) !== call) return;
         call.binary?.abort();

@@ -4,7 +4,8 @@ public sealed partial class SharpiteBuilder
 {
     internal readonly Dictionary<string, (Action Pressed, Action? Released)> Shortcuts = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Registers a global shortcut on startup. Registration fails if unavailable or already taken.</summary>
+    /// <summary>Registers a global shortcut on startup.</summary>
+    /// <remarks>On Wayland, a rejected or unavailable binding is reported through the app error handler.</remarks>
     public SharpiteBuilder GlobalShortcut(string accelerator, Action pressed) => GlobalShortcut(accelerator, pressed, null);
 
     /// <summary>Registers a global shortcut on startup with callbacks for press and release.</summary>
@@ -20,7 +21,10 @@ public sealed partial class SharpiteBuilder
 public sealed partial class SharpiteApp
 {
     internal const int MaxShortcuts = 128;
-    private sealed record Shortcut(string Name, Accelerator Key, Action Pressed, Action? Released, Document? Owner);
+    private sealed record Shortcut(string Name, Accelerator Key, Action Pressed, Action? Released, Document? Owner)
+    {
+        internal bool PortalPressObserved { get; set; }
+    }
     private readonly Dictionary<int, Shortcut> shortcuts = [];
     private int nextShortcut;
 
@@ -30,7 +34,11 @@ public sealed partial class SharpiteApp
 
     /// <summary>Registers a system-wide shortcut with callbacks for press and release.</summary>
     public Task RegisterGlobalShortcutAsync(string accelerator, Action pressed, Action? released) =>
-        DispatchAsync(() => RegisterShortcut(accelerator, pressed, null, released));
+        OnUiAsync(() =>
+        {
+            ArgumentNullException.ThrowIfNull(pressed);
+            return RegisterShortcutsOnUi([accelerator], _ => pressed(), null, released is null ? null : _ => released());
+        }).Unwrap();
 
     /// <summary>Registers a group of app-owned shortcuts and passes each triggered accelerator to the callback.</summary>
     /// <remarks>A failed registration releases entries added by this call. Entries the desktop cannot release remain registered.</remarks>
@@ -42,7 +50,7 @@ public sealed partial class SharpiteApp
     {
         ArgumentNullException.ThrowIfNull(pressed);
         var names = SnapshotShortcuts(accelerators);
-        return DispatchAsync(() => RegisterShortcuts(names, pressed, null, released));
+        return OnUiAsync(() => RegisterShortcutsOnUi(names, pressed, null, released)).Unwrap();
     }
 
     /// <summary>Releases a shortcut owned by the application, returning false if it was not registered.</summary>
@@ -81,21 +89,43 @@ public sealed partial class SharpiteApp
         RegisterShortcuts([accelerator], _ => pressed(), owner, released is null ? null : _ => released());
     }
 
-    internal void RegisterShortcuts(string[] accelerators, Action<string> pressed, Document? owner, Action<string>? released = null)
-    {
-        if (accelerators.Length > MaxShortcuts - shortcuts.Count) throw new InvalidOperationException("Too many active shortcuts.");
-        if (accelerators.Length == 0) return;
-        var keys = shortcuts.Values.Select(shortcut => shortcut.Key).ToHashSet();
-        var planned = new List<Shortcut>(accelerators.Length);
-        foreach (var name in accelerators)
-        {
-            var key = Accelerator.Parse(name);
-            if (key.Modifiers == 0 && key.Key.Length == 1) throw new ArgumentException("Global letters and digits require a modifier.");
-            if (!keys.Add(key)) throw new InvalidOperationException("Shortcut already registered.");
-            planned.Add(new(name, key, () => pressed(name), released is null ? null : () => released(name), owner));
-        }
+    internal void RegisterShortcuts(string[] accelerators, Action<string> pressed, Document? owner, Action<string>? released = null) =>
+        InstallShortcuts(PrepareShortcuts(accelerators, pressed, owner, released));
 
-        var installed = new List<int>(planned.Count);
+    internal Task RegisterShortcutsOnUi(string[] accelerators, Action<string> pressed, Document? owner,
+        Action<string>? released, CancellationToken token = default)
+    {
+        var planned = PrepareShortcuts(accelerators, pressed, owner, released);
+        if (usesHotkeyPortal && planned.Length > 0) return RegisterPortalShortcutsAsync(planned, owner, token);
+        InstallShortcuts(planned);
+        return Task.CompletedTask;
+    }
+
+    private static Shortcut[] PrepareShortcuts(string[] accelerators, Action<string> pressed, Document? owner, Action<string>? released)
+    {
+        if (accelerators.Length > MaxShortcuts) throw new InvalidOperationException("Too many active shortcuts.");
+        return accelerators.Select(name => CreateShortcut(name, () => pressed(name), released is null ? null : () => released(name), owner)).ToArray();
+    }
+
+    private static Shortcut CreateShortcut(string name, Action pressed, Action? released, Document? owner)
+    {
+        var key = Accelerator.Parse(name);
+        if (key.Modifiers == 0 && key.Key.Length == 1) throw new ArgumentException("Global letters and digits require a modifier.");
+        return new(name, key, pressed, released, owner);
+    }
+
+    private void ValidateShortcuts(Shortcut[] planned)
+    {
+        if (planned.Length > MaxShortcuts - shortcuts.Count) throw new InvalidOperationException("Too many active shortcuts.");
+        var keys = shortcuts.Values.Select(shortcut => shortcut.Key).ToHashSet();
+        foreach (var shortcut in planned)
+            if (!keys.Add(shortcut.Key)) throw new InvalidOperationException("Shortcut already registered.");
+    }
+
+    private void InstallShortcuts(Shortcut[] planned)
+    {
+        ValidateShortcuts(planned);
+        var installed = new List<int>(planned.Length);
         try
         {
             foreach (var shortcut in planned) installed.Add(InstallShortcut(shortcut));
@@ -109,10 +139,17 @@ public sealed partial class SharpiteApp
 
     private int InstallShortcut(Shortcut shortcut)
     {
-        do { nextShortcut = nextShortcut % 0xbfff + 1; } while (shortcuts.ContainsKey(nextShortcut));
-        if (Native.sp_hotkey(nextShortcut, shortcut.Key.Modifiers, shortcut.Key.Key) == 0)
+        var index = NextShortcutIndex();
+        if (Native.sp_hotkey(index, shortcut.Key.Modifiers, shortcut.Key.Key) != 1)
             throw new PlatformNotSupportedException("Global shortcut unavailable or already in use.");
-        shortcuts.Add(nextShortcut, shortcut);
+        shortcuts.Add(index, shortcut);
+        return index;
+    }
+
+    private int NextShortcutIndex()
+    {
+        do { nextShortcut = nextShortcut % 0xbfff + 1; }
+        while (shortcuts.ContainsKey(nextShortcut) || portalShortcutBatch?.Entries.ContainsKey(nextShortcut) == true);
         return nextShortcut;
     }
 
@@ -151,11 +188,19 @@ public sealed partial class SharpiteApp
 
     internal void ReleaseShortcuts(Document owner)
     {
+        if (portalShortcutBatch is { } batch && batch.Owner == owner) CancelPortalShortcuts(batch);
         foreach (var (index, shortcut) in shortcuts)
         {
             if (shortcut.Owner != owner) continue;
             Native.sp_hotkey(index, 0, null);
             shortcuts.Remove(index);
         }
+    }
+
+    private void ClearShortcuts()
+    {
+        if (portalShortcutBatch is { } batch) CancelPortalShortcuts(batch);
+        foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
+        shortcuts.Clear();
     }
 }

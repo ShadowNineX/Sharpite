@@ -77,7 +77,9 @@ enum sp_event_kind {
   SP_APP_ACTION = 22, // id=0, value=registered Dock command ID
   SP_TASKBAR_READY = 23, // restore cached shell state after Explorer restarts
   SP_CHROMIUM_INPUT = 24, // native Wayland input for the windowless Chromium host
-  SP_HOTKEY_RELEASED = 25 // id=0, value=registration index in decimal
+  SP_HOTKEY_RELEASED = 25, // id=0, value=registration index in decimal
+  SP_HOTKEY_PORTAL_BOUND = 26, // id=0, value=registration index, source=bound/cancelled/unavailable
+  SP_HOTKEY_PORTAL_CLOSED = 27 // id=0, value=registration index
 };
 #define SP_ABI_VERSION 19
 SP int sp_abi_version(void);
@@ -94,7 +96,11 @@ SP void sp_chromium_cursor(int id, const char *name);
 #ifndef _WIN32
 SP int sp_theme(void); // 1 dark, 0 light, -1 unavailable
 // Modifiers: Alt 1, Control 2, Shift 4, Super/Win 8. Key = single ASCII A-Z/0-9 or F1..F24.
-SP int sp_hotkey(int index, int modifiers, const char *key); // NULL key unregisters
+// NULL key unregisters. Returns 1 on success, 2 while awaiting the portal, or 0 on failure.
+SP int sp_hotkey(int index, int modifiers, const char *key);
+#ifdef __linux__
+SP int sp_use_hotkey_portal(const char *app_id); // Selects the portal for a Wayland session.
+#endif
 // UTF8 menu rows: depth TAB flags TAB modifiers TAB key TAB label, LF separated.
 // Flags: 1 separator, 2 submenu, 4 checkbox, 8 checked, 16 disabled.
 // Index = 0-based row including separators and submenu roots. Plain label rows accepted for compatibility.

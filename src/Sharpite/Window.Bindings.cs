@@ -127,14 +127,27 @@ public sealed partial class Window
         async ValueTask<JsonElement> Invoke(IServiceProvider _, JsonElement args, string? omitted, CancellationToken token)
         {
             int count = method.SuppliedCount(args.GetArrayLength(), omitted);
-            return await app.OnUiAsync(() =>
+            var result = await app.OnUiAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
                 if (document != sender || !PermitsRoute(method.Group, method.Name)) throw new OperationCanceledException();
-                return method.Group == "stores"
+                if (method.Name is DesktopMethod.ShortcutRegister or DesktopMethod.ShortcutRegisterMany)
+                    return RegisterShortcuts(args, token);
+                return ValueTask.FromResult(method.Group == "stores"
                     ? ExecuteStore(method.Name, args, count)
-                    : Execute(method.Name, args, count, sender);
+                    : Execute(method.Name, args, count, sender));
             }).ConfigureAwait(false);
+            return await result.ConfigureAwait(false);
+        }
+
+        async ValueTask<JsonElement> RegisterShortcuts(JsonElement args, CancellationToken token)
+        {
+            string[] accelerators = method.Name == DesktopMethod.ShortcutRegister
+                ? [DesktopInput.Text(args[0].GetString() ?? throw new ArgumentException("Expected text."))]
+                : ReadShortcutBatch(args[0]);
+            await app.RegisterShortcutsOnUi(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender,
+                key => sender.DesktopEvent("desktop:shortcuts.released", key), token).ConfigureAwait(false);
+            return JsonElement.Parse("null");
         }
     }
 
@@ -241,12 +254,6 @@ public sealed partial class Window
                 return JsonSerializer.SerializeToElement(app.GetInitialDeepLinks(), BridgeJson.Default.StringArray);
             case "activation.getInitialFiles":
                 return JsonSerializer.SerializeToElement(app.GetInitialFiles(), BridgeJson.Default.StringArray);
-            case "shortcuts.register":
-            case "shortcuts.registerMany":
-                string[] accelerators = method == "shortcuts.register" ? [Text()] : ReadShortcutBatch(args[0]);
-                app.RegisterShortcuts(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender,
-                    key => sender.DesktopEvent("desktop:shortcuts.released", key));
-                break;
             case "shortcuts.unregister": return Boolean(app.UnregisterShortcut(Text(), sender));
             case "shortcuts.isRegistered": return Boolean(app.IsShortcutRegistered(Text(), sender));
             case "shortcuts.unregisterMany":

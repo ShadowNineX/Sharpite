@@ -106,6 +106,12 @@ static void clear_hotkeys(void) {
   while (hotkeys) remove_hotkey(hotkeys);
 }
 
+static gboolean is_xwayland(GdkDisplay *display) {
+  int opcode, event, error;
+  return g_strcmp0(g_getenv("XDG_SESSION_TYPE"), "wayland") == 0 ||
+      XQueryExtension(gdk_x11_display_get_xdisplay(display), "XWAYLAND", &opcode, &event, &error);
+}
+
 static int set_hotkey(int index, int modifiers, const char *key) {
   if (index <= 0 || index > 0xbfff || (modifiers & ~15)) return 0;
   for (GList *p = hotkeys; p; p = p->next) {
@@ -118,12 +124,8 @@ static int set_hotkey(int index, int modifiers, const char *key) {
   if (!key || quitting) return 0;
 
   GdkDisplay *display = gdk_display_get_default();
-  if (!display || !GDK_IS_X11_DISPLAY(display) ||
-      g_strcmp0(g_getenv("XDG_SESSION_TYPE"), "wayland") == 0)
-    return 0;
+  if (!display || !GDK_IS_X11_DISPLAY(display) || is_xwayland(display)) return 0;
   Display *xdisplay = gdk_x11_display_get_xdisplay(display);
-  int opcode, event, error;
-  if (XQueryExtension(xdisplay, "XWAYLAND", &opcode, &event, &error)) return 0;
 
   KeySym symbol = gdk_keyval_from_name(key);
   gboolean function = symbol >= XK_F1 && symbol <= XK_F24;

@@ -36,6 +36,15 @@ internal static partial class Native
     [LibraryImport(Library, EntryPoint = "sp_hotkey", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int sp_hotkey_native(int index, int modifiers, string? key);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_use_hotkey_portal(string appId);
+    internal static bool UseHotkeyPortal(string appId)
+    {
+        if (!OperatingSystem.IsLinux()) return false;
+        try { return sp_use_hotkey_portal(appId) != 0; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_context_menu(int id, string menu);
     [LibraryImport(Library, EntryPoint = "sp_extra", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_extra_native(int id, Feature feature, int value, string text);

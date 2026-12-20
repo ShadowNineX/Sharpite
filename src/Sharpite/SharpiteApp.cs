@@ -176,6 +176,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
             if (NativeCallbacks.Initialize(browser is not null) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
+            usesHotkeyPortal = Native.UseHotkeyPortal(Info.Id);
             SupportsBinaryUploads = browser is not null || Native.sp_supports_upload() == 1;
             if (browser is null) NativeCallbacks.InitializeAssetMiddleware(InterceptAssets, ResourceSchemeNames);
             running = true;
@@ -183,8 +184,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             NativeCallbacks.SetAppIcon();
             if (builder.IconPath is { } icon && Native.sp_app_icon_file(icon) == 0)
                 throw new InvalidOperationException($"Could not load application icon '{icon}'.");
-            foreach (var shortcut in builder.Shortcuts)
-                RegisterShortcut(shortcut.Key, shortcut.Value.Pressed, null, shortcut.Value.Released);
+            if (!usesHotkeyPortal)
+                foreach (var shortcut in builder.Shortcuts)
+                    RegisterShortcut(shortcut.Key, shortcut.Value.Pressed, null, shortcut.Value.Released);
             foreach (var options in builder.Definitions.Values) Create(options);
             InstallAppActions();
             if (builder.Tray is { } tray)
@@ -195,6 +197,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (builder.Definitions.Count == 0) AcknowledgeUpdate();
             if (Updater is { } updater && builder.UpdateCheckInterval is { } interval)
                 Retire(CheckForUpdatesPeriodicallyAsync(updater, interval, stopped.Token));
+            if (usesHotkeyPortal && builder.Shortcuts.Count > 0) Retire(RegisterStartupPortalShortcutsAsync());
             Native.sp_run();
         }
         catch (DllNotFoundException ex)
@@ -209,8 +212,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (running && !quitting)
             {
                 quitting = true;
-                foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
-                shortcuts.Clear();
+                ClearShortcuts();
                 Native.sp_quit();
             }
             if (running && Native.Windows) WindowsHost.Shutdown();
@@ -252,8 +254,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         CancelAssetRequests();
         StopWork();
         foreach (var window in windows.Values) window.PersistOnClose();
-        foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
-        shortcuts.Clear();
+        ClearShortcuts();
         Native.sp_quit();
     });
 

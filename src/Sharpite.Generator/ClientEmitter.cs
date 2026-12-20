@@ -194,8 +194,8 @@ internal sealed class ClientEmitter
                     js.Append($"    {member}: (root, path, options) => globalThis.__sharpite.fileOpen(root, path, options),\n");
                 else if (method.Name is DesktopMethod.ShellExecute or DesktopMethod.ShellSpawn)
                     js.Append($"    {member}: (name, options) => globalThis.__sharpite.{(method.Name == DesktopMethod.ShellExecute ? "shellExecute" : "shellSpawn")}(name, options),\n");
-                else if (method.Name == DesktopMethod.UpdateDownload)
-                    js.Append($"    {member}: (id, signal) => globalThis.__sharpite.invoke('{method.WireName}', [id], undefined, signal),\n");
+                else if (method.Name is DesktopMethod.UpdateDownload or DesktopMethod.ShortcutRegister or DesktopMethod.ShortcutRegisterMany)
+                    js.Append($"    {member}: (value, signal) => globalThis.__sharpite.invoke('{method.WireName}', [value], undefined, signal),\n");
                 else if (method.Name == DesktopMethod.ClipboardImageRead)
                     js.Append($"    {member}: () => globalThis.__sharpite.clipboardReadImage(),\n");
                 else if (method.Name == DesktopMethod.ClipboardImageWrite)
