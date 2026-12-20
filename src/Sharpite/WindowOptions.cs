@@ -11,6 +11,9 @@ public sealed partial class WindowOptions
     internal bool Frameless;
     internal string Page = "/";
     internal Uri? Remote;
+    internal string? ResourceSchemeName;
+    internal bool IsUpdateWindow;
+    internal AppUpdate? InitialUpdate;
     internal MenuBuilder? Items;
     internal readonly Dictionary<string, HashSet<string>> Grants = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Sets the native window title.</summary>
@@ -57,6 +60,23 @@ public sealed partial class WindowOptions
             Remote = null;
         }
         else Remote = WebOrigin.Parse(page);
+        ResourceSchemeName = null;
+        return this;
+    }
+    /// <summary>Loads a page served by a registered resource handler in a trusted app window.</summary>
+    /// <param name="scheme">Name passed to <see cref="SharpiteBuilder.RegisterResourceScheme"/>.</param>
+    /// <param name="page">Root-relative resource path and optional query or fragment.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions NavigateResource(string scheme, string page = "/")
+    {
+        ResourceScheme.ValidateName(scheme);
+        ArgumentNullException.ThrowIfNull(page);
+        if (!page.StartsWith('/') || page.StartsWith("//", StringComparison.Ordinal) ||
+            page.Contains('\\') || page.Any(char.IsControl))
+            throw new ArgumentException("Use a root-relative resource path.", nameof(page));
+        ResourceSchemeName = scheme;
+        Page = page;
+        Remote = null;
         return this;
     }
     /// <summary>Grant exact method, event or request names for this remote window.</summary>

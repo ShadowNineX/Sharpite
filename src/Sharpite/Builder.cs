@@ -26,12 +26,12 @@ public sealed partial class SharpiteBuilder : IHostApplicationBuilder
     /// <summary>Creates a builder using the process arguments for activation.</summary>
     public SharpiteBuilder() : this(null) { }
 
-    internal SharpiteBuilder(string[]? args)
+    internal SharpiteBuilder(string[]? args, string? contentRoot = null)
     {
         Arguments = args?.ToArray() ?? System.Environment.GetCommandLineArgs().Skip(1).ToArray();
         host = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
-            ContentRootPath = AppContext.BaseDirectory
+            ContentRootPath = contentRoot ?? AppContext.BaseDirectory
         });
         host.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions { ValidateScopes = true }));
     }

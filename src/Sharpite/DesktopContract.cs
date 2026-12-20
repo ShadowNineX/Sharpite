@@ -2,14 +2,35 @@ namespace Sharpite;
 
 // Compiled into both the host and the binding generator. A colon separates
 // this private namespace from valid application method and event names.
-internal sealed record DesktopMethod(string Name, string Parameters = "", string Result = "void")
+internal sealed record DesktopMethod(string Name, string Parameters = "", string Result = "void", int? WireArity = null,
+    bool ClientVisible = true, int BinaryIndex = -1, bool Stream = false)
 {
     internal const string Prefix = "desktop:";
+    internal const string HttpFetch = "http.fetch";
+    internal const string FileUpload = "http.uploadFile";
+    internal const string FileDownload = "http.downloadFile";
+    internal const string WebSocketConnect = "webSocket.connect";
+    internal const string FileWatch = "fs.watch";
+    internal const string FileOpen = "fs.open";
+    internal const string ShellExecute = "shell.execute";
+    internal const string ShellSpawn = "shell.spawn";
+    internal const string PickFileWithAccess = "dialogs.pickFileWithAccess";
+    internal const string PickFilesWithAccess = "dialogs.pickFilesWithAccess";
+    internal const string PickFolderWithAccess = "dialogs.pickFolderWithAccess";
+    internal const string PickFoldersWithAccess = "dialogs.pickFoldersWithAccess";
+    internal const string SaveFileWithAccess = "dialogs.saveFileWithAccess";
+    internal const string RestoreSelections = "fs.restoreSelections";
+    internal const string ForgetSelection = "fs.forgetSelection";
     internal const string Changed = Prefix + "window.changed";
+    internal const string LogEntry = Prefix + "log.entry";
+    internal const string UpdateDownload = "updater.download";
+    internal const string UpdateProgress = Prefix + "updater.progress";
     internal string Group { get; } = Name[..Name.IndexOf('.')];
+    internal bool IsScopedPicker => Name is PickFileWithAccess or PickFilesWithAccess or PickFolderWithAccess or
+        PickFoldersWithAccess or SaveFileWithAccess;
     internal string WireName { get; } = Prefix + Name;
-    internal int Arity { get; } = Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1;
-    internal int RequiredArity => Parameters.Contains("?:", StringComparison.Ordinal) ? Arity - 1 : Arity;
+    internal int Arity { get; } = WireArity ?? (Parameters.Length == 0 ? 0 : Parameters.Count(c => c == ',') + 1);
+    internal int RequiredArity => WireArity is null && Parameters.Contains("?:", StringComparison.Ordinal) ? Arity - 1 : Arity;
 
     // Desktop methods have at most one optional argument, always in the last position.
     internal int SuppliedCount(int count, string? omitted)
@@ -28,14 +49,25 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         ("shortcuts.pressed", "onPressed", "string"),
         ("menus.selected", "onSelected", "string"),
         ("appActions.invoked", "onInvoked", "string"),
+        ("log.entry", "onEntry", "DesktopLogEntry"),
+        ("updater.progress", "onProgress", "DesktopUpdateProgress"),
+        ("stores.changed", "onChanged", "{ readonly store: string; readonly updated: Readonly<Record<string, SettingValue>>; readonly removed: readonly string[] }"),
         ("activation.activated", "onActivated", "string[]"),
-        ("activation.deepLink", "onDeepLink", "string")
+        ("activation.deepLink", "onDeepLink", "string"),
+        ("activation.fileOpened", "onFileOpened", "string")
     ];
 
     internal static readonly DesktopMethod[] All =
     [
         new("app.getInfo", Result: "AppInfo"),
-        new("app.show"), new("app.hide"), new("app.quit"),
+        new("app.show"), new("app.hide"), new("app.quit"), new("app.exit", "code?: number"), new("app.restart"),
+        new(ShellExecute, "name: string, options?: ShellOptions", "ShellOutput", WireArity: 2),
+        new(ShellSpawn, "name: string, options?: ShellOptions", "HostProcess", WireArity: 2),
+        new("shell.write", "id: string, bytes: ArrayBuffer | ArrayBufferView", ClientVisible: false, BinaryIndex: 1),
+        new("shell.closeInput", "id: string", ClientVisible: false),
+        new("shell.kill", "id: string", ClientVisible: false),
+        new("os.getInfo", Result: "OsInfo"),
+        new("os.getHostName", Result: "string | null"),
         new("windows.list", Result: "string[]"),
         new("windows.open", "name: string, page: string, title: string, width: number, height: number"),
         new("windows.focus", "name: string", "boolean"),
@@ -47,8 +79,12 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.setSize", "width: number, height: number"),
         new("window.setMinSize", "width: number, height: number"),
         new("window.setMaxSize", "width: number, height: number"),
+        new("window.setSizeConstraints", "constraints?: WindowSizeConstraints | null"),
         new("window.setPosition", "x: number, y: number"),
         new("window.center"), new("window.focus"), new("window.show"), new("window.hide"),
+        new("window.place", "anchor: 'topLeft' | 'topCenter' | 'topRight' | 'leftCenter' | 'center' | 'rightCenter' | " +
+            "'bottomLeft' | 'bottomCenter' | 'bottomRight' | 'trayLeft' | 'trayRight' | 'trayCenter' | " +
+            "'trayBottomLeft' | 'trayBottomRight' | 'trayBottomCenter' | 'tray', constrain?: boolean", "boolean"),
         new("window.minimize"), new("window.maximize"), new("window.restore"),
         new("window.toggleMaximize"), new("window.close"),
         new("window.setAlwaysOnTop", "enabled: boolean"),
@@ -63,17 +99,65 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("dialogs.pickFile", "options?: FileDialogOptions", "string | null"),
         new("dialogs.pickFiles", "options?: FileDialogOptions", "string[]"),
         new("dialogs.pickFolder", "options?: FolderDialogOptions", "string | null"),
+        new("dialogs.pickFolders", "options?: FolderDialogOptions", "string[]"),
         new("dialogs.saveFile", "suggestedName: string, options?: FileDialogOptions", "string | null"),
+        new(PickFileWithAccess, "options?: FileDialogOptions", "PickedFile | null"),
+        new(PickFilesWithAccess, "options?: FileDialogOptions", "PickedFile[]"),
+        new(PickFolderWithAccess, "options?: ScopedFolderDialogOptions", "PickedFile | null"),
+        new(PickFoldersWithAccess, "options?: ScopedFolderDialogOptions", "PickedFile[]"),
+        new(SaveFileWithAccess, "suggestedName: string, options?: FileDialogOptions", "PickedFile | null"),
         new("clipboard.readText", Result: "string | null"),
         new("clipboard.writeText", "text: string"),
+        new("clipboard.writeHtml", "html: string, plainText?: string | null"),
+        new("clipboard.writeSensitiveText", "text: string"),
         new("clipboard.clear"),
         new("browser.openUrl", "url: string"),
+        new("log.trace", "message: string, options?: FrontendLogOptions"),
+        new("log.debug", "message: string, options?: FrontendLogOptions"),
+        new("log.info", "message: string, options?: FrontendLogOptions"),
+        new("log.warn", "message: string, options?: FrontendLogOptions"),
+        new("log.error", "message: string, options?: FrontendLogOptions"),
+        new("log.critical", "message: string, options?: FrontendLogOptions"),
+        new("opener.openPath", "path: string", "boolean"),
+        new("opener.reveal", "path: string | readonly string[]", "boolean"),
+        new("fs.roots", Result: "string[]"),
+        new("fs.stat", "root: string, path: string", "FileRootEntry | null"),
+        new("fs.readDir", "root: string, path: string", "FileRootEntry[]"),
+        new("fs.readFile", "root: string, path: string", "ArrayBuffer"),
+        new("fs.readTextFile", "root: string, path: string", "string"),
+        new("fs.readChunks", "root: string, path: string", "ArrayBuffer", Stream: true),
+        new("fs.assetUrl", "root: string, path: string", "string"),
+        new("fs.revokeAssetUrl", "url: string", "boolean"),
+        new(FileOpen, "root: string, path: string, options?: FileOpenOptions", "HostFileHandle", WireArity: 3),
+        new("fs.handleRead", WireArity: 2, ClientVisible: false),
+        new("fs.handleWrite", WireArity: 2, ClientVisible: false, BinaryIndex: 1),
+        new("fs.handleSeek", WireArity: 3, ClientVisible: false),
+        new("fs.handleStat", WireArity: 1, ClientVisible: false),
+        new("fs.handleTruncate", WireArity: 2, ClientVisible: false),
+        new("fs.writeFile", "root: string, path: string, data: ArrayBuffer | ArrayBufferView, mode?: FileWriteMode", BinaryIndex: 2),
+        new("fs.writeTextFile", "root: string, path: string, text: string, mode?: FileWriteMode"),
+        new("fs.mkdir", "root: string, path: string, recursive?: boolean"),
+        new("fs.truncate", "root: string, path: string, length?: number"),
+        new("fs.copyFile", "root: string, source: string, destination: string, replace?: boolean"),
+        new("fs.rename", "root: string, source: string, destination: string"),
+        new("fs.remove", "root: string, path: string, recursive?: boolean", "boolean"),
+        new(FileWatch, "root: string, path: string | readonly string[], options?: boolean | FileWatchOptions", "FileRootChange", Stream: true),
+        new(RestoreSelections, Result: "RememberedSelection[]"),
+        new(ForgetSelection, "id: string", Result: "boolean"),
+        new(HttpFetch, "input: string | URL | Request, init?: RequestInit", "Response", WireArity: 2),
+        new(FileUpload, "root: string, path: string, url: string | URL, options?: FileUploadOptions", "FileUploadResult", WireArity: 3),
+        new(FileDownload, "root: string, path: string, url: string | URL, options?: FileDownloadOptions", "FileTransferResult", WireArity: 3),
+        new(WebSocketConnect, "url: string | URL, options?: WebSocketOptions", "HostWebSocket", WireArity: 1),
+        new("webSocket.sendText", WireArity: 2, ClientVisible: false),
+        new("webSocket.sendBinary", WireArity: 2, ClientVisible: false),
+        new("webSocket.close", WireArity: 3, ClientVisible: false),
         new("notifications.show", "title: string, message: string"),
         new("notifications.send", "title: string, message: string", "NotificationResult"),
         new("theme.get", Result: "SystemTheme"),
         new("files.acceptsDrops", Result: "boolean"),
         new("activation.getInitialArguments", Result: "string[]"),
         new("activation.getInitialDeepLinks", Result: "string[]"),
+        new("activation.getInitialFiles", Result: "string[]"),
         new("shortcuts.register", "accelerator: string"),
         new("shortcuts.unregister", "accelerator: string", "boolean"),
         new("menus.popup", "items: readonly MenuItem[]"),
@@ -88,6 +172,14 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("settings.write", "key: string, value: SettingValue"),
         new("settings.remove", "key: string", "boolean"),
         new("settings.clear"),
+        new("stores.list", Result: "string[]"),
+        new("stores.read", "store: string, key: string", "SettingValue"),
+        new("stores.has", "store: string, key: string", "boolean"),
+        new("stores.entries", "store: string", "Readonly<Record<string, SettingValue>>"),
+        new("stores.write", "store: string, key: string, value: SettingValue"),
+        new("stores.remove", "store: string, key: string", "boolean"),
+        new("stores.clear", "store: string"), new("stores.reset", "store: string"),
+        new("stores.save", "store: string"), new("stores.reload", "store: string, replace?: boolean"),
         new("window.setBackdrop", "backdrop: WindowBackdrop"),
         new("window.setTitleBarTheme", "theme: TitleBarTheme"),
         new("storage.getProfile", Result: "string | null"),
@@ -95,6 +187,11 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("devTools.open"),
         new("startup.isEnabled", Result: "boolean"),
         new("startup.setEnabled", "enabled: boolean", "boolean"),
-        new("windowState.save"), new("windowState.reset")
+        new("windowState.save"), new("windowState.reset"),
+        new("updater.isAvailable", Result: "boolean"),
+        new("updater.check", Result: "DesktopUpdateRelease | null"),
+        new(UpdateDownload, "id: string, signal?: globalThis.AbortSignal", WireArity: 1),
+        new("updater.discard", "id: string"),
+        new("updater.install", "id: string")
     ];
 }

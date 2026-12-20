@@ -1,22 +1,83 @@
-import { readHostMessage } from './protocol';
+import { readHostMessage, type HostMessage } from './protocol';
 import { installWindowControls } from './window';
+import { fetchThroughHost } from './http';
+import { connectThroughHost, type WebSocketOptions } from './websocket';
+import { openFileHandle } from './file-handle';
+import { executeCommand, spawnCommand, type ShellOptions } from './shell';
+import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
 declare const SHARPITE_RAZOR: boolean;
 declare const SHARPITE_TRACE: boolean;
 declare const SHARPITE_BORDERLESS: boolean;
+declare const SHARPITE_RAW_UPLOAD: boolean;
+declare const SHARPITE_MESSAGE_PORT: boolean;
 
 interface HostPipe {
   postMessage(text: string): void;
   addEventListener?(event: "message", handler: (event: MessageEvent<string>) => void): void;
 }
 type Callback = (payload: unknown) => unknown;
-interface PendingCall {
+
+function createPortPipe(secret: string): HostPipe {
+  const queue: string[] = [];
+  let queuedChars = 0;
+  let port: MessagePort | undefined;
+  return {
+    postMessage(text) {
+      if (text.length > 2_000_000) throw new Error('message_too_large');
+      if (port) {
+        port.postMessage(text);
+        return;
+      }
+      if (queue.length >= 512 || queuedChars + text.length > 4_000_000) throw new Error('bridge_queue_full');
+      queue.push(text);
+      queuedChars += text.length;
+    },
+    addEventListener(_, receive) {
+      const connect = (event: MessageEvent) => {
+        // Android delivers the native transfer only to the local main frame.
+        if (!event.isTrusted || event.data !== `sharpite:port:${secret}` || event.ports.length !== 1) return;
+        window.removeEventListener('message', connect);
+        port = event.ports[0];
+        port.addEventListener('message', receive);
+        port.start();
+        for (const text of queue) port.postMessage(text);
+        queue.length = 0;
+        queuedChars = 0;
+      };
+      window.addEventListener('message', connect);
+    }
+  };
+}
+
+type BinaryMessage = Extract<HostMessage, { binary: string }>;
+type StreamMessage = Extract<HostMessage, { kind: 'stream-item' }>;
+interface Upload {
+  body?: Uint8Array<ArrayBuffer>;
+  controller: AbortController;
+  fail: () => void;
+}
+interface PendingInvocation {
   name: string;
+  upload?: Upload;
+}
+interface PendingCall extends PendingInvocation {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  clean: () => void;
+  binary?: AbortController;
+}
+interface PendingStream extends PendingInvocation {
+  item: (message: StreamMessage) => void;
+  finish: (error?: Error) => void;
+}
+interface StreamRead {
+  resolve: (result: IteratorResult<unknown, void>) => void;
+  reject: (error: Error) => void;
   timer: number;
+  binary?: AbortController;
 }
 
 (() => {
@@ -35,20 +96,26 @@ interface PendingCall {
     const { destination } = event as Event & { destination: { url: string } };
     if (!/^https?:/i.test(destination.url)) event.preventDefault();
   });
-  const pipe: HostPipe | undefined = native.__sharpitePost ? { postMessage: native.__sharpitePost }
-    : native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
+  const pipe: HostPipe | undefined = SHARPITE_MESSAGE_PORT ? createPortPipe(secret)
+    : native.__sharpitePost ? { postMessage: native.__sharpitePost }
+      : native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
   if (!pipe) return;
   const send = pipe.postMessage.bind(pipe);
   const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   let documentId = newDocumentId();
   const pending = new Map<number, PendingCall>();
+  const streams = new Map<number, PendingStream>();
   const bindingErrors = new WeakSet<Error>();
   const subscriptions = new Map<string, Map<Callback, symbol>>();
   const requests = new Map<string, Callback>();
   let nextId = 0;
   let razor: ((value: string) => void) | undefined;
-  const post = (kind: string, name: string, data?: unknown, id = 0, omitted?: string) =>
-    send(JSON.stringify({ kind, name, data, id, documentId, secret, omitted }));
+  const post = (kind: string, name: string, data?: unknown, id = 0, omitted?: string, sequence?: number,
+    binary?: string, binaryLength?: number) =>
+    send(JSON.stringify({ kind, name, data, id, documentId, secret, omitted, sequence, binary, binaryLength }));
+  const omissionMask = (args: unknown[]) =>
+    args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
+  const callsFull = () => pending.size + streams.size >= 256;
   const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win')))) : undefined;
   if (SHARPITE_TRACE) {
     const report = (message: string) => post("clientError", "", message.slice(0, 2048));
@@ -58,22 +125,106 @@ interface PendingCall {
     });
     addEventListener("unhandledrejection", event => report(`Unhandled rejection: ${String(event.reason)}`));
   }
+  const replyError = (message: Extract<HostMessage, { kind: 'reply'; error: string }>) => {
+    if (!('data' in message)) return new Error(message.error);
+    const { type, code, message: description, details } = message.data;
+    const failure = Object.assign(new Error(description), { name: type, code, details });
+    bindingErrors.add(failure);
+    return failure;
+  };
+  const privateFetch: RequestInit = { cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' };
+  function privateAssetUrl(path: string) {
+    // Resolve against the live document URL even when the page sets a <base> tag.
+    const url = new URL(path, location.href);
+    if (!((url.protocol === 'https:' && url.host === 'sharpite.localhost') ||
+        (url.protocol === 'sharpite:' && url.host === 'localhost'))) throw new Error('binary_unavailable');
+    return url;
+  }
+
+  function sendInvocation(kind: string, call: PendingInvocation, id: number, args: unknown[],
+    index: number | undefined, fail: () => void) {
+    const omitted = omissionMask(args);
+    if (index === undefined) {
+      post(kind, call.name, args, id, omitted);
+      return;
+    }
+    const value = args[index];
+    if (!(value instanceof ArrayBuffer) && !(value instanceof Uint8Array))
+      throw new TypeError('Expected an ArrayBuffer or Uint8Array');
+    const length = value.byteLength;
+    const raw = SHARPITE_RAW_UPLOAD;
+    if (length > (raw ? 16 : 0.5) * 1024 * 1024) throw new Error('binary_limit');
+    const bytes = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value.slice(0));
+    const payload = args.slice();
+    if (raw) {
+      call.upload = { body: bytes, controller: new AbortController(), fail };
+      payload[index] = null;
+    } else {
+      let characters = '';
+      for (let offset = 0; offset < length; offset += 8192)
+        characters += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      payload[index] = btoa(characters);
+    }
+    post(kind, call.name, payload, id, omitted, undefined, raw ? 'upload' : 'base64', length);
+  }
+
+  async function sendBinary(ticket: string, upload: Upload) {
+    const body = upload.body;
+    if (!body) return;
+    upload.body = undefined;
+    try {
+      const response = await fetch(privateAssetUrl(`/_sharpite/upload/${ticket}`), {
+        ...privateFetch, method: 'POST', body, signal: upload.controller.signal,
+      });
+      if (!response.ok) throw new Error('binary_unavailable');
+    } catch {
+      if (!upload.controller.signal.aborted) upload.fail();
+    }
+  }
+
+  async function readBinary(message: BinaryMessage, signal: AbortSignal) {
+    if (message.binary === 'base64') {
+      const decoded = atob(message.data);
+      const buffer = new ArrayBuffer(decoded.length);
+      const bytes = new Uint8Array(buffer);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+      return buffer;
+    }
+    const response = await fetch(privateAssetUrl(`/_sharpite/binary/${message.data}`), { ...privateFetch, signal });
+    if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('binary_unavailable');
+    return response.arrayBuffer();
+  }
   const receive = (text: unknown) => {
     const message = readHostMessage(text);
     if (!message || message.documentId !== documentId) return;
     const { kind, id, name } = message;
     if (kind === "reply") {
       const call = pending.get(id);
-      if (!call || call.name !== name) return;
-      pending.delete(id);
-      clearTimeout(call.timer);
-      if ("error" in message && "data" in message) {
-        const { type, code, message: description, details } = message.data;
-        const failure = Object.assign(new Error(description), { name: type, code, details });
-        bindingErrors.add(failure);
-        call.reject(failure);
-      } else if ("error" in message) call.reject(new Error(message.error));
-      else call.resolve(message.data);
+      if (call?.name === name) {
+        if (call.binary) return;
+        const complete = (settle: () => void) => {
+          if (pending.get(id) !== call) return;
+          pending.delete(id);
+          call.clean();
+          call.upload?.controller.abort();
+          settle();
+        };
+        if ("error" in message) complete(() => call.reject(replyError(message)));
+        else if ('binary' in message) {
+          call.binary = new AbortController();
+          readBinary(message, call.binary.signal).then(data => complete(() => call.resolve(data)),
+            () => complete(() => call.reject(new Error('binary_unavailable'))));
+        } else complete(() => call.resolve(message.data));
+      } else {
+        const stream = streams.get(id);
+        if (stream?.name === name) stream.finish("error" in message ? replyError(message) : undefined);
+      }
+    } else if (kind === 'upload') {
+      const call = pending.get(id) ?? streams.get(id);
+      if (call?.name === name && call.upload) void sendBinary(message.data, call.upload);
+    } else if (kind === 'stream-item') {
+      const stream = streams.get(id);
+      if (stream?.name === name) stream.item(message);
     } else if (kind === "event") {
       // Listeners registered while dispatching start with the next event.
       const listeners = subscriptions.get(name);
@@ -95,9 +246,8 @@ interface PendingCall {
     else if (kind === "razor") razor?.(message.data);
     else if (kind === "navigate") location.assign(message.data);
   };
-  Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
-  // This is the WebView2 host channel, never window.postMessage. The native
-  // host validates the main-frame origin and receive checks the document ID.
+  if (!SHARPITE_MESSAGE_PORT) Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
+  // The host transport is scoped to the main-frame origin and receive checks the document ID.
   pipe.addEventListener?.("message", e => receive(e.data)); // sonda-ignore: js/postmessage-origin
   const on = (name: string, fn: Callback) => {
     let list = subscriptions.get(name);
@@ -117,27 +267,161 @@ interface PendingCall {
       }
     };
   };
+  function iterate(name: string, args: unknown[], rethrow?: (error: unknown) => never,
+    binaryIndex?: number): AsyncIterableIterator<unknown, void> {
+    const owner = documentId;
+    const done = { done: true, value: undefined } as const;
+    let id = 0;
+    let sequence = 0;
+    let read: StreamRead | undefined;
+    let finished = false;
+    let terminalError: Error | undefined;
+
+    function consumeRead() {
+      const current = read;
+      read = undefined;
+      if (current) clearTimeout(current.timer);
+      return current;
+    }
+
+    const state: PendingStream = {
+      name,
+      item(message) {
+        const current = read;
+        if (message.sequence !== sequence || !current || current.binary) return;
+        if ('binary' in message) {
+          current.binary = new AbortController();
+          readBinary(message, current.binary.signal).then(value => {
+            if (read === current) consumeRead()?.resolve({ done: false, value });
+          }, () => {
+            if (read === current) cancel(new Error('binary_unavailable'));
+          });
+        } else consumeRead()?.resolve({ done: false, value: message.data });
+      },
+      finish(error) {
+        if (finished) return;
+        finished = true;
+        streams.delete(id);
+        state.upload?.controller.abort();
+        const waiting = consumeRead();
+        waiting?.binary?.abort();
+        if (!waiting) terminalError = error;
+        else if (error) waiting.reject(error);
+        else waiting.resolve(done);
+      }
+    };
+
+    function cancel(error?: Error) {
+      const active = streams.get(id) === state;
+      state.finish(error);
+      if (active && owner === documentId) {
+        try { post('cancel', name, null, id); }
+        catch { /* The host still expires the stream when the transport is gone. */ }
+      }
+    }
+
+    async function next() {
+      if (terminalError) {
+        const failure = terminalError;
+        terminalError = undefined;
+        throw failure;
+      }
+      if (finished) return done;
+      if (owner !== documentId) {
+        state.finish();
+        throw new Error('document_replaced');
+      }
+      if (read) throw new Error('stream_busy');
+      const first = id === 0;
+      if (first) {
+        if (callsFull()) throw new Error('too_many_calls');
+        id = ++nextId;
+        streams.set(id, state);
+      }
+      ++sequence;
+      return new Promise<IteratorResult<unknown, void>>((resolve, reject) => {
+        const longLived = name === 'desktop:webSocket.connect' || name === 'desktop:fs.watch' ||
+          name === 'desktop:shell.execute' || name === 'desktop:shell.spawn';
+        const timer = !first && longLived ? 0 : setTimeout(() => cancel(new Error('timeout')), 30000);
+        read = { resolve, reject, timer };
+        try {
+          if (first) sendInvocation('stream', state, id, args, binaryIndex, () => cancel(new Error('binary_unavailable')));
+          else post('stream-next', name, undefined, id, undefined, sequence);
+        } catch (error) {
+          cancel(error instanceof Error ? error : new Error('stream_send_failed', { cause: error }));
+        }
+      });
+    }
+
+    return {
+      next: rethrow ? () => next().catch(rethrow) : next,
+      async return() { cancel(); terminalError = undefined; return done; },
+      [Symbol.asyncIterator]() { return this; }
+    };
+  }
+  function invoke(name: string, args: unknown[], binaryIndex?: number, signal?: AbortSignal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new DOMException('The operation was aborted.', 'AbortError'));
+      if (callsFull()) return reject(new Error("too_many_calls"));
+      const id = ++nextId;
+      const noDeadline = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print" ||
+        name === "desktop:menus.popup" || name === 'desktop:updater.download';
+      const cancel = (error: Error) => {
+        if (pending.get(id) !== call) return;
+        call.binary?.abort();
+        call.upload?.controller.abort();
+        call.clean();
+        pending.delete(id);
+        reject(error);
+        try { post("cancel", name, null, id); }
+        catch { /* The host still expires the call when the transport is gone. */ }
+      };
+      const abort = () => cancel(new DOMException('The operation was aborted.', 'AbortError'));
+      const timer = noDeadline ? 0 : setTimeout(() => cancel(new Error("timeout")), 30000);
+      const call: PendingCall = { name, resolve, reject, clean() {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      } };
+      pending.set(id, call);
+      try {
+        signal?.addEventListener('abort', abort, { once: true });
+        // JSON.stringify converts skipped positions to null. Preserve explicit null separately.
+        sendInvocation("invoke", call, id, args, binaryIndex, () => cancel(new Error('binary_unavailable')));
+      }
+      catch (error) {
+        call.upload?.controller.abort();
+        call.clean();
+        pending.delete(id);
+        reject(error);
+      }
+    });
+  }
   Object.defineProperty(globalThis, "__sharpite", { value: Object.freeze({
     isBindingError(error: Error) { return bindingErrors.has(error); },
-    invoke(name: string, args: unknown[]) {
-      return new Promise((resolve, reject) => {
-        if (pending.size >= 256) return reject(new Error("too_many_calls"));
-        const id = ++nextId;
-        const modal = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print" || name === "desktop:menus.popup";
-        const timer = modal ? 0 : setTimeout(() => {
-          pending.delete(id);
-          reject(new Error("timeout"));
-          post("cancel", name, null, id);
-        }, 30000);
-        pending.set(id, { name, resolve, reject, timer });
-        try {
-          // JSON.stringify converts skipped positions to null. Preserve explicit null separately.
-          const omitted = args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
-          post("invoke", name, args, id, omitted);
-        }
-        catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
-      });
+    stream: iterate,
+    httpFetch(input: RequestInfo | URL, init?: RequestInit) {
+      const limit = (SHARPITE_RAW_UPLOAD ? 16 : 0.5) * 1024 * 1024;
+      return fetchThroughHost(input, init, limit, args => iterate('desktop:http.fetch', args, undefined, 1));
     },
+    httpUploadFile(root: string, path: string, url: string | URL, options?: FileUploadOptions) {
+      return uploadFileThroughHost(root, path, url, options, args => iterate('desktop:http.uploadFile', args));
+    },
+    httpDownloadFile(root: string, path: string, url: string | URL, options?: FileDownloadOptions) {
+      return downloadFileThroughHost(root, path, url, options, args => iterate('desktop:http.downloadFile', args));
+    },
+    webSocketConnect(url: string | URL, options?: WebSocketOptions) {
+      return connectThroughHost(url, options, args => iterate('desktop:webSocket.connect', args), invoke);
+    },
+    fileOpen(root: string, path: string, options: object = {}) {
+      return openFileHandle(iterate('desktop:fs.open', [root, path, options]), invoke);
+    },
+    shellExecute(name: string, options?: ShellOptions) {
+      return executeCommand(name, options, args => iterate('desktop:shell.execute', args));
+    },
+    shellSpawn(name: string, options?: ShellOptions) {
+      return spawnCommand(name, options, args => iterate('desktop:shell.spawn', args), invoke);
+    },
+    invoke,
     on,
     once(name: string, fn: Callback) {
       const off = on(name, data => {
@@ -162,12 +446,15 @@ interface PendingCall {
     if (!event.persisted) return;
     // History can restore the JS heap after the host has disposed its DI scope.
     // A cached Blazor renderer cannot reattach to a different component tree.
-    if (SHARPITE_RAZOR) return location.reload();
+    if (SHARPITE_RAZOR || SHARPITE_MESSAGE_PORT) return location.reload();
     for (const call of pending.values()) {
-      clearTimeout(call.timer);
+      call.clean();
+      call.binary?.abort();
+      call.upload?.controller.abort();
       call.reject(new Error("document_replaced"));
     }
     pending.clear();
+    for (const stream of streams.values()) stream.finish(new Error('document_replaced'));
     documentId = newDocumentId();
     post("hello", "");
     for (const name of subscriptions.keys()) post("subscribe", name);

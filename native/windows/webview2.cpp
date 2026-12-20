@@ -1,18 +1,37 @@
 #include "sharpite.hpp"
 #include <windows.h>
 #include <WebView2.h>
+#include <algorithm>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <shlwapi.h>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <wrl.h>
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
+using Microsoft::WRL::FtmBase;
+using Microsoft::WRL::Make;
+using Microsoft::WRL::RuntimeClass;
+using Microsoft::WRL::RuntimeClassFlags;
+using Microsoft::WRL::ClassicCom;
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 static sp_event_fn events;
 static sp_asset_fn assets;
+static sp_upload_fn uploads;
+static sp_asset_request_fn asset_request;
+static bool asset_middleware;
+static std::vector<std::string> resource_origins;
+static int next_asset_ticket;
+struct AssetDeferral {
+  ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
+  ComPtr<ICoreWebView2Environment> env;
+  ComPtr<ICoreWebView2Deferral> deferral;
+  ~AssetDeferral() { if (deferral) deferral->Complete(); }
+};
 struct Window {
   int id;
   bool transparent = false;
@@ -22,6 +41,7 @@ struct Window {
   std::wstring url, script;
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> web;
+  std::map<int, std::unique_ptr<AssetDeferral>> asset_requests;
   bool drops = false;
   UINT64 latestNavigation = 0;
   UINT64 committedNavigation = 0;
@@ -79,30 +99,186 @@ static int emit(int id, int kind, const std::wstring &value = L"",
 struct AssetReply {
   ICoreWebView2WebResourceRequestedEventArgs *args;
   ICoreWebView2Environment *env;
+  bool binary;
   bool replied = false;
 };
+class AssetStream final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IStream, FtmBase> {
+ public:
+  explicit AssetStream(std::shared_ptr<const sp_asset_stream> body, int64_t position = 0)
+      : body_(std::move(body)), position_(position) {}
+
+  HRESULT STDMETHODCALLTYPE Read(void *bytes, ULONG length, ULONG *count) override {
+    std::lock_guard lock(gate_);
+    if (count) *count = 0;
+    if (!bytes && length) return STG_E_INVALIDPOINTER;
+    ULONG total = 0;
+    while (total < length && position_ < body_->length) {
+      const auto requested = (std::min)(length - total, 65536UL);
+      int n = body_->read(body_->ctx, position_, static_cast<BYTE *>(bytes) + total, requested);
+      if (n <= 0 || static_cast<ULONG>(n) > requested) return STG_E_READFAULT;
+      position_ += n;
+      total += n;
+    }
+    if (count) *count = total;
+    return total == length ? S_OK : S_FALSE;
+  }
+
+  HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER delta, DWORD origin, ULARGE_INTEGER *position) override {
+    std::lock_guard lock(gate_);
+    if (origin > STREAM_SEEK_END) return STG_E_INVALIDFUNCTION;
+    int64_t base = origin == STREAM_SEEK_SET ? 0 : origin == STREAM_SEEK_CUR ? position_ : body_->length;
+    if (delta.QuadPart < -base || delta.QuadPart > INT64_MAX - base) return STG_E_INVALIDFUNCTION;
+    position_ = base + delta.QuadPart;
+    if (position) position->QuadPart = position_;
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE Stat(STATSTG *info, DWORD) override {
+    if (!info) return STG_E_INVALIDPOINTER;
+    *info = {};
+    info->type = STGTY_STREAM;
+    info->cbSize.QuadPart = body_->length;
+    info->grfMode = STGM_READ;
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE Clone(IStream **stream) override {
+    if (!stream) return STG_E_INVALIDPOINTER;
+    std::lock_guard lock(gate_);
+    *stream = Make<AssetStream>(body_, position_).Detach();
+    return *stream ? S_OK : E_OUTOFMEMORY;
+  }
+
+  HRESULT STDMETHODCALLTYPE Write(const void *, ULONG, ULONG *) override { return STG_E_ACCESSDENIED; }
+  HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override { return STG_E_ACCESSDENIED; }
+  HRESULT STDMETHODCALLTYPE CopyTo(IStream *, ULARGE_INTEGER, ULARGE_INTEGER *, ULARGE_INTEGER *) override { return E_NOTIMPL; }
+  HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return E_NOTIMPL; }
+  HRESULT STDMETHODCALLTYPE Revert() override { return E_NOTIMPL; }
+  HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+  HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+
+ private:
+  std::shared_ptr<const sp_asset_stream> body_;
+  std::mutex gate_;
+  int64_t position_;
+};
 static void assetReply(void *context, int status, const char *mime,
-                       const void *bytes, int length) {
+                       const char *extra, const void *bytes, int length, const sp_asset_stream *body) {
   auto c = static_cast<AssetReply *>(context);
-  if (c->replied || length < 0 || (!bytes && length))
+  if (c->replied || length < 0 || (!bytes && length)) {
+    if (body) body->close(body->ctx);
     return;
+  }
   c->replied = true;
   ComPtr<IStream> stream;
-  stream.Attach(SHCreateMemStream(static_cast<const BYTE *>(bytes),
-                                  static_cast<UINT>(length)));
+  if (body) {
+    auto owned = std::shared_ptr<const sp_asset_stream>(new sp_asset_stream(*body),
+        [](const sp_asset_stream *value) { value->close(value->ctx); delete value; });
+    stream = Make<AssetStream>(std::move(owned));
+  } else
+    stream.Attach(SHCreateMemStream(static_cast<const BYTE *>(bytes), static_cast<UINT>(length)));
   auto headers = L"Content-Type: " + wide(mime) +
                  L"\r\nX-Content-Type-Options: nosniff\r\n";
-  if (wide(mime).find(L"text/html") == 0)
+  if (extra) headers += wide(extra);
+  else if (c->binary) headers += L"Cache-Control: no-store\r\n";
+  if (!extra && wide(mime).find(L"text/html") == 0)
     headers += L"Content-Security-Policy: frame-src 'none'; child-src 'none'; "
                L"object-src 'none'; frame-ancestors 'none'\r\n";
   ComPtr<ICoreWebView2WebResourceResponse> response;
   if (SUCCEEDED(c->env->CreateWebResourceResponse(
-          stream.Get(), status, status == 200 ? L"OK" : L"Error",
+          stream.Get(), status, status == 200 ? L"OK" : status == 206 ? L"Partial Content" : status == 204 ? L"No Content" : L"Error",
           headers.c_str(), &response)))
     c->args->put_Response(response.Get());
 }
+static std::string requestHeader(ICoreWebView2HttpRequestHeaders *headers,
+                                 const wchar_t *name) {
+  LPWSTR value = nullptr;
+  if (headers) headers->GetHeader(name, &value);
+  auto result = utf8(value);
+  CoTaskMemFree(value);
+  return result;
+}
+static bool collectHeaders(ICoreWebView2WebResourceRequest *request, std::string &text) {
+  ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+  ComPtr<ICoreWebView2HttpHeadersCollectionIterator> iterator;
+  if (FAILED(request->get_Headers(&headers)) || FAILED(headers->GetIterator(&iterator))) return false;
+  BOOL available = FALSE;
+  if (FAILED(iterator->get_HasCurrentHeader(&available))) return false;
+  while (available) {
+    LPWSTR name = nullptr, value = nullptr;
+    auto result = iterator->GetCurrentHeader(&name, &value);
+    auto key = utf8(name), data = utf8(value);
+    CoTaskMemFree(name);
+    CoTaskMemFree(value);
+    if (FAILED(result) || key.size() + data.size() + text.size() + 2 > SP_ASSET_HEADER_LIMIT)
+      return false;
+    text += key + ':' + data + '\n';
+    if (FAILED(iterator->MoveNext(&available))) return false;
+  }
+  return true;
+}
+static bool collectBody(ICoreWebView2WebResourceRequest *request, std::vector<BYTE> &body) {
+  ComPtr<IStream> stream;
+  if (FAILED(request->get_Content(&stream))) return false;
+  if (!stream) return true;
+  BYTE chunk[16384];
+  for (;;) {
+    ULONG count = 0;
+    if (FAILED(stream->Read(chunk, sizeof(chunk), &count)) || count > sizeof(chunk) ||
+        body.size() + count > SP_ASSET_REQUEST_BODY_LIMIT) return false;
+    if (!count) return true;
+    body.insert(body.end(), chunk, chunk + count);
+  }
+}
+static int readUpload(void *context, void *bytes, int length) {
+  auto request = static_cast<ICoreWebView2WebResourceRequest *>(context);
+  ComPtr<IStream> stream;
+  if (FAILED(request->get_Content(&stream))) return 0;
+  if (!stream) return length == 0;
+  auto buffer = static_cast<unsigned char *>(bytes);
+  while (length > 0) {
+    ULONG count = 0;
+    if (FAILED(stream->Read(buffer, static_cast<ULONG>(length), &count)) ||
+        count == 0 || count > static_cast<ULONG>(length))
+      return 0;
+    buffer += count;
+    length -= count;
+  }
+  unsigned char extra;
+  ULONG count = 0;
+  return SUCCEEDED(stream->Read(&extra, 1, &count)) && count == 0;
+}
 extern "C" {
 int sp_abi_version() { return SP_ABI_VERSION; }
+int sp_supports_upload() { return 1; }
+void sp_asset_middleware(sp_asset_request_fn request, sp_asset_cancel_fn, int middleware, const char *names) {
+  asset_request = request;
+  asset_middleware = middleware != 0;
+  resource_origins.clear();
+  std::string_view remaining(names);
+  while (!remaining.empty()) {
+    auto separator = remaining.find('\n');
+    resource_origins.push_back("https://" + std::string(remaining.substr(0, separator)) + ".sharpite-resource.localhost/");
+    if (separator == std::string_view::npos) break;
+    remaining.remove_prefix(separator + 1);
+  }
+}
+void sp_asset_complete(int id, int ticket, int status, const char *mime,
+                       const char *headers, const void *body, int length, const sp_asset_stream *stream) {
+  auto window = windows.find(id);
+  if (window == windows.end()) {
+    if (stream) stream->close(stream->ctx);
+    return;
+  }
+  auto entry = window->second->asset_requests.extract(ticket);
+  if (entry.empty()) {
+    if (stream) stream->close(stream->ctx);
+    return;
+  }
+  auto pending = std::move(entry.mapped());
+  AssetReply reply{pending->args.Get(), pending->env.Get(), false};
+  assetReply(&reply, status, mime, headers, body, length, stream);
+}
 uintptr_t sp_webview_module() {
   return reinterpret_cast<uintptr_t>(&__ImageBase);
 }
@@ -147,11 +323,12 @@ int sp_extra(int id, int kind, int a, const char *) {
     return 0;
   }
 }
-int sp_init(sp_event_fn e, sp_asset_fn a) {
-  if (!e || !a || !windows.empty())
+int sp_init(sp_event_fn e, sp_asset_fn a, sp_upload_fn upload) {
+  if (!e || !a || !upload || !windows.empty())
     return 0;
   events = e;
   assets = a;
+  uploads = upload;
   return 1;
 }
 void sp_webview_detach(int id) {
@@ -160,6 +337,7 @@ void sp_webview_detach(int id) {
     return;
   auto w = it->second;
   windows.erase(it);
+  w->asset_requests.clear();
   if (w->web) {
     w->web->remove_NavigationStarting(w->navigating);
     w->web->remove_NavigationCompleted(w->completed);
@@ -398,6 +576,18 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                       w->web->AddWebResourceRequestedFilter(
                           L"https://sharpite.localhost/*",
                           COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                      w->web->AddWebResourceRequestedFilter(
+                          L"https://sharpite-assets.localhost/*",
+                          COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                      for (const auto &origin : resource_origins) {
+                        auto filter = wide(origin.c_str()) + L"*";
+                        HRESULT added = w->web->AddWebResourceRequestedFilter(
+                            filter.c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                        if (FAILED(added)) {
+                          emit(w->id, SP_ERROR, L"Could not register a webview resource origin");
+                          return S_OK;
+                        }
+                      }
                       w->web->add_WebResourceRequested(
                           Callback<
                               ICoreWebView2WebResourceRequestedEventHandler>(
@@ -411,11 +601,62 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                                 request->get_Uri(&uri);
                                 auto u = utf8(uri);
                                 CoTaskMemFree(uri);
-                                AssetReply response{a, keep.Get()};
-                                assets(w->id, u.c_str(), &response, assetReply);
+                                const bool download = u.rfind("https://sharpite.localhost/_sharpite/binary/", 0) == 0;
+                                const bool upload = u.rfind("https://sharpite.localhost/_sharpite/upload/", 0) == 0;
+                                const bool file = u.rfind("https://sharpite-assets.localhost/", 0) == 0;
+                                AssetReply response{a, keep.Get(), download || upload};
+                                if (file) {
+                                  LPWSTR method = nullptr;
+                                  request->get_Method(&method);
+                                  auto verb = utf8(method);
+                                  CoTaskMemFree(method);
+                                  ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+                                  request->get_Headers(&headers);
+                                  auto range = requestHeader(headers.Get(), L"Range");
+                                  auto origin = requestHeader(headers.Get(), L"Origin");
+                                  assets(w->id, u.c_str(), verb.c_str(), range.c_str(), origin.c_str(), &response, assetReply);
+                                  if (!response.replied) assetReply(&response, 404, "text/plain", nullptr, nullptr, 0, nullptr);
+                                  return S_OK;
+                                }
+                                if (download || upload) {
+                                  LPWSTR method = nullptr;
+                                  request->get_Method(&method);
+                                  const bool allowed = method && std::wstring_view(method) == (upload ? L"POST" : L"GET");
+                                  CoTaskMemFree(method);
+                                  if (upload || !allowed) {
+                                    const bool accepted = upload && allowed &&
+                                        uploads(w->id, u.c_str(), request.Get(), readUpload);
+                                    assetReply(&response, accepted ? 200 : 404, "text/plain", nullptr, nullptr, 0, nullptr);
+                                    return S_OK;
+                                  }
+                                }
+                                bool custom = std::any_of(resource_origins.begin(), resource_origins.end(),
+                                    [&u](const std::string &origin) { return u.rfind(origin, 0) == 0; });
+                                if (asset_request && (custom || asset_middleware) && !download && !upload) {
+                                  std::string headers;
+                                  std::vector<BYTE> body;
+                                  if (!collectHeaders(request.Get(), headers) || !collectBody(request.Get(), body)) {
+                                    assetReply(&response, 413, "text/plain", "Content-Length: 0\r\n", nullptr, 0, nullptr);
+                                    return S_OK;
+                                  }
+                                  auto pending = std::make_unique<AssetDeferral>();
+                                  pending->args = a;
+                                  pending->env = keep;
+                                  if (FAILED(a->GetDeferral(&pending->deferral))) return E_FAIL;
+                                  LPWSTR method = nullptr;
+                                  request->get_Method(&method);
+                                  auto verb = utf8(method);
+                                  CoTaskMemFree(method);
+                                  const int ticket = ++next_asset_ticket;
+                                  w->asset_requests.emplace(ticket, std::move(pending));
+                                  asset_request(w->id, ticket, u.c_str(), verb.c_str(), headers.c_str(),
+                                                body.data(), static_cast<int>(body.size()));
+                                  return S_OK;
+                                }
+                                assets(w->id, u.c_str(), nullptr, nullptr, nullptr, &response, assetReply);
                                 if (!response.replied)
                                   assetReply(&response, 404, "text/plain",
-                                             nullptr, 0);
+                                             nullptr, nullptr, 0, nullptr);
                                 return S_OK;
                               })
                               .Get(),

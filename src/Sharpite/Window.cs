@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,12 +30,16 @@ public sealed partial class Window
     private readonly SharpiteApp app;
     private readonly Func<Window, IComponentHost>? components;
     private readonly IComponentAssets? componentAssets;
-    private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+    private readonly string secret = BridgeScript.CreateSecret();
     private volatile Document? document;
     private Uri? location;
     private readonly ComponentChannel razor;
+    private readonly bool hasBinaryAssetOrigin;
+    private bool UseBinaryUploads => hasBinaryAssetOrigin && app.SupportsBinaryUploads;
     private bool hasMaximizeRegion;
     internal Uri BaseUri { get; }
+    private string FileAssetOrigin => OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
+        ? FileAssets.HttpsOrigin : FileAssets.SchemeOrigin;
     internal int Id { get; }
     internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
@@ -51,11 +54,15 @@ public sealed partial class Window
         Id = id;
         Options = options;
         razor = new(app.Dispatch, message => document?.Send(message));
-        this.components = options.Remote is null && !options.DisplayOnly ? components : null;
+        this.components = options.Remote is null && !options.DisplayOnly && !options.IsUpdateWindow ? components : null;
         // A browser can preload framework scripts before Committed creates the document's renderer.
         if (this.components is not null) componentAssets = Services.GetService<IComponentAssets>();
-        BaseUri = developmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
-            ? "https://sharpite.localhost/" : "sharpite://localhost/");
+        hasBinaryAssetOrigin = developmentServer is null && options.Remote is null &&
+            options.ResourceSchemeName is null && !OperatingSystem.IsMacOS();
+        Uri? directDevelopmentServer = app.InterceptAssets && AcceptsAssetMiddleware ? null : developmentServer;
+        BaseUri = options.ResourceSchemeName is { } scheme ? app.GetResourceOrigin(scheme) :
+            directDevelopmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
+                ? "https://sharpite.localhost/" : "sharpite://localhost/");
     }
 
     internal (string Script, string[] Origins) BuildBridge()
@@ -64,13 +71,8 @@ public sealed partial class Window
         string[] origins = Options.Remote is null ? [BaseUri.GetLeftPart(UriPartial.Authority)] :
             Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux() || app.Chromium is not null)
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
-        using var js = new StreamReader(typeof(Window).Assembly.GetManifestResourceStream("Sharpite.Bridge")!);
-        var allowed = string.Join(" || ", origins.Select(origin =>
-            "location.protocol + '//' + location.host === " + JsonSerializer.Serialize(origin, BridgeJson.Default.String)));
-        var script = js.ReadToEnd().Replace("SHARPITE_ALLOWED", allowed.Length > 0 ? $"({allowed})" : "false")
-            .Replace("SHARPITE_BORDERLESS", Options.Frameless && Options.Remote is null ? "true" : "false")
-            .Replace("SHARPITE_TRACE", app.FrontendDiagnostics && Options.Remote is null ? "true" : "false")
-            .Replace("%%secret%%", secret).Replace("SHARPITE_RAZOR", components is null ? "false" : "true");
+        var script = BridgeScript.Build(origins, secret, Options.Frameless && Options.Remote is null,
+            app.FrontendDiagnostics && Options.Remote is null, UseBinaryUploads, components is not null);
         return (script, origins);
     }
 
@@ -89,13 +91,16 @@ public sealed partial class Window
     }
 
     internal bool CanNavigate(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && Permitted(uri);
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && Permitted(uri) &&
+        !(WebOrigin.Matches(uri, BaseUri) && uri.AbsolutePath.StartsWith(Document.UploadPrefix, StringComparison.Ordinal));
 
     private bool Permitted(Uri uri) => Options.Remote is null
         ? uri.Scheme == BaseUri.Scheme && WebOrigin.Matches(uri, BaseUri)
+            && !uri.AbsolutePath.StartsWith(BinaryAssets.Prefix, StringComparison.Ordinal)
             && (!Options.DisplayOnly || uri.UserInfo.Length == 0 &&
                 uri.PathAndQuery == new Uri(BaseUri, Options.Page).AbsolutePath)
-        : uri.Scheme == "https" && uri.Host.Length > 0 && uri.Host != "sharpite.localhost";
+        : uri.Scheme == "https" && uri.Host.Length > 0 && uri.Host is not ("sharpite.localhost" or "sharpite-assets.localhost") &&
+            !ResourceScheme.IsResourceHost(uri.IdnHost);
 
     internal void Committed(string url)
     {
@@ -165,23 +170,21 @@ public sealed partial class Window
 
     internal void Receive(string text, string source)
     {
-        if (Options.DisplayOnly || location is null || text.Length > 2_000_000 ||
+        if (Options.DisplayOnly || location is null ||
             !Uri.TryCreate(source, UriKind.Absolute, out var uri) || !WebOrigin.Matches(uri, location)) return;
         HashSet<string>? grants = null;
         if (Options.Remote is not null && ((OperatingSystem.IsLinux() && app.Chromium is null) ||
             !Options.Grants.TryGetValue(WebOrigin.Key(uri), out grants))) return;
-        Envelope? message;
-        try { message = JsonSerializer.Deserialize(text, BridgeJson.Default.Envelope); }
-        catch (JsonException) { return; }
-        if (message?.Secret != secret || message.DocumentId is not { Length: > 0 and < 96 } || message.Name is null) return;
+        if (BridgeScript.ReadMessage(text, secret) is not { DocumentId: { } documentId } message) return;
         if (message.Kind == "hello" && document is null)
         {
-            document = new(app.Services, app.Exports, grants, message.DocumentId, app.Post,
+            document = new(app.Services, app.Exports, grants, documentId, app.Post,
                 data =>
                 {
                     if (app.Chromium is { } browser) browser.Send(BrowserCommand.Send, Id, text: data);
                     else Native.sp_send(Id, data);
-                }, owner: this);
+                }, owner: this, useBinaryAssets: hasBinaryAssetOrigin, useBinaryUploads: UseBinaryUploads,
+                allowAppBindings: !Options.IsUpdateWindow);
             return;
         }
         if (document is null || document.Id != message.DocumentId) return;
@@ -221,12 +224,42 @@ public sealed partial class Window
     }
 
     internal byte[]? ReadAsset(string key) => app.Assets.Read(key.TrimStart('/'));
+    internal bool AcceptsAssetMiddleware => !Options.DisplayOnly && Options.Remote is null;
+    internal bool OwnsAssetOrigin(Uri uri) => Options.Remote is null &&
+        uri.UserInfo.Length == 0 && WebOrigin.Matches(BaseUri, uri);
+
+    internal Asset ServeAppAsset(Uri uri) => app.Assets.Serve(uri, componentAssets);
+
+    internal Task<HttpResponseMessage>? ForwardDevelopmentAsset(HttpRequestMessage request, CancellationToken token) =>
+        app.Assets.ForwardDevelopmentAsset(request, BaseUri, token);
+
     internal Asset Serve(AssetStore assets, Uri uri)
     {
+        if (uri.AbsolutePath.StartsWith(Document.UploadPrefix, StringComparison.Ordinal)) return Asset.Missing;
+        if (uri.AbsolutePath.StartsWith(BinaryAssets.Prefix, StringComparison.Ordinal))
+            return hasBinaryAssetOrigin && WebOrigin.Matches(BaseUri, uri) && uri.Query.Length == 0 && uri.UserInfo.Length == 0
+                ? document?.ReadBinaryAsset(uri.AbsolutePath[BinaryAssets.Prefix.Length..]) ?? Asset.Missing : Asset.Missing;
         var result = Options.Remote is null && WebOrigin.Matches(BaseUri, uri)
             ? assets.Serve(uri, componentAssets) : Asset.Missing;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {uri.AbsolutePath} {result.Status} {result.Bytes.Length} B");
         return result;
+    }
+
+    internal Asset ServeFileAsset(Uri uri, string method, string? range, string? requestOrigin)
+    {
+        if (!Options.FileAssetsAllowed || !IsLocalDesktopPage || document is not { } current ||
+            !WebOrigin.Matches(uri, new Uri(FileAssetOrigin))) return FileAssets.Response(404);
+        string? origin = string.IsNullOrEmpty(requestOrigin) ? null : requestOrigin;
+        if (origin is not null && !ResourceScheme.MatchesPageOrigin(BaseUri, origin)) return FileAssets.Response(404);
+        return current.FileAssets.Serve(FileAssets.Token(uri), method, range, origin);
+    }
+
+    internal bool AcceptBinaryUpload(Uri uri, Func<int, byte[]?> read)
+    {
+        if (!UseBinaryUploads || !WebOrigin.Matches(BaseUri, uri) || uri.Query.Length != 0 ||
+            uri.UserInfo.Length != 0 || !uri.AbsolutePath.StartsWith(Document.UploadPrefix, StringComparison.Ordinal))
+            return false;
+        return document?.AcceptBinaryUpload(uri.AbsolutePath[Document.UploadPrefix.Length..], read) == true;
     }
     /// <summary>Shows and focuses the window on the UI thread.</summary>
     public void Show() => app.Dispatch(() => Native.sp_show(Id));

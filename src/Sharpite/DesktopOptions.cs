@@ -31,7 +31,7 @@ public enum DesktopAccess
     Theme = 1 << 10,
     /// <summary>Receive full paths dropped by the user.</summary>
     FileDrops = 1 << 11,
-    /// <summary>Read initial and forwarded process arguments, including deep links.</summary>
+    /// <summary>Read initial and forwarded process arguments, deep links, and opened file paths.</summary>
     Activation = 1 << 12,
     /// <summary>Register and release document-owned global keyboard shortcuts.</summary>
     Shortcuts = 1 << 13,
@@ -54,7 +54,23 @@ public enum DesktopAccess
     /// <summary>Observe registered Jump List and Dock actions and choose which ones are visible.</summary>
     AppActions = 1 << 22,
     /// <summary>Read and modify persistent app settings. Grant only to trusted local pages.</summary>
-    Settings = 1 << 23
+    Settings = 1 << 23,
+    /// <summary>Read local operating system details, including the current culture.</summary>
+    OsInfo = 1 << 24,
+    /// <summary>Read the local machine's host name.</summary>
+    HostName = 1 << 25,
+    /// <summary>Request a fresh launch of the current app after shutdown.</summary>
+    AppRestart = 1 << 26,
+    /// <summary>Write frontend entries to the app's logging pipeline.</summary>
+    LogWrite = 1 << 27,
+    /// <summary>Receive live host log entries from the opt-in webview log destination.</summary>
+    LogRead = 1 << 28,
+    /// <summary>Check the application's configured, signed update feed from a local page.</summary>
+    UpdaterCheck = 1 << 29,
+    /// <summary>Download, discard and install updates checked by this local document.</summary>
+    UpdaterInstall = 1 << 30,
+    /// <summary>Request graceful shutdown with a process exit code.</summary>
+    AppExit = 1 << 31
 }
 
 internal static class DesktopInput
@@ -63,6 +79,13 @@ internal static class DesktopInput
     {
         ArgumentNullException.ThrowIfNull(value);
         if (value.Contains('\0')) throw new ArgumentException("Native text cannot contain a null character.", nameof(value));
+        return value;
+    }
+
+    internal static string ClipboardText(string value)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(Text(value)) > 4 * 1024 * 1024)
+            throw new ArgumentException("Clipboard text is limited to 4 MiB per format.", nameof(value));
         return value;
     }
 
@@ -122,7 +145,10 @@ public sealed partial class WindowOptions
     }
 
     internal DesktopAccess Access;
+    internal bool ClipboardHtml;
+    internal bool ClipboardSensitiveText;
     internal (int Width, int Height) Minimum, Maximum;
+    internal WindowSizeConstraints? ContentSizeLimits;
     internal (int X, int Y)? Origin;
     internal bool Centered, Topmost, FixedSize, StartFullscreen;
 
@@ -136,10 +162,25 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Allows a local page to write HTML and a plain-text fallback to the system clipboard.</summary>
+    public WindowOptions AllowClipboardHtml()
+    {
+        ClipboardHtml = true;
+        return this;
+    }
+
+    /// <summary>Allows a local page to write text marked as sensitive to the system clipboard.</summary>
+    public WindowOptions AllowSensitiveClipboardText()
+    {
+        ClipboardSensitiveText = true;
+        return this;
+    }
+
     /// <summary>Sets the minimum window width and height in logical pixels.</summary>
     public WindowOptions MinSize(int width, int height)
     {
         DesktopInput.Size(width, height);
+        if (ContentSizeLimits is { } limits) return SizeConstraints(limits.WithPair(true, width, height));
         DesktopInput.Bounds((width, height), Maximum);
         Minimum = (width, height);
         return this;
@@ -149,8 +190,20 @@ public sealed partial class WindowOptions
     public WindowOptions MaxSize(int width, int height)
     {
         DesktopInput.Size(width, height);
+        if (ContentSizeLimits is { } limits) return SizeConstraints(limits.WithPair(false, width, height));
         DesktopInput.Bounds(Minimum, (width, height));
         Maximum = (width, height);
+        return this;
+    }
+
+    /// <summary>Configures the initial content size limits. Each dimension can be omitted independently.</summary>
+    /// <param name="constraints">The limits in logical pixels. An empty value removes all configured limits.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions SizeConstraints(WindowSizeConstraints constraints)
+    {
+        constraints.Validate();
+        ContentSizeLimits = constraints;
+        Minimum = Maximum = default;
         return this;
     }
 

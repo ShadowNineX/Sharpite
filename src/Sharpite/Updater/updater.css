@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light dark;
+  --surface: #f5f6ef;
+  --panel: #fff;
+  --ink: #162e2b;
+  --muted: #506460;
+  --line: #cdd8d0;
+  --accent: #11644e;
+  --accent-hover: #0a4938;
+  --on-accent: #fff;
+  --focus: #a05200;
+  --track: #d6e4da;
+  --error: #8c3324;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #152421;
+    --panel: #1d312c;
+    --ink: #ecf4ed;
+    --muted: #b7c8c0;
+    --line: #415952;
+    --accent: #a8dbb3;
+    --accent-hover: #c0e8c9;
+    --on-accent: #15362a;
+    --focus: #f1b269;
+    --track: #364f45;
+    --error: #ffbbaa;
+  }
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; color: var(--ink); background: var(--surface) }
+main { display: flex; flex-direction: column; min-height: 100vh; padding: 28px clamp(18px, 6vw, 32px) 24px }
+header { margin-bottom: 20px; overflow-wrap: anywhere }
+h1 { margin: 0 0 8px; font-size: 1.65rem; line-height: 1.18; letter-spacing: -.025em }
+h2 { margin: 0 0 6px; font-size: .88rem; font-weight: 650 }
+p { margin: 0 }
+#app { color: var(--muted); font-weight: 600; margin-bottom: 8px }
+#status { color: var(--muted) }
+#status.error { color: var(--error) }
+#notes { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; margin-bottom: 16px }
+#changes { max-height: 112px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted) }
+#transfer { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px 12px; margin-bottom: 16px }
+#transfer-label { font-weight: 600 }
+#bytes { font-variant-numeric: tabular-nums; color: var(--muted) }
+progress { grid-column: 1 / -1; width: 100%; height: 7px; border: 0; border-radius: 4px; background: var(--track); color: var(--accent) }
+progress::-webkit-progress-bar { background: var(--track); border-radius: 4px }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 4px }
+progress::-moz-progress-bar { background: var(--accent); border-radius: 4px }
+footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 16px }
+button { font: inherit; font-weight: 630; cursor: pointer; min-height: 40px; padding: 7px 15px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--panel) }
+button:hover { border-color: var(--accent) }
+#primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
+#primary:hover { background: var(--accent-hover); border-color: var(--accent-hover) }
+button:disabled { opacity: .6; cursor: default }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
+::selection { color: var(--on-accent); background: var(--accent) }

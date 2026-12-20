@@ -11,6 +11,9 @@ internal sealed record Envelope(string Kind, string Name = "", long Id = 0, Json
 {
     // Page-to-host only. JSON arrays otherwise collapse undefined and null into the same value.
     public string? Omitted { get; init; }
+    public long? Sequence { get; init; }
+    public string? Binary { get; init; }
+    public int? BinaryLength { get; init; }
 }
 
 internal readonly record struct MaximizeRegion(int Left, int Top, int Right, int Bottom, bool Toggle);
@@ -29,34 +32,94 @@ internal partial class BridgeJson : JsonSerializerContext;
 /// <summary>One document owns one permission set, DI scope and correlation namespace.</summary>
 internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exposed,
     IReadOnlySet<string>? grants, string id, Action<Action> post, Action<string> send, TimeProvider? clock = null,
-    Window? owner = null)
+    Window? owner = null, bool useBinaryAssets = false, bool useBinaryUploads = false, bool allowAppBindings = true)
 {
+    internal const string UploadPrefix = "/_sharpite/upload/";
+    private const int MaxInputBytes = 64 * 1024 * 1024;
     private readonly AsyncServiceScope scope = services.CreateAsyncScope();
     private readonly Dictionary<long, Invocation> calls = [];
+    // Both asset request adapters and the bridge dispatcher use the window's UI thread.
+    private readonly Dictionary<string, Upload> uploads = new(StringComparer.Ordinal);
+    private int reservedInputBytes;
     private readonly List<Task> finishing = [];
+    private readonly BinaryAssets? binaryAssets = useBinaryAssets && grants is null ? new(clock ?? TimeProvider.System) : null;
     private readonly ConcurrentDictionary<long, (string Name, TaskCompletionSource<JsonElement> Reply)> requests = [];
     private readonly HashSet<string> subscriptions = new(StringComparer.Ordinal);
+    private IDisposable? logSubscription;
     private long nextRequest;
+    private int fileWatches;
+    private int shellProcessCount;
     private bool ended;
     internal string Id => id;
-    private bool Allowed(string name) => !ended && (grants is null || grants.Contains(name));
+    internal int BinaryResultLimit => binaryAssets is null ? BinaryAssets.MaxInline : BinaryAssets.MaxValue;
+    internal ConcurrentDictionary<string, DesktopWebSocket> WebSockets { get; } = new();
+    internal ConcurrentDictionary<string, ScopedFileHandle> FileHandles { get; } = new();
+    internal ConcurrentDictionary<string, ShellProcess> ShellProcesses { get; } = new();
+    internal PickedFileScopes PickedFiles { get; } = new();
+    internal FileAssets FileAssets { get; } = new();
+    internal DesktopUpdateSession? UpdateSession { get; set; }
+    internal Asset ReadBinaryAsset(string token) => binaryAssets?.Claim(token) ?? Asset.Missing;
+    private bool Allowed(string name) => !ended &&
+        (allowAppBindings || name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal)) &&
+        (grants is null || grants.Contains(name));
+
+    private sealed record Upload(string Ticket, int Length)
+    {
+        internal TaskCompletionSource<BinaryInput> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    internal bool AcceptBinaryUpload(string ticket, Func<int, byte[]?> read)
+    {
+        if (ended || ticket.Length != 32 || !uploads.Remove(ticket, out var upload)) return false;
+        if (read(upload.Length) is not { } bytes || bytes.Length != upload.Length) return false;
+        return upload.Ready.TrySetResult(new(bytes));
+    }
 
     private sealed class Invocation
     {
+        private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
         private readonly ITimer deadline;
-        private readonly CancellationTokenSource source = new();
+        private readonly CancellationTokenSource source;
         private readonly Task completion;
         private Task? cancellation;
+        private TaskCompletionSource? pull;
+        private long nextSequence;
+        private bool LongLived => Name is DesktopMethod.Prefix + DesktopMethod.WebSocketConnect
+            or DesktopMethod.Prefix + DesktopMethod.FileWatch or DesktopMethod.Prefix + DesktopMethod.FileOpen
+            or DesktopMethod.Prefix + DesktopMethod.ShellExecute or DesktopMethod.Prefix + DesktopMethod.ShellSpawn;
         internal string Name { get; }
+        internal Upload? InputUpload { get; }
+        internal int InputLength { get; }
 
-        internal Invocation(string name, Func<CancellationToken, Task> invoke, TimeProvider clock)
+        internal Invocation(string name, Func<CancellationToken, Task> invoke, TimeProvider clock,
+            Upload? upload, int inputLength, CancellationToken fileLifetime)
         {
             Name = name;
-            // A human may leave a file picker open longer than the ordinary call timeout.
-            var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) || name is "desktop:webView.print" or "desktop:menus.popup"
-                ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(30);
+            InputUpload = upload;
+            InputLength = inputLength;
+            source = fileLifetime.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(fileLifetime) : new();
+            // Modal UI and the updater have their own completion and cancellation rules.
+            var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) ||
+                name is "desktop:webView.print" or "desktop:menus.popup" or DesktopMethod.Prefix + DesktopMethod.UpdateDownload
+                ? Timeout.InfiniteTimeSpan : CallTimeout;
             deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this, timeout, Timeout.InfiniteTimeSpan);
             completion = Task.Run(() => invoke(source.Token));
+        }
+
+        // Only the document dispatcher can offer or accept another pull.
+        internal void ExpectPull(long sequence, TaskCompletionSource continuation)
+        {
+            nextSequence = sequence;
+            pull = continuation;
+            deadline.Change(LongLived ? Timeout.InfiniteTimeSpan : CallTimeout, Timeout.InfiniteTimeSpan);
+        }
+
+        internal void Pull(long? sequence)
+        {
+            if (sequence != nextSequence || pull is not { } continuation) return;
+            pull = null;
+            if (!LongLived) deadline.Change(CallTimeout, Timeout.InfiniteTimeSpan);
+            continuation.TrySetResult();
         }
 
         internal void Cancel()
@@ -87,7 +150,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         var (kind, name, key, data, _, _, _) = message;
         if (!Allowed(name))
         {
-            if (kind == "invoke") Send(new("reply", name, key, Error: "forbidden"));
+            if (kind is "invoke" or "stream") Send(new("reply", name, key, Error: "forbidden"));
             return;
         }
         switch (kind)
@@ -95,14 +158,28 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             case "subscribe" when name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal)
                 && grants is null && owner?.PermitsEvent(name) == true:
                 subscriptions.Add(name);
-                owner.Subscribed(this, name);
+                if (name == DesktopMethod.LogEntry)
+                    logSubscription ??= scope.ServiceProvider.GetService<WebViewLogProvider>()?.Subscribe(post,
+                        entry => DesktopEvent(DesktopMethod.LogEntry, entry));
+                else owner.Subscribed(this, name);
                 break;
             case "subscribe" when GeneratedBindings.IsEvent(name): subscriptions.Add(name); break;
-            case "unsubscribe": subscriptions.Remove(name); break;
-            case "cancel":
-                if (calls.TryGetValue(key, out var call) && call.Name == name) call.Cancel();
+            case "unsubscribe":
+                subscriptions.Remove(name);
+                if (name == DesktopMethod.LogEntry) UnsubscribeLogs();
                 break;
-            case "invoke":
+            case "cancel":
+                if (calls.TryGetValue(key, out var call) && call.Name == name)
+                {
+                    if (call.InputUpload is { } upload) uploads.Remove(upload.Ticket);
+                    call.Cancel();
+                }
+                binaryAssets?.Discard(key, name);
+                break;
+            case "stream-next":
+                if (calls.TryGetValue(key, out var stream) && stream.Name == name) stream.Pull(message.Sequence);
+                break;
+            case "invoke" or "stream":
                 if (key <= 0 || calls.ContainsKey(key)) break;
                 var desktop = name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal);
                 var target = desktop ? (grants is null ? owner?.ResolveDesktop(name, this) : null)
@@ -112,14 +189,14 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                     Send(new("reply", name, key, Error: "forbidden"));
                     return;
                 }
-                if (target is null ||
+                if (target is null || (kind == "stream") != (target.InvokeStream is not null) ||
                     data is not { ValueKind: JsonValueKind.Array } args || calls.Count >= 256 ||
                     message.Omitted is { } mask && (mask.Length != args.GetArrayLength() || mask.AsSpan().ContainsAnyExcept('0', '1')))
                 {
                     Send(new("reply", name, key, Error: "invalid_call"));
                     return;
                 }
-                calls.Add(key, new(name, token => InvokeAsync(target, args, message.Omitted, key, name, token), clock ?? TimeProvider.System));
+                StartInvocation(message, target, args);
                 break;
             case "result" or "failure":
                 if (!requests.TryGetValue(key, out var pending) || pending.Name != name) break;
@@ -131,18 +208,113 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
     }
 
-    private async Task InvokeAsync(Export target, JsonElement args, string? omitted, long key, string name, CancellationToken token)
+    private void StartInvocation(Envelope message, Export target, JsonElement args)
+    {
+        var (_, name, key, _, _, _, _) = message;
+        var length = message.BinaryLength ?? 0;
+        var raw = message.Binary == "upload";
+        var index = target.BinaryIndex;
+        BinaryInput input = default;
+        Upload? upload = null;
+        if (!ValidBinaryInput(message, args, index, raw))
+        {
+            Send(new("reply", name, key, Error: "invalid_call"));
+            return;
+        }
+        if (length > (raw ? BinaryAssets.MaxValue : BinaryAssets.MaxInline) || length > MaxInputBytes - reservedInputBytes)
+        {
+            Send(new("reply", name, key, Error: "binary_limit"));
+            return;
+        }
+        if (raw)
+        {
+            upload = new(Guid.NewGuid().ToString("N"), length);
+            uploads.Add(upload.Ticket, upload);
+        }
+        else if (index >= 0)
+        {
+            var data = args[index].GetString()!;
+            var bytes = new byte[length];
+            if (data.Length != 4 * ((length + 2) / 3) ||
+                !Convert.TryFromBase64String(data, bytes, out var written) || written != length)
+            {
+                Send(new("reply", name, key, Error: "invalid_call"));
+                return;
+            }
+            input = new(bytes);
+        }
+        reservedInputBytes += length;
+        calls.Add(key, new(name, token => InvokeAsync(target, args, message.Omitted, key, name, input, upload, token),
+            clock ?? TimeProvider.System, upload, length, FileScopeLifetime(name, args)));
+        if (upload is not null)
+            Send(new("upload", name, key, JsonSerializer.SerializeToElement(upload.Ticket, BridgeJson.Default.String)));
+    }
+
+    private CancellationToken FileScopeLifetime(string name, JsonElement args)
+    {
+        if (args.GetArrayLength() == 0 || args[0].ValueKind != JsonValueKind.String) return default;
+        var id = args[0].GetString()!;
+        if (name.StartsWith(DesktopMethod.Prefix + "fs.handle", StringComparison.Ordinal))
+            return FileHandles.TryGetValue(id, out var handle) ? handle.Root.Lifetime : default;
+        return name.StartsWith(DesktopMethod.Prefix + "fs.", StringComparison.Ordinal) ||
+            name is DesktopMethod.Prefix + DesktopMethod.FileUpload or DesktopMethod.Prefix + DesktopMethod.FileDownload
+            ? PickedFiles.Lifetime(id) : default;
+    }
+
+    private bool ValidBinaryInput(Envelope message, JsonElement args, int index, bool raw)
+    {
+        if (index < 0) return message.Binary is null && message.BinaryLength is null;
+        if (index >= args.GetArrayLength() || message.Omitted?[index] == '1' || message.BinaryLength is null or < 0)
+            return false;
+        return raw
+            ? useBinaryUploads && grants is null && args[index].ValueKind == JsonValueKind.Null
+            : message.Binary == "base64" && args[index].ValueKind == JsonValueKind.String;
+    }
+
+    private async Task InvokeAsync(Export target, JsonElement args, string? omitted, long key, string name,
+        BinaryInput input, Upload? upload, CancellationToken token)
     {
         Envelope reply;
         try
         {
+            if (upload is not null) input = await upload.Ready.Task.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            var value = await (omitted is not null && target.InvokeOptional is { } optional
+            BindingValue value;
+            if (target.InvokeStream is { } stream)
+            {
+                await StreamAsync(stream(scope.ServiceProvider, args, omitted, input, token), key, name, token).ConfigureAwait(false);
+                value = new(JsonSerializer.SerializeToElement((string?)null, BridgeJson.Default.String));
+            }
+            else if (target.InvokeBinary is { } binary)
+            {
+                value = new(default, await binary(scope.ServiceProvider, args, omitted, input, token).ConfigureAwait(false));
+                token.ThrowIfCancellationRequested();
+            }
+            else if (target.InvokeInput is { } invoke)
+                value = new(await invoke(scope.ServiceProvider, args, omitted, input, token).ConfigureAwait(false));
+            else value = new(await (omitted is not null && target.InvokeOptional is { } optional
                 ? optional(scope.ServiceProvider, args, omitted, token)
-                : target.Invoke(scope.ServiceProvider, args, token)).ConfigureAwait(false);
-            reply = new("reply", name, key, value);
+                : target.Invoke(scope.ServiceProvider, args, token)).ConfigureAwait(false));
+            reply = MakeResult("reply", name, key, value);
+            if (value.Binary is not null) token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) { reply = new("reply", name, key, Error: "cancelled"); }
+        catch (Exception ex) when (ex is StoreAccessException or HttpScopeDeniedException or OpenerAccessException
+            or FileRootAccessException or ShellAccessException)
+        {
+            reply = new("reply", name, key, Error: "forbidden");
+        }
+        catch (BinaryLimitException) { reply = new("reply", name, key, Error: "binary_limit"); }
+        catch (HttpRequestException ex) when (ex.StatusCode is not null &&
+            (name is DesktopMethod.Prefix + DesktopMethod.FileUpload or DesktopMethod.Prefix + DesktopMethod.FileDownload))
+        {
+            reply = new("reply", name, key, Error: $"transfer_http_{(int)ex.StatusCode.Value}");
+        }
+        catch (FileRootLimitException) { reply = new("reply", name, key, Error: "fs_limit"); }
+        catch (IOException ex) when (name.StartsWith("desktop:fs.", StringComparison.Ordinal))
+        {
+            reply = new("reply", name, key, Error: ex is FileNotFoundException or DirectoryNotFoundException ? "fs_not_found" : "fs_io");
+        }
         catch (PlatformNotSupportedException) when (name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal))
         {
             reply = new("reply", name, key, Error: "desktop_unavailable");
@@ -157,14 +329,51 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                 reply = new("reply", name, key, Error: "call_failed");
             }
         }
+        if (reply.Error is not null) binaryAssets?.Discard(key, name);
         post(() =>
         {
             if (!calls.Remove(key, out var call)) return;
+            if (call.InputUpload is { } pending) uploads.Remove(pending.Ticket);
+            reservedInputBytes -= call.InputLength;
             var cleanup = call.FinishAsync();
             finishing.RemoveAll(task => task.IsCompletedSuccessfully);
             if (!cleanup.IsCompletedSuccessfully) finishing.Add(cleanup);
             if (Allowed(name)) Send(reply);
         });
+    }
+
+    private Envelope MakeResult(string kind, string name, long key, BindingValue value)
+    {
+        if (value.Binary is not { } binary) return new(kind, name, key, value.Json);
+        if (binaryAssets is not null)
+        {
+            var ticket = binaryAssets.Stage(key, name, binary.Bytes);
+            return new(kind, name, key, JsonSerializer.SerializeToElement(ticket, BridgeJson.Default.String)) { Binary = "asset" };
+        }
+        if (binary.Bytes.Length > BinaryAssets.MaxInline) throw new BinaryLimitException();
+        var inline = Convert.ToBase64String(binary.Bytes.Span);
+        return new(kind, name, key, JsonSerializer.SerializeToElement(inline, BridgeJson.Default.String)) { Binary = "base64" };
+    }
+
+    private async Task StreamAsync(IAsyncEnumerable<BindingValue> source, long key, string name, CancellationToken token)
+    {
+        long sequence = 0;
+        await foreach (var value in source.WithCancellation(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            var pull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var itemSequence = ++sequence;
+            var item = MakeResult("stream-item", name, key, value) with { Sequence = itemSequence };
+            post(() =>
+            {
+                if (token.IsCancellationRequested || !Allowed(name) || !calls.TryGetValue(key, out var call)) return;
+                call.ExpectPull(itemSequence + 1, pull);
+                Send(item);
+            });
+            await pull.Task.WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+        token.ThrowIfCancellationRequested();
     }
 
     internal bool Observes(string name) => !ended && subscriptions.Contains(name);
@@ -179,10 +388,14 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     internal void DesktopEvent(string name, object value)
     {
         if (ended || grants is not null || !subscriptions.Contains(name) || owner?.PermitsEvent(name) != true) return;
+        if (value is JsonStoreChange change && !owner.AllowsStore(change.Store, JsonStoreAccess.Read)) return;
         var data = value switch
         {
             string s => JsonSerializer.SerializeToElement(s, BridgeJson.Default.String),
             string[] items => JsonSerializer.SerializeToElement(items, BridgeJson.Default.StringArray),
+            JsonStoreChange store => JsonSerializer.SerializeToElement(store, DesktopJson.Default.JsonStoreChange),
+            DesktopLogEntry log => JsonSerializer.SerializeToElement(log, DesktopJson.Default.DesktopLogEntry),
+            DesktopUpdateProgress progress => JsonSerializer.SerializeToElement(progress, DesktopJson.Default.DesktopUpdateProgress),
             _ => throw new ArgumentException("Unsupported desktop event payload.", nameof(value))
         };
         Send(new("event", name, Data: data));
@@ -220,12 +433,47 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     {
         if (ended) return;
         ended = true;
+        binaryAssets?.Dispose();
+        uploads.Clear();
+        PickedFiles.Clear();
+        FileAssets.Clear();
         subscriptions.Clear();
+        UnsubscribeLogs();
         foreach (var (Name, Reply) in requests.Values) Reply.TrySetCanceled();
         var active = calls.Values.ToArray();
         calls.Clear();
         await using var lifetime = scope.ConfigureAwait(false);
         foreach (var call in active) call.Cancel();
-        await Task.WhenAll(finishing.Concat(active.Select(call => call.FinishAsync()))).ConfigureAwait(false);
+        try { await Task.WhenAll(finishing.Concat(active.Select(call => call.FinishAsync()))).ConfigureAwait(false); }
+        finally { UpdateSession?.Dispose(); }
     }
+
+    private void UnsubscribeLogs()
+    {
+        logSubscription?.Dispose();
+        logSubscription = null;
+    }
+
+    internal void ReserveFileWatches(int count)
+    {
+        var current = Volatile.Read(ref fileWatches);
+        while (count <= FileRootWatcher.MaxTargets - current)
+        {
+            var observed = Interlocked.CompareExchange(ref fileWatches, current + count, current);
+            if (observed == current) return;
+            current = observed;
+        }
+        throw new FileRootLimitException();
+    }
+
+    internal void ReleaseFileWatches(int count) => Interlocked.Add(ref fileWatches, -count);
+
+    internal void ReserveShellProcess()
+    {
+        if (Interlocked.Increment(ref shellProcessCount) <= 8) return;
+        ReleaseShellProcess();
+        throw new ShellAccessException();
+    }
+
+    internal void ReleaseShellProcess() => Interlocked.Decrement(ref shellProcessCount);
 }

@@ -19,12 +19,78 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
 {
     internal static void OpenUrl(string url)
     {
+        if (!OpenDefault(url)) throw new InvalidOperationException("Could not open the default browser.");
+    }
+
+    internal static bool OpenDefault(string target)
+    {
         // ShellExecute returns a status code in the HINSTANCE slot, never an owned library.
-        fixed (char* verb = "open", address = url)
+        fixed (char* verb = "open", address = target)
         {
             var result = PInvoke.ShellExecute(default, verb, address, default, default, SHOW_WINDOW_CMD.SW_SHOWNORMAL);
-            if ((nint)result <= 32) throw new InvalidOperationException("Could not open the default browser.");
+            return (nint)result > 32;
         }
+    }
+
+    internal static string LongPath(string path)
+    {
+        Span<char> buffer = stackalloc char[4097];
+        fixed (char* source = path, result = buffer)
+        {
+            var length = PInvoke.GetLongPathName(source, result, (uint)buffer.Length);
+            if (length == 0 || length >= buffer.Length) throw new OpenerAccessException();
+            return new string(buffer[..(int)length]);
+        }
+    }
+
+    internal static bool Reveal(string[] paths)
+    {
+        bool accepted = true;
+        foreach (var group in paths.GroupBy(Path.GetDirectoryName, StringComparer.Ordinal))
+        {
+            // SHOpenFolderAndSelectItems takes child IDs relative to the parent for a batch.
+            var items = group.ToArray();
+            if (items.Length == 1) accepted &= RevealGroup(items[0], []);
+            else if (group.Key is { } directory) accepted &= RevealGroup(directory, items);
+            else foreach (var item in items) accepted &= RevealGroup(item, []);
+        }
+        return accepted;
+    }
+
+    private static bool RevealGroup(string path, string[] items)
+    {
+        ITEMIDLIST* folder = ParseItem(path);
+        if (folder == null) return false;
+        Span<nint> owned = stackalloc nint[items.Length];
+        owned.Clear();
+        ITEMIDLIST** children = stackalloc ITEMIDLIST*[items.Length];
+        try
+        {
+            for (int i = 0; i < items.Length; i++)
+            {
+                ITEMIDLIST* item = ParseItem(items[i]);
+                if (item == null) return false;
+                owned[i] = (nint)item;
+                children[i] = PInvoke.ILFindLastID(item);
+            }
+            return PInvoke.SHOpenFolderAndSelectItems(folder, (uint)items.Length, items.Length == 0 ? null : children, 0).Succeeded;
+        }
+        finally
+        {
+            foreach (var item in owned) Marshal.FreeCoTaskMem(item);
+            Marshal.FreeCoTaskMem((nint)folder);
+        }
+    }
+
+    private static ITEMIDLIST* ParseItem(string path)
+    {
+        ITEMIDLIST* item = null;
+        fixed (char* name = path)
+        {
+            if (PInvoke.SHParseDisplayName(name, null, &item, 0, null).Succeeded) return item;
+        }
+        Marshal.FreeCoTaskMem((nint)item);
+        return null;
     }
 
     internal static string? Downloads()

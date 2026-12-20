@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -46,6 +47,25 @@ public sealed record AppInfo(string Name, string Version, string Platform, strin
     public WebViewBackend Backend { get; init; }
 }
 
+/// <summary>Operating system details for the machine running the desktop host.</summary>
+/// <param name="Platform">The desktop operating system.</param>
+/// <param name="Family">The operating system family, either windows or unix.</param>
+/// <param name="Architecture">The operating system architecture, such as x64 or arm64.</param>
+/// <param name="Version">The OS version reported by .NET. On Linux this is the kernel version.</param>
+/// <param name="Locale">The current .NET culture's language tag, or null for the invariant culture.</param>
+/// <param name="NewLine">The operating system's newline sequence.</param>
+/// <param name="ExecutableExtension">The executable extension without a dot, or an empty string on Unix.</param>
+public sealed record OsInfo(string Platform, string Family, string Architecture, string Version,
+    string? Locale, string NewLine, string ExecutableExtension)
+{
+    /// <summary>Returns the local machine's host name, or null when the operating system cannot provide it.</summary>
+    public static string? GetHostName()
+    {
+        try { return Environment.MachineName is { Length: > 0 } name ? name : null; }
+        catch (InvalidOperationException) { return null; }
+    }
+}
+
 /// <summary>Locations for the current user. This API never creates directories.</summary>
 /// <param name="Home">User profile directory.</param>
 /// <param name="Desktop">Desktop directory, if configured.</param>
@@ -71,6 +91,12 @@ public sealed partial class SharpiteApp
 {
     /// <summary>Gets the application identity and runtime information.</summary>
     public AppInfo Info { get; }
+
+    /// <summary>Gets local operating system details. The locale is read from the current thread.</summary>
+    public OsInfo OsInfo => new(Info.Platform, OperatingSystem.IsWindows() ? "windows" : "unix",
+        RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(), Environment.OSVersion.Version.ToString(),
+        CultureInfo.CurrentCulture.Name is { Length: > 0 } locale ? locale : null, Environment.NewLine,
+        OperatingSystem.IsWindows() ? "exe" : "");
 
     /// <summary>Gets the current user's standard directories without creating them.</summary>
     public DesktopPaths Paths => new(Folder(Environment.SpecialFolder.UserProfile),

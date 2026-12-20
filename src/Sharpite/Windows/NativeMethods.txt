@@ -53,6 +53,7 @@ FlashWindowEx
 GetAncestor
 GetAsyncKeyState
 GetCapture
+AdjustWindowRectExForDpi
 GetClientRect
 GetClipboardData
 GetCursorPos
@@ -124,6 +125,7 @@ MINMAXINFO
 MONITORINFOEXW
 MessageBox
 MonitorFromWindow
+MonitorFromRect
 MulDiv
 NIN_BALLOONHIDE
 NIN_BALLOONTIMEOUT
@@ -131,6 +133,7 @@ NIN_BALLOONUSERCLICK
 OleInitialize
 OleUninitialize
 OpenClipboard
+RegisterClipboardFormat
 PKEY_Title
 PostMessage
 PostQuitMessage
@@ -168,8 +171,13 @@ SetWindowPlacement
 SetWindowPos
 SetWindowText
 ShellExecute
+SHOpenFolderAndSelectItems
+SHParseDisplayName
+ILFindLastID
+GetLongPathName
 ShellLink
 Shell_NotifyIcon
+Shell_NotifyIconGetRect
 ShowWindow
 SystemParametersInfo
 TRACKMOUSEEVENT
@@ -210,3 +218,4 @@ WM_SYSCOMMAND
 WM_THEMECHANGED
 WM_TIMER
 WNDCLASSW
+GetCurrentPackageFullName

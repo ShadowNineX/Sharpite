@@ -17,6 +17,7 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
     internal async Task<int> RunAsync(DevelopmentOptions options, CancellationToken token)
     {
         Process? vite = null;
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
             string? server = null;
@@ -32,23 +33,40 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
             Console.WriteLine(server is null ? $"Watching {options.FrontendName}/ for page reloads." : $"Vite HMR at {server}");
             Console.WriteLine("C#, Razor and project edits refresh bindings and restart the app. Press Ctrl+C to stop.");
             var lost = vite?.WaitForExitAsync(token) ?? Task.Delay(Timeout.Infinite, token);
+            Task<string>? changed = null;
             while (!token.IsCancellationRequested)
             {
                 using var iteration = CancellationTokenSource.CreateLinkedTokenSource(token);
-                var run = processes.RunAsync(CreateApp(options, server), iteration.Token);
-                var changed = watcher.NextAsync(iteration.Token);
-                var first = await Task.WhenAny(run, changed, lost);
-                iteration.Cancel();
-                if (first == run) return await run;
-                try { await run; } catch (OperationCanceledException) { }
-                token.ThrowIfCancellationRequested();
-                if (first == lost) throw new InvalidOperationException("Vite stopped. Closing the development session.");
-                await RebuildAsync(options, watcher, lost, await changed, token);
+                var launch = Guid.NewGuid();
+                var request = DevelopmentRestart.PathFor(launch);
+                try
+                {
+                    var run = processes.RunAsync(CreateApp(options, server, launch), iteration.Token);
+                    // Keep a pending save across an app-requested restart and its debounce interval.
+                    changed ??= watcher.NextAsync(watching.Token);
+                    var first = await Task.WhenAny(run, changed, lost);
+                    iteration.Cancel();
+                    if (first == run)
+                    {
+                        var exitCode = await run;
+                        if (exitCode != 0 || !File.Exists(request)) return exitCode;
+                        if (lost.IsCompleted) throw new InvalidOperationException("Vite stopped. Closing the development session.");
+                        Console.WriteLine("Restarting desktop app.");
+                        continue;
+                    }
+                    try { await run; } catch (OperationCanceledException) { }
+                    token.ThrowIfCancellationRequested();
+                    if (first == lost) throw new InvalidOperationException("Vite stopped. Closing the development session.");
+                    await RebuildAsync(options, watcher, lost, await changed, token);
+                    changed = null;
+                }
+                finally { if (File.Exists(request)) File.Delete(request); }
             }
             return 130;
         }
         finally
         {
+            await watching.CancelAsync();
             if (vite is not null)
             {
                 using (vite)
@@ -92,7 +110,7 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
         return url;
     }
 
-    private ProcessStartInfo CreateApp(DevelopmentOptions options, string? server)
+    private ProcessStartInfo CreateApp(DevelopmentOptions options, string? server, Guid launch)
     {
         var app = OperatingSystem.IsWindows() && options.Entry.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             ? new ProcessStartInfo(Path.GetFullPath(options.Entry), options.Arguments)
@@ -100,6 +118,7 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
         app.WorkingDirectory = options.Root;
         app.Environment["SHARPITE_DEV_ROOT"] = options.Frontend;
         app.Environment["SHARPITE_DEV_URL"] = server;
+        app.Environment[DevelopmentRestart.Variable] = launch.ToString("N");
         return app;
     }
 

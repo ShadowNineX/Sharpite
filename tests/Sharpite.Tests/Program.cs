@@ -30,6 +30,8 @@ public sealed partial class ManagedRuntimeTests
         GeneratedBindings.Method("test.unreadable", null, true, (_, _, _) => throw new Unreadable());
         GeneratedBindings.Error<Unreadable, JsonElement>("test.unreadable", "Unreadable", Info<JsonElement>());
         RegisterConditionalBinding();
+        RegisterStreamBinding();
+        RegisterBinaryBindings();
         GeneratedBindings.Event<TestEvent>("test.event", Info<TestEvent>());
         GeneratedBindings.Request<TestRequest, string>("test.request", Info<TestRequest>(), Info<string>());
     }
@@ -48,12 +50,13 @@ public sealed partial class ManagedRuntimeTests
         return result;
     }
     static (Document Doc, ConcurrentQueue<Envelope> Sent) Create(IServiceProvider services, IReadOnlySet<Type> exposed,
-        IReadOnlySet<string>? grants = null, TimeProvider? clock = null)
+        IReadOnlySet<string>? grants = null, TimeProvider? clock = null, bool useBinaryAssets = false, bool useBinaryUploads = false)
     {
         var sent = new ConcurrentQueue<Envelope>();
         var actions = DispatchQueues.GetValue(sent, _ => new());
         return (new Document(services, exposed, grants, "doc-1", action => actions.Enqueue(action),
-            json => sent.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), clock), sent);
+            json => sent.Enqueue(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), clock,
+            useBinaryAssets: useBinaryAssets, useBinaryUploads: useBinaryUploads), sent);
     }
     /// <summary>Only a method's own declared errors can carry public details to its caller.</summary>
     [Fact]

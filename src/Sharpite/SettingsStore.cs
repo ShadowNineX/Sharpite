@@ -17,15 +17,15 @@ public sealed partial class SharpiteApp
 /// <remarks>Operations are synchronized within this process. Invalid files cause an exception and are preserved.</remarks>
 public sealed class SettingsStore
 {
-    private const int MaxFileSize = 1024 * 1024;
-    private const int MaxDepth = 64;
     private static readonly ConcurrentDictionary<string, object> Locks = new(StringComparer.OrdinalIgnoreCase);
     private readonly string path;
     private readonly object gate;
 
-    internal static SettingsStore ForApp(string appId) => new(Path.Combine(
+    internal static SettingsStore ForApp(string appId) => new(Path.Combine(AppDirectory(appId), "settings.json"));
+
+    internal static string AppDirectory(string appId) => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Sharpite",
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(appId))), "settings.json"));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(appId))));
 
     internal static SettingsStore ForPath(string path) => new(path);
 
@@ -90,7 +90,7 @@ public sealed class SettingsStore
     /// <returns>Whether a setting was removed.</returns>
     public bool Remove(string key)
     {
-        ValidateKey(key);
+        JsonStoreFile.ValidateKey(key);
         lock (gate) { var values = Load(); if (!values.Remove(key)) return false; Save(values); return true; }
     }
 
@@ -102,53 +102,19 @@ public sealed class SettingsStore
 
     internal JsonElement? ReadJson(string key)
     {
-        ValidateKey(key);
+        JsonStoreFile.ValidateKey(key);
         lock (gate) { var values = Load(); return values.TryGetValue(key, out var value) ? value : null; }
     }
 
     internal void WriteJson(string key, JsonElement value)
     {
-        ValidateKey(key);
+        JsonStoreFile.ValidateKey(key);
         lock (gate) { var values = Load(); values[key] = value.Clone(); Save(values); }
     }
 
-    private static void ValidateKey(string key)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        if (key.Length > 256) throw new ArgumentOutOfRangeException(nameof(key));
-    }
+    private Dictionary<string, JsonElement> Load() => JsonStoreFile.Load(path) ?? new(StringComparer.Ordinal);
 
-    private Dictionary<string, JsonElement> Load()
-    {
-        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        if (!File.Exists(path)) return values;
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > MaxFileSize) throw new InvalidDataException("Settings file is too large.");
-        using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = MaxDepth });
-        if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Settings must be a JSON object.");
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            if (string.IsNullOrWhiteSpace(property.Name) || property.Name.Length > 256 || !values.TryAdd(property.Name, property.Value.Clone()))
-                throw new JsonException("Settings contain an invalid or duplicate key.");
-        }
-        return values;
-    }
-
-    private void Save(Dictionary<string, JsonElement> values)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MaxDepth }))
-        {
-            writer.WriteStartObject();
-            foreach (var (key, value) in values) { writer.WritePropertyName(key); value.WriteTo(writer); }
-            writer.WriteEndObject();
-        }
-        if (buffer.Length > MaxFileSize) throw new InvalidDataException("Settings file would be too large.");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllBytes(temporary, buffer.ToArray()); File.Move(temporary, path, true); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }
+    private void Save(Dictionary<string, JsonElement> values) => JsonStoreFile.Save(path, JsonStoreFile.Encode(values));
 }
 
 [JsonSerializable(typeof(string))]

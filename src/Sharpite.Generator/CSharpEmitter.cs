@@ -17,29 +17,54 @@ internal sealed class CSharpEmitter
     {
         var (method, service, name, explicitExport, errors) = export;
         var parameters = export.Parameters;
-        foreach (var p in parameters) types.Add(Type(p.Type));
+        foreach (var p in parameters)
+            if (!ExportedMethod.IsBinaryInput(p)) types.Add(Type(p.Type));
         var task = export.IsAsync;
         var result = export.Result;
-        if (result != null) types.Add(Type(result));
+        var streamItem = export.StreamItem;
+        var binary = export.IsBinary;
+        if (!binary && (streamItem ?? result) is { } serialized) types.Add(Type(serialized));
 
         var target = service == null ? Type(method.ContainingType)
             : $"(({Type(service)})(services.GetService(typeof({Type(service)})) ?? throw new global::System.InvalidOperationException(\"Missing service\")))";
         var required = export.RequiredCount;
         var optional = required != parameters.Length;
         var arguments = method.Parameters.Select(p => ExportedMethod.IsCancellationToken(p) ? "ct"
-            : Argument(p, Array.IndexOf(parameters, p), required));
+            : ExportedMethod.IsBinaryInput(p) ? "input" : Argument(p, Array.IndexOf(parameters, p), required));
         var call = $"{target}.@{method.Name}({string.Join(", ", arguments)})";
         var serviceType = service == null ? "null" : $"typeof({Type(service)})";
-        body.Append($"global::Sharpite.GeneratedBindings.Method({JsonSerializer.Serialize(name)}, {serviceType}, ")
-            .Append($"{explicitExport.ToString().ToLowerInvariant()}, async (services, args, {(optional ? "omitted, " : "")}ct) => {{ ")
+        var itemType = streamItem?.ToDisplayString(NullableTypeFormat);
+        var registration = itemType is null ? (binary ? "Binary" : "Method") : (binary ? "BinaryStream" : $"Stream<{itemType}>");
+        var asyncDelegate = !binary && itemType is null || task ? "async " : "";
+        var binaryIndex = export.BinaryIndex;
+        var inputArgument = binaryIndex >= 0 ? $"{binaryIndex}, " : "";
+        var inputParameter = binaryIndex >= 0 ? "input, " : "";
+        var omission = optional || itemType is not null || binary || binaryIndex >= 0 ? "omitted, " : "";
+        body.Append($"global::Sharpite.GeneratedBindings.{registration}({JsonSerializer.Serialize(name)}, {serviceType}, ")
+            .Append($"{explicitExport.ToString().ToLowerInvariant()}, {inputArgument}{asyncDelegate}(services, args, {omission}{inputParameter}ct) => {{ ")
             .Append("if (args.ValueKind != global::System.Text.Json.JsonValueKind.Array || ")
             .Append(optional
                 ? $"args.GetArrayLength() is < {required} or > {parameters.Length}) "
                 : $"args.GetArrayLength() != {parameters.Length}) ")
             .Append("throw new global::System.ArgumentException(\"Invalid argument count\"); ");
-        if (result == null) body.Append($"{(task ? "await " : "")}{call}; return global::System.Text.Json.JsonElement.Parse(\"null\");");
-        else body.Append($"var value = {(task ? "await " : "")}{call}; return global::System.Text.Json.JsonSerializer.SerializeToElement(value!, SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(result)}>());");
-        body.Append(" });\n");
+        if (itemType is not null)
+        {
+            body.Append(task ? $"return await {call};"
+                : $"return global::System.Threading.Tasks.ValueTask.FromResult<global::System.Collections.Generic.IAsyncEnumerable<{itemType}>>({call});");
+            if (binary) body.Append(" });\n");
+            else body.Append($" }}, SharpiteJsonContext.Default.Options.GetTypeInfo<{itemType}>());\n");
+        }
+        else if (binary)
+        {
+            body.Append(task ? $"return await {call};" : $"return global::System.Threading.Tasks.ValueTask.FromResult({call});");
+            body.Append(" });\n");
+        }
+        else
+        {
+            if (result == null) body.Append($"{(task ? "await " : "")}{call}; return global::System.Text.Json.JsonElement.Parse(\"null\");");
+            else body.Append($"var value = {(task ? "await " : "")}{call}; return global::System.Text.Json.JsonSerializer.SerializeToElement(value!, SharpiteJsonContext.Default.Options.GetTypeInfo<{Type(result)}>());");
+            body.Append(" });\n");
+        }
         foreach (var error in errors)
         {
             var exception = Type(error.Exception);

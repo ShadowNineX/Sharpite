@@ -1,4 +1,5 @@
 #include "../include/sharpite.hpp"
+#include "../include/sharpite_file.h"
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -9,6 +10,11 @@
 #include <string.h>
 static sp_event_fn events;
 static sp_asset_fn assets;
+static sp_asset_request_fn asset_request;
+static sp_asset_cancel_fn asset_cancel;
+static BOOL asset_middleware;
+static NSArray<NSString *> *resource_schemes;
+static int next_asset_ticket;
 static NSMutableDictionary<NSNumber *, id> *windows;
 static NSStatusItem *tray;
 static BOOL quitting;
@@ -55,6 +61,19 @@ static int emit(int i, int k, NSString *v, NSString *s) {
   if ([self.previous respondsToSelector:@selector(applicationDockMenu:)])
     return [self.previous applicationDockMenu:sender];
   return nil;
+}
+- (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)paths {
+  BOOL accepted = NO;
+  if (!quitting)
+    for (NSString *path in paths)
+      if (path.isAbsolutePath && path.length <= 65536) {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (emit(0, SP_OPEN_URL, url.absoluteString, nil)) accepted = YES;
+      }
+  if (!accepted && [self.previous respondsToSelector:_cmd])
+    [self.previous application:sender openFiles:paths];
+  else
+    [sender replyToOpenOrPrint:accepted ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
 }
 - (void)action:(NSMenuItem *)item { if (!quitting) emit(0, SP_APP_ACTION, item.representedObject, nil); }
 - (BOOL)respondsToSelector:(SEL)selector { return [super respondsToSelector:selector] || [self.previous respondsToSelector:selector]; }
@@ -147,6 +166,7 @@ static SPURLHandler *urlHandler;
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
+@class SPAssetPump;
 @interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
                                 WKScriptMessageHandler, WKURLSchemeHandler>
 @property int ident;
@@ -154,25 +174,172 @@ static SPURLHandler *urlHandler;
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) WKWebView *view;
 @property(nonatomic, weak) NSWindow *dialog;
+@property(nonatomic, strong) NSMapTable<id<WKURLSchemeTask>, SPAssetPump *> *assetPumps;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<WKURLSchemeTask>> *assetRequests;
 @end
+
+// Each task has at most one scheduled read. WebKit callbacks and task
+// removal are serialized on the main queue.
+@interface SPAssetPump : NSObject
+@property(nonatomic, weak) SPWindow *owner;
+@property(nonatomic, strong) id<WKURLSchemeTask> task;
+@property(nonatomic) sp_asset_stream source;
+@property(nonatomic) int64_t position;
+- (void)readNext;
+- (void)cancel;
+@end
+@implementation SPAssetPump
+- (void)readNext {
+  int64_t offset = self.position;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    int64_t length = self->_source.length;
+    NSMutableData *chunk = [NSMutableData dataWithLength:length < 0 ? 65536 : (NSUInteger)MIN(length - offset, 65536)];
+    int count = self->_source.read(self->_source.ctx, offset, chunk.mutableBytes, (int)chunk.length);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSMapTable *pumps = self.owner.assetPumps;
+      if ([pumps objectForKey:self.task] != self) return;
+      if (count < 0 || (!count && length >= 0 && offset != length)) {
+        [pumps removeObjectForKey:self.task];
+        [self.task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotDecodeContentData userInfo:nil]];
+        return;
+      }
+      if (count) {
+        chunk.length = (NSUInteger)count;
+        self.position += count;
+        [self.task didReceiveData:chunk];
+      }
+      if ([pumps objectForKey:self.task] != self) return;
+      if (!count || self.position == length) {
+        [pumps removeObjectForKey:self.task];
+        [self.task didFinish];
+      } else {
+        [self readNext];
+      }
+    });
+  });
+}
+- (void)cancel {
+  if (_source.cancel) _source.cancel(_source.ctx);
+}
+- (void)dealloc {
+  if (_source.ctx) _source.close(_source.ctx);
+}
+@end
+
+typedef struct {
+  __unsafe_unretained SPWindow *owner;
+  __unsafe_unretained id<WKURLSchemeTask> task;
+} SPAssetReply;
+
 static void reply_asset(void *context, int status, const char *mime,
-                        const void *bytes, int length) {
-  id<WKURLSchemeTask> task = (__bridge id<WKURLSchemeTask>)context;
-  if (status != 200 || length < 0 || (!bytes && length)) {
+                        const char *extra, const void *bytes, int length,
+                        const sp_asset_stream *body) {
+  SPAssetReply *reply = context;
+  id<WKURLSchemeTask> task = reply->task;
+  if ((!extra && status != 200) || length < 0 || (!bytes && length)) {
+    if (body) body->close(body->ctx);
     [task didFailWithError:[NSError errorWithDomain:@"Sharpite"
                                                code:status
                                            userInfo:nil]];
     return;
   }
-  NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)length];
-  NSURLResponse *response = [[NSURLResponse alloc] initWithURL:task.request.URL
-                                                      MIMEType:str(mime)
-                                         expectedContentLength:length
-                                              textEncodingName:nil];
+  NSURLResponse *response;
+  if (extra) {
+    NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+    headers[@"Content-Type"] = str(mime);
+    for (NSString *line in [str(extra) componentsSeparatedByString:@"\r\n"]) {
+      NSRange separator = [line rangeOfString:@": "];
+      if (separator.location != NSNotFound) {
+        NSString *name = [line substringToIndex:separator.location];
+        NSString *value = [line substringFromIndex:NSMaxRange(separator)];
+        NSString *previous = headers[name];
+        headers[name] = previous ? [NSString stringWithFormat:@"%@, %@", previous, value] : value;
+      }
+    }
+    response = [[NSHTTPURLResponse alloc] initWithURL:task.request.URL statusCode:status
+                                         HTTPVersion:@"HTTP/1.1" headerFields:headers];
+  } else {
+    response = [[NSURLResponse alloc] initWithURL:task.request.URL MIMEType:str(mime)
+                          expectedContentLength:length textEncodingName:nil];
+  }
+  if (body) {
+    SPWindow *owner = reply->owner;
+    if (!owner.assetPumps)
+      owner.assetPumps = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions:NSPointerFunctionsStrongMemory];
+    SPAssetPump *pump = [SPAssetPump new];
+    pump.owner = owner;
+    pump.task = task;
+    pump.source = *body;
+    [owner.assetPumps setObject:pump forKey:task];
+    [task didReceiveResponse:response];
+    if ([owner.assetPumps objectForKey:task] == pump) [pump readNext];
+    return;
+  }
   [task didReceiveResponse:response];
-  [task didReceiveData:data];
+  if (length) [task didReceiveData:[NSData dataWithBytes:bytes length:(NSUInteger)length]];
   [task didFinish];
 }
+SP void sp_asset_middleware(sp_asset_request_fn request, sp_asset_cancel_fn cancel,
+                            int middleware, const char *names) {
+  asset_request = request;
+  asset_cancel = cancel;
+  asset_middleware = middleware != 0;
+  NSMutableArray<NSString *> *schemes = [NSMutableArray new];
+  for (NSString *name in [str(names) componentsSeparatedByString:@"\n"])
+    if (name.length) [schemes addObject:[@"sharpite-res-" stringByAppendingString:name]];
+  resource_schemes = schemes;
+}
+SP void sp_asset_complete(int id, int ticket, int status, const char *mime,
+                          const char *headers, const void *body, int length, const sp_asset_stream *stream) {
+  SPWindow *owner = windows[@(id)];
+  id<WKURLSchemeTask> task = owner.assetRequests[@(ticket)];
+  if (!task) {
+    if (stream) stream->close(stream->ctx);
+    return;
+  }
+  [owner.assetRequests removeObjectForKey:@(ticket)];
+  SPAssetReply reply = { owner, task };
+  reply_asset(&reply, status, mime, headers, body, length, stream);
+}
+
+static NSData *asset_body(NSURLRequest *request) {
+  NSData *data = request.HTTPBody;
+  if (data) return data.length <= SP_ASSET_REQUEST_BODY_LIMIT ? data : nil;
+  NSInputStream *stream = request.HTTPBodyStream;
+  if (!stream) return [NSData data];
+  NSMutableData *buffer = [NSMutableData new];
+  [stream open];
+  uint8_t bytes[16384];
+  NSInteger count;
+  while ((count = [stream read:bytes maxLength:sizeof(bytes)]) > 0) {
+    if (buffer.length + (NSUInteger)count > SP_ASSET_REQUEST_BODY_LIMIT) break;
+    [buffer appendBytes:bytes length:(NSUInteger)count];
+  }
+  [stream close];
+  return count == 0 ? buffer : nil;
+}
+
+static void begin_asset_request(SPWindow *owner, id<WKURLSchemeTask> task) {
+  NSURLRequest *request = task.request;
+  NSDictionary<NSString *, NSString *> *fields = request.allHTTPHeaderFields;
+  NSMutableString *headers = [NSMutableString string];
+  for (NSString *name in fields)
+    [headers appendFormat:@"%@:%@\n", name, fields[name]];
+  NSData *data = [headers lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= SP_ASSET_HEADER_LIMIT
+      ? asset_body(request) : nil;
+  if (!data) {
+    SPAssetReply reply = { owner, task };
+    reply_asset(&reply, 413, "text/plain", "Content-Length: 0\r\n", NULL, 0, NULL);
+    return;
+  }
+  if (!owner.assetRequests) owner.assetRequests = [NSMutableDictionary new];
+  int ticket = ++next_asset_ticket;
+  owner.assetRequests[@(ticket)] = task;
+  asset_request(owner.ident, ticket, request.URL.absoluteString.UTF8String, request.HTTPMethod.UTF8String,
+                headers.UTF8String, data.bytes, (int)data.length);
+}
+
 @implementation SPWindow
 - (void)observeValueForKeyPath:(NSString *)path
                       ofObject:(id)object
@@ -191,16 +358,32 @@ static void reply_asset(void *context, int status, const char *mime,
 - (void)webView:(WKWebView *)webView
     startURLSchemeTask:(id<WKURLSchemeTask>)task {
   (void)webView;
-  if (assets && local(task.request.URL))
+  NSURLRequest *request = task.request;
+  SPAssetReply reply = { self, task };
+  if (assets && [request.URL.scheme.lowercaseString isEqualToString:@"sharpite-asset"])
+    assets(self.ident, request.URL.absoluteString.UTF8String, request.HTTPMethod.UTF8String,
+           [request valueForHTTPHeaderField:@"Range"].UTF8String, [request valueForHTTPHeaderField:@"Origin"].UTF8String,
+           &reply, reply_asset);
+  else if (asset_request && ((asset_middleware && local(request.URL)) ||
+           [resource_schemes containsObject:request.URL.scheme.lowercaseString]))
+    begin_asset_request(self, task);
+  else if (assets && local(task.request.URL))
     assets(self.ident, task.request.URL.absoluteString.UTF8String,
-           (__bridge void *)task, reply_asset);
+           NULL, NULL, NULL, &reply, reply_asset);
   else
-    reply_asset((__bridge void *)task, 404, NULL, NULL, 0);
+    reply_asset(&reply, 404, NULL, NULL, NULL, 0, NULL);
 }
 - (void)webView:(WKWebView *)webView
     stopURLSchemeTask:(id<WKURLSchemeTask>)task {
   (void)webView;
-  (void)task;
+  [[self.assetPumps objectForKey:task] cancel];
+  [self.assetPumps removeObjectForKey:task];
+  for (NSNumber *ticket in self.assetRequests.allKeys) {
+    if (self.assetRequests[ticket] != task) continue;
+    [self.assetRequests removeObjectForKey:ticket];
+    if (asset_cancel) asset_cancel(self.ident, ticket.intValue);
+    break;
+  }
 }
 - (void)windowDidMove:(NSNotification *)n {
   (void)n;
@@ -257,6 +440,9 @@ static void reply_asset(void *context, int status, const char *mime,
   int i = self.ident;
   [self.view.configuration.userContentController
       removeScriptMessageHandlerForName:@"sharpite"];
+  for (SPAssetPump *pump in self.assetPumps.objectEnumerator) [pump cancel];
+  [self.assetPumps removeAllObjects];
+  [self.assetRequests removeAllObjects];
   self.view.navigationDelegate = nil;
   self.window.contentView = nil;
   self.view = nil;
@@ -418,7 +604,9 @@ SP int sp_context_menu(int windowId, const char *text) {
                           inView:w.view];
   return 1;
 }
-SP int sp_init(sp_event_fn e, sp_asset_fn a) {
+SP int sp_supports_upload(void) { return 0; }
+SP int sp_init(sp_event_fn e, sp_asset_fn a, sp_upload_fn upload) {
+  (void)upload;
   if (!e || !a || !NSThread.isMainThread)
     return 0;
   events = e;
@@ -532,6 +720,9 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
       return 0;
   }
   [config setURLSchemeHandler:w forURLScheme:@"sharpite"];
+  [config setURLSchemeHandler:w forURLScheme:@"sharpite-asset"];
+  for (NSString *scheme in resource_schemes)
+    [config setURLSchemeHandler:w forURLScheme:scheme];
   [config.userContentController addScriptMessageHandler:w name:@"sharpite"];
   if (init_js) {
     WKUserScript *script = [[WKUserScript alloc]
@@ -623,6 +814,9 @@ SP void sp_quit(void) {
   }
   events = NULL;
   assets = NULL;
+  asset_request = NULL;
+  asset_cancel = NULL;
+  resource_schemes = nil;
   [NSApp stop:nil];
   NSEvent *event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                       location:NSZeroPoint
@@ -736,6 +930,27 @@ SP void sp_alert(int windowId, const char *title, const char *body) {
 SP void sp_pick_file(int windowId, void *ctx, sp_reply_fn reply) {
   sp_dialog_ex(windowId, SP_OPEN_FILE, "Open", NULL, NULL, NULL, ctx, reply);
 }
+SP int sp_set_size_constraints(int windowId, int min_width, int min_height,
+                              int max_width, int max_height) {
+  SPWindow *w = windows[@(windowId)];
+  if (!w || quitting)
+    return 0;
+  NSWindow *win = w.window;
+  const NSSize minimum = NSMakeSize(min_width, min_height);
+  const NSSize maximum = NSMakeSize(max_width ? max_width : CGFLOAT_MAX,
+                                    max_height ? max_height : CGFLOAT_MAX);
+  win.contentMinSize = NSZeroSize;
+  win.contentMaxSize = maximum;
+  win.contentMinSize = minimum;
+  if (!(win.styleMask & NSWindowStyleMaskFullScreen) && !win.isZoomed && !win.isMiniaturized) {
+    NSSize size = [win contentRectForFrameRect:win.frame].size;
+    const NSSize clamped = NSMakeSize(MIN(MAX(size.width, minimum.width), maximum.width),
+                                      MIN(MAX(size.height, minimum.height), maximum.height));
+    if (!NSEqualSizes(size, clamped))
+      [win setContentSize:clamped];
+  }
+  return 1;
+}
 SP int sp_control(int windowId, int command, int a, int b, const char *text) {
   SPWindow *w = windows[@(windowId)];
   if (!w || quitting)
@@ -805,6 +1020,33 @@ SP int sp_control(int windowId, int command, int a, int b, const char *text) {
   }
   return 1;
 }
+SP int sp_placement_geometry(int windowId, int relative_to_tray, sp_placement_info *out) {
+  SPWindow *w = windows[@(windowId)];
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  if (!w || !out || quitting || !screens.count)
+    return 0;
+
+  NSRect icon = NSZeroRect;
+  NSScreen *screen = w.window.screen ?: screens.firstObject;
+  if (relative_to_tray) {
+    NSStatusBarButton *button = tray.button;
+    if (!tray.isVisible || !button.window.screen || NSIsEmptyRect(button.bounds))
+      return 0;
+    screen = button.window.screen;
+    icon = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+  }
+  NSRect work = screen.visibleFrame;
+  NSRect frame = w.window.frame;
+  if (NSIsEmptyRect(work) || NSIsEmptyRect(frame))
+    return 0;
+  CGFloat top = NSMaxY(screens.firstObject.frame);
+  *out = (sp_placement_info){{(int)NSMinX(work), (int)(top - NSMaxY(work)),
+                             (int)NSWidth(work), (int)NSHeight(work)},
+                            {(int)NSMinX(icon), (int)(top - NSMaxY(icon)),
+                             (int)NSWidth(icon), (int)NSHeight(icon)},
+                            (int)NSWidth(frame), (int)NSHeight(frame), 0, 0};
+  return 1;
+}
 SP int sp_displays(int windowId, void *ctx, sp_display_fn reply) {
   SPWindow *w = windows[@(windowId)];
   if (!w || quitting)
@@ -871,10 +1113,11 @@ SP void sp_dialog_ex(int windowId, int kind, const char *title, const char *text
     reply(ctx, response == NSAlertFirstButtonReturn ? 200 : 204, NULL, NULL, 0);
     return;
   }
-  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FILE) {
+  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FOLDERS) {
     reply(ctx, 500, NULL, NULL, 0);
     return;
   }
+  BOOL folders = kind == SP_OPEN_FOLDER || kind == SP_OPEN_FOLDERS;
   NSSavePanel *panel;
   if (kind == SP_SAVE_FILE) {
     panel = NSSavePanel.savePanel;
@@ -883,8 +1126,8 @@ SP void sp_dialog_ex(int windowId, int kind, const char *title, const char *text
   } else {
     NSOpenPanel *open = NSOpenPanel.openPanel;
     open.canChooseFiles = kind == SP_OPEN_FILES || kind == SP_OPEN_FILE;
-    open.canChooseDirectories = kind == SP_OPEN_FOLDER;
-    open.allowsMultipleSelection = kind == SP_OPEN_FILES;
+    open.canChooseDirectories = folders;
+    open.allowsMultipleSelection = kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDERS;
     panel = open;
   }
   if (directory && *directory) {
@@ -893,7 +1136,7 @@ SP void sp_dialog_ex(int windowId, int kind, const char *title, const char *text
     if ([NSFileManager.defaultManager fileExistsAtPath:folder isDirectory:&isDirectory] && isDirectory)
       panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
   }
-  if (kind != SP_OPEN_FOLDER && extensions && *extensions) {
+  if (!folders && extensions && *extensions) {
     NSArray<NSString *> *parts = [str(extensions) componentsSeparatedByString:@","];
     if (@available(macOS 11.0, *)) {
       NSMutableArray<UTType *> *types = [NSMutableArray array];
@@ -944,9 +1187,38 @@ SP int sp_clipboard_write(const char *text) {
   [p clearContents];
   return !text || [p setString:str(text) forType:NSPasteboardTypeString];
 }
+SP int sp_clipboard_write_formats(const char *text, const char *html, int sensitive) {
+  if (!text || (!html && !sensitive))
+    return 0;
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  if (sensitive && ![item setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"])
+    return 0;
+  if (html && ![item setString:str(html) forType:NSPasteboardTypeHTML])
+    return 0;
+  if (![item setString:str(text) forType:NSPasteboardTypeString])
+    return 0;
+  NSPasteboard *p = NSPasteboard.generalPasteboard;
+  [p clearContents];
+  return [p writeObjects:@[item]];
+}
 SP int sp_open_url(const char *url) {
   NSURL *u = url ? [NSURL URLWithString:str(url)] : nil;
   return u && [NSWorkspace.sharedWorkspace openURL:u];
+}
+SP int sp_open_path(const char *path) {
+  return path && [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:str(path)]];
+}
+SP int sp_reveal_paths(int count, const char *const *paths) {
+  if (!paths || count < 1 || count > 64)
+    return 0;
+  NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+  for (int i = 0; i < count; i++) {
+    if (!paths[i])
+      return 0;
+    [urls addObject:[NSURL fileURLWithPath:str(paths[i])]];
+  }
+  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
+  return 1;
 }
 SP int sp_abi_version(void) { return SP_ABI_VERSION; }
 SP int sp_theme(void) {

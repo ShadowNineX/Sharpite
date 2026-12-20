@@ -2,8 +2,8 @@
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
-    <!-- NOTIFYICONDATA differs by architecture. Windows currently ships only win-x64.
-         Select that ABI for the source generator while keeping this assembly AnyCPU. -->
+    <!-- NOTIFYICONDATA differs between 32-bit and 64-bit Windows. The x64 and
+         ARM64 generator outputs match for our APIs, so pack one AnyCPU assembly. -->
     <CsWin32PlatformTarget>x64</CsWin32PlatformTarget>
     <Title>Sharpite desktop framework</Title>
     <Description>Build native desktop apps with .NET 11, HTML, Vite or interactive Razor. Includes generated JavaScript and TypeScript bindings, window management and permission-scoped desktop APIs.</Description>
@@ -21,6 +21,7 @@
     <PackageDownload Include="Microsoft.WindowsAppSDK.WinUI;Microsoft.WindowsAppSDK.InteractiveExperiences;Microsoft.WindowsAppSDK.Foundation"
                      Version="[2.7.2]" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <EmbeddedResource Include="../../web/dist/runtime/bridge.js" LogicalName="Sharpite.Bridge" />
+    <EmbeddedResource Include="Updater/*" LogicalName="Sharpite.Updater.%(Filename)%(Extension)" />
     <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/razor-interop/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/razor-interop/*.test.ts;$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
     <None Include="../Sharpite.Build/Sharpite.targets" Pack="true" PackagePath="build/Sharpite.targets" />
     <None Include="../Sharpite.Build/Sharpite.manifest" Pack="true" PackagePath="build/Sharpite.manifest" />
@@ -32,6 +33,8 @@
     <!-- A source-checkout restart already has this runner open. Rebuilding it can lock its own DLL on Windows. -->
     <ProjectReference Update="../Sharpite.Cli/Sharpite.Cli.csproj" BuildReference="false" Condition="'$(SharpiteDevBuild)' == 'true'" />
     <InternalsVisibleTo Include="Sharpite.Tests" />
+    <InternalsVisibleTo Include="Sharpite.Android" />
+    <InternalsVisibleTo Include="Sharpite.iOS" />
     <InternalsVisibleTo Include="Sharpite.Razor" />
   </ItemGroup>
   <Target Name="BuildBridge" BeforeTargets="PrepareForBuild" Inputs="@(_WebInput)"
@@ -40,6 +43,10 @@
     <Exec Command="bun run build" WorkingDirectory="$(_Web)" />
   </Target>
   <Target Name="PackBuildTools">
+    <PropertyGroup>
+      <_WebView2NoticesRid Condition="Exists('$(_Native)/win-x64/sharpite_native.dll')">win-x64</_WebView2NoticesRid>
+      <_WebView2NoticesRid Condition="'$(_WebView2NoticesRid)' == '' and Exists('$(_Native)/win-arm64/sharpite_native.dll')">win-arm64</_WebView2NoticesRid>
+    </PropertyGroup>
     <ItemGroup>
       <TfmSpecificPackageFile Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/*.dll;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.deps.json;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.runtimeconfig.json" PackagePath="tools/runner/" />
       <TfmSpecificPackageFile Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/**/System.CommandLine.resources.dll" Exclude="../Sharpite.Cli/bin/$(Configuration)/net11.0/publish/**" PackagePath="tools/runner/" />
@@ -47,14 +54,22 @@
       <TfmSpecificPackageFile Include="$(_Web)/dist/obfuscate/index.js;$(_Web)/dist/obfuscate/transform.js;$(_Web)/obfuscate/package.json" PackagePath="tools/obfuscate/" />
       <_NativeFiles Include="$(_Native)/**/sharpite_native.dll;$(_Native)/**/libsharpite_native.so;$(_Native)/**/libsharpite_native.dylib" />
       <TfmSpecificPackageFile Include="@(_NativeFiles)" PackagePath="runtimes/%(_NativeFiles.RecursiveDir)native/%(_NativeFiles.Filename)%(_NativeFiles.Extension)" />
+      <TfmSpecificPackageFile Include="$(_Native)/win-x64/sharpite_update.exe"
+                              Condition="Exists('$(_Native)/win-x64/sharpite_update.exe')" PackagePath="tools/update/win-x64" />
+      <TfmSpecificPackageFile Include="$(_Native)/win-arm64/sharpite_update.exe"
+                              Condition="Exists('$(_Native)/win-arm64/sharpite_update.exe')" PackagePath="tools/update/win-arm64" />
       <TfmSpecificPackageFile Include="$(_Web)/node_modules/typebox/license" PackagePath="notices/typebox/" />
-      <TfmSpecificPackageFile Include="$(_Native)/win-x64/LICENSE.txt;$(_Native)/win-x64/NOTICE.txt"
-                              Condition="Exists('$(_Native)/win-x64/sharpite_native.dll')" PackagePath="notices/webview2/" />
+      <TfmSpecificPackageFile Include="$(_Native)/$(_WebView2NoticesRid)/LICENSE.txt;$(_Native)/$(_WebView2NoticesRid)/NOTICE.txt"
+                              Condition="'$(_WebView2NoticesRid)' != ''" PackagePath="notices/webview2/" />
     </ItemGroup>
     <Error Condition="'@(_NativeFiles)' == ''" Text="Build a native adapter under artifacts/native before packing Sharpite." />
     <Error Condition="'$(SharpiteRequireAllRuntimes)' == 'true' and
         (!Exists('$(_Native)/win-x64/sharpite_native.dll') or !Exists('$(_Native)/linux-x64/libsharpite_native.so')
+        or !Exists('$(_Native)/win-arm64/sharpite_native.dll')
         or !Exists('$(_Native)/osx-arm64/libsharpite_native.dylib') or !Exists('$(_Native)/osx-x64/libsharpite_native.dylib'))"
-        Text="A release package needs Windows x64, Linux x64 and both macOS native adapters." />
+        Text="A release package needs Windows x64 and ARM64, Linux x64 and both macOS native adapters." />
+    <Error Condition="'$(SharpiteRequireAllRuntimes)' == 'true' and
+      (!Exists('$(_Native)/win-x64/sharpite_update.exe') or !Exists('$(_Native)/win-arm64/sharpite_update.exe'))"
+      Text="A release package needs Windows x64 and ARM64 update helpers." />
   </Target>
 </Project>

@@ -20,7 +20,9 @@ internal static partial class Native
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 internal partial class ChromiumJson : JsonSerializerContext;
 
-internal sealed record ChromiumWindow(string Parent, int Width, int Height, string Url, string Profile, bool Remote, string[] Origins, int Scale = 1);
+internal sealed record ChromiumWindow(string Parent, int Width, int Height, string Url, string Profile, bool Remote,
+    string[] Origins, int Scale = 1, bool AssetMiddleware = false, string[]? ResourceOrigins = null,
+    bool ViteAssetMiddleware = false);
 
 internal sealed class ChromiumHost : IDisposable
 {
@@ -28,6 +30,13 @@ internal sealed class ChromiumHost : IDisposable
     private readonly Process browser;
     private readonly ChromiumShutdown shutdown = new();
     private readonly ChromiumCommands output = new();
+    private sealed class AssetRead(AssetBody body)
+    {
+        internal AssetBody Body { get; } = body;
+        internal bool Reading { get; set; }
+    }
+
+    private readonly Dictionary<(int Window, int Ticket), AssetRead> assetBodies = [];
     private readonly Dictionary<int, (int Width, int Height, int Scale)> sizes = [];
     internal bool Wayland { get; }
     private readonly Dictionary<int, Timer> opening = [];
@@ -159,13 +168,72 @@ internal sealed class ChromiumHost : IDisposable
             Fail(new IOException("The Chromium command queue is full."));
     }
 
+    internal void SendAsset(BrowserCommand command, int id, int ticket, Asset asset)
+    {
+        if (asset.Body is { } body && !assetBodies.TryAdd((id, ticket), new(body)))
+        {
+            body.Dispose();
+            asset = FileAssets.Response(404);
+        }
+        // The helper distinguishes a buffered response (-1) from a stream
+        // whose length is unknown (-2).
+        long length = asset.Body is null ? -1 : asset.Body.Length < 0 ? -2 : asset.Body.Length;
+        Send(command, id, ticket,
+            FormattableString.Invariant($"{asset.Status}\n{asset.Mime}\n{length}\n{asset.Headers}"), asset.Bytes);
+    }
+
+    internal void ReadAssetBody(int id, int ticket, string request)
+    {
+        var metadata = request.AsSpan();
+        int separator = metadata.IndexOf(' ');
+        var key = (id, ticket);
+        if (separator <= 0 ||
+            !long.TryParse(metadata[..separator], NumberStyles.None, CultureInfo.InvariantCulture, out long offset) ||
+            !int.TryParse(metadata[(separator + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int size) ||
+            size is <= 0 or > AssetBody.MaxChunk ||
+            !assetBodies.TryGetValue(key, out var asset) || asset.Reading ||
+            asset.Body.Length >= 0 && (offset >= asset.Body.Length || size > asset.Body.Length - offset))
+        {
+            Send(BrowserCommand.AssetBodyRead, id, ticket, "error");
+            return;
+        }
+        asset.Reading = true;
+        _ = Task.Run(() =>
+        {
+            var bytes = new byte[size];
+            int count = asset.Body.Read(offset, bytes);
+            if (count > 0 && count < size) Array.Resize(ref bytes, count);
+            app.Post(() =>
+            {
+                if (disposing || assetBodies.GetValueOrDefault(key) != asset) return;
+                asset.Reading = false;
+                if (count <= 0 || count == asset.Body.Length - offset) ReleaseAssetBody(id, ticket);
+                Send(BrowserCommand.AssetBodyRead, id, ticket, count < 0 ? "error" : "", count > 0 ? bytes : null);
+            });
+        });
+    }
+
+    internal void ReleaseAssetBody(int id, int ticket)
+    {
+        if (assetBodies.Remove((id, ticket), out var asset)) CloseAssetBody(asset);
+    }
+
+    private static void CloseAssetBody(AssetRead asset)
+    {
+        if (asset.Reading && asset.Body is FileAssetBody) _ = Task.Run(asset.Body.Dispose);
+        else asset.Body.Dispose();
+    }
+
     internal void Open(Window window, Uri uri, string script, string[] origins)
     {
         var parent = Native.sp_chromium_parent(window.Id, out var width, out var height);
         if (parent == 0) throw new InvalidOperationException("No Chromium parent window is available.");
         int scale = Wayland ? Native.sp_chromium_scale(window.Id) : 1;
+        bool middleware = app.InterceptAssets && window.AcceptsAssetMiddleware;
         var options = new ChromiumWindow(parent.ToString(CultureInfo.InvariantCulture), width, height,
-            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins, scale);
+            uri.AbsoluteUri, window.ProfileKey, window.Options.Remote is not null, origins, scale,
+            middleware, app.ResourceSchemeNames.Select(name => app.GetResourceOrigin(name).AbsoluteUri).ToArray(),
+            middleware && window.Options.ResourceSchemeName is null && app.Assets.DevServer is not null);
         var text = JsonSerializer.Serialize(options, ChromiumJson.Default.ChromiumWindow);
         var data = Encoding.UTF8.GetBytes(script);
         if (Encoding.UTF8.GetByteCount(text) > BrowserPacket.MaxText || data.Length > BrowserPacket.MaxAsset)
@@ -219,6 +287,8 @@ internal sealed class ChromiumHost : IDisposable
 
     internal void Detached(int id)
     {
+        foreach (var key in assetBodies.Keys.Where(key => key.Window == id).ToArray())
+            ReleaseAssetBody(key.Window, key.Ticket);
         if (closing.Remove(id, out var timer)) timer.Dispose();
         if (!sizes.Remove(id)) return;
         if (deferredQuit)
@@ -274,6 +344,8 @@ internal sealed class ChromiumHost : IDisposable
     {
         var started = Stopwatch.GetTimestamp();
         disposing = true;
+        foreach (var asset in assetBodies.Values) CloseAssetBody(asset);
+        assetBodies.Clear();
         CancelTimers();
         output.Complete();
         // Closing stdin requests an orderly close of every browser, then CefShutdown.

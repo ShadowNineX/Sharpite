@@ -19,6 +19,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private readonly bool transparent, borderless;
     private TitleBarTheme theme;
     private int minWidth, minHeight, maxWidth, maxHeight, savedStyle;
+    private WindowSizeConstraints? contentSizeLimits;
     private WINDOWPLACEMENT savedPlacement;
     internal int Id { get; }
     internal HWND Handle { get; set; }
@@ -136,6 +137,60 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         }
     }
 
+    internal bool SetSizeConstraints(WindowSizeConstraints limits)
+    {
+        var previous = contentSizeLimits;
+        contentSizeLimits = limits;
+        if (limits != default && !Fullscreen && !PInvoke.IsZoomed(Handle) && !PInvoke.IsIconic(Handle))
+        {
+            if (!PInvoke.GetWindowRect(Handle, out var rect) ||
+                !ResizeFrame((int)PInvoke.GetDpiForWindow(Handle), rect.right - rect.left, rect.bottom - rect.top))
+            {
+                contentSizeLimits = previous;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal bool Resize(int width, int height)
+    {
+        int dpi = (int)PInvoke.GetDpiForWindow(Handle);
+        return ResizeFrame(dpi, PInvoke.MulDiv(width, dpi, 96), PInvoke.MulDiv(height, dpi, 96));
+    }
+
+    private bool ResizeFrame(int dpi, int width, int height)
+    {
+        if (dpi == 0 || width <= 0 || height <= 0) return false;
+        if (!Fullscreen && contentSizeLimits is { } limits && limits != default)
+        {
+            if (!TryInsets(dpi, out int horizontal, out int vertical)) return false;
+            width = Math.Clamp(width, FrameSize(limits.MinWidth, dpi, horizontal) ?? 1,
+                FrameSize(limits.MaxWidth, dpi, horizontal) ?? int.MaxValue);
+            height = Math.Clamp(height, FrameSize(limits.MinHeight, dpi, vertical) ?? 1,
+                FrameSize(limits.MaxHeight, dpi, vertical) ?? int.MaxValue);
+        }
+        return PInvoke.SetWindowPos(Handle, default, 0, 0, width, height,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+    }
+
+    private bool TryInsets(int dpi, out int horizontal, out int vertical)
+    {
+        horizontal = vertical = 0;
+        if (borderless) return true;
+        RECT rect = default;
+        var style = (WINDOW_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+        var extended = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if (!PInvoke.AdjustWindowRectExForDpi(ref rect, style, PInvoke.GetMenu(Handle) != default, extended, (uint)dpi))
+            return false;
+        horizontal = rect.right - rect.left;
+        vertical = rect.bottom - rect.top;
+        return true;
+    }
+
+    private static int? FrameSize(int? logical, int dpi, int inset) => logical is { } size
+        ? (int)Math.Min(int.MaxValue, ((long)size * dpi + 48) / 96 + inset) : null;
+
     internal LRESULT? HandleMessage(uint msg, WPARAM wp, LPARAM lp)
     {
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && !borderless) ApplyTheme(theme);
@@ -149,6 +204,17 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         {
             var m = (MINMAXINFO*)(nint)lp;
             int dpi = (int)PInvoke.GetDpiForWindow(Handle);
+            if (contentSizeLimits is { } limits)
+            {
+                if (limits != default && dpi > 0 && TryInsets(dpi, out int horizontal, out int vertical))
+                {
+                    m->ptMinTrackSize.X = Math.Max(m->ptMinTrackSize.X, FrameSize(limits.MinWidth, dpi, horizontal) ?? 0);
+                    m->ptMinTrackSize.Y = Math.Max(m->ptMinTrackSize.Y, FrameSize(limits.MinHeight, dpi, vertical) ?? 0);
+                    m->ptMaxTrackSize.X = Math.Max(m->ptMinTrackSize.X, FrameSize(limits.MaxWidth, dpi, horizontal) ?? m->ptMaxTrackSize.X);
+                    m->ptMaxTrackSize.Y = Math.Max(m->ptMinTrackSize.Y, FrameSize(limits.MaxHeight, dpi, vertical) ?? m->ptMaxTrackSize.Y);
+                }
+                return (LRESULT)0;
+            }
             if (minWidth != 0) m->ptMinTrackSize.X = PInvoke.MulDiv(minWidth, dpi, 96);
             if (minHeight != 0) m->ptMinTrackSize.Y = PInvoke.MulDiv(minHeight, dpi, 96);
             if (maxWidth != 0) m->ptMaxTrackSize.X = PInvoke.MulDiv(maxWidth, dpi, 96);

@@ -16,6 +16,12 @@ internal static partial class WindowsHost
 
     internal static NotificationResult Notify(string title, string body) => Tray.Notify(title, body);
 
+    internal static bool TryGetTrayBounds(out RECT bounds)
+    {
+        bounds = default;
+        return tray?.TryGetBounds(out bounds) == true;
+    }
+
     internal static int SetTray(string tip, string path, string menu)
     {
         if (quitting || !Tray.Set(tip, path)) return 0;

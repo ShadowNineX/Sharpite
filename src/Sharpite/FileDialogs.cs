@@ -34,7 +34,7 @@ public sealed record FileDialogOptions : FolderDialogOptions
     internal string? Filter(DialogKind kind)
     {
         if (Extensions is not { Length: > 0 }) return null;
-        if (kind == DialogKind.OpenFolder || Extensions.Length > 64)
+        if (kind.IsFolder() || Extensions.Length > 64)
             throw new ArgumentException("Use at most 64 extensions in a file dialog.", nameof(Extensions));
 
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -78,6 +78,15 @@ public sealed partial class Window
     /// <param name="options">Dialog title and starting directory.</param>
     public Task<string?> PickFolderAsync(FolderDialogOptions options) =>
         app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "", options).SingleOrDefault());
+
+    /// <summary>Returns the selected folder paths or an empty array on cancellation.</summary>
+    /// <param name="title">Dialog title.</param>
+    public Task<string[]> PickFoldersAsync(string title = "Choose folders") => PickFoldersAsync(new FolderDialogOptions { Title = title });
+
+    /// <summary>Returns the selected folder paths or an empty array on cancellation.</summary>
+    /// <param name="options">Dialog title and starting directory.</param>
+    public Task<string[]> PickFoldersAsync(FolderDialogOptions options) =>
+        app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFolders, "Choose folders", "", options));
 
     /// <summary>Asks for a destination path. The caller writes the file. Returns null on cancellation.</summary>
     /// <param name="suggestedName">Optional file name without a directory.</param>

@@ -7,7 +7,7 @@ internal enum BrowserCommand
 {
     Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19,
     Open = 100, Asset, Resize, Close, Send, Reload, Zoom, Back, Forward, Print, Inspect, Clear, History, Fatal, Finalizing,
-    Paint, Input, Cursor
+    Paint, Input, Cursor, Upload, FileAsset, AssetBodyRead, AssetBodyRelease, AssetMiddleware, AssetMiddlewareCancel
 }
 
 internal readonly record struct BrowserPacket(BrowserCommand Command, int WindowId, int Number, string Text, byte[] Data)
@@ -28,6 +28,18 @@ internal readonly record struct BrowserPacket(BrowserCommand Command, int Window
         var first = reader.ReadInt32();
         var second = reader.ReadInt32();
         CheckLengths(first, second);
+        if (command == BrowserCommand.Upload && second > BinaryAssets.MaxValue)
+            throw new InvalidDataException("Invalid Chromium upload length.");
+        if (command == BrowserCommand.FileAsset && second > 8192)
+            throw new InvalidDataException("Invalid Chromium asset request length.");
+        if (command is BrowserCommand.AssetBodyRead or BrowserCommand.AssetBodyRelease &&
+            (first > 32 || second != 0))
+            throw new InvalidDataException("Invalid Chromium file stream request length.");
+        if (command == BrowserCommand.AssetMiddleware &&
+            (first > 65536 + 34 + AssetMiddleware.HeaderLimit || second > AssetMiddleware.BodyLimit))
+            throw new InvalidDataException("Invalid Chromium middleware request length.");
+        if (command == BrowserCommand.AssetMiddlewareCancel && (first != 0 || second != 0))
+            throw new InvalidDataException("Invalid Chromium middleware cancellation.");
         var text = new byte[first];
         var data = new byte[second];
         reader.BaseStream.ReadExactly(text);

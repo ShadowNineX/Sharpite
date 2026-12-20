@@ -8,6 +8,7 @@ static int event(int id, int kind, const char *value, const char *source) {
 }
 
 static void asset(int id, const char *url, void *ctx, sp_reply_fn reply) {}
+static int reject_upload(int id, const char *url, void *ctx, sp_read_body_fn read) { return 0; }
 
 static gboolean inspect_dialog(gpointer data) {
   int kind = GPOINTER_TO_INT(data);
@@ -81,7 +82,7 @@ static void check_variant(GtkWidget *widget, const char *expected) {
 int main(void) {
   // Inspect GTK's actual decoration hint without launching the browser.
   g_setenv("GDK_BACKEND", "x11", TRUE);
-  assert(sp_chromium_mode() && sp_init(event, asset));
+  assert(sp_chromium_mode() && sp_init(event, asset, reject_upload));
   // Xvfb has no tray manager. Replacing the menu must still succeed.
   if (!gdk_selection_owner_get(gdk_atom_intern_static_string("_NET_SYSTEM_TRAY_S0"))) {
     assert(sp_tray("Test", "", "Open\nQuit") == SP_TRAY_PENDING);

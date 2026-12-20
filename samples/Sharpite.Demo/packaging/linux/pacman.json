@@ -1,0 +1,16 @@
+{
+  "package": "sharpite-demo",
+  "version": "1.0.0",
+  "name": "Sharpite Demo",
+  "executable": "Sharpite.Demo",
+  "license": "MIT",
+  "licenseFile": "../../../../LICENSE",
+  "description": "Sharpite desktop framework demo",
+  "homepage": "https://github.com/ShadowNineX/Sharpite",
+  "icon": "../../../../src/Sharpite.Build/sharpite.png",
+  "depends": ["ca-certificates", "gcc-libs", "glibc", "icu", "krb5", "openssl", "zlib"],
+  "schemes": ["sharpite-demo"],
+  "fileAssociations": [
+    { "name": "Sharpite Demo Document", "mimeType": "application/vnd.sharpite.demo", "extensions": ["spdoc"] }
+  ]
+}

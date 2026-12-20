@@ -28,6 +28,7 @@ public sealed partial class Window
     private bool changeQueued;
     private WindowState? lastState;
     private (int Width, int Height) minimum, maximum;
+    private WindowSizeConstraints? contentSizeLimits;
     private string? currentTitle;
 
     /// <summary>Occurs on the UI thread when the window state changes. Rapid changes are coalesced.</summary>
@@ -49,8 +50,12 @@ public sealed partial class Window
 
     internal void ApplyOptions()
     {
-        if (Options.Minimum != default) SetMinSize(Options.Minimum.Width, Options.Minimum.Height);
-        if (Options.Maximum != default) SetMaxSize(Options.Maximum.Width, Options.Maximum.Height);
+        if (Options.ContentSizeLimits is { } limits) ApplySizeConstraints(limits);
+        else
+        {
+            if (Options.Minimum != default) SetMinSize(Options.Minimum.Width, Options.Minimum.Height);
+            if (Options.Maximum != default) SetMaxSize(Options.Maximum.Width, Options.Maximum.Height);
+        }
         if (Options.Origin is { } position) SetPosition(position.X, position.Y);
         if (Options.Centered) Center();
         if (Options.Topmost) SetAlwaysOnTop(true);
@@ -157,11 +162,38 @@ public sealed partial class Window
     /// <summary>Sets the maximum logical size. Use zero for both dimensions to remove the limit.</summary>
     public void SetMaxSize(int width, int height) => SetLimit(false, width, height);
 
+    /// <summary>Replaces all size constraints on the content area. Each dimension is independent.</summary>
+    /// <param name="constraints">The limits in logical pixels, or null to remove all configured limits.</param>
+    public void SetSizeConstraints(WindowSizeConstraints? constraints = null)
+    {
+        var limits = constraints.GetValueOrDefault();
+        limits.Validate();
+        app.Dispatch(() => ApplySizeConstraints(limits));
+    }
+
+    private void ApplySizeConstraints(WindowSizeConstraints limits)
+    {
+        var accepted = Native.Windows ? WindowsHost.Find(Id)?.SetSizeConstraints(limits) == true
+            : !OperatingSystem.IsWindows() && Native.sp_set_size_constraints(Id, limits.MinWidth ?? 0,
+                limits.MinHeight ?? 0, limits.MaxWidth ?? 0, limits.MaxHeight ?? 0) != 0;
+        if (!accepted) throw new InvalidOperationException("Window size constraints are unavailable.");
+        contentSizeLimits = limits;
+        minimum = maximum = default;
+        QueueStateChange();
+    }
+
     private void SetLimit(bool min, int width, int height)
     {
         if ((width, height) != default) DesktopInput.Size(width, height);
         app.Dispatch(() =>
         {
+            if (contentSizeLimits is { } limits)
+            {
+                var next = limits.WithPair(min, width, height);
+                next.Validate();
+                ApplySizeConstraints(next);
+                return;
+            }
             var limit = (width, height);
             DesktopInput.Bounds(min ? limit : minimum, min ? maximum : limit);
             Control(min ? WindowControl.MinSize : WindowControl.MaxSize, width, height);
@@ -174,6 +206,32 @@ public sealed partial class Window
     public void SetPosition(int x, int y) => app.Dispatch(() => Control(WindowControl.Position, x, y));
     /// <summary>Requests centering on the current display.</summary>
     public void Center() => app.Dispatch(() => Control(WindowControl.Center));
+    /// <summary>Requests a work-area or tray-relative position on the UI thread.</summary>
+    /// <param name="anchor">The desired alignment with the display or the application's tray icon.</param>
+    /// <param name="constrain">Keep the window in the work area when its size permits.</param>
+    /// <returns>Whether the desktop accepted the request. Unavailable geometry or unsupported placement returns false.</returns>
+    public Task<bool> PlaceAsync(WindowAnchor anchor, bool constrain = true)
+    {
+        if (!Enum.IsDefined(anchor)) throw new ArgumentOutOfRangeException(nameof(anchor));
+        return app.OnUiAsync(() => Place(anchor, constrain));
+    }
+
+    private bool Place(WindowAnchor anchor, bool constrain)
+    {
+        if (!TryInspect(out var state) || state.Minimized != 0 || state.Maximized != 0 || state.Fullscreen != 0) return false;
+        bool accepted;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) accepted = WindowsWindow.Place(Id, anchor, constrain);
+        else if (OperatingSystem.IsWindows() || Native.sp_placement_geometry(Id, WindowPositioner.UsesTray(anchor) ? 1 : 0, out var geometry) == 0)
+            return false;
+        else
+        {
+            var (x, y) = WindowPositioner.Locate(anchor, geometry, constrain);
+            accepted = Native.sp_control(Id, WindowControl.Position, x, y, "") != 0;
+        }
+        if (accepted) QueueStateChange();
+        return accepted;
+    }
+
     /// <summary>Requests activation and keyboard focus.</summary>
     public void Focus() => app.Dispatch(() => Control(WindowControl.Focus));
     /// <summary>Requests placement above ordinary windows.</summary>

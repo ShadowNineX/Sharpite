@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Software Update</title>
+  <link rel="stylesheet" href="/updater.css">
+  <script src="/updater.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p id="app"></p>
+      <h1 id="heading">Checking for updates</h1>
+      <p id="status" role="status">Looking for a newer release.</p>
+    </header>
+    <section id="notes" aria-labelledby="notes-heading" hidden>
+      <h2 id="notes-heading">Release notes</h2>
+      <p id="changes" tabindex="0"></p>
+    </section>
+    <section id="transfer" hidden>
+      <label id="transfer-label" for="progress">Download progress</label>
+      <span id="bytes" aria-hidden="true"></span>
+      <progress id="progress" aria-describedby="transfer-label" max="1" value="0"></progress>
+    </section>
+    <footer>
+      <button id="secondary" type="button">Close</button>
+      <button id="primary" type="button" hidden>Download</button>
+    </footer>
+  </main>
+</body>
+</html>

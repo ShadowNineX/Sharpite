@@ -62,6 +62,14 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
         if (temporary) Remove();
     }
 
+    internal bool TryGetBounds(out RECT bounds)
+    {
+        bounds = default;
+        if (disposed || !registered || temporary) return false;
+        var id = new NOTIFYICONIDENTIFIER { cbSize = (uint)sizeof(NOTIFYICONIDENTIFIER), hWnd = data.hWnd, uID = data.uID };
+        return PInvoke.Shell_NotifyIconGetRect(in id, out bounds).Succeeded && bounds.right > bounds.left && bounds.bottom > bounds.top;
+    }
+
     internal NotificationResult Notify(string title, string body)
     {
         if (disposed || owner == 0) return NotificationResult.Unavailable;

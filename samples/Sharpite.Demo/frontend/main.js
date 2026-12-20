@@ -66,10 +66,55 @@ async function checkRoundTrip() {
       await greet("Demo", null) !== "Hello, Demo" || await greet("Demo", ".") !== "Hello, Demo.")
     throw new Error("Optional binding arguments did not round trip");
   if (current.name !== "main" || current.width <= 0 || current.height <= 0) throw new Error("Missing window state");
+  const chunks = [];
+  for await (const chunk of demoService.readChunks()) chunks.push(chunk);
+  if (chunks.join(",") !== "chunk,complete") throw new Error("Stream chunks were missing or out of order");
+  for await (const chunk of demoService.readChunks(null)) {
+    if (chunk !== null) throw new Error("Stream did not preserve the null argument");
+    break;
+  }
+  const failingStream = demoService.readChunks("fail");
+  if ((await failingStream.next()).value !== "fail") throw new Error("Missing initial stream chunk");
+  try {
+    await failingStream.next();
+    throw new Error("Expected a declared stream error");
+  } catch (error) {
+    if (!(error instanceof GreetingError) || error.code !== "name_required" || error.details !== "name") throw error;
+  }
   const displays = await desktop.screen.getDisplays();
   if (!displays.some(d => d.bounds.width > 0 && d.scalePercent > 0)) throw new Error("Missing display");
   const info = await desktop.app.getInfo();
   if (!info.platform || info.id !== "org.sharpite.demo") throw new Error("Missing application identity");
+  const rawLength = info.platform === "macos" || location.hostname === "127.0.0.1" ? 1024 : 600 * 1024;
+  const raw = await demoService.readBytes(rawLength);
+  if (!(raw instanceof ArrayBuffer) || raw.byteLength !== rawLength || new Uint8Array(raw).some((value, i) => value !== i % 251))
+    throw new Error("Binary reply did not preserve the payload");
+  const padded = new Uint8Array(rawLength + 2);
+  padded.set(new Uint8Array(raw), 1);
+  if (!await demoService.checkBytes(rawLength, padded.subarray(1, -1)) ||
+      !await demoService.checkBytes(0, new ArrayBuffer(0)))
+    throw new Error("Binary upload did not preserve the byte view");
+  const echoed = [];
+  for await (const chunk of demoService.echoByteChunks(raw.slice(0, 257))) {
+    if (!(chunk instanceof ArrayBuffer) || new Uint8Array(chunk).some((value, i) => value !== i % 251))
+      throw new Error("Binary stream did not preserve the uploaded payload");
+    echoed.push(chunk.byteLength);
+  }
+  if (echoed.join(",") !== "0,257") throw new Error("Unexpected uploaded stream chunk sizes");
+  const rawChunks = [];
+  for await (const chunk of demoService.readByteChunks()) {
+    if (!(chunk instanceof ArrayBuffer) || new Uint8Array(chunk).some((value, i) => value !== i % 251))
+      throw new Error("Binary stream did not preserve its payload");
+    rawChunks.push(chunk.byteLength);
+  }
+  if (rawChunks.join(",") !== "0,257") throw new Error("Unexpected binary stream chunk sizes");
+  const os = await desktop.os.getInfo();
+  const windows = info.platform === "windows";
+  if (os.platform !== info.platform || !os.version || !os.architecture ||
+      (os.locale !== null && typeof os.locale !== "string") || os.family !== (windows ? "windows" : "unix") ||
+      os.newLine !== (windows ? "\r\n" : "\n") || os.executableExtension !== (windows ? "exe" : ""))
+    throw new Error("Incorrect operating system details");
+  await expectDenied(desktop.os.getHostName());
   if (!(await desktop.files.acceptsDrops())) throw new Error("File drops were not enabled");
   if (!["light", "dark", "unknown"].includes(await desktop.theme.get())) throw new Error("Invalid theme");
   if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
@@ -85,6 +130,24 @@ async function checkRoundTrip() {
   }
   const args = await desktop.activation.getInitialArguments();
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
+  if (args.includes("--test-size-constraints")) await checkSizeConstraints(info.platform);
+  if (args.includes("--test-packaged-activation") &&
+      !(await desktop.activation.getInitialDeepLinks()).includes("sharpite-demo://open/package"))
+    throw new Error("Missing packaged launch link");
+  if (args.includes("--test-file-activation")) {
+    const matches = path => path.split(/[/\\]/).pop() === 'Open with spaces #1.spdoc';
+    if (!(await desktop.activation.getInitialFiles()).some(matches)) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { unsubscribe(); reject(new Error('Missing opened document')); }, 5000);
+        const unsubscribe = desktop.activation.onFileOpened(path => {
+          if (!matches(path)) return;
+          clearTimeout(timer);
+          unsubscribe();
+          resolve();
+        });
+      });
+    }
+  }
   if (args.includes("--test-shell")) {
     await desktop.taskbar.setIndeterminateProgress();
     await desktop.taskbar.setProgress(-1);
@@ -146,6 +209,37 @@ async function checkRoundTrip() {
   const selected = await demoService.readSelection();
   await completeSmokeTest([greeting.textContent, lastSource, selected].join("|"));
 }
+async function checkSizeConstraints(platform) {
+  const state = await desktop.window.getState();
+  const xFrame = platform === "windows" ? state.width - innerWidth : 0;
+  const yFrame = platform === "windows" ? state.height - innerHeight : 0;
+  async function check(width, height) {
+    const deadline = performance.now() + 3000;
+    let current;
+    do {
+      current = await desktop.window.getState();
+      if (Math.abs(current.width - xFrame - width) <= 2 && Math.abs(current.height - yFrame - height) <= 2) return;
+      await new Promise(resolve => setTimeout(resolve, 16));
+    } while (performance.now() < deadline);
+    throw new Error(`Expected content ${width} × ${height} but got ${current.width - xFrame} × ${current.height - yFrame}`);
+  }
+  await check(800, state.height - yFrame);
+  await desktop.window.setSizeConstraints({ minWidth: 550, maxHeight: 460 });
+  await desktop.window.setSize(380 + xFrame, 550 + yFrame);
+  await check(550, 460);
+  const rejected = await desktop.window.setSizeConstraints({ minHeight: 500, maxHeight: 400 })
+    .then(() => false, error => error.message === "call_failed");
+  if (!rejected) throw new Error("Invalid size constraints were accepted");
+  await desktop.window.setSize(380 + xFrame, 550 + yFrame);
+  await check(550, 460);
+  await desktop.window.setSizeConstraints({ maxWidth: 640 });
+  await desktop.window.setSize(900 + xFrame, 620 + yFrame);
+  await check(640, 620);
+  await desktop.window.setSizeConstraints(null);
+  await desktop.window.setSize(900 + xFrame, 620 + yFrame);
+  await check(900, 620);
+  console.log("Sharpite independent size constraints passed");
+}
 async function checkViewer() {
   const { windows } = desktop;
   const channel = new BroadcastChannel("sharpite-viewer-check");
@@ -178,6 +272,7 @@ async function expectDenied(promise) {
 if (location.search !== "?transient" && await isSmokeTest()) {
   if (location.search === "?preview") {
     await expectDenied(desktop.window.getState());
+    await expectDenied(desktop.window.setSizeConstraints({ minWidth: 600 }));
     await expectDenied(desktop.app.hide());
     await checkViewer();
     await completeSmokeTest("preview");

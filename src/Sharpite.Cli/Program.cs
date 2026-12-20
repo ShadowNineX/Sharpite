@@ -10,7 +10,9 @@ internal static class Program
         {
             var processes = new ProcessRunner(Environment.GetEnvironmentVariable("PATH"));
             var cli = new CommandLine(
-                new ProjectCommands(processes), new Packaging(processes), new DevelopmentSession(processes));
+                new ProjectCommands(processes), new Packaging(processes), new DevelopmentSession(processes),
+                new DebianBundle(processes), new RpmBundle(processes), new MacBundle(processes), new AppImageBundle(processes),
+                new PacmanBundle(processes));
             return await cli.RunAsync(args, stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }

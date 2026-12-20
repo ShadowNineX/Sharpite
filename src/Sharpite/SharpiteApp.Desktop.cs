@@ -23,6 +23,16 @@ public sealed partial class SharpiteApp
     /// <summary>Replaces the system clipboard contents with text.</summary>
     public Task WriteClipboardTextAsync(string text) => DispatchAsync(() => WriteClipboard(DesktopInput.Text(text)));
 
+    /// <summary>Replaces the clipboard with an HTML fragment and a plain-text fallback.</summary>
+    /// <param name="html">The HTML fragment that a rich-text target can paste.</param>
+    /// <param name="plainText">Text for plain-text targets. Defaults to the HTML source.</param>
+    public Task WriteClipboardHtmlAsync(string html, string? plainText = null) =>
+        DispatchAsync(() => WriteClipboardHtml(html, plainText));
+
+    /// <summary>Replaces the system clipboard with text marked as sensitive for clipboard managers.</summary>
+    /// <remarks>Any app with clipboard access can still paste the text.</remarks>
+    public Task WriteSensitiveClipboardTextAsync(string text) => DispatchAsync(() => WriteSensitiveClipboardText(text));
+
     /// <summary>Clears the system clipboard.</summary>
     public Task ClearClipboardAsync() => DispatchAsync(() => WriteClipboard(null));
 
@@ -31,6 +41,20 @@ public sealed partial class SharpiteApp
         if (OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600)) WindowsClipboard.Write(text);
         else if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         else if (Native.sp_clipboard_write(text) == 0) throw new InvalidOperationException("The clipboard is unavailable.");
+    }
+
+    internal static void WriteClipboardHtml(string html, string? plainText) =>
+        WriteClipboardFormats(plainText ?? html, DesktopInput.ClipboardText(html), sensitive: false);
+
+    internal static void WriteSensitiveClipboardText(string text) => WriteClipboardFormats(text, null, sensitive: true);
+
+    private static void WriteClipboardFormats(string text, string? html, bool sensitive)
+    {
+        DesktopInput.ClipboardText(text);
+        if (OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600)) WindowsClipboard.WriteFormats(text, html, sensitive);
+        else if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+        else if (Native.sp_clipboard_write_formats(text, html, sensitive ? 1 : 0) == 0)
+            throw new InvalidOperationException("The clipboard is unavailable.");
     }
 
     /// <summary>Opens an HTTP or HTTPS address in the user's default browser.</summary>

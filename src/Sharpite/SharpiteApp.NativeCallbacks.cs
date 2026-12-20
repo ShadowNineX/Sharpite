@@ -4,8 +4,20 @@ using System.Text;
 
 namespace Sharpite;
 
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAssetStream
+{
+    internal nint Context;
+    internal long Length;
+    internal delegate* unmanaged<nint, long, byte*, int, int> Read;
+    internal delegate* unmanaged<nint, void> Close;
+    internal delegate* unmanaged<nint, void> Cancel;
+}
+
 public sealed partial class SharpiteApp
 {
+    internal bool SupportsBinaryUploads { get; private set; }
+
     internal static int WindowsEvent(int id, int kind, string value)
     {
         try { return current?.HandleEvent(id, kind, value, "") ?? 0; }
@@ -21,10 +33,54 @@ public sealed partial class SharpiteApp
     {
         internal static int Initialize(bool chromium)
         {
-            if (!OperatingSystem.IsWindows()) return Native.sp_init(&OnEvent, &OnAsset);
+            if (!OperatingSystem.IsWindows()) return Native.sp_init(&OnEvent, &OnAsset, &OnUpload);
             if (!Native.Windows) throw new PlatformNotSupportedException("Windows 10 version 1607 or later is required.");
-            if (!chromium && Native.sp_init(&OnEvent, &OnAsset) == 0) return 0;
+            if (!chromium && Native.sp_init(&OnEvent, &OnAsset, &OnUpload) == 0) return 0;
             return WindowsHost.Initialize(chromium);
+        }
+
+        internal static void InitializeAssetMiddleware(bool middleware, IEnumerable<string> names)
+        {
+            var schemes = string.Join('\n', names);
+            bool enabled = middleware || schemes.Length > 0;
+            Native.sp_asset_middleware(enabled ? &OnAssetRequest : null, enabled ? &OnCancelAssetRequest : null,
+                middleware ? 1 : 0, schemes);
+        }
+
+        [UnmanagedCallersOnly]
+        private static void OnAssetRequest(int id, int ticket, byte* url, byte* method, byte* headers, byte* body, int length)
+        {
+            try
+            {
+                if (length is < 0 or > AssetMiddleware.BodyLimit)
+                {
+                    CompleteAssetRequest(id, ticket, AssetStatus(413));
+                    return;
+                }
+                current!.BeginAssetRequest(id, ticket, Marshal.PtrToStringUTF8((nint)url) ?? "",
+                    Marshal.PtrToStringUTF8((nint)method) ?? "", Marshal.PtrToStringUTF8((nint)headers) ?? "",
+                    new ReadOnlySpan<byte>(body, length).ToArray(), asset => CompleteAssetRequest(id, ticket, asset));
+            }
+            catch (Exception ex)
+            {
+                CompleteAssetRequest(id, ticket, AssetStatus(500));
+                Console.Error.WriteLine($"Sharpite asset request failed ({ex.GetType().Name}).");
+            }
+        }
+
+        [UnmanagedCallersOnly]
+        private static void OnCancelAssetRequest(int id, int ticket) => current?.CancelAssetRequest(id, ticket);
+
+        private static void CompleteAssetRequest(int id, int ticket, Asset asset)
+        {
+            fixed (byte* mime = Encoding.UTF8.GetBytes(asset.Mime + "\0"))
+            fixed (byte* headers = Encoding.UTF8.GetBytes(asset.Headers + "\0"))
+            fixed (byte* body = asset.Bytes)
+            {
+                var stream = HoldAssetBody(asset.Body);
+                Native.sp_asset_complete(id, ticket, asset.Status, mime, headers, body, asset.Bytes.Length,
+                    stream.Context == 0 ? null : &stream);
+            }
         }
 
         internal static void SetAppIcon()
@@ -59,20 +115,72 @@ public sealed partial class SharpiteApp
         }
 
         [UnmanagedCallersOnly]
-        private static void OnAsset(int id, byte* url, nint context,
-            delegate* unmanaged<nint, int, byte*, byte*, int, void> reply)
+        private static void OnAsset(int id, byte* url, byte* method, byte* range, byte* origin, nint context,
+            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void> reply)
         {
             var result = Asset.Missing;
             try
             {
                 if (current!.windows.TryGetValue(id, out var window) &&
                     Uri.TryCreate(Marshal.PtrToStringUTF8((nint)url), UriKind.Absolute, out var uri))
-                    result = window.Serve(current.Assets, uri);
+                    result = FileAssets.Matches(uri)
+                        ? window.ServeFileAsset(uri, Marshal.PtrToStringUTF8((nint)method) ?? "",
+                            Marshal.PtrToStringUTF8((nint)range), Marshal.PtrToStringUTF8((nint)origin))
+                        : window.Serve(current.Assets, uri);
             }
             catch (Exception error) { Console.Error.WriteLine($"Sharpite asset failed: {error.Message}"); }
             fixed (byte* mime = Encoding.UTF8.GetBytes(result.Mime + "\0"))
+            fixed (byte* headers = result.Headers is null ? null : Encoding.UTF8.GetBytes(result.Headers + "\0"))
             fixed (byte* bytes = result.Bytes)
-                reply(context, result.Status, mime, bytes, result.Bytes.Length);
+            {
+                var stream = HoldAssetBody(result.Body);
+                reply(context, result.Status, mime, headers, bytes, result.Bytes.Length,
+                    stream.Context == 0 ? null : &stream);
+            }
+        }
+
+        private static NativeAssetStream HoldAssetBody(AssetBody? body) => body is null ? default : new()
+        {
+            Context = GCHandle.ToIntPtr(GCHandle.Alloc(body)),
+            Length = body.Length,
+            Read = &ReadAssetBody,
+            Close = &CloseAssetBody,
+            Cancel = body is HttpAssetBody ? &CancelAssetBody : null
+        };
+
+        [UnmanagedCallersOnly]
+        private static int ReadAssetBody(nint context, long offset, byte* buffer, int length) =>
+            ((AssetBody)GCHandle.FromIntPtr(context).Target!).Read(offset, new Span<byte>(buffer, length));
+
+        [UnmanagedCallersOnly]
+        private static void CancelAssetBody(nint context) =>
+            ((AssetBody)GCHandle.FromIntPtr(context).Target!).Dispose();
+
+        [UnmanagedCallersOnly]
+        private static void CloseAssetBody(nint context)
+        {
+            var handle = GCHandle.FromIntPtr(context);
+            ((AssetBody)handle.Target!).Dispose();
+            handle.Free();
+        }
+
+        [UnmanagedCallersOnly]
+        private static int OnUpload(int id, byte* url, nint context, delegate* unmanaged<nint, byte*, int, int> read)
+        {
+            try
+            {
+                if (current!.windows.TryGetValue(id, out var window) &&
+                    Uri.TryCreate(Marshal.PtrToStringUTF8((nint)url), UriKind.Absolute, out var uri) &&
+                    window.AcceptBinaryUpload(uri, length =>
+                    {
+                        var bytes = new byte[length];
+                        fixed (byte* data = bytes)
+                            return read(context, data, length) == 1 ? bytes : null;
+                    }))
+                    return 1;
+            }
+            catch (Exception error) { Console.Error.WriteLine($"Sharpite upload failed ({error.GetType().Name})."); }
+            return 0;
         }
     }
 }

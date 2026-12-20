@@ -5,11 +5,15 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sharpite</ToolCommandName>
     <Title>Sharpite CLI</Title>
-    <Description>Run a Sharpite desktop app with file watching and Vite HMR, generate TypeScript bindings and diagnose project prerequisites.</Description>
+    <Description>Run a Sharpite desktop app with file watching and Vite HMR, generate bindings, diagnose prerequisites and bundle published applications.</Description>
     <PackageTags>$(PackageTags);dotnet-tool;cli;vite</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
     <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
+    <Compile Include="../Sharpite/DevelopmentRestart.cs" Link="DevelopmentRestart.cs" />
+    <Compile Include="../Sharpite/AssociationExtension.cs" Link="AssociationExtension.cs" />
+    <Compile Include="../Sharpite/UpdateManifest.cs" Link="UpdateManifest.cs" />
+    <Compile Include="../Sharpite/MacMachO.cs" Link="MacMachO.cs" />
   </ItemGroup>
 </Project>

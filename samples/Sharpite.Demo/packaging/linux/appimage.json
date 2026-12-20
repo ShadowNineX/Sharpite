@@ -1,0 +1,11 @@
+{
+  "package": "sharpite-demo",
+  "version": "1.0.0",
+  "name": "Sharpite Demo",
+  "executable": "Sharpite.Demo",
+  "icon": "../../../../src/Sharpite.Build/sharpite.png",
+  "schemes": ["sharpite-demo"],
+  "fileAssociations": [
+    { "name": "Sharpite Demo Document", "mimeType": "application/vnd.sharpite.demo", "extensions": ["spdoc"] }
+  ]
+}

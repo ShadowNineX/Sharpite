@@ -4,6 +4,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_parser.h"
+#include "include/cef_permission_handler.h"
 #include "include/cef_task.h"
 
 #include <charconv>
@@ -20,6 +21,7 @@ namespace {
 std::map<int, CefRefPtr<CefBrowser>> browsers;
 std::map<int, CefRefPtr<wayland::Surface>> surfaces;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
+std::map<std::string, CefRefPtr<CefRequestContext>> development_profiles;
 std::string cache_root;
 bool stopping = false;
 std::map<int, std::vector<wire::Frame>> opening;
@@ -31,6 +33,7 @@ class Inspector final : public CefClient {
 };
 
 constexpr char local_origin[] = "https://sharpite.localhost/";
+constexpr char resource_host_suffix[] = ".sharpite-resource.localhost";
 
 #if defined(OS_WIN)
 std::set<int> closing;
@@ -55,21 +58,37 @@ std::string WithoutFragment(const CefString& url) {
 }
 
 class Client final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
-                     public CefRequestHandler, public CefResourceRequestHandler {
+                     public CefRequestHandler, public CefResourceRequestHandler, public CefPermissionHandler {
  public:
   Client(int id, CefRefPtr<CefDictionaryValue> options, uintptr_t parent, CefRefPtr<wayland::Surface> surface)
-    : id_(id), parent_(parent), surface_(surface), remote_(options->GetBool("remote")), origin_(Origin(options->GetString("url"))),
-      allowed_(renderer::Origins(options)), entry_(WithoutFragment(options->GetString("url"))) {}
+    : id_(id), parent_(parent), surface_(surface), remote_(options->GetBool("remote")),
+      middleware_(options->GetBool("assetMiddleware")), origin_(Origin(options->GetString("url"))),
+      allowed_(renderer::Origins(options)), resources_(renderer::Origins(options, "resourceOrigins")),
+      entry_(WithoutFragment(options->GetString("url"))),
+      vite_middleware_(options->GetBool("viteAssetMiddleware") && middleware_ && !remote_ &&
+                       origin_ == local_origin && allowed_.contains(local_origin)) {}
 
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return surface_.get(); }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return surface_.get(); }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return vite_middleware_ ? this : nullptr; }
+
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString& requesting_origin,
+                              uint32_t permissions, CefRefPtr<CefPermissionPromptCallback> callback) override {
+    // Vite HMR opens a socket to its loopback listener from the synthetic app origin.
+    // Keep this grant in the transient development context and require the app origin.
+    if (!vite_middleware_ || permissions != CEF_PERMISSION_TYPE_LOOPBACK_NETWORK ||
+        Origin(requesting_origin) != local_origin) return false;
+    callback->Continue(CEF_PERMISSION_RESULT_ACCEPT);
+    return true;
+  }
 
   bool Allowed(const CefString& url) const {
     CefURLParts parts;
-    if (!CefParseURL(url, parts)) return false;
+    if (assets::IsUpload(url.ToString()) || !CefParseURL(url, parts) ||
+        Origin(url) == assets::file_origin) return false;
     if (!remote_) {
       // Local viewers have no bridge origins. Only the initial HTML document
       // and its hash routes may navigate, including on the Vite dev server.
@@ -77,7 +96,8 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
       return !allowed_.empty() || WithoutFragment(url) == entry_;
     }
     return CefString(&parts.scheme) == "https" && !CefString(&parts.host).empty() &&
-           CefString(&parts.host) != "sharpite.localhost";
+           CefString(&parts.host) != "sharpite.localhost" &&
+           !CefString(&parts.host).ToString().ends_with(resource_host_suffix);
   }
 
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
@@ -93,10 +113,15 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
       bool navigation, bool download, const CefString&, bool& disable_default) override {
+    auto origin = Origin(request->GetURL());
+    if ((navigation || download) && (assets::IsUpload(request->GetURL().ToString()) || origin == assets::file_origin)) {
+      disable_default = true;
+      return nullptr;
+    }
     // Intercept the reserved host before DNS. Reject redirected top-level
     // navigations that would escape a local app's origin as well.
     if (download || (navigation && !Allowed(request->GetURL())) ||
-        Origin(request->GetURL()) == local_origin) {
+        origin == local_origin || origin == assets::file_origin || resources_.contains(origin)) {
       disable_default = true;
       return this;
     }
@@ -105,8 +130,13 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
 
   CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser>,
       CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request) override {
-    if (remote_ || origin_ != local_origin || Origin(request->GetURL()) != local_origin ||
-        request->GetMethod() != "GET") return nullptr;
+    const auto url = request->GetURL().ToString();
+    const auto origin = Origin(url);
+    if (!remote_ && origin == assets::file_origin) return new assets::Resource(id_, true);
+    if (!remote_ && !allowed_.empty() && resources_.contains(origin)) return new assets::Resource(id_, false, true);
+    if (remote_ || origin_ != local_origin || origin != local_origin) return nullptr;
+    if (middleware_ && !assets::IsBinary(url)) return new assets::Resource(id_, false, true);
+    if (request->GetMethod() != (assets::IsUpload(url) ? "POST" : "GET")) return nullptr;
     return new assets::Resource(id_);
   }
 
@@ -162,8 +192,8 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
       }
     }
 #endif
-    // Version 3 adds native Wayland frame and input transport.
-    wire::Emit(wire::Open, id_, "sharpite-browser/3");
+    // Version 9 permits streamed middleware responses with an unknown length.
+    wire::Emit(wire::Open, id_, "sharpite-browser/9");
     auto pending = opening.extract(id_);
     if (stopping) {
       browser->GetHost()->CloseBrowser(true);
@@ -198,9 +228,12 @@ class Client final : public CefClient, public CefLifeSpanHandler, public CefLoad
   const uintptr_t parent_;
   const CefRefPtr<wayland::Surface> surface_;
   const bool remote_;
+  const bool middleware_;
   const std::string origin_;
   const std::set<std::string> allowed_;
+  const std::set<std::string> resources_;
   const std::string entry_;
+  const bool vite_middleware_;
   IMPLEMENT_REFCOUNTING(Client);
 };
 
@@ -245,10 +278,11 @@ void Create(const wire::Frame& frame) {
   extra->SetList("origins", options->GetList("origins")->Copy());
   const auto url = options->GetString("url");
   const std::string key = options->GetString("profile");
-  auto& profile = profiles[key];
+  const bool development = options->GetBool("viteAssetMiddleware");
+  auto& profile = (development ? development_profiles : profiles)[key];
   if (!profile) {
     CefRequestContextSettings settings;
-    if (!key.empty()) CefString(&settings.cache_path) = cache_root + "/" + key;
+    if (!development && !key.empty()) CefString(&settings.cache_path) = cache_root + "/" + key;
     profile = CefRequestContext::CreateContext(settings, nullptr);
   }
   CefBrowserSettings settings;
@@ -361,10 +395,21 @@ class Command final : public CefTask {
   IMPLEMENT_REFCOUNTING(Command);
 };
 
+class AssetReadReply final : public CefTask {
+ public:
+  explicit AssetReadReply(wire::Frame frame) : frame_(std::move(frame)) {}
+  void Execute() override { assets::Resource::CompleteRead(std::move(frame_)); }
+ private:
+  wire::Frame frame_;
+  IMPLEMENT_REFCOUNTING(AssetReadReply);
+};
+
 void Receive() {
   wire::Frame frame{};
   while (wire::ReadFrame(frame)) {
-    if (frame.kind == wire::Asset) assets::Resource::Complete(std::move(frame));
+    if (frame.kind == wire::Asset || frame.kind == wire::FileAsset || frame.kind == wire::AssetMiddleware)
+      assets::Resource::Complete(std::move(frame));
+    else if (frame.kind == wire::AssetBodyRead) CefPostTask(TID_IO, new AssetReadReply(std::move(frame)));
     else {
       const bool input = frame.kind == wire::Input;
       if (input) input_slots.acquire();
@@ -414,6 +459,7 @@ int RunBrowser(const CefMainArgs& args, void* sandbox_info, const std::string& d
   CefRunMessageLoop();
   reader.join();
   profiles.clear();
+  development_profiles.clear();
   // Only an orderly shutdown with no remaining windows may use the CEF cleanup budget.
   if (stopping && browsers.empty() && opening.empty()) wire::Emit(wire::Finalizing, 0);
   CefShutdown();

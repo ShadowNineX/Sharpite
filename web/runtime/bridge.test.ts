@@ -9,6 +9,8 @@ describe('TypeBox host protocol', () => {
   it.each([
     { ...call, kind: 'reply', data: null },
     { ...call, kind: 'reply', error: 'forbidden' },
+    { ...call, kind: 'stream-item', sequence: 1, data: null },
+    { ...call, kind: 'reply', binary: 'asset', data: 'a'.repeat(32) },
     { ...call, kind: 'request', data: { query: 'hello' } },
     { ...call, kind: 'event', id: 0, data: [1, 2] },
     { ...call, kind: 'razor', id: 0, name: '', data: 'ipc' },
@@ -27,6 +29,10 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'reply', error: 'binding_error', data: { type: 'MissingFiles', message: 'Bad' } },
     { ...call, kind: 'reply', error: 'binding_error', data: { type: 'MissingFiles', code: 'bad', message: 'Bad', stack: 'private' } },
     { ...call, kind: 'reply', id: '1', data: true },
+    { ...call, kind: 'stream-item', data: 'missing sequence' },
+    { ...call, kind: 'stream-item', sequence: 0, data: 'invalid sequence' },
+    { ...call, kind: 'reply', binary: 'asset', data: 'https://other.invalid/' },
+    { ...call, kind: 'stream-item', sequence: 1, binary: 'asset', data: 4 },
     { ...call, kind: 'request', id: 0, data: {} },
     { ...call, kind: 'request', id: 1.5, data: {} },
     { ...call, kind: 'request', id: Number.MAX_SAFE_INTEGER + 1, data: {} },
@@ -50,21 +56,25 @@ describe('TypeBox host protocol', () => {
 // Exercise the exact classic script embedded in the .NET assembly without a DOM dependency.
 const bundle = readFileSync(new URL('../dist/runtime/bridge.js', import.meta.url), 'utf8');
 
-function createBridge(razor = false) {
+function createBridge(razor = false, uploads = false) {
   const postMessage = vi.fn<(text: string) => void>();
+  const fetchBinary = vi.fn<typeof fetch>();
   const window = { chrome: { webview: { postMessage } }, get top() { return this; } };
   const reload = vi.fn();
   let pageShow!: (event: { persisted: boolean }) => void;
   const context = {
-    window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder,
+    window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, URL, AbortController, DOMException, atob, btoa,
+    ArrayBuffer, Uint8Array, fetch: fetchBinary,
     addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
-    location: { reload },
+    location: { reload, href: 'https://sharpite.localhost/index.html' },
     SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: razor, SHARPITE_BORDERLESS: false,
+    SHARPITE_RAW_UPLOAD: uploads, SHARPITE_MESSAGE_PORT: false,
   };
   runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
   const bridge = context as typeof context & {
     __sharpite: {
-      invoke(name: string, args: unknown[]): Promise<unknown>;
+      invoke(name: string, args: unknown[], binaryIndex?: number, signal?: AbortSignal): Promise<unknown>;
+      stream(name: string, args: unknown[], rethrow?: (error: unknown) => never, binaryIndex?: number): AsyncIterableIterator<unknown, void>;
       isBindingError(error: unknown): boolean;
       on(name: string, handler: () => void): () => void;
       once(name: string, handler: (data: unknown) => void): () => void;
@@ -75,8 +85,52 @@ function createBridge(razor = false) {
   const result = bridge.__sharpite.invoke('greet', ['Ada']);
   const invocation = JSON.parse(postMessage.mock.lastCall![0]);
   const reply = { name: invocation.name, id: invocation.id, documentId: invocation.documentId, kind: 'reply' };
-  return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload };
+  return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload, fetchBinary };
 }
+
+it('queues startup calls until the native main-frame port is transferred', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const start = vi.fn();
+  const reload = vi.fn();
+  let connect: ((event: object) => void) | undefined;
+  let receive!: (event: { data: string }) => void;
+  let pageShow!: (event: { persisted: boolean }) => void;
+  const port = { postMessage, start, addEventListener(_: string, handler: typeof receive) { receive = handler; } };
+  const window = {
+    get top() { return this; },
+    addEventListener(_: string, handler: typeof connect) { connect = handler; },
+    removeEventListener(_: string, handler: typeof connect) { if (connect === handler) connect = undefined; }
+  };
+  const context = {
+    window, crypto, setTimeout, clearTimeout, Uint32Array, TextEncoder, TextDecoder, location: { reload },
+    addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
+    SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+    SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: true,
+  };
+  runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
+  const bridge = context as typeof context & {
+    __sharpite: { invoke(name: string, args: unknown[]): Promise<unknown> };
+  };
+  const result = bridge.__sharpite.invoke('greet', ['Ada']);
+  const transfer = { isTrusted: true, data: 'sharpite:port:%%secret%%', ports: [port] };
+  connect!({ ...transfer, isTrusted: false });
+  connect!({ ...transfer, data: 'sharpite:port:other' });
+  connect!({ ...transfer, ports: [] });
+  expect(postMessage).not.toHaveBeenCalled();
+  connect!(transfer);
+  expect(connect).toBeUndefined();
+  expect(start).toHaveBeenCalledOnce();
+  const [hello, invocation] = postMessage.mock.calls.map(([text]) => JSON.parse(text));
+  expect(hello).toMatchObject({ kind: 'hello', documentId: invocation.documentId });
+  expect(invocation).toMatchObject({ kind: 'invoke', name: 'greet', data: ['Ada'] });
+  expect(bridge).not.toHaveProperty('__sharpiteReceive');
+  receive({ data: JSON.stringify({
+    kind: 'reply', name: invocation.name, id: invocation.id, documentId: invocation.documentId, data: 'Hello, Ada'
+  }) });
+  await expect(result).resolves.toBe('Hello, Ada');
+  pageShow({ persisted: true });
+  expect(reload).toHaveBeenCalledOnce();
+});
 
 it('distinguishes skipped parameters from explicit nulls on the wire', async () => {
   const { client, postMessage, receive, reply, result } = createBridge();
@@ -97,6 +151,218 @@ it('distinguishes skipped parameters from explicit nulls on the wire', async () 
   }
 });
 
+it('keeps an update download active beyond the ordinary deadline and cancels it on abort', async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, postMessage, receive, reply, result } = createBridge();
+    receive(JSON.stringify({ ...reply, data: 'hello' }));
+    await result;
+    postMessage.mockClear();
+    const controller = new AbortController();
+    const route = 'desktop:updater.download';
+    const pending = client.invoke(route, ['release'], undefined, controller.signal);
+    const invocation = JSON.parse(postMessage.mock.lastCall![0]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({
+      kind: 'cancel', name: route, id: invocation.id,
+    });
+    await expect(client.invoke(route, ['release'], undefined, controller.signal))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(postMessage).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('pulls stream items lazily and ignores other documents, routes and sequence numbers', async () => {
+  const { client, postMessage, receive, reply, result } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  postMessage.mockClear();
+  const stream = client.stream('read', [undefined, null]);
+  expect(postMessage).not.toHaveBeenCalled();
+  const first = stream.next();
+  const start = JSON.parse(postMessage.mock.lastCall![0]);
+  expect(start).toMatchObject({ kind: 'stream', name: 'read', data: [null, null], omitted: '10' });
+  await expect(stream.next()).rejects.toThrow('stream_busy');
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  const route = { documentId: start.documentId, name: start.name, id: start.id };
+  const item = { ...route, kind: 'stream-item', sequence: 1, data: null };
+  for (const other of [{ documentId: 'stale' }, { name: 'other' }, { id: start.id + 1 }, { sequence: 2 }]) {
+    receive(JSON.stringify({ ...item, ...other, data: 'unexpected' }));
+  }
+  receive(JSON.stringify(item));
+  await expect(first).resolves.toEqual({ done: false, value: null });
+  expect(postMessage).toHaveBeenCalledTimes(1);
+  const second = stream.next();
+  expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ ...route, kind: 'stream-next', sequence: 2 });
+  receive(JSON.stringify(item));
+  receive(JSON.stringify({ ...item, sequence: 2, data: 'second' }));
+  await expect(second).resolves.toEqual({ done: false, value: 'second' });
+  const end = stream.next();
+  receive(JSON.stringify({ ...route, kind: 'reply', data: null }));
+  await expect(end).resolves.toEqual({ done: true, value: undefined });
+  await expect(stream.next()).resolves.toEqual({ done: true, value: undefined });
+  expect(postMessage).toHaveBeenCalledTimes(3);
+});
+
+it('settles an outstanding stream read immediately when iteration is cancelled', async () => {
+  const { client, postMessage, receive, reply, result } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  const stream = client.stream('read', []);
+  const first = stream.next();
+  const { documentId, name, id } = JSON.parse(postMessage.mock.lastCall![0]);
+  const route = { documentId, name, id };
+  await expect(stream.return!()).resolves.toEqual({ done: true, value: undefined });
+  expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ ...route, kind: 'cancel' });
+  receive(JSON.stringify({ ...route, kind: 'stream-item', sequence: 1, data: 'late' }));
+  await expect(first).resolves.toEqual({ done: true, value: undefined });
+  await expect(stream.next()).resolves.toEqual({ done: true, value: undefined });
+});
+
+it('reports stream errors received while idle and retires iterators on page restoration', async () => {
+  const { client, postMessage, receive, reply, result, pageShow } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  const stream = client.stream('read', []);
+  const pending = stream.next();
+  const { documentId, name, id } = JSON.parse(postMessage.mock.lastCall![0]);
+  const route = { documentId, name, id };
+  receive(JSON.stringify({ ...route, kind: 'stream-item', sequence: 1, data: 'first' }));
+  await expect(pending).resolves.toEqual({ done: false, value: 'first' });
+  receive(JSON.stringify({ ...route, kind: 'reply', error: 'cancelled' }));
+  await expect(stream.next()).rejects.toThrow('cancelled');
+  await expect(stream.next()).resolves.toEqual({ done: true, value: undefined });
+
+  const running = client.stream('read', []).next();
+  const unopened = client.stream('read', []);
+  pageShow({ persisted: true });
+  await expect(running).rejects.toThrow('document_replaced');
+  await expect(unopened.next()).rejects.toThrow('document_replaced');
+});
+
+it('sends one cancellation when a stream item exceeds the read deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, postMessage, receive, reply, result } = createBridge();
+    receive(JSON.stringify({ ...reply, data: 'hello' }));
+    await result;
+    const stream = client.stream('read', []);
+    const read = expect(stream.next()).rejects.toThrow('timeout');
+    const { name, id, documentId } = JSON.parse(postMessage.mock.lastCall![0]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await read;
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ name, id, documentId, kind: 'cancel' });
+    const posts = postMessage.mock.calls.length;
+    await stream.return!();
+    expect(postMessage).toHaveBeenCalledTimes(posts);
+  } finally { vi.useRealTimers(); }
+});
+
+it('counts active streams and unary calls against the same document limit', async () => {
+  const { client, postMessage, receive, reply, result } = createBridge();
+  const streams = Array.from({ length: 255 }, () => client.stream('read', []));
+  const reads = streams.map(stream => stream.next());
+  const overflow = client.stream('overflow', []);
+  await expect(overflow.next()).rejects.toThrow('too_many_calls');
+  await expect(client.invoke('overflow', [])).rejects.toThrow('too_many_calls');
+  expect(JSON.parse(postMessage.mock.lastCall![0]).name).toBe('read');
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  const recovered = overflow.next();
+  expect(JSON.parse(postMessage.mock.lastCall![0]).name).toBe('overflow');
+  await overflow.return!();
+  await recovered;
+  await Promise.all(streams.map(stream => stream.return!()));
+  await Promise.all(reads);
+});
+
+it('fetches a binary reply only from the calling document’s private asset origin', async () => {
+  const { receive, reply, result, fetchBinary } = createBridge();
+  const bytes = new Uint8Array([0, 7, 128, 255]);
+  fetchBinary.mockResolvedValue(new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+  const ticket = 'e'.repeat(32);
+  receive(JSON.stringify({ ...reply, binary: 'asset', data: 'https://other.invalid/' }));
+  expect(fetchBinary).not.toHaveBeenCalled();
+  receive(JSON.stringify({ ...reply, binary: 'asset', data: ticket }));
+  receive(JSON.stringify({ ...reply, binary: 'asset', data: ticket }));
+  expect(new Uint8Array(await result as ArrayBuffer)).toEqual(bytes);
+  expect(fetchBinary).toHaveBeenCalledTimes(1);
+  expect(fetchBinary.mock.calls[0][0].toString()).toBe(`https://sharpite.localhost/_sharpite/binary/${ticket}`);
+  expect(fetchBinary.mock.calls[0][1]).toMatchObject({ cache: 'no-store', credentials: 'omit', redirect: 'error' });
+});
+
+it('decodes an inline binary reply without fetching an asset', async () => {
+  const { receive, reply, result, fetchBinary } = createBridge();
+  receive(JSON.stringify({ ...reply, binary: 'base64', data: 'AAeA/w==' }));
+  expect(Array.from(new Uint8Array(await result as ArrayBuffer))).toEqual([0, 7, 128, 255]);
+  expect(fetchBinary).not.toHaveBeenCalled();
+});
+
+it('waits for the host to admit a raw upload and sends only the selected byte view', async () => {
+  const { client, receive, reply, result, postMessage, fetchBinary } = createBridge(false, true);
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  fetchBinary.mockResolvedValue(new Response(null));
+  const bytes = new Uint8Array([99, 0, 7, 128, 255, 99]);
+  const invocation = client.invoke('echo', ['prefix', bytes.subarray(1, -1), undefined], 1);
+  const request = JSON.parse(postMessage.mock.lastCall![0]);
+  expect(request).toMatchObject({ kind: 'invoke', data: ['prefix', null, null], omitted: '001', binary: 'upload', binaryLength: 4 });
+  bytes.fill(0);
+  const { id, name, documentId } = request;
+  const ticket = 'e'.repeat(32);
+  const admission = { kind: 'upload', id, name, documentId, data: ticket };
+  receive(JSON.stringify({ ...admission, documentId: 'stale' }));
+  receive(JSON.stringify({ ...admission, data: 'https://other.invalid/' }));
+  expect(fetchBinary).not.toHaveBeenCalled();
+  receive(JSON.stringify(admission));
+  receive(JSON.stringify(admission));
+  expect(fetchBinary).toHaveBeenCalledTimes(1);
+  expect(fetchBinary.mock.calls[0][0].toString()).toBe(`https://sharpite.localhost/_sharpite/upload/${ticket}`);
+  expect(fetchBinary.mock.calls[0][1]).toMatchObject({
+    method: 'POST', credentials: 'omit', redirect: 'error', body: new Uint8Array([0, 7, 128, 255]),
+  });
+  receive(JSON.stringify({ kind: 'reply', id, name, documentId, data: 'ok' }));
+  await expect(invocation).resolves.toBe('ok');
+});
+
+it('uses inline bytes and enforces the fallback size before it sends a call', async () => {
+  const { client, receive, reply, result, postMessage, fetchBinary } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  await expect(client.invoke('echo', [new Uint8Array(512 * 1024 + 1)], 0)).rejects.toThrow('binary_limit');
+  const invocation = client.invoke('echo', [new Uint8Array([0, 7, 128, 255])], 0);
+  const { id, name, documentId, binary, binaryLength, data } = JSON.parse(postMessage.mock.lastCall![0]);
+  expect({ binary, binaryLength, data }).toEqual({ binary: 'base64', binaryLength: 4, data: ['AAeA/w=='] });
+  receive(JSON.stringify({ kind: 'reply', id, name, documentId, data: 'ok' }));
+  await expect(invocation).resolves.toBe('ok');
+  expect(fetchBinary).not.toHaveBeenCalled();
+});
+
+it('aborts an in-flight binary fetch when the stream is cancelled', async () => {
+  const { client, receive, reply, result, fetchBinary, postMessage } = createBridge();
+  receive(JSON.stringify({ ...reply, data: 'hello' }));
+  await result;
+  fetchBinary.mockImplementation((_url, options) => new Promise((_, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  const iterator = client.stream('chunks', []);
+  const read = iterator.next();
+  const { documentId, id, name } = JSON.parse(postMessage.mock.lastCall![0]);
+  const item = { documentId, id, name, kind: 'stream-item', sequence: 1, binary: 'asset', data: 'a'.repeat(32) };
+  receive(JSON.stringify(item));
+  receive(JSON.stringify(item));
+  expect(fetchBinary).toHaveBeenCalledTimes(1);
+  expect(fetchBinary.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  await iterator.return!();
+  await expect(read).resolves.toEqual({ done: true, value: undefined });
+  expect(fetchBinary.mock.calls[0][1]?.signal?.aborted).toBe(true);
+});
+
 describe('Chromium transport', () => {
   function load(allowed: boolean, main: boolean) {
     const post = vi.fn<(text: string) => void>();
@@ -104,7 +370,8 @@ describe('Chromium transport', () => {
     const window = { __sharpitePost: post, navigation, get top(): object { return main ? this : {}; } };
     const context = {
       window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, addEventListener: vi.fn(),
-      SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false
+      SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+      SHARPITE_MESSAGE_PORT: false
     };
     runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
     return { context, post, navigation };
@@ -304,6 +571,7 @@ describe('bundled webview bridge', () => {
       window, crypto, TextEncoder, TextDecoder, setTimeout, clearTimeout,
       addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler),
       SHARPITE_ALLOWED: true, SHARPITE_TRACE: true, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+      SHARPITE_MESSAGE_PORT: false,
     });
     handlers.get('error')!({ filename: 'https://localhost/src/app.ts?query=private', lineno: 8, colno: 4, message: 'oops' });
     handlers.get('unhandledrejection')!({ reason: 'x'.repeat(5000) });
@@ -331,6 +599,7 @@ describe('bundled webview bridge', () => {
         getComputedStyle: (element: Element) => ({ getPropertyValue: () => element.control }),
         addEventListener: (name: string, handler: (event: unknown) => void) => listeners.set(name, handler),
         SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: borderless,
+        SHARPITE_MESSAGE_PORT: false,
       });
     };
     start(false);
@@ -383,6 +652,7 @@ describe('bundled webview bridge', () => {
       ResizeObserver: class { observe() {} unobserve() {} },
       MutationObserver: class { observe() {} },
       SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: true,
+      SHARPITE_MESSAGE_PORT: false,
     });
     listeners.get('DOMContentLoaded')!();
     listeners.get('scroll')!();

@@ -22,9 +22,14 @@ const noArgs: [[], null] = [[], null];
 // The runtime checks the reverse direction, including exports missing from the declarations.
 const examples = {
   app: {
-    show: noArgs, hide: noArgs, quit: noArgs,
+    show: noArgs, hide: noArgs, quit: noArgs, exit: [[42], null], restart: noArgs,
     getInfo: [[], { id: 'test.app', name: 'Example', version: '1.2.3', platform: 'linux',
       architecture: 'x64', runtimeVersion: '11.0', backend: 'Chromium' }],
+  },
+  os: {
+    getInfo: [[], { platform: 'linux', family: 'unix', architecture: 'x64', version: '6.17.0', locale: null,
+      newLine: '\n', executableExtension: '' }],
+    getHostName: [[], 'desktop-example'],
   },
   windows: {
     list: [[], ['main', 'preview']],
@@ -46,8 +51,10 @@ const examples = {
     setSize: [[920, 680], null],
     setMinSize: [[310, 240], null],
     setMaxSize: [[1300, 960], null],
+    setSizeConstraints: [[{ minWidth: 310, maxHeight: 960 }], null],
     setPosition: [[-820, 42], null],
     center: noArgs, focus: noArgs, show: noArgs, hide: noArgs, minimize: noArgs, maximize: noArgs,
+    place: [['bottomRight', true], true],
     restore: noArgs, toggleMaximize: noArgs, close: noArgs,
     setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
@@ -62,10 +69,28 @@ const examples = {
     pickFile: [[{ title: 'Import', extensions: ['zip'], initialDirectory: '/example/downloads' }], null],
     pickFiles: [[{ extensions: ['txt', 'md'] }], ['one.txt', 'two.txt']],
     pickFolder: [[{ initialDirectory: null }], '/example/docs'],
+    pickFolders: [[{ title: 'Choose folders' }], ['/example/docs', '/example/notes']],
     saveFile: [['draft.md', { title: 'Save as', extensions: ['md'] }], '/example/docs/draft.md'],
+    pickFileWithAccess: [[{ extensions: ['txt'] }], { root: 'selection:1', path: 'report.txt', name: 'report.txt', kind: 'file' }],
+    pickFilesWithAccess: [[], [{ root: 'selection:1', path: 'report.txt', name: 'report.txt', kind: 'file' }]],
+    pickFolderWithAccess: [[{ recursive: true }], { root: 'selection:2', path: '', name: 'docs', kind: 'directory' }],
+    pickFoldersWithAccess: [[{ recursive: true }], [
+      { root: 'selection:2', path: '', name: 'docs', kind: 'directory' },
+      { root: 'selection:4', path: '', name: 'notes', kind: 'directory' },
+    ]],
+    saveFileWithAccess: [['export.txt'], { root: 'selection:3', path: 'export.txt', name: 'export.txt', kind: 'file' }],
   },
-  clipboard: { readText: [[], 'Δ'], writeText: [['Line 1\nLine 2'], null], clear: noArgs },
+  clipboard: { readText: [[], 'Δ'], writeText: [['Line 1\nLine 2'], null],
+    writeHtml: [['<b>Δ</b>', 'Δ'], null], writeSensitiveText: [['test fixture'], null], clear: noArgs },
   browser: { openUrl: [['https://example.invalid/path?query=test'], null] },
+  log: {
+    trace: [['detail'], null], debug: [['debug'], null],
+    info: [['loaded', { file: 'main.ts', line: 12, keyValues: { mode: 'safe' } }], null],
+    warn: [['warning'], null], error: [['error'], null], critical: [['critical'], null],
+    onEntry: ['log.entry', { timestamp: '2026-12-19T00:00:00Z', level: 'info', category: 'Sharpite.Frontend',
+      eventId: 0, eventName: 'Frontend', message: 'loaded', fields: { Window: 'main' } }],
+  },
+  opener: { openPath: [['/example/report.txt'], true], reveal: [[['/example/report.txt', '/example/notes.txt']], true] },
   notifications: {
     show: [['Saved', 'File saved'], null], send: [['Printed', 'One page'], 'bannerMayBeHidden'],
   },
@@ -73,8 +98,10 @@ const examples = {
   files: { acceptsDrops: [[], true], onDropped: ['files.dropped', '/example/docs/test.txt'] },
   activation: {
     getInitialArguments: [[], ['--open', 'new file.txt']], getInitialDeepLinks: [[], ['example://initial']],
+    getInitialFiles: [[], ['Open file.spdoc']],
     onActivated: ['activation.activated', ['--edit', 'new file.txt']],
     onDeepLink: ['activation.deepLink', 'example://open/2'],
+    onFileOpened: ['activation.fileOpened', 'Open file.spdoc'],
   },
   shortcuts: {
     register: [['Ctrl+Shift+K'], null], unregister: [['Alt+F9'], true],
@@ -97,13 +124,45 @@ const examples = {
     read: [['prefs'], { large: true }], write: [['prefs', { large: false, sizes: [1, 2] }], null],
     remove: [['prefs'], true], clear: noArgs,
   },
+  stores: {
+    list: [[], ['preferences']],
+    read: [['preferences', 'theme'], 'dark'],
+    has: [['preferences', 'theme'], true],
+    entries: [['preferences'], { theme: 'dark', editor: { tabs: true } }],
+    write: [['preferences', 'theme', 'light'], null],
+    remove: [['preferences', 'theme'], true],
+    clear: [['preferences'], null], reset: [['preferences'], null], save: [['preferences'], null],
+    reload: [['preferences', true], null],
+    onChanged: ['stores.changed', { store: 'preferences', updated: { theme: 'light' }, removed: ['obsolete'] }],
+  },
   storage: { getProfile: [[], 'profile-A'], clear: [['cookies'], null] },
   devTools: { open: noArgs },
   startup: { isEnabled: [[], false], setEnabled: [[false], true] },
   windowState: { save: noArgs, reset: noArgs },
-} satisfies Examples<typeof desktop>;
+  updater: {
+    isAvailable: [[], true], check: [[], { id: 'release-id', version: '2.0.0', notes: null, size: 1024 }],
+    download: [['release-id'], null], discard: [['release-id'], null], install: [['release-id'], null],
+    onProgress: ['updater.progress', { id: 'release-id', received: 512, total: 1024 }],
+  },
+} satisfies Examples<Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell'>>;
+
+const textEntry = { name: 'hello.txt', kind: 'file', size: 2, modified: '2026-12-19T00:00:00Z' } as const;
+const fileExamples = {
+  restoreSelections: [[], [{ id: 'selection-id', name: 'report.txt', kind: 'file', selection: null }]],
+  forgetSelection: [['selection-id'], true],
+  roots: [[], ['work']], stat: [['work', 'hello.txt'], textEntry],
+  readDir: [['work', ''], [textEntry]], readTextFile: [['work', 'hello.txt'], 'hi'],
+  assetUrl: [['work', 'hello.txt'], 'https://sharpite-assets.localhost/example'],
+  revokeAssetUrl: [['https://sharpite-assets.localhost/example'], true],
+  writeTextFile: [['work', 'hello.txt', 'hi', 'create'], null],
+  mkdir: [['work', 'folder/subfolder', true], null],
+  truncate: [['work', 'hello.txt', 1], null],
+  copyFile: [['work', 'hello.txt', 'copy.txt', true], null],
+  rename: [['work', 'copy.txt', 'bye.txt'], null], remove: [['work', 'bye.txt'], true],
+} satisfies Examples<{fs: Omit<typeof desktop.fs, 'readFile' | 'writeFile' | 'readChunks' | 'watch' | 'open'>}>['fs'];
 
 interface Message {
+  sequence?: number;
   kind: string;
   name: string;
   id: number;
@@ -131,6 +190,7 @@ const window = { ...transports[transport], get top(): object { return this; } };
 Object.assign(globalThis, {
   window, addEventListener() {},
   SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+  SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: false,
 });
 runInThisContext(readFileSync('bridge.js', 'utf8').replace('%%secret%%', 'fixture'));
 if (transport !== 'webview2') {
@@ -192,7 +252,7 @@ function checkEvent(name: string, subscribe: Subscribe, data: unknown) {
   assert.deepEqual(second, [data, data], name);
 }
 
-assert.deepEqual(Object.keys(desktop).sort(), Object.keys(examples).sort());
+assert.deepEqual(Object.keys(desktop).sort(), [...Object.keys(examples), 'http', 'webSocket', 'fs', 'shell'].sort());
 for (const [group, members] of Object.entries(examples)) {
   const api = desktop[group as keyof typeof desktop] as Record<string, Invoke | Subscribe>;
   assert.deepEqual(Object.keys(api).sort(), Object.keys(members).sort(), group);
@@ -201,4 +261,227 @@ for (const [group, members] of Object.entries(examples)) {
     else await checkMethod('desktop:' + group + '.' + member, api[member] as Invoke, args, data);
   }
 }
+const updateAbort = new AbortController();
+const download = desktop.updater.download('release-id', updateAbort.signal);
+const downloadRequest = messages.shift()!;
+assert.deepEqual(downloadRequest.data, ['release-id']);
+updateAbort.abort();
+assert.deepEqual(messages.splice(0).map(message => [message.kind, message.id]), [['cancel', downloadRequest.id]]);
+await assert.rejects(download, { name: 'AbortError' });
+
+assert.deepEqual(Object.keys(desktop.shell).sort(), ['execute', 'spawn']);
+const launching = desktop.shell.spawn('converter', { args: ['a file.txt'] });
+const launch = messages.shift()!;
+assert.equal(launch.kind, 'stream');
+assert.equal(launch.name, 'desktop:shell.spawn');
+assert.deepEqual(launch.data, ['converter', ['a file.txt']]);
+const processItem = { kind: 'stream-item', name: launch.name, id: launch.id };
+const commandId = 'c'.repeat(32);
+receive({ ...processItem, sequence: 1, data: { id: commandId, pid: 123 } });
+const spawned = await launching;
+assert.equal(spawned.pid, 123);
+const writing = spawned.write(new Uint8Array([0, 42, 0]).subarray(1, 2));
+await new Promise<void>(resolve => setImmediate(resolve));
+const write = messages.shift()!;
+assert.equal(write.name, 'desktop:shell.write');
+assert.deepEqual(write.data, [commandId, 'Kg==']);
+receive({ kind: 'reply', name: write.name, id: write.id, data: null });
+await writing;
+const stdout = spawned.events.next();
+assert.equal(messages.shift()?.sequence, 2);
+receive({ ...processItem, sequence: 2, binary: 'base64', data: 'ACo=' });
+assert.deepEqual(await stdout, { done: false, value: { type: 'stdout', data: new Uint8Array([42]) } });
+const exited = spawned.events.next();
+assert.equal(messages.shift()?.sequence, 3);
+receive({ ...processItem, sequence: 3, data: { exitCode: 17 } });
+assert.deepEqual(await exited, { done: false, value: { type: 'exit', code: 17 } });
+assert.deepEqual(await spawned.events.next(), { done: true, value: undefined });
+assert.equal(messages.shift()?.kind, 'cancel');
+
+const executing = desktop.shell.execute('converter');
+const execute = messages.shift()!;
+assert.equal(execute.name, 'desktop:shell.execute');
+assert.equal(execute.kind, 'stream');
+assert.deepEqual(execute.data, ['converter', []]);
+const executeItem = { kind: 'stream-item', name: execute.name, id: execute.id };
+receive({ ...executeItem, sequence: 1, data: { id: null, pid: 123 } });
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.sequence, 2);
+receive({ ...executeItem, sequence: 2, binary: 'base64', data: 'ASs=' });
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.sequence, 3);
+receive({ ...executeItem, sequence: 3, data: { exitCode: 0 } });
+assert.deepEqual(await executing, { code: 0, stdout: new Uint8Array(), stderr: new Uint8Array([43]) });
+assert.equal(messages.shift()?.kind, 'cancel');
+
+assert.deepEqual(Object.keys(desktop.http).sort(), ['downloadFile', 'fetch', 'uploadFile']);
+const pending: Promise<Response> = desktop.http.fetch(new URL('https://api.example.invalid/info'), { method: 'HEAD' });
+await new Promise<void>(resolve => setImmediate(resolve));
+const request = messages.shift()!;
+assert.equal(request.name, 'desktop:http.fetch');
+assert.equal(request.kind, 'stream');
+assert.deepEqual(request.data, [{ url: 'https://api.example.invalid/info', method: 'HEAD', headers: [], hasBody: false, redirect: 'follow' }, '']);
+receive({ name: request.name, id: request.id, kind: 'stream-item', sequence: 1,
+  data: { status: 204, statusText: '', headers: [], hasBody: false, redirected: false, url: 'https://api.example.invalid/info' } });
+const response = await pending;
+assert.equal(response.url, 'https://api.example.invalid/info');
+assert.equal(response.status, 204);
+assert.equal(response.body, null);
+assert.equal(messages.shift()?.kind, 'cancel');
+assert.equal(messages.length, 0);
+
+const fileUploadProgress: number[] = [];
+const transferring = desktop.http.uploadFile('work', 'report.txt', 'https://api.example.invalid/upload', {
+  method: 'PUT', onProgress: part => fileUploadProgress.push(part.transferred),
+});
+const transfer = messages.shift()!;
+assert.equal(transfer.name, 'desktop:http.uploadFile');
+assert.equal(transfer.kind, 'stream');
+assert.deepEqual(transfer.data, ['work', 'report.txt', { url: 'https://api.example.invalid/upload', method: 'PUT',
+  headers: [], redirect: 'follow' }]);
+const transferItem = { kind: 'stream-item', name: transfer.name, id: transfer.id };
+receive({ ...transferItem, sequence: 1, data: { transferred: 4, total: 4, delta: 4, bytesPerSecond: 100, attempt: 1 } });
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.sequence, 2);
+receive({ ...transferItem, sequence: 2, data: { status: 201, url: 'https://api.example.invalid/upload', bytes: 4, charset: 'latin1' } });
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.sequence, 3);
+receive({ ...transferItem, sequence: 3, binary: 'base64', data: '6Q==' });
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.sequence, 4);
+receive({ kind: 'reply', name: transfer.name, id: transfer.id, data: null });
+assert.deepEqual(await transferring, { status: 201, url: 'https://api.example.invalid/upload', bytes: 4, responseText: 'é' });
+assert.deepEqual(fileUploadProgress, [4]);
+
+const downloading = desktop.http.downloadFile('work', 'result.txt', 'https://api.example.invalid/export', { body: 'query' });
+const downloadFile = messages.shift()!;
+assert.equal(downloadFile.name, 'desktop:http.downloadFile');
+assert.equal(downloadFile.kind, 'stream');
+assert.deepEqual(downloadFile.data, ['work', 'result.txt', { body: 'query', replace: true, url: 'https://api.example.invalid/export',
+  headers: [['content-type', 'text/plain;charset=UTF-8']], redirect: 'follow' }]);
+receive({ kind: 'reply', name: downloadFile.name, id: downloadFile.id, error: 'transfer_http_404' });
+await assert.rejects(downloading, { message: 'transfer_http_404' });
+
+assert.deepEqual(Object.keys(desktop.webSocket), ['connect']);
+const connecting = desktop.webSocket.connect('wss://api.example.invalid/events', { protocols: ['events'] });
+const socketRequest = messages.shift()!;
+assert.equal(socketRequest.name, 'desktop:webSocket.connect');
+assert.equal(socketRequest.kind, 'stream');
+assert.deepEqual(socketRequest.data, [{ url: 'wss://api.example.invalid/events', headers: [], protocols: ['events'] }]);
+const socketReply = { name: socketRequest.name, id: socketRequest.id, kind: 'stream-item' };
+receive({ ...socketReply, sequence: 1, data: { id: 'socket', protocol: 'events' } });
+const socket = await connecting;
+assert.equal(socket.protocol, 'events');
+const reading = socket.messages.next();
+assert.equal(messages.shift()?.kind, 'stream-next');
+receive({ ...socketReply, sequence: 2, data: 'message' });
+assert.deepEqual(await reading, { done: false, value: { type: 'text', data: 'message' } });
+const sending = socket.send('reply');
+await new Promise<void>(resolve => setImmediate(resolve));
+const send = messages.shift()!;
+assert.equal(send.name, 'desktop:webSocket.sendText');
+assert.deepEqual(send.data, ['socket', 'reply']);
+receive({ name: send.name, id: send.id, kind: 'reply', data: null });
+await sending;
+const bytes = new Uint8Array([0, 1, 2, 0]);
+const binary = socket.send(bytes.subarray(1, -1));
+bytes.fill(5);
+await new Promise<void>(resolve => setImmediate(resolve));
+const sendBinary = messages.shift()!;
+assert.equal(sendBinary.name, 'desktop:webSocket.sendBinary');
+assert.deepEqual(sendBinary.data, ['socket', 'AQI=']);
+receive({ name: sendBinary.name, id: sendBinary.id, kind: 'reply', data: null });
+await binary;
+const receivingClose = socket.messages.next();
+assert.equal(messages.shift()?.kind, 'stream-next');
+receive({ ...socketReply, sequence: 3, data: { code: 1000, reason: 'complete' } });
+assert.deepEqual(await receivingClose, { done: false, value: { type: 'close', code: 1000, reason: 'complete' } });
+assert.equal(messages.shift()?.kind, 'cancel');
+assert.equal((await socket.messages.next()).done, true);
+assert.equal(messages.length, 0);
+
+assert.deepEqual(Object.keys(desktop.fs).sort(), [...Object.keys(fileExamples), 'readFile', 'writeFile', 'readChunks', 'watch', 'open'].sort());
+for (const [member, [args, data]] of Object.entries(fileExamples))
+  await checkMethod('desktop:fs.' + member, desktop.fs[member as keyof typeof fileExamples] as Invoke, args, data);
+
+const fileReading = desktop.fs.readFile('work', 'hello.txt');
+const fileRead = messages.shift()!;
+assert.equal(fileRead.name, 'desktop:fs.readFile');
+receive({ name: fileRead.name, id: fileRead.id, kind: 'reply', data: 'aGk=', binary: 'base64' });
+assert.equal(new TextDecoder().decode(await fileReading), 'hi');
+
+const fileWriting = desktop.fs.writeFile('work', 'hello.txt', new Uint8Array([0, 104, 105, 0]).subarray(1, 3), 'create');
+const fileWrite = messages.shift()!;
+assert.equal(fileWrite.name, 'desktop:fs.writeFile');
+assert.deepEqual(fileWrite.data, ['work', 'hello.txt', 'aGk=', 'create']);
+receive({ name: fileWrite.name, id: fileWrite.id, kind: 'reply', data: null });
+await fileWriting;
+
+const chunks = desktop.fs.readChunks('work', 'hello.txt');
+const pendingChunk = chunks.next();
+const stream = messages.shift()!;
+assert.equal(stream.name, 'desktop:fs.readChunks');
+assert.equal(stream.kind, 'stream');
+receive({ name: stream.name, id: stream.id, kind: 'stream-item', sequence: 1, data: 'aGk=', binary: 'base64' });
+const chunk = await pendingChunk;
+assert.equal(new TextDecoder().decode(chunk.value as ArrayBuffer), 'hi');
+await chunks.return?.();
+assert.equal(messages.shift()?.kind, 'cancel');
+
+const watcher = desktop.fs.watch('work', '', true);
+const ready = watcher.next();
+const subscription = messages.shift()!;
+assert.equal(subscription.name, 'desktop:fs.watch');
+assert.equal(subscription.kind, 'stream');
+assert.deepEqual(subscription.data, ['work', '', true]);
+receive({ name: subscription.name, id: subscription.id, kind: 'stream-item', sequence: 1,
+  data: { kind: 'ready', path: '', oldPath: null } });
+assert.deepEqual(await ready, { done: false, value: { kind: 'ready', path: '', oldPath: null } });
+await watcher.return?.();
+assert.equal(messages.shift()?.kind, 'cancel');
+assert.equal(messages.length, 0);
+
+const groupedWatch = desktop.fs.watch('work', ['report.txt', 'logs'] as const, { recursive: true, debounceMs: 150 });
+const groupedReady = groupedWatch.next();
+const watchGroup = messages.shift()!;
+assert.equal(watchGroup.name, 'desktop:fs.watch');
+assert.equal(watchGroup.kind, 'stream');
+assert.deepEqual(watchGroup.data, ['work', ['report.txt', 'logs'], { recursive: true, debounceMs: 150 }]);
+receive({ name: watchGroup.name, id: watchGroup.id, kind: 'stream-item', sequence: 1,
+  data: { kind: 'ready', path: '', oldPath: null } });
+assert.deepEqual(await groupedReady, { done: false, value: { kind: 'ready', path: '', oldPath: null } });
+await groupedWatch.return?.();
+assert.equal(messages.shift()?.kind, 'cancel');
+assert.equal(messages.length, 0);
+
+const openingFile = desktop.fs.open('work', 'hello.txt', { access: 'readWrite', create: 'ifMissing' });
+const openFile = messages.shift()!;
+assert.equal(openFile.kind, 'stream');
+assert.equal(openFile.name, 'desktop:fs.open');
+assert.deepEqual(openFile.data, ['work', 'hello.txt', { access: 'readWrite', create: 'ifMissing' }]);
+receive({ name: openFile.name, id: openFile.id, kind: 'stream-item', sequence: 1, data: 'file-handle' });
+const handle = await openingFile;
+const seekingFile: Promise<number> = handle.seek(1, 'end');
+const queuedData = Uint8Array.of(0, 7, 8, 0);
+const writingFile = handle.write(queuedData.subarray(1, 3));
+queuedData.fill(0);
+const closingFile = handle.close();
+await new Promise<void>(resolve => setImmediate(resolve));
+const seekFile = messages.shift()!;
+assert.equal(seekFile.name, 'desktop:fs.handleSeek');
+assert.deepEqual(seekFile.data, ['file-handle', 1, 'end']);
+assert.equal(messages.length, 0);
+receive({ name: seekFile.name, id: seekFile.id, kind: 'reply', data: 3 });
+assert.equal(await seekingFile, 3);
+await new Promise<void>(resolve => setImmediate(resolve));
+const writeHandle = messages.shift()!;
+assert.equal(writeHandle.name, 'desktop:fs.handleWrite');
+assert.deepEqual(writeHandle.data, ['file-handle', 'Bwg=']);
+receive({ name: writeHandle.name, id: writeHandle.id, kind: 'reply', data: null });
+await writingFile;
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.equal(messages.shift()?.kind, 'stream-next');
+receive({ name: openFile.name, id: openFile.id, kind: 'reply', data: null });
+await closingFile;
+await assert.rejects(handle.read(1), /fs_closed/);
 assert.equal(messages.length, 0);

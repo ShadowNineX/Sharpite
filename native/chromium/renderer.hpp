@@ -15,9 +15,9 @@ inline std::string Origin(const CefString& url) {
   return CefString(&parts.origin).ToString();
 }
 
-inline std::set<std::string> Origins(CefRefPtr<CefDictionaryValue> options) {
+inline std::set<std::string> Origins(CefRefPtr<CefDictionaryValue> options, const char* key = "origins") {
   std::set<std::string> allowed;
-  auto origins = options->GetList("origins");
+  auto origins = options->GetList(key);
   if (origins) {
     for (size_t i = 0; i < origins->GetSize(); ++i) {
       auto origin = Origin(origins->GetString(i));

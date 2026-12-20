@@ -32,10 +32,15 @@ public sealed class DesktopContractTests
     [InlineData(DesktopAccess.Dialogs, "dialogs")]
     [InlineData(DesktopAccess.ClipboardRead, "clipboard")]
     [InlineData(DesktopAccess.ClipboardWrite, "clipboard")]
+    [InlineData(DesktopAccess.LogWrite, "log")]
     [InlineData(DesktopAccess.Browser, "browser")]
     [InlineData(DesktopAccess.Notifications, "notifications")]
     [InlineData(DesktopAccess.AppInfo, "app")]
     [InlineData(DesktopAccess.AppLifecycle, "app")]
+    [InlineData(DesktopAccess.AppExit, "app")]
+    [InlineData(DesktopAccess.AppRestart, "app")]
+    [InlineData(DesktopAccess.OsInfo, "os")]
+    [InlineData(DesktopAccess.HostName, "os")]
     [InlineData(DesktopAccess.WindowManagement, "windows")]
     [InlineData(DesktopAccess.Paths, "paths")]
     [InlineData(DesktopAccess.Displays, "screen")]
@@ -51,6 +56,8 @@ public sealed class DesktopContractTests
     [InlineData(DesktopAccess.DevTools, "devTools")]
     [InlineData(DesktopAccess.Startup, "startup")]
     [InlineData(DesktopAccess.WindowState, "windowState")]
+    [InlineData(DesktopAccess.UpdaterCheck, "updater")]
+    [InlineData(DesktopAccess.UpdaterInstall, "updater")]
     public async Task SinglePermissionIsIsolatedAcrossTheEntireContract(DesktopAccess access, string group)
     {
         await using var app = SharpiteApp.CreateBuilder().Build();
@@ -58,14 +65,20 @@ public sealed class DesktopContractTests
         var document = new Document(app.Services, app.Exports, null, "local", _ => { }, _ => { }, owner: owner);
         try
         {
-            var methods = DesktopMethod.All.Where(m => m.Group == group).ToArray();
+            var methods = DesktopMethod.All.Where(m => m.Group == group && !m.IsScopedPicker).ToArray();
             Assert.NotEmpty(methods);
             var expected = access switch
             {
                 DesktopAccess.AppInfo => ["desktop:app.getInfo"],
                 DesktopAccess.AppLifecycle => ["desktop:app.show", "desktop:app.hide", "desktop:app.quit"],
+                DesktopAccess.AppExit => ["desktop:app.exit"],
+                DesktopAccess.AppRestart => ["desktop:app.restart"],
+                DesktopAccess.OsInfo => ["desktop:os.getInfo"],
+                DesktopAccess.HostName => ["desktop:os.getHostName"],
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
+                DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
+                DesktopAccess.UpdaterInstall => ["desktop:updater.download", "desktop:updater.discard", "desktop:updater.install"],
                 _ => methods.Select(m => m.WireName).ToArray()
             };
             var actual = DesktopMethod.All.Where(m => owner.ResolveDesktop(m.WireName, document) is not null);
@@ -74,7 +87,8 @@ public sealed class DesktopContractTests
             {
                 var route = DesktopMethod.Prefix + item.Name;
                 document.Receive(new("subscribe", route));
-                Assert.Equal(item.Name.StartsWith(group + ".", StringComparison.Ordinal), document.Observes(route));
+                Assert.Equal(access is not (DesktopAccess.LogWrite or DesktopAccess.UpdaterCheck) &&
+                    item.Name.StartsWith(group + ".", StringComparison.Ordinal), document.Observes(route));
                 document.Receive(new("unsubscribe", route));
                 Assert.False(document.Observes(route));
             }
@@ -94,7 +108,16 @@ public sealed class DesktopContractTests
         var names = DesktopMethod.All.Select(method => method.WireName)
             .Concat(DesktopMethod.Events.Select(e => DesktopMethod.Prefix + e.Name)).ToHashSet(StringComparer.Ordinal);
         if (remote)
-            options.Navigate("https://example.invalid").AllowDesktop(All).AllowOrigin("https://example.invalid", [.. names]);
+            options.Navigate("https://example.invalid").AllowDesktop(All).AllowStore("preferences").AllowHttp("https://api.example.invalid/")
+                .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
+                .AllowWebSocket("wss://api.example.invalid/")
+                .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+                .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
+                .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
+                .AllowFileAssets()
+                .PersistPickedFileSelections()
+                .AllowPickedFiles().AllowPickedFolders().AllowSaveFiles()
+                .AllowOrigin("https://example.invalid", [.. names]);
         var owner = new Window(app, 1, options, null, null);
         var replies = new Queue<Envelope>();
         var document = new Document(app.Services, app.Exports, remote ? names : null, "viewer", _ => { },
@@ -122,7 +145,16 @@ public sealed class DesktopContractTests
     public async Task EveryMethodRejectsMissingExtraAndNonArrayArguments()
     {
         await using var app = SharpiteApp.CreateBuilder().Build();
-        var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All), null, null);
+        var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
+            .AllowClipboardHtml().AllowSensitiveClipboardText()
+            .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
+            .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
+            .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+            .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
+            .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
+            .AllowFileAssets()
+            .PersistPickedFileSelections()
+            .AllowPickedFiles().AllowPickedFolders().AllowSaveFiles(), null, null);
         var replies = new List<Envelope>();
         var document = new Document(app.Services, app.Exports, null, "editor", _ => { },
             json => replies.Add(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), owner: owner);

@@ -83,11 +83,14 @@ public sealed class ChromiumTests
     public void BrowserConfigurationPreservesHandles()
     {
         var options = new ChromiumWindow("18446744073709551615", 800, 640, "https://example.net/",
-            "profile", true, ["https://example.net"]);
+            "profile", true, ["https://example.net"], AssetMiddleware: true,
+            ResourceOrigins: ["https://widgets.sharpite-resource.localhost/"]);
         var json = JsonSerializer.SerializeToElement(options, ChromiumJson.Default.ChromiumWindow);
         Assert.Equal(options.Parent, json.GetProperty("parent").GetString());
         Assert.Equal(options.Origins[0], json.GetProperty("origins")[0].GetString());
         Assert.True(json.GetProperty("remote").GetBoolean());
+        Assert.True(json.GetProperty("assetMiddleware").GetBoolean());
+        Assert.Equal("https://widgets.sharpite-resource.localhost/", json.GetProperty("resourceOrigins")[0].GetString());
     }
 
     /// <summary>UTF-8, binary resources and request tickets survive consecutive packets.</summary>

@@ -19,6 +19,7 @@ public sealed class DesktopReliabilityTests
     [Theory]
     [InlineData("")]
     [InlineData("sharpite-browser/1")]
+    [InlineData("sharpite-browser/3")]
     public void RejectsIncompatibleChromiumHelper(string protocol)
     {
         using var app = SharpiteApp.CreateBuilder().Build();
@@ -124,6 +125,7 @@ public sealed class DesktopReliabilityTests
     /// <param name="deniedEvent">An event outside the grant.</param>
     [Theory]
     [InlineData(DesktopAccess.AppInfo, "app.getInfo", "activation.getInitialArguments", "activation.activated")]
+    [InlineData(DesktopAccess.AppInfo, "app.getInfo", "activation.getInitialFiles", "activation.fileOpened")]
     [InlineData(DesktopAccess.WindowState, "windowState.save", "window.setTitle", "window.changed")]
     [InlineData(DesktopAccess.Theme, "theme.get", "window.setTitleBarTheme", "window.changed")]
     [InlineData(DesktopAccess.Window, "window.setTitleBarTheme", "theme.get", "theme.changed")]

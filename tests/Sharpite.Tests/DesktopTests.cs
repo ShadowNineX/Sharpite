@@ -22,7 +22,10 @@ public sealed class DesktopTests
         Assert.Equal(DesktopAccess.None, options.Access);
         Assert.Empty(options.Grants);
         // Even a later grant cannot turn a viewer into a host-connected page.
-        options.AllowDesktop(Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b));
+        options.AllowDesktop(Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b)).AllowStore("preferences")
+            .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
+            .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
+            .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch);
         var viewer = new Window(app, 1, options, _ => throw new InvalidOperationException("Unexpected Razor host"),
             vite ? new Uri("http://127.0.0.1:4173/") : null);
         var (script, origins) = viewer.BuildBridge();
@@ -176,9 +179,28 @@ public sealed class DesktopTests
         Assert.Throws<ArgumentOutOfRangeException>(() => window.SetZoom(24));
         Assert.Throws<ArgumentOutOfRangeException>(() => window.SetZoom(501));
         Assert.Throws<ArgumentOutOfRangeException>(() => window.SetMinSize(0, 40));
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.SetSizeConstraints(new(MinHeight: 0)));
+        Assert.Throws<ArgumentException>(() => window.SetSizeConstraints(new(MinWidth: 600, MaxWidth: 500)));
         Assert.Throws<ArgumentOutOfRangeException>(() => window.SetSize(-1, 200));
         await Assert.ThrowsAsync<InvalidOperationException>(window.GetStateAsync);
         await Assert.ThrowsAsync<InvalidOperationException>(window.GetDisplaysAsync);
+    }
+
+    /// <summary>Independent bounds replace the startup limits as a unit and preserve unmodified dimensions.</summary>
+    [Fact]
+    public void ContentSizeConstraintsReplaceBothPairs()
+    {
+        var options = new WindowOptions("doc").MinSize(320, 240).MaxSize(1280, 900);
+        options.SizeConstraints(new(MinWidth: 1500));
+        Assert.Equal(default, options.Minimum);
+        Assert.Equal(default, options.Maximum);
+        Assert.Equal(new WindowSizeConstraints(MinWidth: 1500), options.ContentSizeLimits);
+        Assert.Throws<ArgumentException>(() => options.MaxSize(1400, 800));
+        Assert.Equal(new WindowSizeConstraints(MinWidth: 1500), options.ContentSizeLimits);
+        options.MaxSize(1800, 800);
+        Assert.Equal(new WindowSizeConstraints(MinWidth: 1500, MaxWidth: 1800, MaxHeight: 800), options.ContentSizeLimits);
+        options.SizeConstraints(default);
+        Assert.Equal(default(WindowSizeConstraints), options.ContentSizeLimits);
     }
 
     /// <summary>A close veto is evaluated afresh for each request.</summary>

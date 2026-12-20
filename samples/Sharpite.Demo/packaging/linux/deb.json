@@ -1,0 +1,17 @@
+{
+  "package": "sharpite-demo",
+  "version": "1.0.0",
+  "name": "Sharpite Demo",
+  "executable": "Sharpite.Demo",
+  "maintainer": "Sharpite Contributors <sharpite@example.org>",
+  "description": "Sharpite desktop framework demo",
+  "icon": "../../../../src/Sharpite.Build/sharpite.png",
+  "depends": [
+    "ca-certificates", "libbrotli1", "libc6", "libgcc-s1", "libgssapi-krb5-2",
+    "libicu74 | libicu78 | libicu76 | libicu72", "libssl3t64 | libssl3", "libstdc++6", "tzdata", "zlib1g"
+  ],
+  "schemes": ["sharpite-demo"],
+  "fileAssociations": [
+    { "name": "Sharpite Demo Document", "mimeType": "application/vnd.sharpite.demo", "extensions": ["spdoc"] }
+  ]
+}

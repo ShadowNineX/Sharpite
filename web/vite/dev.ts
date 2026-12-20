@@ -24,7 +24,24 @@ for (const name of ['info', 'warn', 'warnOnce', 'error'] as const) {
 }
 const server = await vite.createServer({
   customLogger: logger,
-  server: { host: '127.0.0.1', port, strictPort: true }
+  server: { host: '127.0.0.1', port, strictPort: true },
+  plugins: [{
+    name: 'sharpite-dev-websocket',
+    config(config) {
+      const ws = config.server?.ws;
+      const hmr = config.server?.hmr;
+      if (ws === false || hmr === false) return;
+      const legacy = typeof hmr === 'object' ? hmr : undefined;
+      // The HTTP client may be behind Sharpite's virtual asset origin.
+      // Connect the HMR socket directly to Vite's listener in either mode.
+      const socket = {
+        protocol: ws?.protocol ?? legacy?.protocol ?? 'ws',
+        host: ws?.host ?? legacy?.host ?? '127.0.0.1',
+        clientPort: ws?.clientPort ?? legacy?.clientPort ?? ws?.port ?? legacy?.port ?? port,
+      };
+      return { server: vite.version.startsWith('7.') ? { hmr: socket } : { ws: socket } };
+    },
+  }],
 });
 await server.listen();
 const address = server.httpServer?.address();

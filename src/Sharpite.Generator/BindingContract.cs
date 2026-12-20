@@ -22,6 +22,11 @@ internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Se
 
     internal IParameterSymbol[] Parameters { get; } = Method.Parameters.Where(p => !IsCancellationToken(p)).ToArray();
 
+    internal static bool IsBinaryInput(IParameterSymbol parameter) =>
+        parameter.Type.ToDisplayString() == "Sharpite.BinaryInput";
+
+    internal int BinaryIndex => Array.FindIndex(Parameters, IsBinaryInput);
+
     internal int RequiredCount => Array.FindLastIndex(Parameters, p => !p.IsOptional) + 1;
 
     internal bool IsAsync { get; } = Method.ReturnType is INamedTypeSymbol type &&
@@ -30,4 +35,10 @@ internal sealed record ExportedMethod(IMethodSymbol Method, INamedTypeSymbol? Se
     internal ITypeSymbol? Result => IsAsync
         ? ((INamedTypeSymbol)Method.ReturnType).TypeArguments.FirstOrDefault()
         : Method.ReturnsVoid ? null : Method.ReturnType;
+
+    internal ITypeSymbol? StreamItem => Result is INamedTypeSymbol type &&
+        type.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IAsyncEnumerable<T>"
+        ? type.TypeArguments[0] : null;
+
+    internal bool IsBinary => (StreamItem ?? Result)?.ToDisplayString() == "Sharpite.BinaryResult";
 }

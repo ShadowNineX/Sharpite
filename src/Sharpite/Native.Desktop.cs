@@ -1,4 +1,8 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
 
 namespace Sharpite;
 
@@ -9,7 +13,13 @@ internal enum WindowControl
     MinSize, MaxSize, Zoom, Back, Forward, Print
 }
 
-internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm, OpenFile }
+internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm, OpenFile, OpenFolders }
+
+internal static class DialogKinds
+{
+    internal static bool IsFolder(this DialogKind kind) => kind is DialogKind.OpenFolder or DialogKind.OpenFolders;
+    internal static bool IsMultiple(this DialogKind kind) => kind is DialogKind.OpenFiles or DialogKind.OpenFolders;
+}
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeWindowInfo
@@ -23,6 +33,12 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_control(int id, WindowControl command, int a, int b, string text);
+
+    [LibraryImport(Library)]
+    internal static partial int sp_set_size_constraints(int id, int minWidth, int minHeight, int maxWidth, int maxHeight);
+
+    [LibraryImport(Library)]
+    internal static partial int sp_placement_geometry(int id, int relativeToTray, out PlacementGeometry geometry);
 
     [LibraryImport(Library, EntryPoint = "sp_inspect")]
     private static partial int sp_inspect_native(int id, out NativeWindowInfo info);
@@ -39,7 +55,26 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     internal static partial int sp_clipboard_write(string? text);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_clipboard_write_formats(string text, string? html, int sensitive);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_url(string url);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_open_path(string path);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int sp_open_regular_file(string path, int access, int create);
+
+    [SupportedOSPlatform("windows")]
+    internal static bool IsSingleLinkFile(SafeFileHandle handle) =>
+        OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600) &&
+        PInvoke.GetFileInformationByHandle(handle, out var info) && info.nNumberOfLinks == 1 &&
+        ((FileAttributes)info.dwFileAttributes & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) == 0;
+
+
+    [LibraryImport(Library)]
+    internal static partial int sp_reveal_paths(int count, [MarshalUsing(typeof(Utf8StringMarshaller), ElementIndirectionDepth = 1)] string[] paths);
 
     internal static string[] Dialog(int id, DialogKind kind, string title, string text, FolderDialogOptions? options = null)
     {

@@ -16,6 +16,7 @@ internal static class ContractReader
         var builderType = framework.GetTypeByMetadataName("Sharpite.SharpiteBuilder")
             ?? throw new InvalidOperationException("The Sharpite builder type is missing.");
         var eventType = framework.GetTypeByMetadataName("Sharpite.IEvent");
+        var eventAttribute = framework.GetTypeByMetadataName("Sharpite.JsEventAttribute`1");
         var requestType = framework.GetTypeByMetadataName("Sharpite.IRequest`1");
         var throwsAttribute = framework.GetTypeByMetadataName("Sharpite.JsThrowsAttribute`1");
         var exceptionType = framework.GetTypeByMetadataName("Sharpite.JsException");
@@ -23,6 +24,16 @@ internal static class ContractReader
         var methods = new List<ExportedMethod>();
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var messages = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var attribute in compilation.Assembly.GetAttributes())
+        {
+            if (attribute.AttributeClass is not { } applied || eventAttribute is null ||
+                !SymbolEqualityComparer.Default.Equals(applied.OriginalDefinition, eventAttribute)) continue;
+            if (applied.TypeArguments[0] is not INamedTypeSymbol type || !IsPublic(type) ||
+                !type.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, eventType)))
+                throw new InvalidOperationException("JsEvent requires a public IEvent message type.");
+            messages.Add(type);
+        }
 
         foreach (var tree in compilation.SyntaxTrees)
         {
@@ -63,6 +74,9 @@ internal static class ContractReader
 
         void AddMethod(IMethodSymbol method, INamedTypeSymbol? service, string name, bool explicitExport)
         {
+            var binaryInputs = method.Parameters.Where(ExportedMethod.IsBinaryInput).ToArray();
+            if (binaryInputs.Length > 1 || binaryInputs.Any(p => p.IsOptional || p.RefKind != RefKind.None))
+                throw new InvalidOperationException($"{method} can export at most one required BinaryInput parameter passed by value.");
             var errors = new List<ExportedError>();
             foreach (var attribute in method.GetAttributes())
             {

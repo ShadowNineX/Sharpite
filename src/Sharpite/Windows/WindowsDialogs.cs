@@ -39,7 +39,7 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         IFileDialog* dialog = null;
         if (kind == DialogKind.SaveFile)
             FileSaveDialog.CreateInstance(out dialog).ThrowOnFailure();
-        else if (kind is DialogKind.OpenFile or DialogKind.OpenFiles or DialogKind.OpenFolder)
+        else if (kind is DialogKind.OpenFile or DialogKind.OpenFiles || kind.IsFolder())
         {
             IFileOpenDialog* open = null;
             FileOpenDialog.CreateInstance(out open).ThrowOnFailure();
@@ -51,8 +51,8 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
             dialog->GetOptions(out var flags);
             flags |= FILEOPENDIALOGOPTIONS.FOS_NOCHANGEDIR | FILEOPENDIALOGOPTIONS.FOS_FORCEFILESYSTEM;
             if (kind is DialogKind.OpenFile or DialogKind.OpenFiles) flags |= FILEOPENDIALOGOPTIONS.FOS_FILEMUSTEXIST;
-            if (kind == DialogKind.OpenFiles) flags |= FILEOPENDIALOGOPTIONS.FOS_ALLOWMULTISELECT;
-            if (kind == DialogKind.OpenFolder) flags |= FILEOPENDIALOGOPTIONS.FOS_PICKFOLDERS;
+            if (kind.IsMultiple()) flags |= FILEOPENDIALOGOPTIONS.FOS_ALLOWMULTISELECT;
+            if (kind.IsFolder()) flags |= FILEOPENDIALOGOPTIONS.FOS_PICKFOLDERS;
             dialog->SetOptions(flags);
             if (title.Length != 0) dialog->SetTitle(title);
             if (kind == DialogKind.SaveFile && text.Length != 0) dialog->SetFileName(text);
@@ -66,7 +66,7 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
                 }
             }
             var pattern = FilterPattern(extensions);
-            if (kind != DialogKind.OpenFolder && pattern.Length != 0)
+            if (!kind.IsFolder() && pattern.Length != 0)
             {
                 var label = $"Files ({pattern})";
                 fixed (char* labelPtr = label, patternPtr = pattern)
@@ -77,7 +77,7 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
             }
             try { dialog->Show((HWND)owner); }
             catch (Exception ex) when (ex.HResult == Cancelled) { return []; }
-            if (kind != DialogKind.OpenFiles)
+            if (!kind.IsMultiple())
             {
                 IShellItem* item = null;
                 dialog->GetResult(&item);

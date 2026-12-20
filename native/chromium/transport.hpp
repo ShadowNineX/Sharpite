@@ -14,7 +14,8 @@ namespace wire {
 enum Kind : int32_t {
   Ready = 3, Message = 4, Committed = 11, Failed = 12, Provisional = 13, Lost = 19,
   Open = 100, Asset = 101, Resize, Close, Send, Reload, Zoom, Back, Forward,
-  Print, Inspect, Clear, History, Fatal, Finalizing, Paint, Input, Cursor
+  Print, Inspect, Clear, History, Fatal, Finalizing, Paint, Input, Cursor, Upload, FileAsset,
+  AssetBodyRead, AssetBodyRelease, AssetMiddleware, AssetMiddlewareCancel
 };
 
 struct Frame {

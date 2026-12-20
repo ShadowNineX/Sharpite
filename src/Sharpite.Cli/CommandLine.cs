@@ -3,7 +3,8 @@ using System.CommandLine;
 namespace Sharpite.Cli;
 
 /// <summary>Routes public commands and private MSBuild invocations.</summary>
-internal sealed class CommandLine(ProjectCommands projects, Packaging packaging, DevelopmentSession development)
+internal sealed class CommandLine(ProjectCommands projects, Packaging packaging, DevelopmentSession development,
+    DebianBundle debian, RpmBundle rpm, MacBundle mac, AppImageBundle appImage, PacmanBundle pacman)
 {
     internal async Task<int> RunAsync(string[] args, CancellationToken token)
     {
@@ -16,7 +17,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             Run dev, doctor or bindings from the app folder or any subfolder.
             """)
         {
-            Dev(args), Bindings(), Doctor(), Assets(), Session()
+            Dev(args), Bindings(), Doctor(), Bundle(), UpdateCommands.Create(), Assets(), Session()
         };
 
         // Preserve literal @-prefixed arguments and SDK options such as -p:Name=Value.
@@ -85,6 +86,69 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         var project = ProjectOption();
         var command = new Command("doctor", "Check the SDK, system webview and project frontend prerequisites.") { project };
         command.SetAction((result, token) => projects.DoctorAsync(result.GetValue(project), token));
+        return command;
+    }
+
+    private Command Bundle() => new("bundle", "Create a native package from published application files.")
+    {
+        BundleCommand("deb", "Bundle a published Linux app using dpkg-deb.", "Published Linux app directory.", debian.BuildAsync),
+        BundleCommand("rpm", "Bundle a published Linux app using rpmbuild.", "Published Linux app directory.", rpm.BuildAsync),
+        Pacman(),
+        AppImage(),
+        BundleCommand("app", "Assemble a published macOS app into an application bundle.", "Published macOS app directory.", mac.BuildAsync),
+        DiskImage()
+    };
+
+    private Command Pacman()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Published Linux app directory." };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "Arch package metadata in JSON." };
+        var output = new Option<string>("--output", "-o") { Description = "New output directory for the package, recipe and source archive." };
+        var recipeOnly = new Option<bool>("--recipe-only") { Description = "Generate the recipe and source archive without building the package." };
+        var command = new Command("pacman", "Bundle a published Linux app and generate an Arch package recipe.")
+        {
+            input, manifest, output, recipeOnly
+        };
+        command.SetAction((result, token) => pacman.BuildAsync(result.GetRequiredValue(input),
+            result.GetRequiredValue(manifest), result.GetValue(output), result.GetValue(recipeOnly), token));
+        return command;
+    }
+
+    private Command AppImage()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Self-contained Linux publish directory." };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "AppImage metadata in JSON." };
+        var runtime = new Option<string>("--runtime") { Required = true, Description = "Local AppImage type 2 runtime for the target architecture." };
+        var output = new Option<string>("--output", "-o") { Description = "Destination .AppImage path. Defaults to the current directory." };
+        var command = new Command("appimage", "Bundle a published Linux app and its webview libraries into an AppImage.")
+        {
+            input, manifest, runtime, output
+        };
+        command.SetAction((result, token) => appImage.BuildAsync(result.GetRequiredValue(input),
+            result.GetRequiredValue(manifest), result.GetRequiredValue(runtime), result.GetValue(output), token));
+        return command;
+    }
+
+    private static Command BundleCommand(string format, string description, string source,
+        Func<string, string, string?, CancellationToken, Task<int>> build)
+    {
+        var input = new Option<string>("--input") { Required = true, Description = source };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
+        var output = new Option<string>("--output", "-o") { Description = $"Destination .{format} path. Defaults to the current directory." };
+        var command = new Command(format, description) { input, manifest, output };
+        command.SetAction((result, token) => build(result.GetRequiredValue(input),
+            result.GetRequiredValue(manifest), result.GetValue(output), token));
+        return command;
+    }
+
+    private Command DiskImage()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Completed macOS .app bundle." };
+        var output = new Option<string>("--output", "-o") { Description = "Destination .dmg file. Defaults to the current directory." };
+        var volumeName = new Option<string>("--volume-name") { Description = "Mounted volume name. Defaults to the app bundle name." };
+        var command = new Command("dmg", "Wrap a macOS app bundle in a disk image with an Applications link.") { input, output, volumeName };
+        command.SetAction((result, token) => mac.DiskImageAsync(result.GetRequiredValue(input), result.GetValue(output),
+            result.GetValue(volumeName), token));
         return command;
     }
 

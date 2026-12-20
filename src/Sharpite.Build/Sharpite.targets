@@ -16,13 +16,15 @@
     <_SpObfuscator>$(_SpTools)obfuscate/index.js</_SpObfuscator>
     <_SpRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_SpRid>
     <_SpRid Condition="'$(_SpRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_SpRid>
+    <_SpPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_SpPlatform>
+    <_SpMobile Condition="'$(_SpPlatform)' == 'android' or '$(_SpPlatform)' == 'ios'">true</_SpMobile>
     <_SpExecutable Condition="'$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe'">true</_SpExecutable>
-    <ApplicationIcon Condition="'$(SharpiteIcon)' != '' and '$(ApplicationIcon)' == ''
+    <ApplicationIcon Condition="'$(_SpMobile)' != 'true' and '$(SharpiteIcon)' != '' and '$(ApplicationIcon)' == ''
         and '$(Win32Resource)' == ''">$(SharpiteIcon)</ApplicationIcon>
-    <ApplicationIcon Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
+    <ApplicationIcon Condition="'$(_SpMobile)' != 'true' and $(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationIcon)' == '' and '$(Win32Resource)' == ''">$(MSBuildThisFileDirectory)sharpite.ico</ApplicationIcon>
     <!-- A standalone apphost and Native AOT do not inherit dotnet.exe's compatibility manifest. -->
-    <ApplicationManifest Condition="$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
+    <ApplicationManifest Condition="'$(_SpMobile)' != 'true' and $(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'
         and '$(ApplicationManifest)' == '' and '$(Win32Resource)' == '' and '$(NoWin32Manifest)' != 'true'">$(MSBuildThisFileDirectory)Sharpite.manifest</ApplicationManifest>
     <DefaultItemExcludes>$(DefaultItemExcludes);$(SharpiteFrontendDirectory)/node_modules/**;$(SharpiteFrontendDirectory)/dist/**</DefaultItemExcludes>
   </PropertyGroup>
@@ -32,10 +34,22 @@
     <_SpObfuscator>$(_SpRoot)web/dist/obfuscate/index.js</_SpObfuscator>
     <_SpNative>$(_SpRoot)artifacts/native/$(_SpRid)</_SpNative>
   </PropertyGroup>
-  <ItemGroup Condition="'$(_SpSource)' == 'true'">
+  <ItemGroup Condition="'$(_SpSource)' == 'true' and '$(_SpMobile)' != 'true'">
     <Content Include="$(_SpNative)/*sharpite_native.*" Exclude="$(_SpNative)/*.lib;$(_SpNative)/*.exp;$(_SpNative)/*.obj;$(_SpNative)/*.pdb"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(_SpMobile)' != 'true' and '$(SharpiteWindowsUpdater)' == 'true' and $(_SpRid.StartsWith('win-'))">
+    <_SpWindowsUpdater>$(_SpTools)update/$(_SpRid)/sharpite_update.exe</_SpWindowsUpdater>
+    <_SpWindowsUpdater Condition="'$(_SpSource)' == 'true'">$(_SpNative)/sharpite_update.exe</_SpWindowsUpdater>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_SpWindowsUpdater)' != ''">
+    <EmbeddedResource Include="$(_SpWindowsUpdater)" LogicalName="Sharpite.WindowsUpdateHost" />
+  </ItemGroup>
+  <Target Name="ValidateSharpiteWindowsUpdater" BeforeTargets="PrepareForBuild"
+          Condition="'$(_SpWindowsUpdater)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Error Code="SHARPITE011" Condition="!Exists('$(_SpWindowsUpdater)')"
+           Text="Build or install a Sharpite Windows update helper for $(_SpRid) before enabling SharpiteWindowsUpdater." />
+  </Target>
   <ItemGroup>
     <Compile Remove="$(SharpiteFrontendDirectory)/node_modules/**;$(SharpiteFrontendDirectory)/dist/**" />
     <Content Remove="$(SharpiteFrontendDirectory)/**" Condition="'$(SharpiteFrontend)' != 'Razor'" />
@@ -71,6 +85,33 @@
   <Target Name="SharpiteLinuxBrowserPublish" AfterTargets="Publish"
           Condition="'$(SharpiteBundleChromium)' == 'true' and '$(_SpRid)' == 'linux-x64' and $([MSBuild]::IsOSPlatform('Linux'))">
     <Exec WorkingDirectory="$(PublishDir)" Command="chmod u+x -- chromium/sharpite_browser" />
+  </Target>
+
+  <!-- The sidecar tree is a separate application. Copy it after the SDK has
+       finished processing runtime files for a trimmed or single-file host. -->
+  <Target Name="SharpiteSidecarFiles" Condition="'$(SharpiteSidecarDirectory)' != ''">
+    <PropertyGroup>
+      <_SpSidecarDirectory>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(SharpiteSidecarDirectory)'))</_SpSidecarDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SpSidecarFile Include="$(_SpSidecarDirectory)/**/*" />
+    </ItemGroup>
+    <Error Code="SHARPITE013" Condition="'@(_SpSidecarFile)' == ''"
+           Text="No sidecar files were found in $(_SpSidecarDirectory)." />
+  </Target>
+  <Target Name="SharpiteSidecarBuild" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="SharpiteSidecarFiles"
+          Condition="'$(SharpiteSidecarDirectory)' != '' and '$(_SpMobile)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Copy SourceFiles="@(_SpSidecarFile)"
+          DestinationFiles="@(_SpSidecarFile->'$(TargetDir)sidecars/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
+  <Target Name="SharpiteSidecarPublish" AfterTargets="Publish" DependsOnTargets="SharpiteSidecarFiles"
+          Condition="'$(SharpiteSidecarDirectory)' != '' and '$(_SpMobile)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Copy SourceFiles="@(_SpSidecarFile)"
+          DestinationFiles="@(_SpSidecarFile->'$(PublishDir)sidecars/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
   </Target>
 
   <Target Name="SharpiteBindings"
@@ -110,6 +151,8 @@
 
   <Target Name="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs;CoreCompile"
           DependsOnTargets="SharpiteBindings" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Code="SHARPITE012" Condition="'$(_SpMobile)' == 'true' and '$(SharpiteAssetMode)' != 'Embedded'"
+           Text="Mobile Sharpite apps require embedded frontend assets." />
     <PropertyGroup>
       <_SpDebug>false</_SpDebug>
       <_SpDebug Condition="'$(Configuration)' == 'Debug' and '$(_IsPublishing)' != 'true'">true</_SpDebug>
@@ -131,7 +174,7 @@
       <EmbeddedResource Include="$(_SpOut)/frontend.zip" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Assets" Condition="'$(SharpiteAssetMode)' == 'Embedded'" />
     </ItemGroup>
     <!-- GTK and AppKit need image data rather than a PE icon resource. -->
-    <ItemGroup Condition="!$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'">
+    <ItemGroup Condition="'$(_SpMobile)' != 'true' and !$(_SpRid.StartsWith('win-')) and '$(_SpExecutable)' == 'true'">
       <EmbeddedResource Include="$(ApplicationIcon)" Condition="'$(ApplicationIcon)' != ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
       <EmbeddedResource Include="$(MSBuildThisFileDirectory)sharpite.png" Condition="'$(ApplicationIcon)' == ''" Type="Non-Resx" WithCulture="false" LogicalName="Sharpite.Icon" />
     </ItemGroup>
@@ -145,7 +188,7 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="SharpiteRun" AfterTargets="ComputeRunArguments" Condition="'$(Configuration)' == 'Debug' and '$(SharpiteDirect)' != 'true' and '$(DotNetWatch)' != 'true'">
+  <Target Name="SharpiteRun" AfterTargets="ComputeRunArguments" Condition="'$(_SpMobile)' != 'true' and '$(Configuration)' == 'Debug' and '$(SharpiteDirect)' != 'true' and '$(DotNetWatch)' != 'true'">
     <PropertyGroup>
       <!-- Keep the SDK's Windows apphost as the session child so the shell sees the project's name and icon. -->
       <_SpEntry>$(TargetPath)</_SpEntry>

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Runtime.CompilerServices;
 using Sharpite;
 using Sharpite.Samples;
 
@@ -6,6 +7,7 @@ var builder = SharpiteApp.CreateBuilder(args)
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .Identity("org.sharpite.demo", "Sharpite Demo")
     .DeepLink("sharpite-demo")
+    .HandleFileExtension("spdoc")
     .RecoverWebViews()
     .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).MinSize(400, 320)
         .Borderless(args.Contains("--borderless"))
@@ -15,9 +17,12 @@ var builder = SharpiteApp.CreateBuilder(args)
     .Expose<IDemoService>();
 if (args.Contains("--smoke"))
     builder.MainWindow(window => window.Profile("smoke")
-        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle | DesktopAccess.WindowManagement | DesktopAccess.Paths)
+        .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle
+            | DesktopAccess.WindowManagement | DesktopAccess.Paths | DesktopAccess.OsInfo)
         .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })
             .Separator().Checkbox("Checked", true, _ => { }).Disabled("Disabled"))));
+if (args.Contains("--test-size-constraints"))
+    builder.MainWindow(window => window.SizeConstraints(new(MaxWidth: 800)));
 if (args.Contains("--smoke") && args.Contains("--test-shell") && OperatingSystem.IsWindows())
 {
     builder.MainWindow(window => window.AllowDesktop(DesktopAccess.Taskbar | DesktopAccess.AppActions));
@@ -61,6 +66,17 @@ public interface IDemoService
     /// <summary>Send a notification through the desktop host.</summary>
     /// <returns>Feedback about submission and potential banner suppression.</returns>
     Task<string> NotifyAsync();
+    /// <summary>Streams progress values to exercise incremental delivery in the demo smoke test.</summary>
+    [JsThrows<GreetingError>]
+    IAsyncEnumerable<string?> ReadChunksAsync(string? prefix = "chunk", CancellationToken cancellationToken = default);
+    /// <summary>Returns a fixed-size payload used to check the binary bridge.</summary>
+    BinaryResult ReadBytes(int length);
+    /// <summary>Returns an empty and a populated chunk through the binary stream.</summary>
+    IAsyncEnumerable<BinaryResult> ReadByteChunksAsync();
+    /// <summary>Checks that an uploaded payload matches the smoke test pattern.</summary>
+    bool CheckBytes(int length, BinaryInput data);
+    /// <summary>Streams an uploaded payload after a zero-length item.</summary>
+    IAsyncEnumerable<BinaryResult> EchoByteChunksAsync(BinaryInput data);
     /// <summary>Quit even if the main window is hidden in the tray.</summary>
     void Exit();
 }
@@ -86,6 +102,53 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
             _ when OperatingSystem.IsWindows() => "Sent to Windows. Press Win + N to check notifications.",
             _ => "Notification requested."
         };
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<string?> ReadChunksAsync(string? prefix = "chunk",
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        yield return prefix;
+        await Task.Yield();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (prefix == "fail") throw new GreetingError();
+        yield return "complete";
+    }
+
+    /// <inheritdoc />
+    public BinaryResult ReadBytes(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, 1024 * 1024);
+        var bytes = new byte[length];
+        for (var i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i % 251);
+        return new(bytes);
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<BinaryResult> ReadByteChunksAsync()
+    {
+        yield return default;
+        await Task.Yield();
+        yield return ReadBytes(257);
+    }
+
+    /// <inheritdoc />
+    public bool CheckBytes(int length, BinaryInput data)
+    {
+        if (data.Bytes.Length != length) return false;
+        var bytes = data.Bytes.Span;
+        for (var i = 0; i < bytes.Length; i++)
+            if (bytes[i] != i % 251) return false;
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<BinaryResult> EchoByteChunksAsync(BinaryInput data)
+    {
+        yield return default;
+        await Task.Yield();
+        yield return new(data.Bytes);
+    }
     /// <inheritdoc />
     public void Exit() => app.Quit();
 

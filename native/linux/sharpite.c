@@ -1,4 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "../include/sharpite.hpp"
+#include "../include/sharpite_file.h"
+#include <dlfcn.h>
 #include <gtk/gtk.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
@@ -12,7 +15,11 @@
 
 typedef struct {
   int id;
+  GHashTable *asset_requests;
   int title_bar_theme;
+  int min_width, min_height, max_width, max_height;
+  int hint_width_inset, hint_height_inset, hint_scale;
+  gboolean content_limits;
   GtkWidget *window;
   GtkWidget *box;
   GtkWidget *menu;
@@ -31,12 +38,39 @@ typedef struct {
 } SharpiteWindow;
 static sp_event_fn events;
 static sp_asset_fn assets;
+static sp_upload_fn uploads;
+static GInputStream *(*request_body)(WebKitURISchemeRequest *);
 static GHashTable *windows;
 static GdkPixbuf *app_icon;
 static GtkStatusIcon *tray;
 static GtkWidget *tray_menu;
 static gboolean quitting;
 static gboolean chromium;
+static sp_asset_request_fn asset_request;
+static gboolean asset_middleware;
+static char **resource_schemes;
+static void register_resource_schemes(WebKitWebContext *context);
+static int next_asset_ticket;
+static gboolean binary_download(WebKitURISchemeRequest *r) {
+  return g_str_has_prefix(webkit_uri_scheme_request_get_uri(r),
+                          "sharpite://localhost/_sharpite/binary/");
+}
+static gboolean binary_upload(WebKitURISchemeRequest *r) {
+  return g_str_has_prefix(webkit_uri_scheme_request_get_uri(r),
+                          "sharpite://localhost/_sharpite/upload/");
+}
+static int read_upload(void *ctx, void *bytes, int length) {
+  GInputStream *stream = request_body(ctx);
+  if (!stream) return length == 0;
+  gsize count = 0;
+  char extra;
+  gboolean accepted = (!length ||
+      (g_input_stream_read_all(stream, bytes, length, &count, NULL, NULL) &&
+       count == (gsize)length)) &&
+      g_input_stream_read(stream, &extra, 1, NULL, NULL) == 0;
+  g_object_unref(stream);
+  return accepted;
+}
 static SharpiteWindow *lookup(int id) {
   return windows ? g_hash_table_lookup(windows, GINT_TO_POINTER(id)) : NULL;
 }
@@ -50,26 +84,102 @@ static gboolean wake_cb(gpointer p) {
   return G_SOURCE_REMOVE;
 }
 SP void sp_wake(void) { g_idle_add(wake_cb, NULL); }
-static void response(void *ctx, int status, const char *mime, const void *bytes,
-                     int length) {
+typedef struct {
+  GInputStream parent;
+  sp_asset_stream source;
+  gint64 position;
+} SharpiteAssetStream;
+typedef GInputStreamClass SharpiteAssetStreamClass;
+G_DEFINE_TYPE(SharpiteAssetStream, sharpite_asset_stream, G_TYPE_INPUT_STREAM)
+
+static void release_asset(SharpiteAssetStream *stream) {
+  if (!stream->source.ctx) return;
+  stream->source.close(stream->source.ctx);
+  stream->source.ctx = NULL;
+}
+static void cancel_asset_read(GCancellable *cancel, gpointer context) {
+  (void)cancel;
+  const sp_asset_stream *source = context;
+  source->cancel(source->ctx);
+}
+static gssize read_asset(GInputStream *input, void *bytes, gsize length,
+                         GCancellable *cancel, GError **error) {
+  SharpiteAssetStream *stream = (SharpiteAssetStream *)input;
+  if (g_cancellable_set_error_if_cancelled(cancel, error)) return -1;
+  gulong connection = cancel && stream->source.cancel ?
+      g_cancellable_connect(cancel, G_CALLBACK(cancel_asset_read), &stream->source, NULL) : 0;
+  int count = stream->source.read(stream->source.ctx, stream->position, bytes, (int)MIN(length, 65536));
+  if (connection) g_cancellable_disconnect(cancel, connection);
+  if (g_cancellable_set_error_if_cancelled(cancel, error)) return -1;
+  if (count < 0) {
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not read the app resource");
+    return -1;
+  }
+  stream->position += count;
+  return count;
+}
+static gboolean close_asset(GInputStream *input, GCancellable *cancel, GError **error) {
+  (void)cancel;
+  (void)error;
+  release_asset((SharpiteAssetStream *)input);
+  return TRUE;
+}
+static void finalize_asset(GObject *object) {
+  release_asset((SharpiteAssetStream *)object);
+  G_OBJECT_CLASS(sharpite_asset_stream_parent_class)->finalize(object);
+}
+static void sharpite_asset_stream_class_init(SharpiteAssetStreamClass *klass) {
+  klass->read_fn = read_asset;
+  klass->close_fn = close_asset;
+  G_OBJECT_CLASS(klass)->finalize = finalize_asset;
+}
+static void sharpite_asset_stream_init(SharpiteAssetStream *stream) { (void)stream; }
+
+static void response(void *ctx, int status, const char *mime, const char *extra, const void *bytes,
+                     int length, const sp_asset_stream *body) {
   WebKitURISchemeRequest *r = ctx;
-  if (status != 200 || length < 0 || (!bytes && length)) {
+  if ((!extra && status != 200) || length < 0 || (!bytes && length)) {
+    if (body) body->close(body->ctx);
     GError *e = g_error_new_literal(g_quark_from_static_string("sharpite"),
                                     status, "Asset unavailable");
     webkit_uri_scheme_request_finish_error(r, e);
     g_error_free(e);
     return;
   }
-  void *copy = g_memdup2(bytes, (gsize)length);
-  GInputStream *stream =
-      g_memory_input_stream_new_from_data(copy, length, g_free);
+  GInputStream *stream;
+  if (body) {
+    SharpiteAssetStream *asset = g_object_new(sharpite_asset_stream_get_type(), NULL);
+    asset->source = *body;
+    stream = G_INPUT_STREAM(asset);
+  } else {
+    void *copy = g_memdup2(bytes, (gsize)length);
+    stream = g_memory_input_stream_new_from_data(copy, length, g_free);
+  }
   WebKitURISchemeResponse *response =
-      webkit_uri_scheme_response_new(stream, length);
+      webkit_uri_scheme_response_new(stream, body ? body->length : length);
   webkit_uri_scheme_response_set_content_type(
       response, mime ? mime : "application/octet-stream");
   SoupMessageHeaders *headers =
       soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
-  soup_message_headers_append(headers, "Content-Security-Policy",
+  if (extra) {
+    webkit_uri_scheme_response_set_status(response, status, soup_status_get_phrase(status));
+    soup_message_headers_append(headers, "Content-Type", mime ? mime : "application/octet-stream");
+    gchar **lines = g_strsplit(extra, "\r\n", -1);
+    for (gchar **line = lines; *line; line++) {
+      char *colon = strchr(*line, ':');
+      if (colon) {
+        *colon = '\0';
+        soup_message_headers_append(headers, *line, g_strstrip(colon + 1));
+      }
+    }
+    g_strfreev(lines);
+  } else if (binary_download(r) || binary_upload(r)) {
+    webkit_uri_scheme_response_set_status(response, status, "OK");
+    soup_message_headers_append(headers, "Content-Type", mime ? mime : "application/octet-stream");
+    soup_message_headers_append(headers, "Cache-Control", "no-store");
+    soup_message_headers_append(headers, "X-Content-Type-Options", "nosniff");
+  }
+  if (!extra) soup_message_headers_append(headers, "Content-Security-Policy",
                               "frame-src 'none'; child-src 'none'; object-src "
                               "'none'; frame-ancestors 'none'");
   /* WebKit takes ownership of the headers. */
@@ -78,14 +188,124 @@ static void response(void *ctx, int status, const char *mime, const void *bytes,
   g_object_unref(response);
   g_object_unref(stream);
 }
+SP void sp_asset_middleware(sp_asset_request_fn request, sp_asset_cancel_fn cancel,
+                            int middleware, const char *names) {
+  (void)cancel;
+  asset_request = request;
+  asset_middleware = middleware != 0;
+  g_strfreev(resource_schemes);
+  resource_schemes = g_strsplit(names, "\n", -1);
+  for (char **name = resource_schemes; *name; ++name) {
+    char *scheme = g_strconcat("sharpite-res-", *name, NULL);
+    g_free(*name);
+    *name = scheme;
+  }
+  register_resource_schemes(webkit_web_context_get_default());
+}
+SP void sp_asset_complete(int id, int ticket, int status, const char *mime,
+                          const char *headers, const void *body, int length, const sp_asset_stream *stream) {
+  SharpiteWindow *window = lookup(id);
+  gpointer request = NULL;
+  if (!window || !window->asset_requests ||
+      !g_hash_table_steal_extended(window->asset_requests, GINT_TO_POINTER(ticket), NULL, &request)) {
+    if (stream) stream->close(stream->ctx);
+    return;
+  }
+  response(request, status, mime, headers, body, length, stream);
+  g_object_unref(request);
+}
+static void begin_asset_request(SharpiteWindow *window, WebKitURISchemeRequest *request) {
+  GString *headers = g_string_new(NULL);
+  GByteArray *body = g_byte_array_new();
+  SoupMessageHeaders *http = webkit_uri_scheme_request_get_http_headers(request);
+  SoupMessageHeadersIter iterator;
+  const char *name, *value;
+  gboolean valid = TRUE;
+  if (http) {
+    soup_message_headers_iter_init(&iterator, http);
+    while (soup_message_headers_iter_next(&iterator, &name, &value)) {
+      if (headers->len + strlen(name) + strlen(value) + 2 > SP_ASSET_HEADER_LIMIT) {
+        valid = FALSE;
+        break;
+      }
+      g_string_append_printf(headers, "%s:%s\n", name, value);
+    }
+  }
+  GInputStream *stream = valid && request_body ? request_body(request) : NULL;
+  if (stream) {
+    guint8 bytes[16384];
+    gssize count;
+    while ((count = g_input_stream_read(stream, bytes, sizeof(bytes), NULL, NULL)) > 0) {
+      if (body->len + (gsize)count > SP_ASSET_REQUEST_BODY_LIMIT) break;
+      g_byte_array_append(body, bytes, (guint)count);
+    }
+    valid = count == 0;
+    g_object_unref(stream);
+  }
+  if (valid) {
+    if (!window->asset_requests)
+      window->asset_requests = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_object_unref);
+    int ticket = ++next_asset_ticket;
+    g_hash_table_insert(window->asset_requests, GINT_TO_POINTER(ticket), g_object_ref(request));
+    asset_request(window->id, ticket, webkit_uri_scheme_request_get_uri(request),
+                  webkit_uri_scheme_request_get_http_method(request), headers->str, body->data, (int)body->len);
+  } else response(request, 413, "text/plain", "Content-Length: 0\r\n", NULL, 0, NULL);
+  g_byte_array_unref(body);
+  g_string_free(headers, TRUE);
+}
 static void scheme(WebKitURISchemeRequest *r, gpointer p) {
-  (void)p;
   WebKitWebView *v = webkit_uri_scheme_request_get_web_view(r);
   SharpiteWindow *w = g_object_get_data(G_OBJECT(v), "sharpite-window");
-  if (w && assets)
-    assets(w->id, webkit_uri_scheme_request_get_uri(r), r, response);
+  const char *uri = webkit_uri_scheme_request_get_uri(r);
+  if (p) {
+    if (w && asset_request) begin_asset_request(w, r);
+    else response(r, 404, "text/plain", "Content-Length: 0\r\n", NULL, 0, NULL);
+  } else if (g_str_has_prefix(uri, "sharpite-asset://")) {
+    if (w && assets) {
+      SoupMessageHeaders *headers = webkit_uri_scheme_request_get_http_headers(r);
+      assets(w->id, uri, webkit_uri_scheme_request_get_http_method(r),
+             headers ? soup_message_headers_get_list(headers, "Range") : NULL,
+             headers ? soup_message_headers_get_one(headers, "Origin") : NULL,
+             r, response);
+    } else response(r, 404, NULL, NULL, NULL, 0, NULL);
+  } else if (binary_upload(r)) {
+    gboolean accepted = w && uploads && request_body &&
+        g_strcmp0(webkit_uri_scheme_request_get_http_method(r), "POST") == 0 &&
+        uploads(w->id, webkit_uri_scheme_request_get_uri(r), r, read_upload);
+    response(r, accepted ? 200 : 404, "text/plain", NULL, NULL, 0, NULL);
+  } else if (w && asset_request && asset_middleware && !binary_download(r)) {
+    begin_asset_request(w, r);
+  } else if (w && assets && (!binary_download(r) ||
+      g_strcmp0(webkit_uri_scheme_request_get_http_method(r), "GET") == 0))
+    assets(w->id, uri, NULL, NULL, NULL, r, response);
   else
-    response(r, 404, NULL, NULL, 0);
+    response(r, 404, NULL, NULL, NULL, 0, NULL);
+}
+static void register_resource_schemes(WebKitWebContext *context) {
+  if (!resource_schemes || !*resource_schemes) return;
+  GHashTable *registered = g_object_get_data(G_OBJECT(context), "sharpite-resource-schemes");
+  if (!registered) {
+    registered = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    g_object_set_data_full(G_OBJECT(context), "sharpite-resource-schemes", registered, (GDestroyNotify)g_hash_table_unref);
+  }
+  WebKitSecurityManager *security = webkit_web_context_get_security_manager(context);
+  for (char **name = resource_schemes; *name; ++name) {
+    if (g_hash_table_contains(registered, *name)) continue;
+    g_hash_table_add(registered, g_strdup(*name));
+    webkit_web_context_register_uri_scheme(context, *name, scheme, GINT_TO_POINTER(1), NULL);
+    webkit_security_manager_register_uri_scheme_as_cors_enabled(security, *name);
+    webkit_security_manager_register_uri_scheme_as_secure(security, *name);
+  }
+}
+static void register_assets(WebKitWebContext *context) {
+  webkit_web_context_register_uri_scheme(context, "sharpite", scheme, NULL, NULL);
+  webkit_security_manager_register_uri_scheme_as_cors_enabled(
+      webkit_web_context_get_security_manager(context), "sharpite");
+  webkit_web_context_register_uri_scheme(context, "sharpite-asset", scheme, NULL, NULL);
+  webkit_security_manager_register_uri_scheme_as_cors_enabled(
+      webkit_web_context_get_security_manager(context), "sharpite-asset");
+  webkit_security_manager_register_uri_scheme_as_secure(
+      webkit_web_context_get_security_manager(context), "sharpite-asset");
 }
 static gboolean close_cb(GtkWidget *widget, GdkEvent *e, gpointer data) {
   (void)widget;
@@ -117,11 +337,18 @@ static void destroyed(GtkWidget *widget, gpointer data) {
   }
   g_hash_table_remove(windows, GINT_TO_POINTER(id));
   emit(id, SP_CLOSED, NULL, NULL);
+  g_clear_pointer(&w->asset_requests, g_hash_table_unref);
   g_free(w->origin);
   g_free(w);
 }
 static gboolean local(const char *uri) {
-  return uri && g_str_has_prefix(uri, "sharpite://localhost/");
+  if (!uri) return FALSE;
+  if (g_str_has_prefix(uri, "sharpite://localhost/")) return TRUE;
+  for (char **name = resource_schemes; name && *name; ++name) {
+    if (g_str_has_prefix(uri, *name) && g_str_has_prefix(uri + strlen(*name), "://localhost/"))
+      return TRUE;
+  }
+  return FALSE;
 }
 static gboolean permitted(SharpiteWindow *w, const char *uri) {
   if (!uri)
@@ -234,7 +461,8 @@ SP uintptr_t sp_chromium_parent(int id, int *width, int *height) {
   return 0;
 #endif
 }
-SP int sp_init(sp_event_fn e, sp_asset_fn a) {
+SP int sp_supports_upload(void) { return request_body != NULL; }
+SP int sp_init(sp_event_fn e, sp_asset_fn a, sp_upload_fn upload) {
   // Both sockets may be present. Prefer the login session, but let GTK
   // connect to the other display if the preferred socket is unavailable.
   if (!g_getenv("GDK_BACKEND") && !gdk_display_get_default()) {
@@ -244,7 +472,7 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
     else if (g_strcmp0(session, "wayland") == 0)
       gdk_set_allowed_backends("wayland,x11,*");
   }
-  if (!e || !a || !gtk_init_check(NULL, NULL))
+  if (!e || !a || !upload || !gtk_init_check(NULL, NULL))
     return 0;
   if (g_strcmp0(g_getenv("SHARPITE_TRACE"), "1") == 0)
     g_print("Sharpite GTK display: %s\n", G_OBJECT_TYPE_NAME(gdk_display_get_default()));
@@ -257,15 +485,16 @@ SP int sp_init(sp_event_fn e, sp_asset_fn a) {
 #endif
   events = e;
   assets = a;
+  uploads = upload;
+  // WebKitGTK added request bodies in 2.40. Older runtimes use inline IPC.
+  request_body = dlsym(RTLD_DEFAULT, "webkit_uri_scheme_request_get_http_body");
   g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name",
                    G_CALLBACK(theme_changed), NULL);
   g_signal_connect(gtk_settings_get_default(),
                    "notify::gtk-application-prefer-dark-theme",
                    G_CALLBACK(theme_changed), NULL);
   windows = g_hash_table_new(g_direct_hash, g_direct_equal);
-  if (!chromium)
-    webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
-                                           "sharpite", scheme, NULL, NULL);
+  if (!chromium) register_assets(webkit_web_context_get_default());
   return 1;
 }
 SP void sp_app_icon(const char *entry_path, const void *image, int length) {
@@ -311,13 +540,16 @@ static void zoom_changed(GObject *view, GParamSpec *property, gpointer data) {
   if (!quitting)
     emit(((SharpiteWindow *)data)->id, SP_WINDOW_CHANGED, NULL, NULL);
 }
+static void apply_size_hints(SharpiteWindow *w, gboolean force);
 static gboolean window_changed(GtkWidget *widget, GdkEvent *event,
                                gpointer data) {
   (void)widget;
   (void)event;
   SharpiteWindow *w = data;
-  if (!quitting)
+  if (!quitting) {
+    if (w->content_limits) apply_size_hints(w, FALSE);
     emit(w->id, SP_WINDOW_CHANGED, NULL, NULL);
+  }
   return FALSE;
 }
 static void widget_changed(GtkWidget *widget, gpointer data) {
@@ -330,8 +562,8 @@ static GtkWidget *create_webview(SharpiteWindow *w, const char *url,
                                  const char *init_js, int transparent,
                                  const char *profile) {
   w->privileged = local(url);
-  if (g_str_has_prefix(url, "http://127.0.0.1:")) {
-    const char *end = strchr(url + 17, '/');
+  if (w->privileged || g_str_has_prefix(url, "http://127.0.0.1:")) {
+    const char *end = strchr(strstr(url, "://") + 3, '/');
     w->origin = end ? g_strndup(url, end - url) : g_strdup(url);
     w->privileged = TRUE;
   }
@@ -372,11 +604,11 @@ static GtkWidget *create_webview(SharpiteWindow *w, const char *url,
       g_object_unref(manager);
       g_free(data);
       g_free(cache);
-      webkit_web_context_register_uri_scheme(context, "sharpite", scheme, NULL,
-                                             NULL);
+      register_assets(context);
       g_hash_table_insert(contexts, g_strdup(profile), context);
     }
   }
+  register_resource_schemes(context);
   w->view =
       WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
                                    "user-content-manager", m, NULL));
@@ -421,10 +653,11 @@ static int set_title_bar_theme(SharpiteWindow *w, int theme) {
 #endif
   return theme == SP_THEME_SYSTEM;
 }
-static void refresh_title_bar_theme(GtkWidget *widget, gpointer data) {
+static void refresh_window_style(GtkWidget *widget, gpointer data) {
   SharpiteWindow *w = data;
   if (w->title_bar_theme != SP_THEME_SYSTEM && gtk_widget_get_realized(widget))
     set_title_bar_theme(w, w->title_bar_theme);
+  if (w->content_limits) apply_size_hints(w, FALSE);
 }
 SP int sp_create_window(int id, const char *title, int width, int height,
                         const char *url, const char *init_js, int transparent,
@@ -483,8 +716,8 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
   // GTK publishes its own decoration hint when mapping the window.
   w->title_bar_theme = borderless ? SP_THEME_SYSTEM : title_bar_theme;
-  g_signal_connect_after(w->window, "map", G_CALLBACK(refresh_title_bar_theme), w);
-  g_signal_connect_after(w->window, "style-updated", G_CALLBACK(refresh_title_bar_theme), w);
+  g_signal_connect_after(w->window, "map", G_CALLBACK(refresh_window_style), w);
+  g_signal_connect_after(w->window, "style-updated", G_CALLBACK(refresh_window_style), w);
   gtk_widget_show_all(w->window);
   if (w->view) {
     webkit_web_view_load_uri(w->view, url);
@@ -539,6 +772,8 @@ static gboolean quit_cb(gpointer unused) {
     gtk_main_quit();
   events = NULL;
   assets = NULL;
+  asset_request = NULL;
+  g_clear_pointer(&resource_schemes, g_strfreev);
   return G_SOURCE_REMOVE;
 }
 SP void sp_quit(void) {
@@ -798,6 +1033,63 @@ SP void sp_alert(int id, const char *title, const char *body) {
 SP void sp_pick_file(int id, void *ctx, sp_reply_fn reply) {
   sp_dialog_ex(id, SP_OPEN_FILE, "Open", NULL, NULL, NULL, ctx, reply);
 }
+static void apply_size_hints(SharpiteWindow *w, gboolean force) {
+  int horizontal = 0, vertical = 0;
+  GtkWindow *window = GTK_WINDOW(w->window);
+  GdkWindow *surface = gtk_widget_get_window(w->window);
+  if (w->content_limits && surface && gtk_widget_get_mapped(w->window)) {
+    // GTK's geometry hints include its own frame, but GtkWindow sizes exclude it.
+    int width, height;
+    gtk_window_get_size(window, &width, &height);
+    horizontal = MAX(0, gdk_window_get_width(surface) - width);
+    vertical = MAX(0, gdk_window_get_height(surface) - height);
+  }
+  const int scale = MAX(1, gtk_widget_get_scale_factor(w->window));
+  if (!force && horizontal == w->hint_width_inset &&
+      vertical == w->hint_height_inset && scale == w->hint_scale) return;
+  w->hint_width_inset = horizontal;
+  w->hint_height_inset = vertical;
+  w->hint_scale = scale;
+  // X11 scales the hints into physical pixels. Leave space for GTK decorations.
+  const int limit = (G_MAXINT - G_MAXINT16) / scale;
+  GdkGeometry geometry = {
+      .min_width = w->min_width ? MIN((gint64)w->min_width + horizontal, limit) : -1,
+      .min_height = w->min_height ? MIN((gint64)w->min_height + vertical, limit) : -1,
+      .max_width = w->max_width ? MIN((gint64)w->max_width + horizontal, limit) : limit,
+      .max_height = w->max_height ? MIN((gint64)w->max_height + vertical, limit) : limit};
+  GdkWindowHints hints = 0;
+  if (w->min_width || w->min_height) hints |= GDK_HINT_MIN_SIZE;
+  if (w->max_width || w->max_height) hints |= GDK_HINT_MAX_SIZE;
+  gtk_window_set_geometry_hints(window, NULL, &geometry, hints);
+}
+static void constrain_size(SharpiteWindow *w, int *width, int *height) {
+  *width = MAX(*width, w->min_width);
+  *height = MAX(*height, w->min_height);
+  if (w->max_width) *width = MIN(*width, w->max_width);
+  if (w->max_height) *height = MIN(*height, w->max_height);
+}
+SP int sp_set_size_constraints(int id, int min_width, int min_height,
+                              int max_width, int max_height) {
+  SharpiteWindow *w = lookup(id);
+  if (!w || quitting) return 0;
+  w->min_width = min_width;
+  w->min_height = min_height;
+  w->max_width = max_width;
+  w->max_height = max_height;
+  w->content_limits = TRUE;
+  apply_size_hints(w, TRUE);
+  GdkWindow *surface = gtk_widget_get_window(w->window);
+  if (surface && !(gdk_window_get_state(surface) &
+      (GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_ICONIFIED))) {
+    int width, height;
+    gtk_window_get_size(GTK_WINDOW(w->window), &width, &height);
+    int requested_width = width, requested_height = height;
+    constrain_size(w, &requested_width, &requested_height);
+    if (requested_width != width || requested_height != height)
+      gtk_window_resize(GTK_WINDOW(w->window), requested_width, requested_height);
+  }
+  return 1;
+}
 SP int sp_control(int id, int command, int a, int b, const char *text) {
   SharpiteWindow *w = lookup(id);
   if (!w || quitting)
@@ -808,6 +1100,7 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
     gtk_window_set_title(win, text ? text : "");
     break;
   case SP_SIZE:
+    if (w->content_limits) constrain_size(w, &a, &b);
     gtk_window_resize(win, a, b);
     break;
   case SP_POSITION:
@@ -834,28 +1127,15 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
       gtk_window_unfullscreen(win);
     break;
   case SP_MIN_SIZE:
-  case SP_MAX_SIZE: {
-    g_object_set_data(G_OBJECT(win),
-                      command == SP_MIN_SIZE ? "sp-min-w" : "sp-max-w",
-                      GINT_TO_POINTER(a));
-    g_object_set_data(G_OBJECT(win),
-                      command == SP_MIN_SIZE ? "sp-min-h" : "sp-max-h",
-                      GINT_TO_POINTER(b));
-    GdkGeometry g = {0};
-    GdkWindowHints h = 0;
-    g.min_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-min-w"));
-    g.min_height =
-        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-min-h"));
-    g.max_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-max-w"));
-    g.max_height =
-        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), "sp-max-h"));
-    if (g.min_width && g.min_height)
-      h |= GDK_HINT_MIN_SIZE;
-    if (g.max_width && g.max_height)
-      h |= GDK_HINT_MAX_SIZE;
-    gtk_window_set_geometry_hints(win, NULL, &g, h);
+    w->min_width = a;
+    w->min_height = b;
+    apply_size_hints(w, TRUE);
     break;
-  }
+  case SP_MAX_SIZE:
+    w->max_width = a;
+    w->max_height = b;
+    apply_size_hints(w, TRUE);
+    break;
   case SP_ZOOM:
     if (!w->view)
       return 0;
@@ -882,6 +1162,53 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
   default:
     return 0;
   }
+  return 1;
+}
+SP int sp_placement_geometry(int id, int relative_to_tray, sp_placement_info *out) {
+  SharpiteWindow *w = lookup(id);
+  if (!w || !out || quitting)
+    return 0;
+  GdkDisplay *display = gtk_widget_get_display(w->window);
+  GdkWindow *surface = gtk_widget_get_window(w->window);
+  if (!surface || !GDK_IS_X11_DISPLAY(display))
+    return 0;
+
+  GdkRectangle icon = {0, 0, 0, 0};
+  GdkMonitor *monitor;
+  if (relative_to_tray) {
+    if (!tray || !gtk_status_icon_is_embedded(tray) ||
+        !gtk_status_icon_get_geometry(tray, NULL, &icon, NULL) ||
+        icon.width <= 0 || icon.height <= 0)
+      return 0;
+    monitor = gdk_display_get_monitor_at_point(display, icon.x + icon.width / 2,
+                                               icon.y + icon.height / 2);
+  } else {
+    monitor = gdk_display_get_monitor_at_window(display, surface);
+  }
+  if (!monitor)
+    return 0;
+
+  GdkRectangle work, frame;
+  gdk_monitor_get_workarea(monitor, &work);
+  gdk_window_get_frame_extents(surface, &frame);
+  if (work.width <= 0 || work.height <= 0 || frame.width <= 0 || frame.height <= 0)
+    return 0;
+  int x, y;
+  gtk_window_get_position(GTK_WINDOW(w->window), &x, &y);
+  int width = frame.width, height = frame.height;
+  // Weston's X11 frame includes its 32-pixel shadow on each side, but its move
+  // requests refer to the visible frame. Leave GTK's reported positions intact.
+  if (g_strcmp0(gdk_x11_screen_get_window_manager_name(gdk_window_get_screen(surface)), "Weston WM") == 0) {
+    int shadows = 2 * (32 / gdk_window_get_scale_factor(surface));
+    if (width - gdk_window_get_width(surface) >= shadows &&
+        height - gdk_window_get_height(surface) >= shadows) {
+      width -= shadows;
+      height -= shadows;
+    }
+  }
+  *out = (sp_placement_info){{work.x, work.y, work.width, work.height},
+                            {icon.x, icon.y, icon.width, icon.height},
+                            width, height, x - frame.x, y - frame.y};
   return 1;
 }
 SP int sp_displays(int id, void *ctx, sp_display_fn reply) {
@@ -957,12 +1284,13 @@ SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
     reply(ctx, result == GTK_RESPONSE_OK ? 200 : 204, NULL, NULL, 0);
     return;
   }
-  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FILE) {
+  if (kind < SP_OPEN_FILES || kind > SP_OPEN_FOLDERS) {
     reply(ctx, 500, NULL, NULL, 0);
     return;
   }
+  gboolean folders = kind == SP_OPEN_FOLDER || kind == SP_OPEN_FOLDERS;
   GtkFileChooserAction action =
-      kind == SP_OPEN_FOLDER ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
+      folders ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
       : kind == SP_SAVE_FILE ? GTK_FILE_CHOOSER_ACTION_SAVE
                              : GTK_FILE_CHOOSER_ACTION_OPEN;
   GtkWidget *d = gtk_file_chooser_dialog_new(
@@ -974,7 +1302,7 @@ SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
       gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), folder);
     g_free(folder);
   }
-  if (kind != SP_OPEN_FOLDER && extensions && *extensions) {
+  if (!folders && extensions && *extensions) {
     GtkFileFilter *filter = gtk_file_filter_new();
     gchar **parts = g_strsplit(extensions, ",", -1);
     for (gchar **part = parts; *part; part++) {
@@ -993,7 +1321,7 @@ SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
     gtk_file_filter_set_name(filter, extensions);
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), filter);
   }
-  if (kind == SP_OPEN_FILES)
+  if (kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDERS)
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
   if (kind == SP_SAVE_FILE) {
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
@@ -1042,6 +1370,63 @@ SP int sp_clipboard_write(const char *text) {
     gtk_clipboard_store(c);
   return 1;
 }
+typedef struct {
+  char *text;
+  char *html;
+} sp_clipboard_formats;
+
+enum { SP_CLIPBOARD_TEXT, SP_CLIPBOARD_HTML, SP_CLIPBOARD_SENSITIVE };
+
+static void sp_clipboard_get_format(GtkClipboard *clipboard, GtkSelectionData *selection,
+                                    guint format, gpointer data) {
+  (void)clipboard;
+  const sp_clipboard_formats *contents = data;
+  if (format == SP_CLIPBOARD_TEXT) {
+    gtk_selection_data_set_text(selection, contents->text, -1);
+    return;
+  }
+  const char *value = format == SP_CLIPBOARD_HTML ? contents->html : "secret";
+  gtk_selection_data_set(selection, gtk_selection_data_get_target(selection),
+                         8, (const guchar *)value, (gint)strlen(value));
+}
+
+static void sp_clipboard_free_formats(GtkClipboard *clipboard, gpointer data) {
+  (void)clipboard;
+  sp_clipboard_formats *contents = data;
+  g_free(contents->text);
+  g_free(contents->html);
+  g_free(contents);
+}
+
+SP int sp_clipboard_write_formats(const char *text, const char *html, int sensitive) {
+  GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (!clipboard || !text || (!html && !sensitive))
+    return 0;
+  GtkTargetList *list = gtk_target_list_new(NULL, 0);
+  gtk_target_list_add_text_targets(list, SP_CLIPBOARD_TEXT);
+  if (html)
+    gtk_target_list_add(list, gdk_atom_intern_static_string("text/html"), 0, SP_CLIPBOARD_HTML);
+  if (sensitive)
+    gtk_target_list_add(list, gdk_atom_intern_static_string("x-kde-passwordManagerHint"), 0, SP_CLIPBOARD_SENSITIVE);
+  gint count;
+  GtkTargetEntry *targets = gtk_target_table_new_from_list(list, &count);
+  gtk_target_list_unref(list);
+
+  sp_clipboard_formats *contents = g_new(sp_clipboard_formats, 1);
+  *contents = (sp_clipboard_formats){g_strdup(text), g_strdup(html)};
+  gboolean assigned = gtk_clipboard_set_with_data(clipboard, targets, count,
+      sp_clipboard_get_format, sp_clipboard_free_formats, contents);
+  gtk_target_table_free(targets, count);
+  if (!assigned) {
+    sp_clipboard_free_formats(clipboard, contents);
+    return 0;
+  }
+  if (!sensitive) {
+    gtk_clipboard_set_can_store(clipboard, NULL, 0);
+    gtk_clipboard_store(clipboard);
+  }
+  return 1;
+}
 SP int sp_open_url(const char *url) {
   if (!url)
     return 0;
@@ -1050,6 +1435,26 @@ SP int sp_open_url(const char *url) {
   if (error)
     g_error_free(error);
   return ok;
+}
+SP int sp_open_path(const char *path) {
+  g_autofree char *uri = path ? g_filename_to_uri(path, NULL, NULL) : NULL;
+  return uri && g_app_info_launch_default_for_uri(uri, NULL, NULL);
+}
+SP int sp_reveal_paths(int count, const char *const *paths) {
+  if (!paths || count < 1 || count > 64)
+    return 0;
+  g_auto(GStrv) uris = g_new0(char *, count + 1);
+  for (int i = 0; i < count; i++) {
+    if (!paths[i] || !(uris[i] = g_filename_to_uri(paths[i], NULL, NULL)))
+      return 0;
+  }
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus)
+    return 0;
+  g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus, "org.freedesktop.FileManager1",
+      "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems",
+      g_variant_new("(^ass)", uris, ""), G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+  return result != NULL;
 }
 SP int sp_abi_version(void) { return SP_ABI_VERSION; }
 SP int sp_theme(void) {

@@ -43,7 +43,7 @@ public sealed partial class SharpiteApp
             if (CurrentMenu(id) is { } menu) Post(() => InvokeMenu(id, menu, index));
             return 0;
         }
-        if (kind == 21) { ReceiveOpenUrl(value); return 0; }
+        if (kind == 21) return ReceiveOpenUrl(value) ? 1 : 0;
         if (kind == 22 && id == 0) { Post(() => InvokeAppAction(value)); return 0; }
         if (kind == 16 && value is "dark" or "light")
         {
@@ -89,6 +89,7 @@ public sealed partial class SharpiteApp
                 if (Chromium?.BeginClose(id) == true) return 1;
                 break;
             case 6:
+                CancelAssetRequests(id);
                 Chromium?.Close(id);
                 windows.TryRemove(id, out _);
                 window.EndDocument();

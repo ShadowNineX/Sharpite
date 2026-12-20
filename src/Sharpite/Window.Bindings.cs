@@ -8,7 +8,36 @@ namespace Sharpite;
 [JsonSerializable(typeof(FileDialogOptions))]
 [JsonSerializable(typeof(FolderDialogOptions))]
 [JsonSerializable(typeof(AppInfo))]
+[JsonSerializable(typeof(OsInfo))]
+[JsonSerializable(typeof(WindowSizeConstraints))]
 [JsonSerializable(typeof(DisplayInfo[]))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, JsonElement>), TypeInfoPropertyName = "StoreEntries")]
+[JsonSerializable(typeof(JsonStoreChange))]
+[JsonSerializable(typeof(DesktopHttpRequest))]
+[JsonSerializable(typeof(DesktopHttpHead))]
+[JsonSerializable(typeof(DesktopFileTransferOptions))]
+[JsonSerializable(typeof(DesktopFileTransferProgress))]
+[JsonSerializable(typeof(DesktopFileTransferResult))]
+[JsonSerializable(typeof(DesktopWebSocketRequest))]
+[JsonSerializable(typeof(DesktopWebSocketOpened))]
+[JsonSerializable(typeof(DesktopWebSocketClosed))]
+[JsonSerializable(typeof(ShellStarted))]
+[JsonSerializable(typeof(ShellExited))]
+[JsonSerializable(typeof(FrontendLogOptions))]
+[JsonSerializable(typeof(DesktopLogEntry))]
+[JsonSerializable(typeof(DesktopUpdateRelease))]
+[JsonSerializable(typeof(DesktopUpdateProgress))]
+[JsonSerializable(typeof(FileRootEntry))]
+[JsonSerializable(typeof(FileRootEntry[]))]
+[JsonSerializable(typeof(FileOpenOptions))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(FileRootChange))]
+[JsonSerializable(typeof(FileWatchOptions))]
+[JsonSerializable(typeof(ScopedFolderDialogOptions))]
+[JsonSerializable(typeof(PickedFile))]
+[JsonSerializable(typeof(PickedFile[]))]
+[JsonSerializable(typeof(SavedFileSelection))]
+[JsonSerializable(typeof(RememberedSelection[]))]
 internal partial class DesktopJson : JsonSerializerContext;
 
 public sealed partial class Window
@@ -16,16 +45,32 @@ public sealed partial class Window
     private static readonly Dictionary<string, DesktopMethod> DesktopMethods =
         DesktopMethod.All.ToDictionary(method => method.WireName, StringComparer.Ordinal);
 
-    internal bool Permits(DesktopAccess capability) => Options.Remote is null && !Options.DisplayOnly &&
+    private bool IsLocalDesktopPage => Options.Remote is null && !Options.DisplayOnly;
+
+    internal bool Permits(DesktopAccess capability) => IsLocalDesktopPage &&
         capability != DesktopAccess.None && (Options.Access & capability) == capability;
 
     internal bool PermitsEvent(string name) => DesktopMethod.Events.Any(e =>
-        name == DesktopMethod.Prefix + e.Name && Permits(Capability(e.Name[..e.Name.IndexOf('.')], e.Name)));
+        name == DesktopMethod.Prefix + e.Name && PermitsRoute(e.Name[..e.Name.IndexOf('.')], e.Name));
+
+    private bool PermitsRoute(string group, string name) => group switch
+    {
+        "stores" => IsLocalDesktopPage && (name == "stores.changed"
+            ? Options.StoreGrants.Values.Any(access => (access & JsonStoreAccess.Read) != 0)
+            : Options.StoreGrants.Count > 0),
+        "clipboard" when name == "clipboard.writeHtml" => IsLocalDesktopPage && Options.ClipboardHtml,
+        "clipboard" when name == "clipboard.writeSensitiveText" => IsLocalDesktopPage && Options.ClipboardSensitiveText,
+        _ => Permits(Capability(group, name))
+    };
 
     private static DesktopAccess Capability(string group, string name) => group switch
         {
             "app" when name == "app.getInfo" => DesktopAccess.AppInfo,
             "app" when name is "app.show" or "app.hide" or "app.quit" => DesktopAccess.AppLifecycle,
+            "app" when name == "app.exit" => DesktopAccess.AppExit,
+            "app" when name == "app.restart" => DesktopAccess.AppRestart,
+            "os" when name == "os.getInfo" => DesktopAccess.OsInfo,
+            "os" when name == "os.getHostName" => DesktopAccess.HostName,
             "windows" => DesktopAccess.WindowManagement,
             "paths" => DesktopAccess.Paths,
             "screen" => DesktopAccess.Displays,
@@ -35,6 +80,10 @@ public sealed partial class Window
             "clipboard" when name == "clipboard.readText" => DesktopAccess.ClipboardRead,
             "clipboard" => DesktopAccess.ClipboardWrite,
             "browser" => DesktopAccess.Browser,
+            "log" when name == "log.entry" => DesktopAccess.LogRead,
+            "log" => DesktopAccess.LogWrite,
+            "updater" when name is "updater.isAvailable" or "updater.check" => DesktopAccess.UpdaterCheck,
+            "updater" => DesktopAccess.UpdaterInstall,
             "notifications" => DesktopAccess.Notifications,
             "theme" => DesktopAccess.Theme,
             "files" => DesktopAccess.FileDrops,
@@ -54,8 +103,17 @@ public sealed partial class Window
     internal Export? ResolveDesktop(string name, Document sender)
     {
         if (!DesktopMethods.TryGetValue(name, out var method)) return null;
-        var access = Capability(method.Group, method.Name);
-        if (!Permits(access)) return null;
+        if (method.Name == DesktopMethod.HttpFetch) return PermitsHttp ? ResolveHttp(method, sender) : null;
+        if (method.Name is DesktopMethod.FileUpload or DesktopMethod.FileDownload) return ResolveFileTransfer(method, sender);
+        if (method.Group == "webSocket") return PermitsWebSocket ? ResolveWebSocket(method, sender) : null;
+        if (method.Group == "shell") return ResolveShell(method, sender);
+        if (method.Group == "opener") return ResolveOpener(method, sender);
+        if (method.Name is DesktopMethod.RestoreSelections or DesktopMethod.ForgetSelection) return ResolvePersistedScopes(method, sender);
+        if (method.Group == "fs") return ResolveFiles(method, sender);
+        if (!PermitsRoute(method.Group, method.Name)) return null;
+        if (method.IsScopedPicker) return ResolveFilePicker(method, sender);
+        if (method.Group == "log") return ResolveLog(method, sender);
+        if (method.Group == "updater") return ResolveUpdater(method, sender);
         return new(null, true, (services, args, token) => Invoke(services, args, null, token)) { InvokeOptional = Invoke };
 
         async ValueTask<JsonElement> Invoke(IServiceProvider _, JsonElement args, string? omitted, CancellationToken token)
@@ -64,8 +122,10 @@ public sealed partial class Window
             return await app.OnUiAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
-                if (document != sender || !Permits(access)) throw new OperationCanceledException();
-                return Execute(method.Name, args, count, sender);
+                if (document != sender || !PermitsRoute(method.Group, method.Name)) throw new OperationCanceledException();
+                return method.Group == "stores"
+                    ? ExecuteStore(method.Name, args, count)
+                    : Execute(method.Name, args, count, sender);
             }).ConfigureAwait(false);
         }
     }
@@ -87,6 +147,10 @@ public sealed partial class Window
             case "app.show": app.Show(); break;
             case "app.hide": app.Hide(); break;
             case "app.quit": app.Quit(); break;
+            case "app.exit": app.RequestExit(count == 0 ? 0 : Number()); break;
+            case "app.restart": app.RequestRestart(); break;
+            case "os.getInfo": return JsonSerializer.SerializeToElement(app.OsInfo, DesktopJson.Default.OsInfo);
+            case "os.getHostName": return StringResult(OsInfo.GetHostName());
             case "windows.list": return JsonSerializer.SerializeToElement(app.ListWindowNames(), BridgeJson.Default.StringArray);
             case "windows.open": app.OpenLocalWindow(Text(), Text(1), Text(2), Number(3), Number(4)); break;
             case "windows.focus": return Boolean(app.FocusWindow(Text()));
@@ -98,8 +162,18 @@ public sealed partial class Window
             case "window.setSize": SetSize(Number(), Number(1)); break;
             case "window.setMinSize": SetMinSize(Number(), Number(1)); break;
             case "window.setMaxSize": SetMaxSize(Number(), Number(1)); break;
+            case "window.setSizeConstraints":
+                SetSizeConstraints(count == 0 || args[0].ValueKind == JsonValueKind.Null ? null
+                    : args[0].Deserialize(DesktopJson.Default.WindowSizeConstraints));
+                break;
             case "window.setPosition": SetPosition(Number(), Number(1)); break;
             case "window.center": Center(); break;
+            case "window.place":
+                var name = Text();
+                if (!Enum.TryParse<WindowAnchor>(name, true, out var anchor) || !Enum.IsDefined(anchor) ||
+                    !string.Equals(anchor.ToString(), name, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Unknown window placement anchor.");
+                return Boolean(Place(anchor, count < 2 || args[1].GetBoolean()));
             case "window.focus": Focus(); break;
             case "window.show": Show(); break;
             case "window.hide": Hide(); break;
@@ -131,10 +205,16 @@ public sealed partial class Window
             case "dialogs.pickFolder":
                 var folder = count == 0 ? null : args[0].Deserialize(DesktopJson.Default.FolderDialogOptions);
                 return StringResult(Native.Dialog(Id, DialogKind.OpenFolder, "Choose a folder", "", folder).SingleOrDefault());
+            case "dialogs.pickFolders":
+                var folders = count == 0 ? null : args[0].Deserialize(DesktopJson.Default.FolderDialogOptions);
+                return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.OpenFolders, "Choose folders", "", folders),
+                    BridgeJson.Default.StringArray);
             case "dialogs.saveFile": return StringResult(Native.Dialog(Id, DialogKind.SaveFile, "Save file",
                 DesktopInput.FileName(Text()), FileOptions(1)).SingleOrDefault());
             case "clipboard.readText": return StringResult(SharpiteApp.ReadClipboard());
             case "clipboard.writeText": SharpiteApp.WriteClipboard(Text()); break;
+            case "clipboard.writeHtml": SharpiteApp.WriteClipboardHtml(Text(), count == 2 ? args[1].GetString() : null); break;
+            case "clipboard.writeSensitiveText": SharpiteApp.WriteSensitiveClipboardText(Text()); break;
             case "clipboard.clear": SharpiteApp.WriteClipboard(null); break;
             case "browser.openUrl": SharpiteApp.OpenBrowser(Text()); break;
             case "notifications.send":
@@ -150,6 +230,8 @@ public sealed partial class Window
                 return JsonSerializer.SerializeToElement(app.GetInitialArguments(), BridgeJson.Default.StringArray);
             case "activation.getInitialDeepLinks":
                 return JsonSerializer.SerializeToElement(app.GetInitialDeepLinks(), BridgeJson.Default.StringArray);
+            case "activation.getInitialFiles":
+                return JsonSerializer.SerializeToElement(app.GetInitialFiles(), BridgeJson.Default.StringArray);
             case "shortcuts.register":
                 var key = Text();
                 app.RegisterShortcut(key, () => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);

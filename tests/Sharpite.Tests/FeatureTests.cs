@@ -104,11 +104,20 @@ public sealed class FeatureTests
     [Fact]
     public async Task GrantsCoverAllMethodsAndEvents()
     {
-        using var app = SharpiteApp.CreateBuilder().Build();
+        using var app = SharpiteApp.CreateBuilder().AddStore("preferences").Build();
         var all = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
         foreach (bool remote in new[] { false, true })
         {
-            var options = new WindowOptions("test").AllowDesktop(all);
+            var options = new WindowOptions("test").AllowDesktop(all).AllowStore("preferences")
+                .AllowClipboardHtml().AllowSensitiveClipboardText()
+                .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
+                .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
+                .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+                .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
+                .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
+                .AllowFileAssets()
+                .PersistPickedFileSelections()
+                .AllowPickedFiles().AllowPickedFolders().AllowSaveFiles();
             if (remote) options.Navigate("https://example.org");
             var owner = new Window(app, 1, options, null, null);
             var doc = new Document(app.Services, app.Exports, null, "id", _ => { }, _ => { }, owner: owner);

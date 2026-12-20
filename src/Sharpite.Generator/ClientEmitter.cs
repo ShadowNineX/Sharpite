@@ -12,7 +12,15 @@ internal sealed class ClientEmitter
         declare const globalThis: {
           readonly Error: ErrorConstructor;
           readonly __sharpite: {
-            invoke<T>(name: string, args: readonly unknown[]): Promise<T>;
+            invoke<T>(name: string, args: readonly unknown[], binaryIndex?: number, signal?: globalThis.AbortSignal): Promise<T>;
+            stream<T>(name: string, args: readonly unknown[], rethrow?: (error: unknown) => never, binaryIndex?: number): globalThis.AsyncIterableIterator<T, void>;
+            httpFetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
+            httpUploadFile(root: string, path: string, url: string | URL, options?: FileUploadOptions): Promise<FileUploadResult>;
+            httpDownloadFile(root: string, path: string, url: string | URL, options?: FileDownloadOptions): Promise<FileTransferResult>;
+            webSocketConnect(url: string | URL, options?: WebSocketOptions): Promise<HostWebSocket>;
+            fileOpen(root: string, path: string, options?: FileOpenOptions): Promise<HostFileHandle>;
+            shellExecute(name: string, options?: ShellOptions): Promise<ShellOutput>;
+            shellSpawn(name: string, options?: ShellOptions): Promise<HostProcess>;
             isBindingError(error: unknown): error is { name: string; message: string; code: string; details: unknown };
             on<T>(name: string, callback: (value: T) => void): () => void;
             once<T>(name: string, callback: (value: T) => void): () => void;
@@ -47,11 +55,7 @@ internal sealed class ClientEmitter
         var ts = new StringBuilder();
         var js = new StringBuilder();
         foreach (var model in new[] { "WindowState", "AppInfo", "DesktopPaths", "DisplayInfo" })
-        {
-            var type = framework.GetTypeByMetadataName($"Sharpite.{model}")
-                ?? throw new InvalidOperationException($"Missing Sharpite.{model}. Rebuild the desktop host and generator together.");
-            ts.Append($"export type {model} = {TypeScriptTypes.Format(type)};\n");
-        }
+            ts.Append($"export type {model} = {FormatModel(model)};\n");
         ts.Append("""
             export type SystemTheme = 'light' | 'dark' | 'unknown';
             export type TitleBarTheme = 'system' | 'light' | 'dark';
@@ -61,6 +65,99 @@ internal sealed class ClientEmitter
             export type NotificationResult = 'submitted' | 'bannerMayBeHidden' | 'unavailable';
             export type FolderDialogOptions = { title?: string; initialDirectory?: string | null };
             export type FileDialogOptions = FolderDialogOptions & { extensions?: readonly string[] };
+            export type ScopedFolderDialogOptions = FolderDialogOptions & { recursive?: boolean };
+            export type PickedFile = {
+              readonly root: string;
+              readonly path: string;
+              readonly name: string;
+              readonly kind: 'file' | 'directory';
+              readonly persistentId?: string;
+            };
+            export type RememberedSelection = {
+              readonly id: string;
+              readonly name: string;
+              readonly kind: 'file' | 'directory';
+              readonly selection: PickedFile | null;
+            };
+            export type FrontendLogOptions = { file?: string; line?: number; keyValues?: Readonly<Record<string, string>> };
+            export type DesktopLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'critical';
+            export type DesktopUpdateRelease = { readonly id: string; readonly version: string; readonly notes: string | null; readonly size: number };
+            export type DesktopUpdateProgress = { readonly id: string; readonly received: number; readonly total: number };
+            export type FileTransferProgress = {
+              readonly transferred: number;
+              readonly total: number | null;
+              readonly delta: number;
+              readonly bytesPerSecond: number;
+              readonly attempt: number;
+            };
+            export type FileTransferOptions = {
+              headers?: HeadersInit;
+              redirect?: RequestRedirect;
+              signal?: AbortSignal;
+              onProgress?: (progress: FileTransferProgress) => void;
+            };
+            export type FileUploadOptions = FileTransferOptions & { method?: 'POST' | 'PUT' | 'PATCH' };
+            export type FileDownloadOptions = FileTransferOptions & { body?: string; replace?: boolean };
+            export type FileTransferResult = { readonly status: number; readonly url: string; readonly bytes: number };
+            export type FileUploadResult = FileTransferResult & { readonly responseText: string };
+            export type FileWriteMode = 'replace' | 'create' | 'append';
+            export type FileOpenOptions = {
+              access?: 'read' | 'write' | 'readWrite';
+              create?: 'ifMissing' | 'exclusive';
+              truncate?: boolean;
+            };
+            export type HostFileHandle = {
+              read(length: number): Promise<ArrayBuffer>;
+              write(data: ArrayBuffer | ArrayBufferView): Promise<void>;
+              seek(offset: number, origin?: 'start' | 'current' | 'end'): Promise<number>;
+              stat(): Promise<FileRootEntry>;
+              truncate(length?: number): Promise<void>;
+              close(): Promise<void>;
+            };
+            export type FileRootEntry = {
+              readonly name: string;
+              readonly kind: 'file' | 'directory';
+              readonly size: number;
+              readonly modified: string;
+            };
+            export type FileRootChange = {
+              readonly kind: 'ready' | 'created' | 'changed' | 'deleted' | 'renamed' | 'overflow';
+              readonly path: string;
+              readonly oldPath: string | null;
+            };
+            export type FileWatchOptions = { recursive?: boolean; debounceMs?: number };
+            export type DesktopLogEntry = {
+              readonly timestamp: string;
+              readonly level: DesktopLogLevel;
+              readonly category: string;
+              readonly eventId: number;
+              readonly eventName: string | null;
+              readonly message: string;
+              readonly fields: Readonly<Record<string, string | null>>;
+            };
+            export type WebSocketOptions = { headers?: HeadersInit; protocols?: readonly string[]; signal?: AbortSignal };
+            export type HostWebSocketMessage = { type: 'text'; data: string } | { type: 'binary'; data: ArrayBuffer }
+              | { type: 'close'; code: number | null; reason: string };
+            export type HostWebSocket = {
+              readonly protocol: string;
+              readonly messages: globalThis.AsyncIterableIterator<HostWebSocketMessage, void>;
+              send(data: string | ArrayBuffer | ArrayBufferView): Promise<void>;
+              close(code?: number, reason?: string): Promise<void>;
+              abort(): void;
+            };
+            export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal };
+            export type ShellEvent = { type: 'stdout' | 'stderr'; data: Uint8Array<ArrayBuffer> }
+              | { type: 'exit'; code: number };
+            export type ShellOutput = { code: number; stdout: Uint8Array<ArrayBuffer>; stderr: Uint8Array<ArrayBuffer> };
+            export type HostProcess = {
+              readonly pid: number;
+              readonly events: globalThis.AsyncIterableIterator<ShellEvent, void>;
+              write(data: string | ArrayBuffer | ArrayBufferView): Promise<void>;
+              closeInput(): Promise<void>;
+              kill(): Promise<void>;
+              abort(): void;
+            };
+            export type WindowSizeConstraints = { minWidth?: number; minHeight?: number; maxWidth?: number; maxHeight?: number };
             export type MenuItem = { separator: true } | { label: string; children: readonly MenuItem[] }
               | { label: string; disabled: true } | { label: string; id: string; checked?: boolean };
 
@@ -73,15 +170,33 @@ internal sealed class ClientEmitter
         declarations.Append(ts);
         module.Append(ts);
         ts.Clear();
-        foreach (var group in DesktopMethod.All.GroupBy(method => method.Group))
+        foreach (var group in DesktopMethod.All.Where(method => method.ClientVisible).GroupBy(method => method.Group))
         {
             ts.Append($"  readonly {group.Key}: {{\n");
             js.Append($"  {group.Key}: {{\n");
             foreach (var method in group)
             {
                 var member = method.Name[(group.Key.Length + 1)..];
-                ts.Append($"    {member}({method.Parameters}): Promise<{method.Result}>;\n");
-                js.Append($"    {member}: (...args) => globalThis.__sharpite.invoke('{method.WireName}', args),\n");
+                var result = method.Result == "OsInfo" ? FormatModel(method.Result) : method.Result;
+                var returnType = method.Stream ? $"globalThis.AsyncIterableIterator<{result}, void>" : $"Promise<{result}>";
+                ts.Append($"    {member}({method.Parameters}): {returnType};\n");
+                if (method.Name == DesktopMethod.HttpFetch)
+                    js.Append($"    {member}: (input, init) => globalThis.__sharpite.httpFetch(input, init),\n");
+                else if (method.Name is DesktopMethod.FileUpload or DesktopMethod.FileDownload)
+                    js.Append($"    {member}: (root, path, url, options) => globalThis.__sharpite.{(method.Name == DesktopMethod.FileUpload ? "httpUploadFile" : "httpDownloadFile")}(root, path, url, options),\n");
+                else if (method.Name == DesktopMethod.WebSocketConnect)
+                    js.Append($"    {member}: (url, options) => globalThis.__sharpite.webSocketConnect(url, options),\n");
+                else if (method.Name == DesktopMethod.FileOpen)
+                    js.Append($"    {member}: (root, path, options) => globalThis.__sharpite.fileOpen(root, path, options),\n");
+                else if (method.Name is DesktopMethod.ShellExecute or DesktopMethod.ShellSpawn)
+                    js.Append($"    {member}: (name, options) => globalThis.__sharpite.{(method.Name == DesktopMethod.ShellExecute ? "shellExecute" : "shellSpawn")}(name, options),\n");
+                else if (method.Name == DesktopMethod.UpdateDownload)
+                    js.Append($"    {member}: (id, signal) => globalThis.__sharpite.invoke('{method.WireName}', [id], undefined, signal),\n");
+                else if (method.Stream)
+                    js.Append($"    {member}: (...args) => globalThis.__sharpite.stream('{method.WireName}', args),\n");
+                else if (method.BinaryIndex >= 0)
+                    js.Append($"    {member}: (...args) => globalThis.__sharpite.invoke('{method.WireName}', args, {method.BinaryIndex}),\n");
+                else js.Append($"    {member}: (...args) => globalThis.__sharpite.invoke('{method.WireName}', args),\n");
             }
             foreach (var (eventName, callback, type) in DesktopMethod.Events)
             {
@@ -92,7 +207,14 @@ internal sealed class ClientEmitter
             ts.Append("  };\n");
             js.Append("  },\n");
         }
-        WriteObject(desktopName, ts, js, "/** Native capabilities granted to this local window by AllowDesktop. */\n");
+        WriteObject(desktopName, ts, js, "/** Desktop capabilities granted to this local window. */\n");
+
+        string FormatModel(string model)
+        {
+            var type = framework.GetTypeByMetadataName($"Sharpite.{model}")
+                ?? throw new InvalidOperationException($"Missing Sharpite.{model}. Rebuild the desktop host and generator together.");
+            return TypeScriptTypes.Format(type);
+        }
     }
 
     internal void WriteError(ExportedError error)
@@ -151,7 +273,15 @@ internal sealed class ClientEmitter
     private static string FunctionBody(ExportedMethod export, bool typed, string indent)
     {
         var wireName = JsonSerializer.Serialize(export.Name);
-        if (export.Errors.Count == 0) return $"(...args) => globalThis.__sharpite.invoke({wireName}, args)";
+        var streaming = export.StreamItem is not null;
+        var operation = streaming ? "stream" : "invoke";
+        var binaryIndex = export.BinaryIndex;
+        var input = binaryIndex >= 0 ? $", {binaryIndex}" : "";
+        if (export.Errors.Count == 0)
+        {
+            var argumentsSuffix = streaming && binaryIndex >= 0 ? ", undefined" + input : input;
+            return $"(...args) => globalThis.__sharpite.{operation}({wireName}, args{argumentsSuffix})";
+        }
 
         var resultType = typed ? $"<{ResultType(export)}>" : "";
         var reason = "error";
@@ -159,7 +289,9 @@ internal sealed class ClientEmitter
         var catchParameter = typed ? $"({reason}: unknown)" : reason;
         var arguments = "args";
         while (export.Errors.Any(error => error.Name == arguments)) arguments = "_" + arguments;
-        var invoke = $"(...{arguments}) => globalThis.__sharpite.invoke{resultType}({wireName}, {arguments})";
+        var invoke = $"(...{arguments}) => globalThis.__sharpite.{operation}{resultType}({wireName}, {arguments}";
+        var handler = streaming ? ", " : $"{input}).catch(";
+        var handlerSuffix = streaming ? input : "";
         var cases = new StringBuilder();
         foreach (var error in export.Errors)
         {
@@ -168,26 +300,28 @@ internal sealed class ClientEmitter
             cases.Append($"{indent}      case {JsonSerializer.Serialize(error.Name)}: throw new {error.Name}({reason}.message, {reason}.code{details});\n");
         }
         return $$"""
-            {{invoke}}.catch({{catchParameter}} => {
+            {{invoke}}{{handler}}{{catchParameter}} => {
             {{indent}}  if (globalThis.__sharpite.isBindingError({{reason}})) {
             {{indent}}    switch ({{reason}}.name) {
             {{cases}}{{indent}}    }
             {{indent}}  }
             {{indent}}  throw {{reason}};
-            {{indent}}})
+            {{indent}}}{{handlerSuffix}})
             """;
     }
 
     private static string ResultType(ExportedMethod export) =>
-        export.Result is { } type ? TypeScriptTypes.Format(type) : "void";
+        export.IsBinary ? "globalThis.ArrayBuffer" : (export.StreamItem ?? export.Result) is { } type ? TypeScriptTypes.Format(type) : "void";
 
     private static string Signature(ExportedMethod export, string separator = ": ")
     {
         var parameters = JavaScriptNames.ParameterNames(export.Parameters)
             .Select((item, index) => item.Name + (index >= export.RequiredCount ? "?: " : ": ") +
-                TypeScriptTypes.Format(item.Parameter.Type));
+                (ExportedMethod.IsBinaryInput(item.Parameter) ? "globalThis.ArrayBuffer | globalThis.Uint8Array" : TypeScriptTypes.Format(item.Parameter.Type)));
         var arguments = string.Join(", ", parameters);
-        return $"({arguments}){separator}Promise<{ResultType(export)}>";
+        var result = export.StreamItem is null ? $"Promise<{ResultType(export)}>"
+            : $"globalThis.AsyncIterableIterator<{ResultType(export)}, void>";
+        return $"({arguments}){separator}{result}";
     }
 
     internal void WriteEvent(string name, INamedTypeSymbol message)

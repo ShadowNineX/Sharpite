@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -43,9 +44,7 @@ internal static class WindowsWindow
         {
             case WindowControl.Title: return PInvoke.SetWindowText(hwnd, text);
             case WindowControl.Size:
-                int dpi = (int)PInvoke.GetDpiForWindow(hwnd);
-                return dpi != 0 && PInvoke.SetWindowPos(hwnd, default, 0, 0,
-                    PInvoke.MulDiv(a, dpi, 96), PInvoke.MulDiv(b, dpi, 96), noMove | noZOrder | noActivate);
+                return WindowsHost.Find(id)?.Resize(a, b) == true;
             case WindowControl.Position:
                 return PInvoke.SetWindowPos(hwnd, default, a, b, 0, 0, noSize | noZOrder | noActivate);
             case WindowControl.Center:
@@ -71,6 +70,44 @@ internal static class WindowsWindow
         PInvoke.ShowWindow(hwnd, PInvoke.IsIconic(hwnd) ? SHOW_WINDOW_CMD.SW_RESTORE : SHOW_WINDOW_CMD.SW_SHOW);
         PInvoke.SetForegroundWindow(hwnd);
     }
+
+    internal static bool Place(int id, WindowAnchor anchor, bool constrain)
+    {
+        HWND hwnd = Handle(id);
+        if (hwnd.IsNull) return false;
+        const MONITOR_FROM_FLAGS nearest = MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST;
+        RECT icon = default;
+        HMONITOR display;
+        if (WindowPositioner.UsesTray(anchor))
+        {
+            if (!WindowsHost.TryGetTrayBounds(out icon)) return false;
+            display = PInvoke.MonitorFromRect(in icon, nearest);
+        }
+        else display = PInvoke.MonitorFromWindow(hwnd, nearest);
+        MONITORINFO monitor = new() { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+        if (!PInvoke.GetMonitorInfo(display, ref monitor)) return false;
+
+        var dpi = PInvoke.GetDpiForWindow(hwnd);
+        if (!PlaceFrame(hwnd, anchor, constrain, monitor.rcWork, icon)) return false;
+        // A move to the tray can cross displays. WM_DPICHANGED can resize and reposition the frame.
+        return dpi == PInvoke.GetDpiForWindow(hwnd) || PlaceFrame(hwnd, anchor, constrain, monitor.rcWork, icon);
+    }
+
+    private static unsafe bool PlaceFrame(HWND hwnd, WindowAnchor anchor, bool constrain, RECT work, RECT icon) // sonda-ignore: cs/unsafe-code -- DWM writes the visible frame to a caller-owned RECT.
+    {
+        if (!PInvoke.GetWindowRect(hwnd, out var outer) || work.right <= work.left || work.bottom <= work.top) return false;
+        RECT visible = default;
+        if (!PInvoke.IsWindowVisible(hwnd) ||
+            PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &visible, (uint)sizeof(RECT)).Failed ||
+            visible.right <= visible.left || visible.bottom <= visible.top) visible = outer;
+        var geometry = new PlacementGeometry(Rectangle(work), Rectangle(icon), visible.right - visible.left,
+            visible.bottom - visible.top, outer.left - visible.left, outer.top - visible.top);
+        var (x, y) = WindowPositioner.Locate(anchor, geometry, constrain);
+        return PInvoke.SetWindowPos(hwnd, default, x, y, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+    }
+
+    private static PlacementRect Rectangle(RECT rect) => new(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
 
     internal static void Hide(int id)
     {

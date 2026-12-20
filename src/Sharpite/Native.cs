@@ -9,7 +9,17 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 
     [LibraryImport(Library)]
     internal static partial int sp_init(delegate* unmanaged<int, int, byte*, byte*, int> events,
-        delegate* unmanaged<int, byte*, nint, delegate* unmanaged<nint, int, byte*, byte*, int, void>, void> assets);
+        delegate* unmanaged<int, byte*, byte*, byte*, byte*, nint,
+            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void>, void> assets,
+        delegate* unmanaged<int, byte*, nint, delegate* unmanaged<nint, byte*, int, int>, int> uploads);
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial void sp_asset_middleware(delegate* unmanaged<int, int, byte*, byte*, byte*, byte*, int, void> request,
+        delegate* unmanaged<int, int, void> cancel, int middleware, string names);
+    [LibraryImport(Library)]
+    internal static partial void sp_asset_complete(int id, int ticket, int status, byte* mime, byte* headers,
+        byte* body, int length, NativeAssetStream* stream);
+    [LibraryImport(Library)]
+    internal static partial int sp_supports_upload();
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_app_icon(string? entryPath, byte* image, int length);
     [LibraryImport(Library, EntryPoint = "sp_create_window", StringMarshalling = StringMarshalling.Utf8)]

@@ -35,6 +35,7 @@ public sealed class FileDialogTests
         Assert.Null(new FileDialogOptions().Filter(DialogKind.OpenFile));
         Assert.Null(new FileDialogOptions().ValidateDirectory());
         Assert.Throws<ArgumentException>(() => options.Filter(DialogKind.OpenFolder));
+        Assert.Throws<ArgumentException>(() => options.Filter(DialogKind.OpenFolders));
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, DesktopJson.Default.FolderDialogOptions));
     }
 

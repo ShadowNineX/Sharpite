@@ -13,6 +13,7 @@ static int record(int id, int kind, const char *value, const char *source) {
 }
 
 static void asset(int id, const char *url, void *ctx, sp_reply_fn reply) {}
+static int reject_upload(int id, const char *url, void *ctx, sp_read_body_fn read) { return 0; }
 
 static void button(GtkWidget *widget, GdkEventType type, guint32 time) {
   GdkEvent *event = gdk_event_new(type);
@@ -75,7 +76,7 @@ static void check_drawing(SharpiteWindow *w) {
 int main(void) {
   assert(!getenv("DISPLAY"));
   input_log = g_ptr_array_new_with_free_func(g_free);
-  assert(sp_chromium_mode() && sp_init(record, asset) && sp_chromium_wayland());
+  assert(sp_chromium_mode() && sp_init(record, asset, reject_upload) && sp_chromium_wayland());
   assert(sp_tray("Test", "", "Open\nQuit") == 0);
   assert(sp_create_window(1, "Wayland", 320, 180, "about:blank", "", 0, 0, "", SP_THEME_SYSTEM));
   SharpiteWindow *w = lookup(1);

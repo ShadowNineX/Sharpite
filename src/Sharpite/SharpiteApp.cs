@@ -24,6 +24,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private readonly Microsoft.Extensions.Hosting.IHost host;
     private readonly SharpiteBuilder builder;
     private readonly List<Task> disposals = [];
+    private readonly string launchDirectory = Environment.CurrentDirectory;
+    private Action? restart;
+    private int? requestedExitCode;
+    private string? updateReadyPipe = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
+        ? UpdateReadiness.TakeHandoff() : null;
     private Task? cleanupTask;
     private int uiThread = Environment.CurrentManagedThreadId;
     private AssetStore? assets;
@@ -50,12 +55,21 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         this.builder = builder;
         Backend = builder.Backend;
         Info = GetInfo(builder);
+        Updater = CreateDesktopUpdater(builder.UpdateFeed);
+        AssetHandler = builder.BuildAssetHandler();
+        resourceSchemes = new(builder.ResourceSchemes, StringComparer.Ordinal);
+        if (builder.UpdateFeed is not null) updateWindowScheme = RegisterUpdateWindow();
         Settings = SettingsStore.ForApp(builder.AppId);
+        stores = CreateStores(builder);
+        fileRoots = new(builder.FileRoots, StringComparer.Ordinal);
+        ShellCommands = new Dictionary<string, ShellCommand>(builder.ShellCommands, StringComparer.Ordinal);
         builder.Services.AddSingleton(Settings);
         builder.Services.AddSingleton(this);
         host = builder.BuildHost();
         services = host.Services;
     }
+
+    internal IReadOnlyDictionary<string, ShellCommand> ShellCommands { get; }
 
     /// <summary>Starts the desktop host and blocks until its event loop exits.</summary>
     /// <remarks>Call on the thread that built the app. On Windows, the host starts an STA thread if needed. Dispose the app after this method returns.</remarks>
@@ -65,6 +79,25 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     public void Run()
     {
         if (!IsUiThread) throw new InvalidOperationException("Start the app on its creating thread.");
+        try { RunHost(); }
+        finally
+        {
+            var update = pendingUpdate;
+            pendingUpdate = null;
+            if (update is not null)
+            {
+                try { update.Dispose(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Report(new("update", ex.Message, Exception: ex));
+                }
+            }
+        }
+        if (requestedExitCode is { } code) Environment.ExitCode = code;
+    }
+
+    private void RunHost()
+    {
         var hostStarting = false;
         Exception? failure = null;
         try
@@ -84,12 +117,28 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         finally
         {
             AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
-            try { if (hostStarting) host.StopAsync().GetAwaiter().GetResult(); }
+            try
+            {
+                if (hostStarting) host.StopAsync().GetAwaiter().GetResult();
+                if (failure is null && restart is not null)
+                {
+                    Dispose();
+                    if (cleanupTask?.IsCompletedSuccessfully != true)
+                        throw new TimeoutException("The app did not finish shutting down in time to restart.");
+                    pendingUpdate?.Commit();
+                }
+            }
             catch (Exception stopError) when (failure is not null)
             {
                 Report(new("host.stop", stopError.Message, Exception: stopError));
             }
             finally { StopActivation(); }
+        }
+        try { restart?.Invoke(); }
+        catch (Exception ex)
+        {
+            Report(new("restart", ex.Message, Exception: ex));
+            throw;
         }
     }
 
@@ -122,10 +171,12 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         try
         {
             Native.EnsureCompatible(Native.sp_abi_version);
-            assets = AssetStore.Load();
+            assets = AssetStore.Load(InterceptAssets);
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
             if (NativeCallbacks.Initialize(browser is not null) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
+            SupportsBinaryUploads = browser is not null || Native.sp_supports_upload() == 1;
+            if (browser is null) NativeCallbacks.InitializeAssetMiddleware(InterceptAssets, ResourceSchemeNames);
             running = true;
             if (browser is not null) Chromium = new(this, browser);
             NativeCallbacks.SetAppIcon();
@@ -139,6 +190,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
             using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(Quit);
+            if (builder.Definitions.Count == 0) AcknowledgeUpdate();
+            if (Updater is { } updater && builder.UpdateCheckInterval is { } interval)
+                Retire(CheckForUpdatesPeriodicallyAsync(updater, interval, stopped.Token));
             Native.sp_run();
         }
         catch (DllNotFoundException ex)
@@ -159,6 +213,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             }
             if (running && Native.Windows) WindowsHost.Shutdown();
             running = false;
+            CancelAssetRequests();
             StopWork();
             Chromium?.Dispose();
             foreach (var window in windows.Values.ToArray()) window.EndDocument();
@@ -192,12 +247,27 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     {
         if (quitting || Chromium?.DeferQuit() == true) return;
         quitting = true;
+        CancelAssetRequests();
         StopWork();
         foreach (var window in windows.Values) window.PersistOnClose();
         foreach (var index in shortcuts.Keys) Native.sp_hotkey(index, 0, null);
         shortcuts.Clear();
         Native.sp_quit();
     });
+
+    /// <summary>Requests graceful shutdown with a process exit code.</summary>
+    /// <param name="code">The exit code. Use values from 0 to 255 for portable results.</param>
+    /// <remarks>After <see cref="Run"/> returns, an accepted exit request sets <see cref="Environment.ExitCode"/>.
+    /// If the entry point returns an integer, return that property after disposing the app.
+    /// The first accepted exit or restart request takes precedence.</remarks>
+    public void Exit(int code = 0) => Dispatch(() => RequestExit(code));
+
+    internal void RequestExit(int code)
+    {
+        if (quitting || restart is not null || requestedExitCode.HasValue) return;
+        requestedExitCode = code;
+        Quit();
+    }
 
     private void StopWork()
     {
@@ -212,8 +282,20 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
 
     internal void Ready(Window window)
     {
+        if (window.Options.IsUpdateWindow) return;
         if (window.Name == "main") ActivationReady();
         WindowReady?.Invoke(window);
+        AcknowledgeUpdate();
+    }
+
+    private void AcknowledgeUpdate()
+    {
+        if (Interlocked.Exchange(ref updateReadyPipe, null) is not { } pipeName) return;
+        try { UpdateReadiness.Acknowledge(pipeName, Info); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            Report(new("update", ex.Message, Exception: ex));
+        }
     }
     internal void Retire(Task disposal)
     {
@@ -250,10 +332,14 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private async Task CleanupAsync()
     {
         StopWork();
-        await using var provider = (IAsyncDisposable)host;
-        using var lifetime = stopped;
-        using var store = assets;
-        await Task.WhenAll(disposals).ConfigureAwait(false);
+        try
+        {
+            await using var provider = (IAsyncDisposable)host;
+            using var lifetime = stopped;
+            using var store = assets;
+            await Task.WhenAll(disposals).ConfigureAwait(false);
+        }
+        finally { CloseStores(); }
     }
     /// <summary>Disposes retired document scopes, assets, and the root service provider.</summary>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();

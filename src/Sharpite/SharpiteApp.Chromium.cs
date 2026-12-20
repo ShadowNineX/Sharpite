@@ -9,17 +9,24 @@ public sealed partial class SharpiteApp
     internal void HandleBrowserPacket(BrowserPacket packet)
     {
         var (command, id, number, text, data) = packet;
-        if (Diagnostics.Enabled && command != BrowserCommand.Message)
+        if (Diagnostics.Enabled && command is not (BrowserCommand.Message or BrowserCommand.AssetBodyRead))
             Console.WriteLine($"Sharpite Chromium {id} {command} {number}");
         switch (command)
         {
             case BrowserCommand.Open:
-                if (text != "sharpite-browser/3")
+                if (text != "sharpite-browser/9")
                     throw new InvalidDataException("Incompatible Chromium helper. Use the same version of Sharpite and its Chromium runtime package.");
                 Chromium!.Attached(id);
                 break;
             case BrowserCommand.Close:
+                CancelAssetRequests(id);
                 Chromium!.Detached(id);
+                break;
+            case BrowserCommand.Upload:
+                var accepted = windows.TryGetValue(id, out var owner) &&
+                    Uri.TryCreate(text, UriKind.Absolute, out var uploadUri) &&
+                    owner.AcceptBinaryUpload(uploadUri, length => data.Length == length ? data : null);
+                Chromium!.Send(BrowserCommand.Asset, id, number, accepted ? "text/plain" : "");
                 break;
             case BrowserCommand.Asset:
                 var asset = Asset.Missing;
@@ -34,6 +41,32 @@ public sealed partial class SharpiteApp
                     asset = Asset.Missing;
                 }
                 Chromium!.Send(BrowserCommand.Asset, id, number, asset.Status == 200 ? asset.Mime : "", asset.Bytes);
+                break;
+            case BrowserCommand.FileAsset:
+                var fileAsset = FileAssets.Response(404);
+                var request = Encoding.UTF8.GetString(data).Split('\n', 3);
+                if (request.Length == 3 && windows.TryGetValue(id, out var fileWindow) &&
+                    Uri.TryCreate(text, UriKind.Absolute, out var fileUri))
+                {
+                    try { fileAsset = fileWindow.ServeFileAsset(fileUri, request[0], request[1], request[2]); }
+                    catch (Exception ex) { Report(new("asset", "Could not serve the scoped file.", fileWindow.Name, ex)); }
+                }
+                Chromium!.SendAsset(BrowserCommand.FileAsset, id, number, fileAsset);
+                break;
+            case BrowserCommand.AssetBodyRead:
+                Chromium!.ReadAssetBody(id, number, text);
+                break;
+            case BrowserCommand.AssetBodyRelease:
+                Chromium!.ReleaseAssetBody(id, number);
+                break;
+            case BrowserCommand.AssetMiddleware:
+                void Reply(Asset result) => Chromium!.SendAsset(BrowserCommand.AssetMiddleware, id, number, result);
+                var parts = text.Split('\n', 3);
+                if (parts.Length == 3) BeginAssetRequest(id, number, parts[0], parts[1], parts[2], data, Reply);
+                else Reply(AssetStatus(400));
+                break;
+            case BrowserCommand.AssetMiddlewareCancel:
+                CancelAssetRequest(id, number);
                 break;
             case BrowserCommand.History:
                 if (windows.TryGetValue(id, out var target)) target.SetBrowserHistory(number);
