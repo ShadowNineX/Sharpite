@@ -17,6 +17,19 @@ For fast checks after the first build, run `dotnet test --solution Sharpite.slnx
 
 Run `bun run --cwd docs build` to check links, search entries, README images and package pins against `Directory.Build.props`. The package tests compile the [Razor counter](../src/content/frontend/razor.md) and [round trip](../src/content/frontend/bindings.md) directly from their Markdown code blocks. If a section moves, update [the snippet checks](../../eng/test-doc-examples.ps1) too.
 
+## Desktop package qualification
+
+After building and restoring the checkout, pack a local candidate and test its installed CLI and templates in disposable consumers. On Windows, `-SmokeWindowsSystem` adds a live WebView2 check. [Package probe](../../eng/test-packages.ps1).
+
+```powershell
+$candidate = '0.1.0-desktopcheck.1'
+$packages = 'artifacts/desktop-readiness/packages'
+pwsh ./eng/pack.ps1 -NoRestore -Version $candidate -OutputDirectory $packages
+pwsh ./eng/test-packages.ps1 -Packages $packages -Version $candidate -SmokeWindowsSystem
+```
+
+The local candidate passed on Windows x64. The HTML, Vite, React, Vue, Svelte, Razor and Razor Interop starters each generated bindings and built in Debug and Release. The HTML and Razor starters each published a single Windows GUI executable. The installed HTML starter ran a development session on WebView2 Evergreen 159.0.4402.72. The page received the expected Windows x64 OS information and a denial for an operation outside its grant.
+
 ## Android WebView qualification
 
 The [source demo](../../samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj) targets .NET 11 for Android with API 24 as the minimum device version. Build it separately from the desktop solution. Use the Android workload, a compatible Android SDK and Java SDK, and an Android emulator or device with an up-to-date System WebView. [Install .NET for Android](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/net-android) · [Install Android build dependencies](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/dependencies).
