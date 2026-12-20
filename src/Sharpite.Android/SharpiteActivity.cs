@@ -21,6 +21,7 @@ public abstract class SharpiteActivity : Activity
     private WebView? webView;
     private Task startup = Task.CompletedTask;
     private bool resumed;
+    private AndroidBiometrics? biometrics;
     private AndroidGeolocation? geolocation;
     private MobileDeepLinks? deepLinks;
     private string? launchLink;
@@ -38,6 +39,19 @@ public abstract class SharpiteActivity : Activity
         ArgumentNullException.ThrowIfNull(builder);
         if ((access & ~HapticAccess.All) != 0) throw new ArgumentOutOfRangeException(nameof(access));
         builder.Services.AddSingleton<IHaptics>(new AndroidHaptics(this, access));
+    }
+
+    /// <summary>Registers native biometric operations for this activity.</summary>
+    /// <param name="builder">The activity's application builder.</param>
+    /// <param name="access">The biometric operations available to the registered service.</param>
+    /// <remarks>Declare <c>android.permission.USE_BIOMETRIC</c> in the app manifest and call
+    /// <c>builder.Expose&lt;IBiometrics&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddBiometrics(SharpiteBuilder builder, BiometricAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (biometrics is not null) throw new InvalidOperationException("Biometrics are already registered for this activity.");
+        biometrics = new AndroidBiometrics(this, access);
+        builder.Services.AddSingleton<IBiometrics>(biometrics);
     }
 
     /// <summary>Registers native clipboard text operations for the focused activity.</summary>
@@ -169,6 +183,7 @@ public abstract class SharpiteActivity : Activity
     protected override void OnPause()
     {
         resumed = false;
+        biometrics?.OnActivityPaused();
         geolocation?.StopWatches();
         webView?.OnPause();
         base.OnPause();
@@ -214,6 +229,8 @@ public abstract class SharpiteActivity : Activity
 
     internal bool CanUseGeolocation => resumed && !stopping.IsCancellationRequested && webView is not null;
 
+    internal bool CanPromptBiometrics => resumed && HasWindowFocus && !stopping.IsCancellationRequested && webView is not null;
+
     internal Task<T> OnUiThread<T>(Func<Task<T>> work)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -241,6 +258,7 @@ public abstract class SharpiteActivity : Activity
 
     private void ReleaseWebView()
     {
+        biometrics?.StopPrompt();
         geolocation?.StopWatches();
         client?.Disconnect();
         if (webView is not { } view) return;

@@ -8,6 +8,7 @@ using Sharpite.MobileDemo;
 [assembly: UsesPermission(global::Android.Manifest.Permission.Vibrate)]
 [assembly: UsesPermission(global::Android.Manifest.Permission.AccessCoarseLocation)]
 [assembly: UsesPermission(global::Android.Manifest.Permission.AccessFineLocation)]
+[assembly: UsesPermission(global::Android.Manifest.Permission.UseBiometric)]
 [assembly: JsEvent<MobileDeepLinkOpened>]
 
 namespace Sharpite.AndroidDemo;
@@ -30,5 +31,7 @@ public sealed class MainActivity : SharpiteActivity
         builder.Expose<IMobileClipboard>();
         AddGeolocation(builder, GeolocationAccess.All);
         builder.Expose<IMobileGeolocation>();
+        AddBiometrics(builder, BiometricAccess.All);
+        builder.Expose<IBiometrics>();
     }
 }

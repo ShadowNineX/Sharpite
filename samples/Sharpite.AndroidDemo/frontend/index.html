@@ -64,6 +64,15 @@
       </div>
       <output id="location-result" aria-live="polite"></output>
     </section>
+    <section id="biometrics" hidden>
+      <h2>Local authentication</h2>
+      <label><input id="device-credential" type="checkbox"> Allow device credentials</label>
+      <div class="feedback">
+        <button type="button" data-biometric="check">Check biometrics</button>
+        <button type="button" data-biometric="authenticate">Authenticate</button>
+      </div>
+      <output id="biometric-result" aria-live="polite"></output>
+    </section>
   </main>
 </body>
 </html>

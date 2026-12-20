@@ -1,6 +1,6 @@
 import * as bindings from '/sharpite/bindings.js';
 
-const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation } = bindings;
+const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation, biometrics } = bindings;
 
 const form = document.querySelector('form');
 const name = document.querySelector('#name');
@@ -160,6 +160,41 @@ if (mobileGeolocation) {
   };
   for (const button of section.querySelectorAll('[data-location]')) {
     button.addEventListener('click', () => void actions[button.dataset.location]().catch(showError));
+  }
+  section.hidden = false;
+}
+
+if (biometrics) {
+  const section = document.querySelector('#biometrics');
+  const credential = section.querySelector('#device-credential');
+  const result = section.querySelector('#biometric-result');
+  const actions = {
+    check: async () => {
+      const { kind, code } = await biometrics.checkStatus(credential.checked);
+      return `Authentication status: ${code} (${kind})`;
+    },
+    authenticate: async () => {
+      await biometrics.authenticate('Confirm your identity in the Sharpite demo.', {
+        title: 'Sharpite demo',
+        cancelTitle: 'Cancel demo authentication',
+        allowDeviceCredential: credential.checked,
+      });
+      return 'Authentication confirmed.';
+    },
+  };
+  for (const button of section.querySelectorAll('[data-biometric]')) {
+    button.addEventListener('click', async () => {
+      try { result.textContent = await actions[button.dataset.biometric](); }
+      catch (error) {
+        result.textContent = {
+          biometrics_denied: 'Authentication access is denied.',
+          biometrics_unavailable: 'Authentication is unavailable.',
+          biometrics_canceled: 'Authentication canceled.',
+          biometrics_failed: 'Authentication failed.',
+          biometrics_busy: 'Authentication is already in progress.',
+        }[error.code] ?? 'Authentication request failed.';
+      }
+    });
   }
   section.hidden = false;
 }

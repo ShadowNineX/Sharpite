@@ -12,6 +12,7 @@ public abstract class SharpiteViewController : UIViewController
     private IHost? host;
     private EmbeddedWebView? session;
     private IosWebView? webView;
+    private IosBiometrics? biometrics;
     private IosGeolocation? geolocation;
     private Task startup = Task.CompletedTask;
     private Task? shutdown;
@@ -28,6 +29,19 @@ public abstract class SharpiteViewController : UIViewController
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddSingleton<IMobileClipboard>(new IosClipboard(this, access));
+    }
+
+    /// <summary>Registers native biometric authentication for the active scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="access">The biometric operations available to the registered service.</param>
+    /// <remarks>Set <c>NSFaceIDUsageDescription</c> in the app manifest to use Face ID.
+    /// Call <c>builder.Expose&lt;IBiometrics&gt;()</c> to expose the service to the local frontend.</remarks>
+    protected void AddBiometrics(SharpiteBuilder builder, BiometricAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (biometrics is not null) throw new InvalidOperationException("Biometrics is already registered for this scene.");
+        biometrics = new IosBiometrics(this, access);
+        builder.Services.AddSingleton<IBiometrics>(biometrics);
     }
 
     /// <summary>Registers native foreground geolocation for this scene.</summary>
@@ -135,8 +149,12 @@ public abstract class SharpiteViewController : UIViewController
     internal Task<T> RunGeolocationAsync<T>(Func<UIWindowScene?, T> work) => OnMainThread(() =>
         Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View.Window?.WindowScene)));
 
+    internal Task<T> RunBiometricsAsync<T>(Func<UIWindowScene?, T> work) => OnMainThread(() =>
+        Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View.Window?.WindowScene)));
+
     private void ReplaceWebView(UIView replacement)
     {
+        biometrics?.Stop();
         geolocation?.Stop();
         var browser = webView;
         webView = null;

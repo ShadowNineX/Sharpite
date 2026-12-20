@@ -8,6 +8,8 @@
     <string>APPL</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Confirm your identity for the local authentication demo.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Show your location in the geolocation demo when you ask for it.</string>
     <key>UIApplicationSceneManifest</key>
