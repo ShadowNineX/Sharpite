@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <IsBindingProject>true</IsBindingProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <AndroidLibrary Include="$(NativePluginArchive)" Condition="'$(NativePluginArchive)' != ''" />
+  </ItemGroup>
+  <Target Name="RequireNativePluginArchive" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(NativePluginArchive)' == '' or !Exists('$(NativePluginArchive)')"
+           Text="Supply the Java JAR or Kotlin AAR as NativePluginArchive. See eng/test-android-native-plugin.ps1 for the source-build fixture." />
+  </Target>
+</Project>

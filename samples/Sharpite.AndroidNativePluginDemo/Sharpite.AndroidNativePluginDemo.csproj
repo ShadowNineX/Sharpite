@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>org.sharpite.nativeplugindemo</ApplicationId>
+    <ApplicationTitle>Sharpite Android Native Plugin Demo</ApplicationTitle>
+    <IsPackable>false</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);binding/**;native/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Sharpite.Android/Sharpite.Android.csproj" />
+    <ProjectReference Include="binding/Sharpite.AndroidNativePluginDemo.Binding.csproj" />
+    <AndroidLibrary Include="$(NativePluginRuntime)" Bind="false" Condition="'$(NativePluginRuntime)' != ''" />
+  </ItemGroup>
+  <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
+</Project>
