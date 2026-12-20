@@ -49,6 +49,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     internal AssetStore Assets => assets ?? throw new InvalidOperationException("The app has not started.");
     internal IReadOnlySet<Type> Exports => builder.Exports;
     internal bool IsUiThread => Environment.CurrentManagedThreadId == uiThread;
+    internal bool HasActiveTray => trayActive;
 
     internal SharpiteApp(SharpiteBuilder builder)
     {
@@ -188,6 +189,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             InstallAppActions();
             if (builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
+            if (TryGetWindow("main", out var main)) main.RestoreDeferredPlacementVisibility();
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
             using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(Quit);
             if (builder.Definitions.Count == 0) AcknowledgeUpdate();

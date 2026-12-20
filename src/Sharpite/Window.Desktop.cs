@@ -61,21 +61,25 @@ public sealed partial class Window
         if (Options.Topmost) SetAlwaysOnTop(true);
         if (Options.FixedSize) SetResizable(false);
         ConfigureFeatures();
-        if (Options.StartFullscreen) SetFullscreen(true);
+        var restored = RestoreConfiguredStateOnStartup();
+        if (Options.StartFullscreen && !restored.HasFlag(WindowStateParts.Fullscreen)) SetFullscreen(true);
     }
 
     internal void QueueStateChange()
     {
-        if (changeQueued || (!Options.RememberState && StateChanged is null && document?.ObservesWindow != true)) return;
+        var remember = Options.RememberedParts != WindowStateParts.None;
+        // Keep the last normal bounds even if move and maximize notifications are coalesced.
+        if (remember && app.IsUiThread && !restoringPlacement && TryInspect(out var observed)) TrackPlacement(Snapshot(observed));
+        if (changeQueued || (!remember && StateChanged is null && document?.ObservesWindow != true)) return;
         changeQueued = true;
         app.Post(() =>
         {
             changeQueued = false;
             if (!TryInspect(out var info)) return;
             var state = Snapshot(info);
+            if (remember) TrackPlacement(state);
             if (state == lastState) return;
             lastState = state;
-            if (Options.RememberState) TrackPlacement(state);
             document?.WindowChanged(state);
             StateChanged?.Invoke(state);
         });

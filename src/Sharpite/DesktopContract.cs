@@ -197,7 +197,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("devTools.open"),
         new("startup.isEnabled", Result: "boolean"),
         new("startup.setEnabled", "enabled: boolean", "boolean"),
-        new("windowState.save"), new("windowState.reset"),
+        new("windowState.save"), new("windowState.restore", Result: "boolean"), new("windowState.reset"),
         new("updater.isAvailable", Result: "boolean"),
         new("updater.check", Result: "DesktopUpdateRelease | null"),
         new(UpdateDownload, "id: string, signal?: globalThis.AbortSignal", WireArity: 1),

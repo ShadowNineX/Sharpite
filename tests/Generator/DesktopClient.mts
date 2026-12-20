@@ -141,7 +141,7 @@ const examples = {
   storage: { getProfile: [[], 'profile-A'], clear: [['cookies'], null] },
   devTools: { open: noArgs },
   startup: { isEnabled: [[], false], setEnabled: [[false], true] },
-  windowState: { save: noArgs, reset: noArgs },
+  windowState: { save: noArgs, restore: [[], true], reset: noArgs },
   updater: {
     isAvailable: [[], true], check: [[], { id: 'release-id', version: '2.0.0', notes: null, size: 1024 }],
     download: [['release-id'], null], discard: [['release-id'], null], install: [['release-id'], null],

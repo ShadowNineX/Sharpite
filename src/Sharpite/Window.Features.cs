@@ -36,10 +36,32 @@ public enum WebViewData
     CacheAndCookies = Cache | Cookies
 }
 
+/// <summary>Parts of a window's state that can be saved and restored independently.</summary>
+[Flags]
+public enum WindowStateParts
+{
+    /// <summary>No automatic persistence.</summary>
+    None = 0,
+    /// <summary>The normal window size.</summary>
+    Size = 1,
+    /// <summary>The normal desktop position.</summary>
+    Position = 2,
+    /// <summary>Whether the normal window is maximized.</summary>
+    Maximized = 4,
+    /// <summary>Whether the window is shown. Hiding the main window on restore requires an active tray.</summary>
+    Visible = 8,
+    /// <summary>Whether the window is fullscreen.</summary>
+    Fullscreen = 16,
+    /// <summary>All supported state.</summary>
+    All = Size | Position | Maximized | Visible | Fullscreen
+}
+
 public sealed partial class WindowOptions
 {
+    internal const WindowStateParts LegacyPlacementParts = WindowStateParts.Size | WindowStateParts.Position | WindowStateParts.Maximized;
     internal string? ProfileName;
-    internal bool Drops, RememberState, InspectOnLoad;
+    internal bool Drops, InspectOnLoad;
+    internal WindowStateParts RememberedParts;
     internal WindowBackdrop Surface;
     internal TitleBarTheme FrameTheme;
 
@@ -66,7 +88,22 @@ public sealed partial class WindowOptions
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 
     /// <summary>Restores normal size, desktop position and maximized state across runs.</summary>
-    public WindowOptions PersistState(bool enabled = true) { RememberState = enabled; return this; }
+    public WindowOptions PersistState(bool enabled = true) => PersistState(enabled ? LegacyPlacementParts : WindowStateParts.None);
+
+    /// <summary>Saves and restores the selected window state across runs.</summary>
+    /// <param name="parts">State to persist. Use <see cref="WindowStateParts.None"/> to disable automatic persistence.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions PersistState(WindowStateParts parts)
+    {
+        ValidateStateParts(parts);
+        RememberedParts = parts;
+        return this;
+    }
+
+    internal static void ValidateStateParts(WindowStateParts parts)
+    {
+        if ((parts & ~WindowStateParts.All) != 0) throw new ArgumentOutOfRangeException(nameof(parts));
+    }
 
     /// <summary>Requests a native backdrop with transparent web content. Unsupported desktops keep the default surface.</summary>
     public WindowOptions Backdrop(WindowBackdrop backdrop)
@@ -177,7 +214,6 @@ public sealed partial class Window
         if (Options.Drops) Extra(Feature.Drops, 1);
         if (Options.Surface != WindowBackdrop.None && !ApplyFeature(Feature.Backdrop, (int)Options.Surface, ""))
             app.Report(new("backdrop", $"{Options.Surface} is unavailable.", Name));
-        if (Options.RememberState) RestorePlacement();
     }
 
     /// <summary>Sets taskbar progress from 0 to 100. Use -1 to clear or -2 for indeterminate progress.</summary>

@@ -4,17 +4,26 @@ using System.Text.Json.Serialization;
 namespace Sharpite;
 
 [JsonSerializable(typeof(Placement))]
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal partial class PlacementJson : JsonSerializerContext;
 
-internal sealed record Placement(int X, int Y, int Width, int Height, bool Maximized)
+internal sealed record Placement(int? X = null, int? Y = null, int? Width = null, int? Height = null,
+    bool? Maximized = null, bool? Visible = null, bool? Fullscreen = null)
 {
+    internal WindowStateParts Parts => (X.HasValue && Y.HasValue ? WindowStateParts.Position : WindowStateParts.None) |
+        (ValidSize(Width, Height) ? WindowStateParts.Size : WindowStateParts.None) |
+        (Maximized.HasValue ? WindowStateParts.Maximized : WindowStateParts.None) |
+        (Visible.HasValue ? WindowStateParts.Visible : WindowStateParts.None) |
+        (Fullscreen.HasValue ? WindowStateParts.Fullscreen : WindowStateParts.None);
+
     internal static Placement? Read(string path)
     {
         if (!File.Exists(path)) return null;
         using var file = File.OpenRead(path);
         if (file.Length > 1024) return null;
         var placement = JsonSerializer.Deserialize(file, PlacementJson.Default.Placement);
-        return placement is { Width: > 0 and <= 32768, Height: > 0 and <= 32768 } ? placement : null;
+        return placement is { Parts: not WindowStateParts.None } &&
+            ((!placement.Width.HasValue && !placement.Height.HasValue) || ValidSize(placement.Width, placement.Height)) ? placement : null;
     }
 
     internal void Write(string path)
@@ -30,65 +39,154 @@ internal sealed record Placement(int X, int Y, int Width, int Height, bool Maxim
         finally { File.Delete(temporary); }
     }
 
-    internal bool VisibleOn(DesktopRect area) =>
-        X >= area.X && (long)X + Math.Min(64, Width) <= (long)area.X + area.Width &&
-        Y >= area.Y && (long)Y + Math.Min(32, Height) <= (long)area.Y + area.Height;
+    internal Placement Select(WindowStateParts parts)
+    {
+        parts &= Parts;
+        return new(parts.HasFlag(WindowStateParts.Position) ? X : null, parts.HasFlag(WindowStateParts.Position) ? Y : null,
+            parts.HasFlag(WindowStateParts.Size) ? Width : null, parts.HasFlag(WindowStateParts.Size) ? Height : null,
+            parts.HasFlag(WindowStateParts.Maximized) ? Maximized : null, parts.HasFlag(WindowStateParts.Visible) ? Visible : null,
+            parts.HasFlag(WindowStateParts.Fullscreen) ? Fullscreen : null);
+    }
+
+    internal Placement Capture(WindowState state)
+    {
+        var normal = state.IsVisible && !state.IsMinimized && !state.IsMaximized && !state.IsFullscreen && ValidSize(state.Width, state.Height);
+        return new(normal ? state.X : X, normal ? state.Y : Y,
+            normal ? state.Width : Width, normal ? state.Height : Height,
+            state.IsMinimized || state.IsFullscreen ? (state.IsMaximized ? true : Maximized) : state.IsMaximized,
+            state.IsMinimized ? Visible ?? true : state.IsVisible,
+            state.IsMinimized && !state.IsFullscreen ? Fullscreen : state.IsFullscreen);
+    }
+
+    internal Placement Merge(Placement saved) => new(saved.X ?? X, saved.Y ?? Y, saved.Width ?? Width, saved.Height ?? Height,
+        saved.Maximized ?? Maximized, saved.Visible ?? Visible, saved.Fullscreen ?? Fullscreen);
+
+    internal bool VisibleOn(DesktopRect area) => X is { } x && Y is { } y &&
+        x >= area.X && (long)x + Math.Min(64, Width ?? 64) <= (long)area.X + area.Width &&
+        y >= area.Y && (long)y + Math.Min(32, Height ?? 32) <= (long)area.Y + area.Height;
+
+    internal static int FitDimension(int value, int minimum, int maximum, int available, int scale) =>
+        Math.Max(minimum, Math.Min(value, Math.Min(maximum > 0 ? maximum : int.MaxValue,
+            (int)Math.Clamp((long)available * 100 / Math.Max(1, scale), 1, int.MaxValue))));
+
+    private static bool ValidSize(int? width, int? height) => width is > 0 and <= 32768 && height is > 0 and <= 32768;
 }
 
 public sealed partial class Window
 {
     private Placement? placement;
-    private bool resetPlacement;
+    private bool resetPlacement, restoringPlacement, deferHiddenMain;
+
+    private WindowStateParts ManualPlacementParts => Options.RememberedParts == WindowStateParts.None
+        ? WindowOptions.LegacyPlacementParts : Options.RememberedParts;
 
     private string PlacementPath => Path.Combine(app.Paths.LocalAppData ??
         throw new PlatformNotSupportedException("No local application data directory."), "Sharpite",
         SharpiteApp.StorageKey(app.Info.Id), SharpiteApp.StorageKey(Name) + ".json");
 
-    private void RestorePlacement()
+    private WindowStateParts RestoreConfiguredStateOnStartup()
     {
+        var parts = Options.RememberedParts;
+        if (parts == WindowStateParts.None) return parts;
+        if (TryInspect(out var info)) TrackPlacement(Snapshot(info));
+        return RestorePlacement(parts, startup: true);
+    }
+
+    private WindowStateParts RestorePlacement(WindowStateParts parts, bool startup = false)
+    {
+        if (parts == WindowStateParts.None) return parts;
         try
         {
-            placement = Placement.Read(PlacementPath);
-            if (placement is not { } saved) return;
-            var displays = Native.Displays(Id);
-            var display = displays.FirstOrDefault(d => saved.VisibleOn(d.WorkArea));
-            var area = display ?? displays.FirstOrDefault(d => d.IsCurrent) ?? displays.FirstOrDefault();
-            var scale = OperatingSystem.IsWindows() ? Math.Max(1, area?.ScalePercent ?? 100) : 100;
-            static int Clamp(int value, int min, int max, int available) =>
-                Math.Max(min, Math.Min(value, Math.Min(max > 0 ? max : int.MaxValue, Math.Max(1, available))));
-            SetSize(Clamp(saved.Width, Options.Minimum.Width, Options.Maximum.Width, (area?.WorkArea.Width ?? 32768) * 100 / scale),
-                Clamp(saved.Height, Options.Minimum.Height, Options.Maximum.Height, (area?.WorkArea.Height ?? 32768) * 100 / scale));
-            if (display is null) Center();
-            else SetPosition(saved.X, saved.Y);
-            if (saved.Maximized && !Options.FixedSize) Maximize();
+            if (Placement.Read(PlacementPath)?.Select(parts) is not { Parts: not WindowStateParts.None } saved)
+                return WindowStateParts.None;
+            var current = Inspect();
+            var geometry = saved.Parts & (WindowStateParts.Size | WindowStateParts.Position);
+            // Some window managers restore asynchronously. Do not write normal bounds into a specialized frame.
+            if (!startup && (current.IsMinimized || (current.IsMaximized || current.IsFullscreen) && geometry != 0 ||
+                current.IsFullscreen && saved.Maximized.HasValue)) return WindowStateParts.None;
+
+            restoringPlacement = true;
+            if (geometry != 0) saved = RestoreGeometry(saved);
+            var applied = saved.Parts;
+            if (saved.Maximized is { } maximized && maximized != current.IsMaximized)
+            {
+                if (!maximized) Restore();
+                else if (current.IsResizable && !Options.FixedSize) Maximize();
+                else applied &= ~WindowStateParts.Maximized;
+            }
+            if (saved.Fullscreen is { } fullscreen && fullscreen != current.IsFullscreen) SetFullscreen(fullscreen);
+            if (saved.Visible is { } visible && !RestoreVisibility(visible, startup))
+                applied &= ~WindowStateParts.Visible;
+            if (saved.Visible is null && !current.IsVisible && (saved.Maximized.HasValue || saved.Fullscreen.HasValue)) Hide();
+
+            // Retain the normal bounds when the OS moves straight into a specialized state.
+            placement = (placement ?? new()).Merge(saved.Select(applied));
+            return applied;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or PlatformNotSupportedException)
         {
             app.Report(new("restore", ex.Message, Name, ex));
+            return WindowStateParts.None;
         }
+        finally { restoringPlacement = false; }
+    }
+
+    private Placement RestoreGeometry(Placement saved)
+    {
+        var displays = Native.Displays(Id);
+        var display = displays.FirstOrDefault(d => saved.VisibleOn(d.WorkArea));
+        var area = display ?? displays.FirstOrDefault(d => d.IsCurrent) ?? displays.FirstOrDefault();
+        if (saved.Width is { } width && saved.Height is { } height)
+        {
+            var scale = OperatingSystem.IsWindows() ? area?.ScalePercent ?? 100 : 100;
+            width = Placement.FitDimension(width, minimum.Width, maximum.Width, area?.WorkArea.Width ?? 32768, scale);
+            height = Placement.FitDimension(height, minimum.Height, maximum.Height, area?.WorkArea.Height ?? 32768, scale);
+            SetSize(width, height);
+            saved = saved with { Width = width, Height = height };
+        }
+        if (saved.X is { } x && saved.Y is { } y)
+        {
+            if (display is null) Center();
+            else SetPosition(x, y);
+        }
+        return saved;
+    }
+
+    private bool RestoreVisibility(bool visible, bool startup)
+    {
+        if (!visible && Name == "main" && !app.HasActiveTray)
+        {
+            deferHiddenMain = startup;
+            return false;
+        }
+        if (visible && !Inspect().IsVisible) Show();
+        else if (!visible) Hide();
+        return true;
+    }
+
+    internal void RestoreDeferredPlacementVisibility()
+    {
+        if (!deferHiddenMain) return;
+        deferHiddenMain = false;
+        if (app.HasActiveTray) Hide();
     }
 
     internal void TrackPlacement(WindowState state)
     {
-        if (state.IsMinimized || state.IsFullscreen || !state.IsVisible) return;
-        if (state.IsMaximized)
-        {
-            placement = (placement ?? new(state.X, state.Y, Options.Width, Options.Height, false)) with { Maximized = true };
-        }
-        else if (state.Width > 0 && state.Height > 0)
-            placement = new(state.X, state.Y, state.Width, state.Height, false);
+        if (!restoringPlacement) placement = (placement ?? new()).Capture(state);
     }
 
     private void SavePlacement()
     {
         TrackPlacement(Inspect());
-        placement?.Write(PlacementPath);
+        if (placement?.Select(ManualPlacementParts) is { Parts: not WindowStateParts.None } saved)
+            saved.Write(PlacementPath);
         resetPlacement = false;
     }
 
     internal void PersistOnClose()
     {
-        if (!Options.RememberState || resetPlacement) return;
+        if (Options.RememberedParts == WindowStateParts.None || resetPlacement) return;
         try { SavePlacement(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or PlatformNotSupportedException)
         {
@@ -105,6 +203,17 @@ public sealed partial class Window
 
     /// <summary>Saves the current window placement for the next launch with PersistState enabled.</summary>
     public Task SaveStateAsync() => app.DispatchAsync(SavePlacement);
+
+    /// <summary>Restores remembered window state from disk on the UI thread.</summary>
+    /// <param name="parts">State to restore. Defaults to the automatic persistence options, or basic placement when automatic persistence is off.</param>
+    /// <returns>Whether any remembered state could be applied.</returns>
+    /// <remarks>Return the window to its normal state before restoring saved geometry manually.</remarks>
+    public Task<bool> RestoreStateAsync(WindowStateParts? parts = null)
+    {
+        var selected = parts ?? ManualPlacementParts;
+        WindowOptions.ValidateStateParts(selected);
+        return app.OnUiAsync(() => RestorePlacement(selected) != WindowStateParts.None);
+    }
 
     /// <summary>Deletes saved placement and skips automatic saving until explicitly saved or reopened.</summary>
     public Task ResetStateAsync() => app.DispatchAsync(ResetPlacement);

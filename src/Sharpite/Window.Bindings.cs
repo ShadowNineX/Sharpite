@@ -301,6 +301,7 @@ public sealed partial class Window
             case "startup.isEnabled": return Boolean(app.Startup(-1));
             case "startup.setEnabled": return Boolean(app.Startup(Flag() ? 1 : 0));
             case "windowState.save": SavePlacement(); break;
+            case "windowState.restore": return Boolean(RestorePlacement(Options.RememberedParts) != WindowStateParts.None);
             case "windowState.reset": ResetPlacement(); break;
             case "notifications.show":
                 if (app.SubmitNotification(Text(), Text(1)) == NotificationResult.Unavailable)
