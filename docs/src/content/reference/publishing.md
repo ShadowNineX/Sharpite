@@ -8,6 +8,8 @@ dotnet publish -c Release -o ../publish
 
 Use a fresh output folder when switching publish settings. Old DLLs can remain from a previous build. Distribute the contents of the folder and test on a machine with the [required webview](../getting-started/development.md#desktop-requirements). Framework-dependent apps need the .NET 11 runtime.
 
+If your app runs bundled commands, set `SharpiteSidecarDirectory` and distribute the resulting `sidecars/` directory with the app. Each helper keeps its own runtime files even when the main app uses Native AOT or single-file publishing. [Register and package a command](../desktop/desktop-api.md#run-a-registered-command).
+
 ## Windows desktop executables
 
 New Windows starters keep the Debug console for development. Release uses `WinExe` so launching the app opens only its desktop window. The System backend publishes a single EXE by default with embedded frontend assets. Use `-p:PublishSingleFile=false` for a folder build. Chromium still needs its separate browser files.
@@ -33,6 +35,364 @@ For an existing System app, add this property group below your main settings. Ke
 | The console stays open after you close the window | With [close to tray](../desktop/desktop-api.md#close-to-the-tray), use **Quit** to stop the app. |
 | A native DLL or PDB beside the EXE | Check the extraction and debug symbol settings above. Publish into a new empty directory to rule out old files. |
 | A `chromium/` or `frontend/` directory | Keep it with the EXE. Bundled Chromium and explicitly external frontend assets need their own files. |
+
+### Package for Windows with MSIX
+
+Install the Windows SDK and open a Developer PowerShell where `MakeAppx.exe` is available. Use a fresh staging directory and publish a self-contained app for the desired Windows architecture.
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained true -o ../msix-stage
+```
+
+For an ARM64 System app, use `win-arm64` with a Sharpite build that includes the ARM64 adapter and set `ProcessorArchitecture="arm64"` in the manifest. Run the package on a Windows ARM64 machine before distribution. See [platform support](implementation.md#what-runs-today) for the current qualification status.
+
+Place an `AppxManifest.xml` in the staging directory. Adapt the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml) with your package name, publisher, four-part version, architecture and published executable. Put the 50×50 store logo, 150×150 tile logo and 44×44 app logo in `Assets/`. Set the publisher to the subject of your signing certificate. Keep your package identity stable across upgrades. Change or remove the sample protocol and file association declarations as appropriate for your app. [Windows desktop package components](https://learn.microsoft.com/windows/msix/desktop/desktop-to-uwp-manual-conversion).
+
+```powershell
+MakeAppx.exe pack /no /d ../msix-stage /p ../MyApp.msix
+```
+
+Keep the app's complete publish output in the package, including any external frontend assets and browser files. A System app needs the [WebView2 runtime](../getting-started/development.md#desktop-requirements) on its target machine. Save user data through the usual application data directories. Windows manages the installed application directory.
+
+Sign the package through your normal release signing process with the SHA-256 digest used by MakeAppx. Verify the signature and test installation, Start menu launch, upgrade and removal in a disposable Windows environment. For apps with a registered protocol, also exercise cold and warm activation. [Microsoft's MSIX signing guide](https://learn.microsoft.com/windows/msix/package/sign-app-package-using-signtool).
+
+## Package for macOS
+
+Publish a self-contained app for `osx-arm64` on Apple Silicon or `osx-x64` for Intel. Keep each publish in a fresh directory. On macOS or Linux, assemble the publish as an application bundle.
+
+```sh
+dotnet publish -c Release -r osx-arm64 --self-contained true -o ../macos-publish
+sharpite bundle app --input ../macos-publish --manifest ./app.json --output '../My App.app'
+```
+
+Adapt the demo's [app manifest](../../../../samples/Sharpite.Demo/packaging/macos/app.json). Set `identifier` to a reverse-DNS bundle identifier, `name` to the display name, `executable` to the published apphost filename and `version` to a three-part numeric version. Use `buildVersion` for a separate build number. If you omit `--output`, Sharpite uses `name` with an `.app` suffix in the current directory. Keep the bundle identifier stable across upgrades. [Apple bundle structure](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle) · [Tauri app bundles](https://v2.tauri.app/distribute/macos-application-bundle/).
+
+Sharpite stages the publish together under `Contents/MacOS` so .NET runtime files, native adapters and external frontend assets retain their relative paths. It checks the Mach-O apphost and top-level dynamic libraries. An existing universal publish must contain both slices in each of those libraries. Sharpite uses the highest deployment target found in the checked binaries for the bundle. Set `minimumSystemVersion` to require a newer system.
+
+- Set `icon` to an `.icns` file. Add files or directories under `resources` to copy them into `Contents/Resources` by basename. Resolve these paths relative to `app.json`.
+- List URL `schemes` that the app handles through `builder.DeepLink`. Sharpite writes them into the bundle's URL registrations. [Activation and deep links](../desktop/activation.md).
+- Set `infoPlist` to an additional XML property list for platform settings such as permission descriptions. Its top-level keys must be distinct from the generated keys.
+
+On macOS, sign the completed `.app` through your release signing process before creating a distribution disk image. The disk image command copies the bundle with macOS `ditto`, preserving its metadata, and includes a link to `/Applications` for drag-and-drop installation.
+
+```sh
+sharpite bundle dmg --input '../My App.app' --output '../My App.dmg' --volume-name 'My App'
+```
+
+For distribution outside the Mac App Store, follow Apple's signing, notarization and stapling workflow for your app and its distribution image. Verify the final image and test install, Finder launch, upgrade and removal on your supported macOS architectures. Test cold and warm URL activation if you register a scheme. [Apple distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) · [Tauri DMG guide](https://v2.tauri.app/distribute/dmg/).
+
+## Package for Debian and Ubuntu
+
+Use the Sharpite CLI and `dpkg-deb` on a Debian or Ubuntu build host. Publish to a fresh directory on a Linux filesystem so sidecars and bundled browser helpers retain their executable permissions. For a self-contained x64 System app, run these commands from your project directory.
+
+```sh
+dotnet publish -c Release -r linux-x64 --self-contained true -o ../linux-publish
+sharpite bundle deb --input ../linux-publish --manifest ./deb.json
+```
+
+Adapt the [demo's `deb.json`](../../../../samples/Sharpite.Demo/packaging/linux/deb.json). Set `package` to a Debian package name and `executable` to the filename of the Linux apphost in the publish directory. Set `version`, `name` and `maintainer` for your app. To show a launcher icon, provide `icon` as a PNG path relative to `deb.json`. Set `schemes` to the URL schemes your app handles and `mimeTypes` to existing types such as `text/plain` if the app opens them. Match the schemes configured with `DeepLink(...)` and validate activation arguments in the app. [Debian control fields](https://www.debian.org/doc/debian-policy/ch-controlfields.html) · [Desktop entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/).
+
+The CLI infers the Debian architecture from the published executable and checks the architecture of any separate Sharpite adapter. It adds GTK 3 and WebKitGTK 4.1 dependencies. Use `depends` for additional libraries required by your .NET deployment, sidecars and browser backend on the distributions you target. The demo lists host dependencies for self-contained .NET on recent Debian and Ubuntu releases. [Ubuntu .NET dependencies](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu-install#dependencies).
+
+The default filename is `package_version_architecture.deb` in the current directory. Use `--output` to set another file outside the publish directory. Package creation preserves an existing destination. The installed command is `/usr/bin/<package>`, and the application files live under `/usr/lib/<package>`.
+
+Test `sudo apt install ./your-package_1.0.0_amd64.deb`, launch from the application menu, then test upgrade and removal in a disposable environment. Keep the package name stable and increase its Debian version for an upgrade.
+
+## Package for Fedora with RPM
+
+Use the Sharpite CLI and `rpmbuild` on Linux. Fedora provides `rpmbuild` in the `rpm-build` package. Publish on a system compatible with the oldest target distribution, then use a fresh publish directory as input. For ARM64, replace `linux-x64` with `linux-arm64`.
+
+```sh
+dotnet publish -c Release -r linux-x64 --self-contained true -o ../linux-publish
+sharpite bundle rpm --input ../linux-publish --manifest ./rpm.json
+```
+
+Adapt the [demo's RPM manifest](../../../../samples/Sharpite.Demo/packaging/linux/rpm.json). Set `package`, `name`, `version`, `license` and the published apphost filename in `executable`. `release` defaults to `1`. Increment it for a repack of the same upstream version. `epoch`, `description`, `maintainer` and `homepage` are optional. Provide a PNG `icon` relative to the manifest and list any URI `schemes` or existing `mimeTypes` the app accepts.
+
+Sharpite declares the Fedora package names `gtk3` and `webkit2gtk4.1`. Declare all additional application and .NET dependencies explicitly in `depends`, including the .NET runtime if you publish framework-dependent. The manifest also accepts `recommends`, `provides`, `conflicts` and `obsoletes` as lists of RPM relations. The bundler preserves prebuilt binaries. [WebKitGTK on Fedora](https://packages.fedoraproject.org/pkgs/webkitgtk/webkit2gtk4.1/) · [RPM package dependencies](https://rpm.org/docs/latest/manual/dependencies.html).
+
+The default filename is `package-version-release.arch.rpm` in the current directory. Use `--output` to choose another path outside the publish directory. The CLI infers `x86_64` or `aarch64` from the apphost, checks any separate adapter, and preserves existing destination files. It installs the app under `/usr/lib/<package>` and puts the launch command in `/usr/bin`.
+
+On a disposable Fedora desktop, test `sudo dnf install ./your-package-1.0.0-1.x86_64.rpm` and launch from the application menu. Test URL or MIME activation if configured, then upgrade and remove the package. Sign release packages through your usual RPM signing workflow. [RPM distribution and signing guide](https://v2.tauri.app/distribute/rpm/).
+
+## Package an AppImage
+
+Publish a self-contained System webview app on a Linux build host with GTK 3 and WebKitGTK 4.1 development files. Use the oldest Linux baseline you intend to support and match the build host to the publish architecture. AppImages use the target desktop's system ABI, including glibc and graphics drivers. [Tauri's AppImage baseline guidance](https://v2.tauri.app/distribute/appimage/).
+
+Put `linuxdeploy` and `appimagetool` on `PATH`. Their architecture-suffixed AppImage filenames also work once marked executable. Supply a local [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases) for the same architecture. [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases) · [appimagetool](https://github.com/AppImage/appimagetool/releases).
+
+```sh
+dotnet publish -c Release -r linux-x64 --self-contained true -o ../linux-publish
+sharpite bundle appimage --input ../linux-publish --manifest ./appimage.json \
+  --runtime ./runtime-x86_64 --output '../My App.AppImage'
+'../My App.AppImage'
+```
+
+Adapt the [demo's AppImage manifest](../../../../samples/Sharpite.Demo/packaging/linux/appimage.json). Set `package`, `name`, `version`, the published `executable`, and a PNG `icon` relative to the manifest. The default output is `package-version-architecture.AppImage` in the current directory. Keep the published `libsharpite_native.so` beside the apphost, including when you use a single-file publish. The packager deploys GTK and WebKit libraries and helpers before copying the original publish so the apphost and adapter retain their bytes. Use `libraries` to name additional dynamically loaded libraries relative to the manifest.
+
+Set `bundleMediaFramework` to `true` to include GStreamer plugins installed on the build host and their scanner. This option uses the `gstreamer-1.0` pkg-config metadata. Include the plugins your app needs and check their redistribution terms. [GStreamer packaging guidance](https://v2.tauri.app/distribute/appimage/#multimedia-support-via-gstreamer).
+
+Use `APPIMAGE_EXTRACT_AND_RUN=1 './My App.AppImage'` on test hosts where FUSE mounting is unavailable. Test on a clean target desktop, including the bundled webview and any native sidecars or media formats you ship. The image carries its icon, launcher and optional `schemes`, `mimeTypes` and `fileAssociations` metadata for desktop integration. To update a manually distributed image, exit the app and replace the image file. To remove it, remove that file and any launcher your desktop integration registered. [AppImage runtime and extraction](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
+
+## Publish a signed update feed
+
+Use `AppUpdater` in managed code or [check from your frontend](#check-for-updates-from-your-ui) to download a verified package from an HTTPS feed. Your app chooses when to check, where to show the release and when to download it. Sharpite supports [AppImage replacement](#apply-an-appimage-update-in-place), [Windows installer handoff](#apply-a-windows-installer-update) and [macOS bundle replacement](#apply-a-macos-bundle-update-in-place).
+
+Use a dedicated P-256 signing key and inject its private PEM into your release job through `SHARPITE_UPDATE_SIGNING_KEY`. Run `sharpite update public-key` in that job to obtain the public PEM. Embed the public PEM in the app and keep it stable across updates. Apply any required platform signing to your package before signing the feed.
+
+```sh
+sharpite update sign --app-id org.example.notes --target linux-x64-appimage \
+  --version 1.4.0 --input './Notes.AppImage' \
+  --url 'https://downloads.example.org/notes/1.4.0/Notes.AppImage' \
+  --notes ./release-notes.md --output ./latest-linux-x64-appimage.json
+```
+
+Upload the artifact to its versioned URL before publishing the manifest to the app's feed URL. Use a separate target and feed per package and architecture. Use a separate target for prerelease channels if stable and prerelease installations should receive different releases. A static HTTPS site or a public release host with HTTPS redirects can serve the files.
+
+Use the installed build's version and the same app ID and target used for signing. In this example, `publisherPublicKeyPem` is your embedded public key, `downloadDirectory` is an existing app-controlled directory, and `confirmDownload` is your application's confirmation UI.
+
+```csharp
+var updater = new AppUpdater("org.example.notes", "linux-x64-appimage", "1.3.0",
+    new Uri("https://downloads.example.org/notes/latest-linux-x64-appimage.json"),
+    publisherPublicKeyPem);
+var release = await updater.CheckAsync(cancellationToken);
+if (release is not null && await confirmDownload(release.Version, release.Notes, release.Size))
+{
+    var file = Path.Combine(downloadDirectory, $"Notes-{release.Version}.AppImage");
+    await updater.DownloadAsync(release, file, cancellationToken: cancellationToken);
+}
+```
+
+`CheckAsync` returns null for equal or older versions. It throws for invalid feeds, signatures and app or target mismatches. Treat release notes as text or render them with a sanitizer. `DownloadAsync` takes an optional `IProgress<long>` for bytes received. It only creates the final file after the signed size and digest match. It leaves an existing destination intact and removes temporary data on cancellation or verification failure. On Linux, packages downloaded this way start without execute permissions.
+
+Format 1 stores Base64 fields named `payload` and `signature`. The signature uses ECDSA P-256 with SHA-256 and the fixed-width IEEE P1363 encoding over the exact UTF-8 payload bytes. The payload binds the app ID, target, version, HTTPS artifact URL, byte length, SHA-256 digest and optional release notes. The feed is capped at 256 KiB. Checks time out after 30 seconds and downloads after 30 minutes. [Signature encoding in .NET](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dsasignatureformat?view=net-11.0).
+
+## Discover updates from GitHub Releases
+
+Publish a GitHub release with a semantic version tag such as `v1.4.0`. Upload each package and attach the corresponding manifest as `latest-{target}.json`. Sign the package with `sharpite update sign` using the version in the tag without the `v` prefix. For a public package, pass its GitHub release asset download URL to `--url`. [GitHub releases](https://docs.github.com/en/rest/releases/releases) · [GitHub release assets](https://docs.github.com/en/rest/releases/assets).
+
+```csharp
+builder.Identity("org.example.notes", "Notes", installedVersion)
+    .UseUpdateSources(publisherPublicKeyPem, [new GitHubUpdateSource("example/notes")]);
+```
+
+By default, the source checks GitHub's latest published stable release. Set `GitHubUpdateOptions.IncludePrereleases` to consider published prereleases alongside stable releases. In this mode, the source compares matching tags by SemVer precedence across the release listing. Set `ManifestAssetName` to choose a different manifest filename for a target or channel. Sharpite accepts the release after verifying the manifest signature, application ID, package target and version.
+
+For private repositories, supply a runtime `AccessToken` callback with contents read access. Upload the artifact first to obtain its release asset ID, then sign the stable REST URL `https://api.github.com/repos/OWNER/REPO/releases/assets/ASSET_ID`. Sharpite sends credentials to the configured repository's API routes and follows binary redirects without credentials. For GitHub Enterprise Server, set `ApiBase` to the server's HTTPS REST base, such as `https://git.example.org/api/v3/`. [Release asset permissions](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
+
+Use an ordered list in `UseUpdateSources` or `AppUpdater.FromSources` to fall back to another source after a missing release or a network failure. `UpdateSource.Https` wraps a static manifest URL. `UpdateSource.Resolve` receives the app ID, target and installed version, and can return a signed manifest URL from your own release service. The check stops at the first verified newer release or reports a signature or metadata error. All configured sources use the same pinned publisher key.
+
+## Distribute updates through Keygen
+
+Use `KeygenUpdateSource` to check for releases the installed app is eligible to download. Set the same semantic version in Sharpite and the Keygen release. The source checks the installed version using Keygen's upgrade endpoint and uses the returned release to retrieve the signed manifest for the current package. [Keygen release upgrades](https://keygen.sh/docs/api/releases/#releases-upgrade).
+
+```csharp
+builder.Identity("org.example.notes", "Notes", installedVersion)
+    .UseUpdateSources(publisherPublicKeyPem, [new KeygenUpdateSource("notes-example", new()
+    {
+        Product = keygenProductId,
+        Channel = "stable",
+        LicenseKey = cancellationToken => licenses.ReadLicenseKeyAsync(cancellationToken)
+    })]);
+```
+
+In this example, `keygenProductId` is the Keygen product UUID and `licenses` is the app's license store. For Open distribution, leave both credential callbacks unset. For licensed distribution, supply a license key or use `AccessToken` with an entitled runtime token. An explicit authorization denial ends the check with an error. Set `Package` to disambiguate a Keygen package and `Constraint` to pass a version constraint such as `1.0`. Keygen supports `stable`, `rc`, `beta`, `alpha` and `dev` channels. [Keygen authentication](https://keygen.sh/docs/api/authentication/) · [Keygen release channels](https://keygen.sh/docs/api/channels/).
+
+Upload each finished package to the Keygen release. Use its stable API URL, `https://api.keygen.sh/v1/accounts/ACCOUNT/artifacts/ARTIFACT_UUID`, as the `--url` when you sign the package. Upload the resulting manifest to the same release as `latest-{target}.json`, then publish the release. You can override the manifest filename with `ManifestAssetName`. For a self-hosted instance, set `ApiBase` to its HTTPS API base, including `/v1/` if applicable. Sharpite sends credentials to the configured account's API for the update request and artifact ID downloads. Redirected storage requests carry no Keygen credentials. [Keygen artifact downloads](https://keygen.sh/docs/api/artifacts/#artifacts-retrieve).
+
+## Use the built-in updater window
+
+Configure `UseUpdateFeed` and call `await app.ShowUpdateWindowAsync()` from a managed command while the app is running. The built-in window checks the installed version, shows the release notes and download size, lets the user cancel a download, and asks them to install and restart once the package is verified. It follows the system's light or dark appearance.
+
+```csharp
+builder.Identity("org.example.notes", "Notes", installedVersion)
+    .UseUpdateFeed(publisherPublicKeyPem, target =>
+        new Uri($"https://downloads.example.org/notes/latest-{target}.json"))
+    .ScheduleUpdateChecks(TimeSpan.FromHours(6));
+```
+
+`ScheduleUpdateChecks` is optional. When configured, the first check runs after the interval. Up-to-date results stay in the background. A newer release opens the updater once per version in the current app session. Download and installation each require the user's action. A failed check is reported through `app.Error`, and the next interval tries again. Both manual and scheduled updates use the same signed feed and package checks as the [frontend API](#check-for-updates-from-your-ui).
+
+## Check for updates from your UI
+
+Configure the feed in managed code and grant updater permissions to the local window that presents releases. The host chooses the package target from the running app and keeps the feed URL, publisher key and installer format in managed code. Set `WindowsInstallerKind.Msi` when you distribute an MSI. Setup EXE is the default.
+
+```csharp
+builder.Identity("org.example.notes", "Notes", installedVersion)
+    .UseUpdateFeed(publisherPublicKeyPem, target =>
+        new Uri($"https://downloads.example.org/notes/latest-{target}.json"))
+    .MainWindow(window => window.AllowDesktop(DesktopAccess.UpdaterCheck | DesktopAccess.UpdaterInstall));
+```
+
+`isAvailable()` indicates whether this launch supports the configured installer. It returns false for launches such as a development app without an installable package. `check()` returns null for equal or older versions, or a release with its version, notes, byte count and an opaque ID. Use `UpdaterCheck` alone in a window that only needs to display the latest version.
+
+The following handler uses two confirmations and a native HTML `<progress>` element. Pass an `AbortController` signal to stop a pending download from a Cancel button.
+
+```js
+import { desktop } from './sharpite/bindings.js';
+
+async function checkForUpdates(progress, signal) {
+  const { updater } = desktop;
+  if (!await updater.isAvailable()) return;
+  const release = await updater.check();
+  if (!release || !window.confirm(`Download version ${release.version}?\n\n${release.notes ?? ''}`)) return;
+
+  const stop = updater.onProgress(event => {
+    if (event.id !== release.id) return;
+    progress.max = event.total;
+    progress.value = event.received;
+  });
+  try {
+    await updater.download(release.id, signal);
+  } finally {
+    stop();
+  }
+  if (window.confirm(`Close the app and install version ${release.version}?`))
+    await updater.install(release.id);
+  else
+    await updater.discard(release.id);
+}
+```
+
+Progress reports bytes received. Wait for the download to resolve before enabling Install because the host is still verifying and staging the package after the last byte arrives. Handle rejected calls in the UI and show release notes as text or use a sanitizer. A successful new check, explicit discard, or document retirement releases the previous staging directory. Save frontend state before calling `install()` because installation starts app shutdown.
+
+## Apply an AppImage update in place
+
+Set the application's ID and build-time semantic version with `builder.Identity("org.example.notes", "Notes", installedVersion)`. Each release must use a Sharpite build that supports the AppImage startup handshake. Use the same ID and exact new version when signing the feed. Keep each image in a user-owned, writable directory on a filesystem that supports hard links, file locks and atomic rename.
+
+Call the updater from a managed action such as a **Check for Updates** menu item. Ask the user to confirm the release before applying it.
+
+```csharp
+if (OperatingSystem.IsLinux() && app.AppImageUpdateTarget is { } target)
+{
+    var updater = new AppUpdater(app.Info.Id, target, app.Info.Version,
+        new Uri($"https://downloads.example.org/notes/latest-{target}.json"),
+        publisherPublicKeyPem);
+    var release = await updater.CheckAsync(cancellationToken);
+    if (release is not null && await confirmDownload(release.Version, release.Notes, release.Size))
+    {
+        await app.ApplyAppImageUpdateAsync(release, cancellationToken: cancellationToken);
+    }
+}
+```
+
+Sharpite stages and authenticates a matching type 2 AppImage, waits for app shutdown, then replaces the image at its original path and restarts it with the original arguments and working directory. The old image is retained as `previous.AppImage` inside a private update directory beside the installed image. `ApplyAppImageUpdateAsync` returns this backup path once the restart is scheduled.
+
+The replacement has 45 seconds to report its app ID and version after its first window is ready or its windowless host starts. If launch or readiness fails, Sharpite restores and relaunches the previous image and reports the failure from `Run`. Keep any app-data migrations compatible with rollback during this startup period. Recovery restores the application image. Data written by app code has its own lifecycle. [Linux atomic rename](https://man7.org/linux/man-pages/man2/rename.2.html).
+
+## Apply a Windows installer update
+
+Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the app project. The publish embeds a helper for the selected Windows architecture and still supports single-file and Native AOT output. Set the app ID and current semantic version with `builder.Identity`. Publish a self-contained MSI or an EXE installer such as NSIS that updates the existing install path. Keep the setup process alive until installation completes and let Sharpite relaunch the app.
+
+Sign the finished installer with `sharpite update sign`, using the corresponding target `win-x64-msi`, `win-arm64-msi`, `win-x64-exe` or `win-arm64-exe`. Use a separate signed feed for each target. Apply your normal Windows code signing before signing the feed.
+
+```csharp
+var kind = WindowsInstallerKind.Exe;
+if (OperatingSystem.IsWindows() && app.GetWindowsInstallerUpdateTarget(kind) is { } target)
+{
+    var updater = new AppUpdater(app.Info.Id, target, app.Info.Version,
+        new Uri($"https://downloads.example.org/notes/latest-{target}.json"),
+        publisherPublicKeyPem);
+    var release = await updater.CheckAsync(cancellationToken);
+    if (release is not null && await confirmDownload(release.Version, release.Notes, release.Size))
+    {
+        var resultPath = await app.ApplyWindowsInstallerUpdateAsync(release, kind,
+            cancellationToken: cancellationToken);
+        // Save resultPath with the app's local settings if the next launch needs to show the outcome.
+    }
+}
+```
+
+The helper waits for the current process to exit successfully. It rechecks the staged digest and runs setup. MSI uses Windows Installer's passive display with automatic system restart disabled. EXE installers control their own prompts and Windows elevation. After setup exits successfully, the helper starts the app from its original path with its original arguments and working directory. Reboot-required and unsuccessful installers leave the app closed. Package installation and rollback follow the installer's own rules. [Windows Installer command options](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options).
+
+`ApplyWindowsInstallerUpdateAsync` returns the reserved path of a local JSON result. It contains a `stage` such as `complete`, `verify`, `installer-start`, `installer-exit`, `reboot-required` or `restart`, and the numeric Windows or installer `code`. The file appears when the helper finishes. Keep it if you need to diagnose an update. Once the helper has exited, its temporary directory can be removed.
+
+## Apply a portable Windows update in place
+
+Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the project and publish a self-contained single-file app or a Native AOT executable. For a custom single-file project, set `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>` so the bundle includes the native adapter. Portable replacement requires Windows 10 version 1709 or later and a writable local NTFS directory. Publish companion files that are compatible with the executable versions on this update channel.
+
+Set the app identity and semantic version with `builder.Identity`. Sign the finished executable for `win-x64-portable` or `win-arm64-portable` using [the signed feed workflow](#publish-a-signed-update-feed). Select the portable package when configuring the built-in updater.
+
+```csharp
+builder.Identity("org.example.notes", "Notes", installedVersion)
+    .UseUpdateFeed(publisherPublicKeyPem, target =>
+        new Uri($"https://updates.example.org/notes/latest-{target}.json"),
+        WindowsInstallerKind.Portable);
+```
+
+In a managed update flow, use `GetWindowsInstallerUpdateTarget(WindowsInstallerKind.Portable)` to select the target and `ApplyWindowsInstallerUpdateAsync(release, WindowsInstallerKind.Portable)` after confirmation. The helper waits for a successful shutdown, verifies the staged executable again, retains `previous.exe` beside its `result.json`, and replaces the executable at its original path. It relaunches with the original arguments and working directory. If the replacement fails to report readiness, the helper restores and relaunches the previous executable. [Windows file replacement](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-and-replacing-files).
+
+## Apply a macOS bundle update in place
+
+Use the same bundle ID and three-part release version in your macOS packaging manifest and `builder.Identity`. Sign the entire `.app`, notarize it, and staple the ticket to the app before archiving it. Sign a separate feed for each running architecture using `osx-x64-app` or `osx-arm64-app`. A universal bundle can serve both feeds from the same artifact URL. [Apple distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/) · [Apple notarization and stapling](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+```sh
+COPYFILE_DISABLE=1 /usr/bin/tar -czf ./Notes.app.tar.gz -C ./publish 'Notes.app'
+sharpite update sign --app-id org.example.notes --target osx-arm64-app \
+  --version 1.4.0 --input ./Notes.app.tar.gz \
+  --url 'https://downloads.example.org/notes/1.4.0/Notes.app.tar.gz' \
+  --output ./latest-osx-arm64-app.json
+```
+
+Use one `.app` at the archive root, including its signature and stapled ticket files. Keep installable builds in a folder the app can update, such as a user-owned Applications folder on APFS. The volume must support atomic exchange of two directory names. [Apple volume swap support](https://developer.apple.com/documentation/foundation/urlresourcekey/volumesupportsswaprenamingkey).
+
+```csharp
+if (OperatingSystem.IsMacOS() && app.MacBundleUpdateTarget is { } target)
+{
+    var updater = new AppUpdater(app.Info.Id, target, app.Info.Version,
+        new Uri($"https://downloads.example.org/notes/latest-{target}.json"),
+        publisherPublicKeyPem);
+    var release = await updater.CheckAsync(cancellationToken);
+    if (release is not null && await confirmDownload(release.Version, release.Notes, release.Size))
+    {
+        await app.ApplyMacBundleUpdateAsync(release, cancellationToken: cancellationToken);
+    }
+}
+```
+
+After verifying the archive, Sharpite stages the bundle beside the install location. It verifies the bundle ID, version, architecture, and code signature against the installed app's designated signing requirement, then runs the macOS distribution assessment on the staged app. If staging succeeds, Sharpite waits for app shutdown, atomically exchanges the bundles, and restarts the app with its original arguments and working directory. The old bundle stays at the backup path returned when the restart is scheduled. If the replacement fails the 45-second startup check, Sharpite restores and relaunches the old bundle. Keep app-data migrations compatible during that startup window. Mac App Store builds use the App Store update workflow. [Apple designated requirements](https://developer.apple.com/library/archive/technotes/tn2206/).
+
+## Package for Arch Linux
+
+Run the Sharpite CLI as an unprivileged user on Arch with `base-devel`, `makepkg` and `bsdtar` available. Start with a Linux publish for the target architecture. The bundler preserves the apphost, native adapter, and any shipped sidecars. It declares GTK 3 and WebKitGTK 4.1 as package dependencies. Add other runtime requirements for your publish and backend to `depends`. [Arch packaging tools](https://man.archlinux.org/man/core/pacman/makepkg.8.en) · [Arch WebKitGTK package](https://archlinux.org/packages/extra/x86_64/webkit2gtk-4.1/).
+
+```sh
+dotnet publish -c Release -r linux-x64 --self-contained true -o ../linux-publish
+sharpite bundle pacman --input ../linux-publish --manifest ./pacman.json --output ../arch-release
+sudo pacman -U ../arch-release/your-app-bin-1.0.0-1-x86_64.pkg.tar.zst
+```
+
+Adapt the [demo's Pacman manifest](../../../../samples/Sharpite.Demo/packaging/linux/pacman.json). Set `package` to the app's command name and `executable` to its published apphost filename. Set `version`, `name`, and `license`. The Arch package name defaults to `<package>-bin`, and `release` defaults to `1`. Set `packageName` to override the Arch package name. Use `epoch` for Arch version ordering when needed. The manifest also accepts `homepage`, `description`, `maintainer`, `icon`, `licenseFile`, `changelog`, `installScript`, `optDepends`, `provides`, `conflicts`, and `replaces`. File paths are relative to the manifest. [PKGBUILD reference](https://man.archlinux.org/man/core/pacman/PKGBUILD.5.en).
+
+The output directory contains the package, `PKGBUILD`, `.SRCINFO`, and a checksummed `.tar.gz` payload. Give `--output` a new directory outside the publish. The packager uses `makepkg` to build the package without installing its runtime dependencies on the build host. `pacman -U` checks those dependencies when you install it. Verify the app launcher, URL or file handling, upgrade, and removal on a disposable Arch system.
+
+### Publish a binary AUR recipe
+
+Set `sourceUrl` to the public HTTPS address where the generated `.tar.gz` payload will live. The recipe pins its SHA-256 checksum. Use `--recipe-only` to produce the payload, `PKGBUILD`, and `.SRCINFO` without building a `.pkg.tar.zst`. The recipe targets the architecture of the publish used to generate it.
+
+Upload the payload to the `sourceUrl` release location. Include `PKGBUILD`, `.SRCINFO`, and any generated `.install` or `.changelog` files in the AUR repository. Keep the payload and compiled package in release storage. Test from a fresh recipe checkout with `makepkg --verifysource` and `makepkg` before publishing. Regenerate the metadata every time the release or source archive changes. [AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines).
+
+## Register file associations
+
+For app-owned document types, add `fileAssociations` to a Debian, RPM, Pacman, AppImage or macOS app manifest. List file extensions without the leading dot. Use a unique MIME type and keep these identifiers stable across releases.
+
+```json
+{
+  "fileAssociations": [
+    {
+      "name": "Notes Document",
+      "mimeType": "application/vnd.example.notes",
+      "extensions": ["mynote"]
+    }
+  ]
+}
+```
+
+- Debian, RPM, and Pacman bundles install a shared MIME declaration and add its types to the desktop launcher. AppImages carry the same metadata inside the image. Keep using `mimeTypes` for existing MIME registrations. The installed desktop's MIME and application caches handle recognition and default app selection. [Shared MIME-info specification](https://specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html).
+- macOS bundles advertise the document types and export their content identifiers in `Info.plist`. Set `typeIdentifier` to supply a reverse-DNS identifier, or keep the default bundle identifier followed by the first extension. `role` defaults to `Viewer` and also accepts `Editor`. For existing content types or custom declarations, supply the relevant properties through `infoPlist`. [Apple document types](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundledocumenttypes).
+- For MSIX, add a `windows.fileTypeAssociation` extension following the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml). The `Parameters` attribute passes the selected path as one quoted argument. For an unpackaged build, register the association in your installer and pass the full path as one argument. [Microsoft packaged app file associations](https://learn.microsoft.com/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
+
+Use the same extension in [`HandleFileExtension`](../desktop/activation.md#open-associated-documents) to receive document opens at runtime.
 
 ## Choose a target
 

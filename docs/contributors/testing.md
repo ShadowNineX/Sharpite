@@ -1,4 +1,4 @@
-# Desktop test matrix
+# Platform test matrix
 
 A working JavaScript call proves the bridge delivered a request. Native window attachment, interaction with the shell and cleanup are separate checks. Use this matrix to see which layer a test exercises and which actions still need a desktop.
 
@@ -17,6 +17,75 @@ For fast checks after the first build, run `dotnet test --solution Sharpite.slnx
 
 Run `bun run --cwd docs build` to check links, search entries, README images and package pins against `Directory.Build.props`. The package tests compile the [Razor counter](../src/content/frontend/razor.md) and [round trip](../src/content/frontend/bindings.md) directly from their Markdown code blocks. If a section moves, update [the snippet checks](../../eng/test-doc-examples.ps1) too.
 
+## Android WebView qualification
+
+The [source demo](../../samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj) targets .NET 11 for Android with API 24 as the minimum device version. Build it separately from the desktop solution. Use the Android workload, a compatible Android SDK and Java SDK, and an Android emulator or device with an up-to-date System WebView. [Install .NET for Android](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/net-android) · [Install Android build dependencies](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/dependencies).
+
+```powershell
+bun install --cwd web --frozen-lockfile
+dotnet build samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj
+dotnet build samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj -t:Run
+```
+
+For a workspace-local SDK, pass `-p:AndroidSdkDirectory=<sdk-path>` and `-p:JavaSdkDirectory=<jdk-path>` to the build and run commands. With more than one device, select the target in your Android tooling.
+
+The demo loads embedded assets and transfers a native message port to the app's local main frame. Load `/_sharpite/bridge.js` before any frontend module that uses the generated bindings. Configure services, hosted services and exports in `ConfigureSharpite`. Each connected page gets its own DI scope.
+
+On the device, verify that the initial output reads **Hello, Sharpite!**. Enter a different name and submit it to exercise the generated C# service client. Background and resume the activity, rotate the device to recreate it, then repeat the call. Record the Android version, ABI, WebView version, and whether the device was physical or virtual.
+
+For standalone `adb install` on an x64 emulator, build with `dotnet build samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj -r android-x64 -p:EmbedAssembliesIntoApk=true`. This embeds the managed assemblies that the SDK otherwise transfers through its debug deployment targets. Publish a local release bundle with `dotnet publish samples/Sharpite.AndroidDemo/Sharpite.AndroidDemo.csproj -c Release -p:AndroidPackageFormats=aab`. The local bundle uses the default Android debug certificate. [Android build properties](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-properties) · [Android publish target](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-targets#publish).
+
+The standalone debug APK and trimmed release APK both passed startup, generated service calls, background and resume, and rotation on an Android 17 API 37 x86_64 emulator with System WebView 145.0.7632.218. The builds used .NET SDK 11.0.101 and Android workload 37.2.31. For the release APK, publish with `-c Release -r android-x64 -p:AndroidPackageFormats=apk`. The release App Bundle contains ARM64 and x64 CoreCLR runtimes and its local signature verified with `jarsigner`. Physical devices, production signing and Play delivery still need qualification.
+
+In the Android demo, press **Impact**, **Success**, **Selection**, and **Vibrate** to exercise all four generated haptics calls. On a disposable emulator, inspect `adb -s <emulator> shell dumpsys vibrator_manager` for completed effects under `org.sharpite.androiddemo`. This verifies the Android service path. Check how the effects feel and how device settings affect them on physical hardware. To exercise restrictions in a disposable copy of the demo, remove its `VIBRATE` assembly attribute and register `HapticAccess.Vibrate | HapticAccess.Selection`. Impact should be denied, timed vibration should return `false`, and selection should still work.
+
+Both build configurations passed the four live haptic calls on the Android 17 emulator. A restricted copy verified the grant and permission behavior above. A preset probe exercised all five impact styles and all three notification effects, both defaults, an unsupported style, and a zero duration. Android recorded the valid submissions as finished touch effects.
+
+To exercise the demo's custom URL registration, force-stop it on a disposable device and run `adb -s <device> shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d sharpite-demo://open/cold`. The **Deep links** panel should show the launch URL. Repeat with `sharpite-demo://open/warm`, then send a new URL from the launcher and rotate the activity. The live page should update, and the recreated page should show the newest URL. Compare activity identities using `adb -s <device> shell dumpsys activity activities` after the cold and warm starts.
+
+For a web link fixture, declare an `AutoVerify` intent filter and an exact Sharpite origin/path policy. Check an allowed URL and a sibling path under the manifest's `pathPrefix`. If testing without a published test association, explicitly select the app for the example domain on a disposable emulator and record the result as user-selected routing. Check Digital Asset Links verification independently against a domain you own and an appropriately signed package. [Test Android App Links](https://developer.android.com/training/app-links/test-applinks).
+
+On the Android 17 x64 emulator, debug and trimmed release APKs resolved custom links from cold start, reused the running activity from the foreground and background, and preserved the latest link across recreation. An HTTPS fixture selected for its example domain opened through the Android resolver. The activity accepted `/open/warm` and kept the latest accepted URL when the manifest admitted `/open-sibling`.
+
+On a disposable device, use the demo's **Clipboard** section to copy the example text and wait for the system preview to close before reading it back. Clear the clipboard and verify that the next read reports it as empty. Use **Copy as sensitive** to check Android's redacted preview and paste the value into another app to verify that it remains pasteable. In a separate build, register only `MobileClipboardAccess.ReadText` and use the same buttons. Reads should work for text, and ordinary writes, sensitive writes and clearing should report that their operations are disabled. [Mobile clipboard grants](../src/content/frontend/bindings.md#mobile-clipboard).
+
+The standalone debug and trimmed release APKs passed exact Unicode copy and read, clear followed by a missing result, and cross-app reads of sensitive text with the native marker set on the Android 17 API 37 x86_64 emulator with System WebView 145.0.7632.218. The read-only fixture denied ordinary writes, sensitive writes and clear, returned `null` for a URI-only clip, and rejected a read in the background. The Android API 24 to 27 clear fallback and physical devices still need a native test run.
+
+### Android package qualification
+
+Use the checkout's standard build prerequisites and the Android workload. Set up Android SDK and Java SDK discovery for the `dotnet` host on your path. Pack the matching runtime, Android host and templates, then build a generated app from a temporary directory.
+
+```powershell
+pwsh ./eng/build.ps1
+pwsh ./eng/pack.ps1 -IncludeAndroid -Version 0.1.6-android.1
+pwsh ./eng/test-android-package.ps1 -Version 0.1.6-android.1
+```
+
+Use the same version for both commands. The package test uses cached third-party dependencies and restores Sharpite from the local archives. Use `-Runtime android-arm64` for an ARM64 target. Install the signed APK printed by the script with `adb -s <device> install -r <apk>`, open **Packaged.Android**, and repeat the greeting, background and rotation checks above.
+
+The local package consumer built standalone APKs for x64 and ARM64. The x64 APK passed the interactive checks on Android 17 API 37 with System WebView 145.0.7632.218. The ARM64 App Bundle was built with `dotnet publish -c Release -r android-arm64 -p:AndroidPackageFormats=aab` using the local debug certificate.
+
+## iOS WebView qualification
+
+The [source demo](../../samples/Sharpite.iOSDemo/Sharpite.iOSDemo.csproj) shares the greeting service and packaged frontend with Android. It uses a UIKit scene delegate and a `SharpiteViewController`. Each connected scene owns its app host, and each committed document has a separate message-port connection. A custom WebKit URL scheme serves the embedded assets and the local main frame receives the bridge. [UIKit scene lifecycle](https://learn.microsoft.com/en-us/dotnet/maui/ios/uikit-scene-lifecycle?view=net-maui-11.0) · [WebKit custom schemes](https://developer.apple.com/documentation/webkit/wkurlschemehandler).
+
+The sample stages the shared frontend into its intermediate output before asset packaging. A managed reference check compiled the host and demo against Microsoft.iOS 27.2, verified the staged sample assets, and checked the generated mobile clipboard bindings. Native compilation and execution require the Xcode simulator check below.
+
+On macOS, install the .NET 11 iOS workload and its supported Xcode and iOS Simulator runtime. Run this from the repository root with the UDID of a booted, disposable iPhone simulator.
+
+```sh
+dotnet workload install ios --skip-manifest-update
+bun install --cwd web --frozen-lockfile
+xcrun simctl list devices booted
+sh eng/test-ios-simulator.sh <simulator-udid>
+```
+
+The script builds the release simulator app, installs it, and waits for the greeting to return from C# through WKWebView. The [iOS qualification workflow](../../.github/workflows/qualify-ios.yml) provides the same check on the Xcode 27 runner. For lifecycle checks, background and reopen the sample, rotate the simulator, and submit another greeting. Verify that dismissing the scene ends its host and that reopening creates a fresh document.
+
+Use the **Clipboard** section on a disposable simulator to copy text, read it back, clear it, and read again. Use **Copy as sensitive** and paste the result into a second app on the same simulator. Then copy from the second app and use **Read clipboard** in the demo to exercise the system paste permission prompt and both responses. Verify local-only behavior separately with two Handoff-capable devices. [Mobile clipboard grants](../src/content/frontend/bindings.md#mobile-clipboard).
+
+The shared frontend and origin checks have been exercised in the managed suite, Android demo and an isolated WebKitGTK transport probe. iOS simulator launch, lifecycle, signing and physical-device behavior need a native Apple test run.
+
 ## Reproduce a bridge failure
 
 The xUnit and Vitest suites run bounded fuzz tests with fixed seeds `173` and `6219`. They need no live app or network service. Run these commands from the repository root after the first build.
@@ -30,15 +99,80 @@ For a failing seed, rerun the same command with the same SDK and lockfile. The C
 
 The tests cover malformed arguments and replies, declared and unexpected errors, late replies, duplicate calls, failed handlers and recovery after 256 pending operations. The web tests use fake timers to check the 30-second deadline without waiting for it.
 
+Streaming tests exercise one ordered item per read, cancellation and document retirement, declared errors and the shared limit on active calls. The HTML demo smoke test uses its generated stream client to check ordered values, a null payload, early exit and a declared error across a real webview. See the [streaming guide](../src/content/frontend/bindings.md#stream-results) for the application API.
+
+The demo also checks an `ArrayBuffer` reply, an upload from a typed-array subarray, an empty upload and binary stream chunks. Packaged Windows and Linux smoke builds use 600 KiB to exercise the private asset route above the inline limit. The managed tests cover single-use claims, exact lengths, expiry, cancellation and document isolation. The browser tests verify upload admission, exact byte views, inline transport and cancellation of an outstanding fetch.
+
+Run `dotnet run --project samples/Sharpite.Demo -- --smoke --test-size-constraints --no-tray` to check the initial content bounds, replace them with two independent dimensions, reject a conflicting pair, and clear the limits. On Windows, repeat with `--borderless` to cover the frameless sizing path. The system and Chromium test runners include the check.
+
 ## Targeted regression checks
+
+Run `pwsh ./eng/test-http.ps1` from a graphical session for the scoped HTTP and file transfer probe. Its loopback fixture checks the browser transport, an upload and download larger than the bridge request limit, same-origin replay, cross-origin replay denial, progress, failure and cancellation before a destination commits. It also checks that another filesystem write can finish while a download is waiting on the network. The script accepts `-Chromium` and `-PublishAot`. Use `-BuildOnly -RuntimeIdentifier linux-x64` to produce a Linux probe for a separate graphical session.
+
+Run `pwsh ./eng/test-exit.ps1` from a graphical session to check that the generated frontend exit API and the managed API deliver the requested status to the parent process after hosted shutdown and disposal. The probe checks scoped access, malformed arguments, default and nonzero statuses, competing requests and the ordinary quit path. It runs through the apphost, `dotnet app.dll` and `sharpite dev`. Use `-PublishAot` to exercise a Native AOT publish or `-Chromium` with the optional Chromium runtime.
+
+Run `pwsh ./eng/test-shell.ps1` from a graphical session to publish an app with its own sidecar. It checks command and operation grants, exact argument passing, working directory and environment, binary pipes, the capture limit, exit status, cancellation and helper cleanup on navigation. Use `-PublishAot` or `-Chromium` to qualify those configurations. To prepare a cross-publish, use `-BuildOnly -RuntimeIdentifier linux-x64` and run the reported directory's `ShellProbe` executable in the matching graphical environment. To qualify Debian delivery, use the [Debian packaging workflow](../src/content/reference/publishing.md#package-for-debian-and-ubuntu) with this output and `ShellProbe` as the executable, then run the installed command.
 
 The Windows and Linux `-PublishTests` jobs launch the Razor and Razor Interop demos as Native AOT executables with `JsonSerializerIsReflectionEnabledByDefault=false`. The counter must render, receive a click and rerender. React, Vue and Svelte must each pass the props, callback and remount checks in both directions. Run these checks again when updating Blazor WebView. The .NET 11 adapter accesses its internal message serializer, and the published executable exercises that integration.
 
 `eng/test-chromium.ps1` requires a cleanup acknowledgement and a zero exit code from each published demo. With `SHARPITE_TRACE=1` the shutdown line records both values and the elapsed time. The five-second window detach and helper response checks stay independent. Once the helper leaves the message loop it has up to 15 seconds total to finish shutting down.
 
+On Windows, run `pwsh -NoProfile -File eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot` after `-PublishTests`. The test uses MakeAppx from the Windows SDK to build and inspect the unsigned demo MSIX. It checks the payload, architecture, application entry point, protocol declaration and quoted file association argument. See the [publishing guide](../src/content/reference/publishing.md#package-for-windows-with-msix) for deployment checks that require a disposable Windows environment.
+
+The macOS bundle probe takes a fresh macOS publish of `Sharpite.Demo` and the built CLI. It checks the payload and resource layout, URL and document declarations, and protection against overwrites and linked output paths. On macOS, it also mounts the DMG, copies the app into an isolated folder, tests cold URL and document delivery through LaunchServices before and after the upgrade, and moves the installed app out of that folder. The macOS qualification workflow schedules this on both architectures.
+
+```sh
+sh eng/test-macos-bundle.sh artifacts/demo-macos dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+```
+
+On Linux, run the Debian bundle probe after `-PublishTests` from an active desktop session or within `dbus-run-session -- xvfb-run -a`. The probe uses the host dependency status in a temporary `dpkg` root. It installs version 1.0.0, upgrades to 1.0.1, launches the app through its packaged command, and removes it. It also checks launcher metadata and verifies that the bundler refuses linked input and existing output files.
+
+Both Linux package probes use `gio` and `update-mime-database` in a disposable XDG profile to verify that the upgraded package's MIME declaration opens a document in the installed app. They check that the launcher and MIME payload disappear from the package root after removal.
+
+The RPM probe uses the same published demo and requires `rpm` and `rpmbuild`. It checks the RPM header and dependencies, compares the installed executable with the publish input, and installs, upgrades and removes the app in a temporary RPM root. It runs RPM's chroot transactions in a root-mapped user namespace and uses host libraries for the desktop launch. CI sets `SHARPITE_RPM_TEST_USE_SUDO=1` on disposable runners whose user namespaces restrict chroot. Qualify Fedora dependency resolution separately with a DNF transaction on Fedora.
+
+```sh
+dbus-run-session -- xvfb-run -a sh eng/test-rpm.sh artifacts/demo-aot dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+```
+
+```sh
+sh eng/test-deb.sh artifacts/demo-aot dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+```
+
+On an Arch desktop, run `sh eng/test-pacman.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll` as a regular user. It checks the package and recipe generated by `makepkg`, rejects a tampered source archive, and uses an isolated pacman root to verify installation, GIO activation, upgrade and removal. The install phase uses a root-mapped user namespace. On a disposable runner where user namespaces are unavailable, set `SHARPITE_PACMAN_TEST_USE_SUDO=1` to let that phase use `sudo`.
+
+The AppImage probe uses pinned tooling and a prebuilt demo. It checks overwrite protection, exact apphost and adapter bytes, launcher and MIME metadata, and the bundled WebKit library and processes in a live window. The fixture starts from a separate working directory and opens a path containing spaces and `#`.
+
+```sh
+tools=$(sh eng/fetch-appimage-test-tools.sh artifacts/appimage-tools)
+PATH="$tools:$PATH" dbus-run-session -- xvfb-run -a \
+    sh eng/test-appimage.sh artifacts/demo-aot "$tools/runtime-$(uname -m)" \
+    dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+```
+
+Use `eng/test-restart.ps1 -Configuration Release -BuildOnly` to build the restart fixture, then publish its `RestartProbe.csproj` as a self-contained Linux app. Run `eng/test-appimage-restart.sh` with that publish, the type 2 runtime, and your CLI command. It verifies restart in extraction mode by default. Set `SHARPITE_APPIMAGE_TEST_FUSE=1` to also require a new FUSE mount after restart.
+
 On Windows, the [Windows xUnit tests](https://github.com/ShadowNineX/Sharpite/tree/main/tests/Sharpite.Tests/Windows) check two native title bars, per-window overrides and system change messages without changing desktop settings. The framed HTML demo exercises the typed frontend setter on both browser backends.
 
 `RazorInteropTests` requests the embedded Blazor script and module manifest before the browser commits navigation. Both must load without creating a renderer. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.RazorInteropTests` to check this ordering without a desktop.
+
+`AppUpdaterTests` exercises signed manifests and staged downloads without a network or desktop session. Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.AppUpdaterTests`. For package qualification, use an ephemeral P-256 publisher key and a loopback HTTPS feed with fixture-local trust. Sign a finished package with `sharpite update sign`, verify the client's downloaded bytes and launch or install the package in a disposable profile. Repeat with a changed manifest, altered artifact bytes and an interrupted response. Each failure should leave the destination and staging directory untouched. [Signed feed workflow](../src/content/reference/publishing.md#publish-a-signed-update-feed).
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.UpdateSourceTests` for GitHub release selection, prerelease pagination, signed version matching, credential scope and ordered fallback. A Windows x64 Native AOT probe in the `df46838` working tree reached a public GitHub release asset and rejected its unsigned contents. Windows x64 Native AOT and Linux x64 clients verified a signed manifest and exact package bytes against a GitHub-compatible loopback HTTPS fixture with credential checks at the redirected routes. For hosted qualification, attach signed target manifests to a test repository's release and check a stable app, a prerelease-enabled app and a private repository app. [GitHub release source](../src/content/reference/publishing.md#discover-updates-from-github-releases).
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.KeygenUpdateSourceTests` for Keygen upgrade selection, license and token handling, metadata verification and account scoping. In the `df46838` working tree, Windows x64 Native AOT reached a public Keygen upgrade and rejected its unsigned asset. Windows x64 Native AOT and Linux x64 verified exact signed package bytes using a Keygen-compatible loopback HTTPS fixture, with credential checks before and after the storage redirects. For hosted qualification, use an entitled test license and a license denied access to the release. [Keygen publishing workflow](../src/content/reference/publishing.md#distribute-updates-through-keygen).
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.DesktopUpdaterTests` for document ownership and staging cleanup. The generated client suite checks the updater methods and the web runtime suite exercises abort handling. For the live frontend scenario, use the signed HTTPS fixture with a [local updater page](../src/content/reference/publishing.md#check-for-updates-from-your-ui). Check that download reports progress and completes while the old app is still running. Discard, check again, then stage and install the new release. Compare the installed and retained package bytes and confirm that the replacement opens with the original arguments, working directory and stored data. The `df46838` working tree with the frontend updater passed on Ubuntu 26.04 x64 WSLg using WebKitGTK. FUSE on Wayland and extraction on X11 upgraded successfully. A failed Wayland replacement restored and relaunched the previous image.
+
+For the [built-in update window](../src/content/reference/publishing.md#use-the-built-in-updater-window), open the window from a managed command and repeat with a short scheduled interval. Check that release notes render, Download leaves the old app running, and Install and restart applies the new package. Both fixtures in the `df46838` working tree passed on Ubuntu 26.04 x64 WSLg with WebKitGTK and extracted AppImages on X11. The upgrades also passed with a `TMPDIR` long enough to require the short readiness socket.
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.AppImageUpdateTests` on Linux to check the update lock, stale-file rejection, rollback and package architecture. For the desktop scenario, package two versions of an [AppImage updater app](../src/content/reference/publishing.md#apply-an-appimage-update-in-place) and serve the newer image through the signed HTTPS fixture. Check that the upgraded process opens from the same path with its original arguments, working directory and stored data. Compare the retained image with the old release. Repeat with a new build that exits before showing its first window and check that the old build launches again. Exercise both FUSE and `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.WindowsInstallerUpdateTests` for the installer format checks. For the [Windows installer updater](../src/content/reference/publishing.md#apply-a-windows-installer-update), use two versions of a disposable app at the same install path with a signed setup package in the HTTPS fixture. Check that setup starts after the original PID exits, the replacement opens with the original arguments and settings, and the result file records success. Repeat with a changed staged package, an installer error, and an installer that returns the reboot-required code. Test MSI installation and upgrade in a disposable Windows environment.
+
+For the [portable Windows updater](../src/content/reference/publishing.md#apply-a-portable-windows-update-in-place), use the same signed HTTPS fixture with two versions of a published executable. Confirm that the helper atomically replaces the installed executable, retains the exact previous bytes, and relaunches from the same path with the original arguments, working directory and saved settings. Compare the executable's access control list before and after the update. Repeat with a build that exits before window readiness and with a changed staged executable. Both cases should relaunch the original build. The `df46838` working tree passed these checks on Windows x64 WebView2 with Native AOT and managed single-file output on NTFS.
+
+Run `dotnet test --project tests/Sharpite.Tests -- --filter-class Sharpite.Tests.MacBundleUpdateTests` to qualify archive extraction and bundle metadata. On macOS, the suite also checks atomic folder exchange and Apple's signing verifier using disposable bundles. For an [in-place macOS app update](../src/content/reference/publishing.md#apply-a-macos-bundle-update-in-place), use two notarized releases signed under the same designated requirement and a signed HTTPS feed. Install the first release in a disposable user-writable directory and apply the update. Verify that the new app opens with the original arguments, working directory and app settings. Test failure before readiness and verify the old signed app returns to the original path. Repeat on Intel and Apple Silicon.
 
 The Razor demo's `--smoke` mode logs asset status codes, navigation events and frontend errors. In Chromium, a request for `/_framework/blazor.webview.js` can precede `Committed` and must still return 200. When running multiple apps on Linux, use `dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"` to keep the display available between apps.
 
@@ -55,7 +189,43 @@ CI gives each demo process 90 seconds including launch and shutdown. An `OK` lin
 
 After a Debug solution build and the demo dependency install, run `pwsh -NoProfile -File ./eng/test-doctor.ps1`. The script uses a temporary app under `artifacts/doctor`. It checks SDK selection, the host webview, all three demo frontends, missing Vite dependencies, icon precedence, binding refresh and recovery, and a headless Debug session with a compiler error, a correction and a nonzero app exit.
 
-After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project starts a second apphost and forwards a spaced argument and URL. JavaScript subscribes after C# has received the link and the second process has exited successfully. The check verifies delivery on both sides, uses an isolated profile and never registers a protocol.
+After building the desktop adapter, run `pwsh -NoProfile -File eng/test-activation.ps1`. Its disposable project checks an initial document path and starts a second apphost to forward a spaced argument, deep link and file URL. JavaScript subscribes after C# has received the opens and the second process has exited successfully. The check uses an isolated profile. Use `-Chromium` to run it with the staged Chromium engine.
+
+Run `pwsh -NoProfile -File eng/test-restart.ps1` after building the CLI and desktop adapter. The probe covers the generated `desktop.app.restart()` call from an apphost and `dotnet app.dll`. The default Debug run also exercises C# `RestartAsync()` under `sharpite dev`, where Sharpite starts its development supervisor. The probe verifies hosted service stop and disposal before the replacement starts, a new single-instance process, the preserved working directory, and exact argument delivery including a deep link. It also exercises named store grants, change delivery from C# and JavaScript, and restoration of buffered store edits in the replacement process.
+
+These three launch paths passed on Windows x64 WebView2 and bundled Chromium. Use `-Chromium` to select the staged runtime. A WebView2 Vite variant of the restart probe verified that the replacement retained the same loopback server origin. The named store checks also passed in a Windows x64 WebView2 Native AOT app and a Linux x64 self-contained WebKitGTK apphost on Ubuntu 26.04 WSLg over Wayland and X11. Linux Chromium, macOS and ARM64 qualification remain open.
+
+Run `pwsh -NoProfile -File eng/test-http.ps1` to exercise scoped HTTP with two ephemeral loopback endpoints. It checks allowed and denied destinations and methods, same-origin redirects, cross-origin header removal, binary requests and streamed responses, and socket closure after cancellation. Pass `-Chromium` to run with the staged Chromium runtime. The probe passed on Windows x64 WebView2 and Chromium, Windows x64 WebView2 Native AOT, and Linux x64 WebKitGTK over Wayland and X11 on Ubuntu 26.04 WSLg.
+
+Run `pwsh -NoProfile -File eng/test-websocket.ps1` to exercise host WebSockets against an ephemeral loopback server. The probe checks scoped destinations, handshake headers, subprotocols, ordered text, fragmented binary, graceful close, cancellation and document retirement. Use `-CheckIdle` to verify a read remains pending past the ordinary bridge deadline, and `-Chromium` for the staged Chromium runtime.
+
+The probe passed on Windows x64 WebView2 and Chromium, under Windows x64 WebView2 Native AOT, and with Linux x64 WebKitGTK over X11 and Wayland in Ubuntu 26.04 WSLg. The long idle check passed on WebView2 and native Wayland. WSS still needs a TLS endpoint check.
+
+Run `pwsh -NoProfile -File eng/test-opener.ps1` to exercise exact and descendant grants, separate open and reveal operations, denied selections, missing items and a native batch reveal. Pass `-Chromium` to use the staged engine. On Linux the probe uses an isolated D-Bus session and a temporary MIME association. The fixture checks that the handler receives a filename containing spaces and literal `#` and `%` characters, and that FileManager1 receives exactly the requested selection.
+
+Windows x64 WebView2, WebView2 Native AOT and Chromium passed, and Explorer showed both selected files in each run. Linux x64 WebKitGTK passed over X11 and Wayland in Ubuntu 26.04 WSLg with the isolated handler and FileManager1 fixture. A separate Wayland run confirmed that reveal returns `false` without the service. Linux file-manager UI, Finder, Linux Chromium and ARM64 qualification remain open.
+
+Run `pwsh -NoProfile -File eng/test-logging.ps1` to exercise frontend writes, .NET level filters, structured fields, live delivery, detach and local persistence in a disposable app. Pass `-Chromium` to use the staged engine. The .NET suite also checks the live queue limit, independent permissions, file rotation and disposal.
+
+The probe passed on Windows x64 WebView2, WebView2 Native AOT and Chromium, and on Linux x64 WebKitGTK over X11 and Wayland in Ubuntu 26.04 WSLg.
+
+Run `pwsh -NoProfile -File eng/test-filesystem.ps1` to exercise named-root permissions, relative paths, UTF-8 and binary data, copy, rename, listing and removal. Watch checks cover cancellation, file and directory groups, atomic replacement, renames and recursion. The probe also checks streamed reads and writes, random access, truncation, hard-link write rejection, and cleanup after navigation. The asset checks exercise byte ranges and stream a whole file beyond 64 MiB after canceling an earlier request for the same URL. Use `-Chromium` to select the staged engine or `-CheckIdle` to verify that an idle watch and open file survive the bridge's usual deadline. The probe creates files inside its own artifact directory.
+
+Run `pwsh -NoProfile -File eng/test-asset-middleware.ps1` to verify middleware order, packaged fallback, URI rewriting, headers, `HEAD`, binary POST, and cancellation when the requesting window closes. The probe generates responses larger than 64 MiB with known and unknown lengths. It verifies incremental delivery on Chromium and WebKit and completed file staging on WebView2. Add `-DiskDevelopment` to serve the frontend from the source directory. Add `-ViteDevelopment` after building the web packages to use the normal Vite launcher and verify SPA fallback, forwarded POST bodies and headers, same-origin redirects, and a dependency hot update without reloading the page. Use `-Chromium` to exercise browser-request aborts before headers and during an active response body.
+
+Run `pwsh -NoProfile -File eng/test-resource-schemes.ps1` to exercise two named origins, CORS preflight and binary POST, `HEAD`, generated bindings in a window served by a registered scheme, and cancellation when that window closes. Use `-Development` to start the sample's installed Vite on loopback. Use `-Chromium` to verify browser-request cancellation in the staged Chromium engine.
+
+Run `pwsh -NoProfile -File eng/test-picker-filesystem.ps1` in a graphical session to exercise scoped pickers. Cancel the first dialog, choose `first.txt`, choose `first.txt` and `second.txt` together, and select the `chosen` folder twice. Select `another` and `chosen` together in each of the next two dialogs, then save `export.txt` in the fixture folder. The probe checks permission boundaries, independent folder roots, the saved contents, and retirement on navigation. It also fetches scoped assets, renders a selected image, and checks `HEAD`, single and multipart ranges, unsatisfiable ranges, and URL revocation. Use `-BuildOnly` to print the path to the probe for a separate native test run.
+
+Run `pwsh -NoProfile -File eng/test-persisted-scopes.ps1` for the relaunch scenario. In the first launch, open `first.txt`, select the `chosen` folder and confirm the suggested `saved.txt` destination. Two fresh app processes then verify restored permissions, fresh root identifiers, revocation of a live watch, handle and asset URL, and removal of selections that no longer have an active grant. Use `-PublishAot` with either backend, or `-BuildOnly -RuntimeIdentifier linux-x64` to run `ScopeProbe` separately with stages `pick`, `restore`, and `forgotten` followed by the same fresh fixture-directory argument.
+
+Run `pwsh -NoProfile -File eng/test-clipboard.ps1` to publish a clipboard fixture. Launch the printed executable with `--disposable-clipboard` on a disposable desktop or inside an isolated X server. The fixture verifies Unicode paste, the HTML fallback, platform marker availability, and replacement and clearing. Linux also checks the exact payloads advertised for HTML and sensitive text. The Linux x64 self-contained WebKitGTK app passed on Ubuntu 26.04 under Xvfb. Use `-PublishAot` for Native AOT, or build with `-Chromium` and pass `--chromium` to the fixture to select the bundled engine.
+
+Windows x64 WebView2, Native AOT WebView2 and Chromium passed. Linux x64 WebKitGTK passed over X11 and Wayland in Ubuntu 26.04 WSLg, including symlink and named-pipe denial in disposable Linux roots. The Wayland watch delivered an event after 31 seconds of inactivity. For the FIFO check, set `SHARPITE_FS_PROBE_ROOT` to a new disposable Linux directory, create a named pipe at `work/pipe` within it, and launch the built fixture with `--fifo`.
+
+Run `pwsh -NoProfile -File eng/test-positioner.ps1` to move a real window to its work area's top-left, bottom-right and center and to check tray placement when the shell supplies its geometry. Pass `-RequireTray` on a desktop with a configured tray host or `-Chromium` to select the staged engine. Use `-ExpectUnavailable` on native Wayland and `-WestonXWayland` on Weston's X11 backend, including WSLg, where GTK's window position includes the compositor's shadow.
+
+Windows x64 WebView2, WebView2 Native AOT and Chromium passed with tray geometry required. Linux x64 WebKitGTK on Ubuntu 26.04 WSLg passed work-area positioning in XWayland and the unavailable result in native Wayland. WSLg supplied no X11 tray host. macOS, ARM64 and mixed-DPI positioning still need live checks.
 
 To test the framework from a [source build](building.md), run these commands from the repository root.
 
@@ -81,7 +251,7 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 | Custom chrome | Native Windows hit tests and icons, CSS roles and System transparency smoke | Drag the title bar, test exclusion zones, hover for Snap Layouts, check alpha and backdrop contrast. |
 | Webview | Navigation, back, zoom, stale documents, blocked origins, profile selection and data permissions | Try forward, reload, print preview and DevTools. Check cookie and cache clearing with a disposable profile. |
 | Bridge and DI | Generated C# and TypeScript, events, callbacks, cancellation, scope retirement and two-window routing | Close a window mid-request while the other window stays interactive. |
-| Notifications, clipboard and browser | Windows submission and Unicode clipboard round trips on disposable CI runners, forbidden links and input validation | Check banner identity, quiet mode and an approved HTTPS link. Use a disposable clipboard. |
+| Notifications, clipboard and browser | Windows submission and Unicode clipboard round trips, HTML fallback and sensitive format checks on disposable clipboard sessions, forbidden links and input validation | Check banner identity, quiet mode and an approved HTTPS link. Use a disposable clipboard for paste and history checks. |
 | Menus, tray and shortcuts | Menu validation, Windows hotkey registration and removal, simulated taskbar recreation and failed tray setup | Select a submenu, cancel a context menu, check a custom tray without default items, press shortcuts while the browser child has focus. |
 | Dialogs, file drops and taskbar | Input validation, event routing, unsupported capabilities and permission checks | Accept and cancel alert, confirmation, open, multiple file, folder and save dialogs. Drop a temporary file on web content. Verify progress, badge and flash where available. |
 | Activation and startup | Concurrent clients, launch arguments, protocol filtering and Windows shortcut checks in a temporary directory | Test installed links and sign-in only in a disposable OS account. Verify a mismatched shortcut is preserved. |
@@ -93,12 +263,16 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 
 Windows x64 and Linux x64 run the desktop workflow. Linux uses Xvfb for X11 and a separate headless Weston session for Wayland. On Ubuntu 24.04 the CI wrapper grants user namespaces only to the six test browser executable paths for the duration of the job. It leaves Chromium sandboxing enabled.
 
+The desktop workflow also schedules a native Windows ARM64 runner for the System backend. It verifies the SDK architecture, builds the adapter, runs the source and Native AOT demos, creates an unsigned MSIX, and launches an HTML starter from the assembled NuGet package. The installed-package smoke checks that the WebView2 bridge reports ARM64 and enforces the window's desktop grant. Release packing checks that each Windows adapter's PE machine matches its RID.
+
 After running `eng/test-chromium.ps1`, run `dbus-run-session -- bash eng/test-wayland.sh` with Weston and Xvfb installed. To use your existing Wayland socket instead, append `--existing-display`. The suite unsets `DISPLAY` and `GDK_BACKEND` and checks GTK drawing and input at the compositor’s scale. It verifies clicks and Unicode text insertion inside Chromium at both 1× and 2×. It runs System and Chromium with managed and Native AOT HTML apps and the managed Razor Interop demo. Check `artifacts/wayland/` for traces. Chromium runs must show a paint packet and acknowledge shutdown.
 
 The [Wayland input test](../../tests/Wayland/ChromiumInputTests.cs) waits for both the page URL and the field’s color at the scaled click position. Chromium can send a full-size blank frame before it paints the field. The test clicks once in logical coordinates, waits for focus and then sends `Å界`. Timeout messages identify the last missing event.
 
 After the Wayland-only checks, CI starts an independent Xvfb display alongside Weston. Run `dbus-run-session -- bash eng/test-display-selection.sh` to repeat this part on a desktop with both displays. The same published app must follow either login session, fall back if its preferred socket is unavailable, and honor an explicit GTK override. Set `SHARPITE_TRACE=1` to see which display GTK opened.
 
-The macOS job builds both CPU architectures and checks the exported ABI. It does not open a window. Transparent Chromium surfaces remain unsupported. Razor Native AOT is in preview for Windows and Linux x64 with the System webview. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
+The release workflow checks both macOS adapter ABIs. The separate [system webview qualification workflow](../../.github/workflows/qualify-system-webview.yml) runs `eng/build.ps1 -Test -Pack` on Linux ARM64 and both macOS architectures. Run it from Actions on the revision to qualify. It opens real WebKitGTK or WKWebView windows, runs the activation probe, and tests locally assembled packages. Keep its results separate from the ABI checks and from Native AOT, Wayland and manual shell qualification.
+
+Transparent Chromium surfaces remain unsupported. Razor Native AOT is in preview for Windows and Linux x64 with the System webview. The [desktop reliability review](../ai/desktop-review.md) records earlier manual checks and [desktop API guide](../src/content/desktop/desktop-api.md) lists platform-specific behavior.
 
 For manual verification, record the exact revision, OS, CPU, display server, scale, backend and result for each action. Mark unavailable hardware or untested interactions explicitly. Keep real user data out of fixtures and avoid changing a personal desktop's startup, protocol registrations or clipboard.

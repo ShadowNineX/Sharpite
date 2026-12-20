@@ -60,11 +60,13 @@ Run `sharpite doctor` and `sharpite dev` from your app folder or any subfolder, 
 
 ## Sharpite, Wails and Tauri
 
-| | Sharpite | [Wails v2](https://v2.wails.io/docs/introduction/) | [Tauri v2](https://v2.tauri.app/concept/architecture/) |
+| | Sharpite | [Wails v3](https://v3.wails.io/) | [Tauri v2](https://v2.tauri.app/concept/architecture/) |
 | --- | --- | --- | --- |
 | Native application code | C# on .NET 11 | Go | Rust |
 | Desktop rendering | System webview or [prebuilt Chromium](https://shadowninex.github.io/Sharpite/chromium/) | System webview | [System webview](https://v2.tauri.app/reference/webview-versions/) |
-| Calling native code | [Generated JS and TypeScript clients](https://shadowninex.github.io/Sharpite/bindings/) | [Generated bindings for Go methods](https://v2.wails.io/docs/howdoesitwork/) | [Rust commands via `invoke`](https://v2.tauri.app/develop/calling-rust/) |
+| Calling native code | [Generated JS and TypeScript clients](https://shadowninex.github.io/Sharpite/bindings/) | [Generated bindings for Go services](https://v3.wails.io/reference/overview/) | [Rust commands via `invoke`](https://v2.tauri.app/develop/calling-rust/) |
+
+See the [feature parity matrix](docs/ai/feature-parity.md) for the comparison baseline and outstanding platform checks.
 
 ## Status and known limits
 

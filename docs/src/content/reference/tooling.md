@@ -7,6 +7,14 @@
 | `dotnet new sharpite` | Install the project templates with `dotnet new install Sharpite.Templates`. |
 | `bun sharpite dev` or `bun run dev` | Run `bun install` in a Vite-based starter's `frontend/` folder. |
 | `sharpite dev` | [Install the global command](#use-the-global-command) to run it from any project subfolder. |
+| `sharpite bundle deb` | Run on Linux with `dpkg-deb`, a published app and a [Debian manifest](publishing.md#package-for-debian-and-ubuntu). |
+| `sharpite bundle rpm` | Run on Linux with `rpmbuild`, a published app and an [RPM manifest](publishing.md#package-for-fedora-with-rpm). |
+| `sharpite bundle pacman` | Run on Linux with `makepkg`, a published app and an [Arch package manifest](publishing.md#package-for-arch-linux). |
+| `sharpite bundle appimage` | Run on Linux with `linuxdeploy`, `appimagetool`, a type 2 runtime and an [AppImage manifest](publishing.md#package-an-appimage). |
+| `sharpite bundle app` | Run on macOS or Linux with a macOS publish and an [app manifest](publishing.md#package-for-macos). |
+| `sharpite bundle dmg` | Run on macOS with a completed [application bundle](publishing.md#package-for-macos). |
+| `sharpite update sign` | Use a finished package, an HTTPS artifact URL and the signing key from your [release secret store](publishing.md#publish-a-signed-update-feed). |
+| `sharpite update public-key` | Print the public PEM for the [key used to sign updates](publishing.md#publish-a-signed-update-feed). |
 
 ## Work from the frontend
 

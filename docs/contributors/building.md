@@ -9,12 +9,15 @@ Install the .NET 11 SDK selected by [global.json](../../global.json), PowerShell
 | Platform | Requirements |
 | --- | --- |
 | Windows x64 | Visual Studio C++ x64 build tools with a Windows SDK and WebView2 Evergreen |
-| Ubuntu x64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session |
-| macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. Interactive qualification is pending. |
+| Windows ARM64 | ARM64 .NET and PowerShell, Visual Studio C++ ARM64 build tools, the Windows 11 SDK, and WebView2 Evergreen. System backend qualification is pending. |
+| Ubuntu x64 and ARM64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session. ARM64 source builds are available for qualification. |
+| macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. See the [runtime qualification workflow](testing.md#platform-qualification) for interactive tests. |
 
 For the optional browser build, see [Compile the Chromium helper](#compile-the-chromium-helper). A managed System app built from the HTML or Razor template doesn't need the frontend tools once the packages are built.
 
 The Windows native build also needs C++/WinRT headers from the Windows SDK. Restore the locked Windows App SDK packages before compiling the Windows 11 tray integration. At runtime the modern tray menu requires Windows App Runtime 2. Sharpite falls back to the classic menu when that runtime is unavailable and uses the classic menu on Windows 10.
+
+On an x64 Windows build host with the Visual Studio ARM64 cross compiler and SDK libraries installed, run `dotnet restore src/Sharpite/Sharpite.csproj` and `pwsh ./native/windows/build.ps1 -Architecture arm64` to stage the adapter under `artifacts/native/win-arm64`. Use a native Windows ARM64 host for desktop smoke tests. [Visual Studio on Arm](https://learn.microsoft.com/visualstudio/install/visual-studio-on-arm-devices).
 
 ## Run a sample
 

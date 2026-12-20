@@ -60,6 +60,22 @@ await desktop.window.setTitleBarTheme('system'); // 'system' | 'light' | 'dark'
 
 This setting leaves `desktop.theme.get()` reporting the desktop preference. Style a custom borderless title bar in CSS. Windows honors high contrast, macOS applies the appearance to the native window, and X11 window managers can choose whether to honor the decoration hint. Native Wayland uses the desktop's decorations. A desktop that cannot apply a runtime override can reject the request.
 
+## Place a window by its work area or tray icon
+
+Use a work-area anchor to place a normal window on its current display. The work area accounts for reserved desktop space such as the taskbar or Dock. Sharpite uses the visible frame and keeps it within the work area when it fits. Pass `false` as the second argument to preserve the requested alignment without constraining it.
+
+```csharp
+bool placed = await app.MainWindow.PlaceAsync(WindowAnchor.BottomRight);
+```
+
+```ts
+const placed = await desktop.window.place('bottomRight');
+```
+
+The available work-area anchors are `topLeft`, `topCenter`, `topRight`, `leftCenter`, `center`, `rightCenter`, `bottomLeft`, `bottomCenter` and `bottomRight`. The `tray` anchor places the window beside the application's icon toward that display's work area. For explicit alignment use `trayLeft`, `trayCenter` or `trayRight` to prefer the icon's upper side, or `trayBottomLeft`, `trayBottomCenter` or `trayBottomRight` to start below it.
+
+The call returns `false` if the window is minimized, maximized or fullscreen, if the tray icon's bounds are unavailable, or if the desktop cannot place windows by coordinates. For example, native Wayland leaves absolute placement to the compositor, and X11 needs a tray host that embeds the icon to provide its bounds. A `true` result reports that the desktop accepted the request. Use the window state event to observe the resulting position.
+
 ## API reference
 
 Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
@@ -68,8 +84,10 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | --- | --- | --- |
 | `Window` | `window.getState()`, `window.onChanged(callback)` | `window.GetStateAsync()`, `window.StateChanged` |
 | `Window` | `window.setTitle(title)`, `window.setSize(width, height)`, `window.setPosition(x, y)` | `SetTitle`, `SetSize`, `SetPosition` |
+| `Window` | `window.place(anchor, constrain?)` | `PlaceAsync(WindowAnchor, constrain)` |
 | `Window` | `window.setTitleBarTheme(theme)` | `window.SetTitleBarThemeAsync(TitleBarTheme.System)` |
 | `Window` | `window.setMinSize(width, height)`, `window.setMaxSize(width, height)` | `SetMinSize`, `SetMaxSize`. Pass `0, 0` to remove a runtime limit. |
+| `Window` | `window.setSizeConstraints(constraints?)` | `SetSizeConstraints`, `WindowOptions.SizeConstraints` |
 | `Window` | `window.center()`, `window.focus()`, `window.show()`, `window.hide()`, `window.close()` | `Center`, `Focus`, `Show`, `Hide`, `Close` |
 | `Window` | `window.minimize()`, `window.maximize()`, `window.restore()`, `window.toggleMaximize()` | `Minimize`, `Maximize`, `Restore`, `ToggleMaximize` |
 | `Window` | `window.setAlwaysOnTop(enabled)`, `window.setResizable(enabled)` | `SetAlwaysOnTop`, `SetResizable` |
@@ -77,18 +95,43 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `WebView` | `webView.setZoom(percent)`, `webView.zoomIn()`, `webView.zoomOut()`, `webView.resetZoom()` | `SetZoom`, `ZoomIn`, `ZoomOut`, `ResetZoom`. Use 25–500 percent. |
 | `WebView` | `webView.goBack()`, `webView.goForward()`, `webView.reload()`, `webView.print()` | `GoBack`, `GoForward`, `Reload`, `Print` |
 | `Dialogs` | `dialogs.alert(title, message)`, `dialogs.confirm(title, message)` | `Alert`, `ConfirmAsync`. Cancel returns false. |
-| `Dialogs` | `dialogs.pickFile(options?)`, `dialogs.pickFiles(options?)`, `dialogs.pickFolder(options?)` | `PickFileAsync`, `PickFilesAsync`, `PickFolderAsync`. Cancel returns null for a single path or an empty array for multiple paths. |
+| `Dialogs` | `dialogs.pickFile(options?)`, `dialogs.pickFiles(options?)`, `dialogs.pickFolder(options?)`, `dialogs.pickFolders(options?)` | `PickFileAsync`, `PickFilesAsync`, `PickFolderAsync`, `PickFoldersAsync`. Cancel returns null for a single path or an empty array for multiple paths. |
 | `Dialogs` | `dialogs.saveFile(suggestedName, options?)` | `SaveFileAsync` returns a destination or null. Pass a filename without a directory. Saving the contents is up to the app. |
+| `Dialogs` with file picker grants | `dialogs.pickFileWithAccess(options?)`, `dialogs.pickFilesWithAccess(options?)`, `dialogs.pickFolderWithAccess(options?)`, `dialogs.pickFoldersWithAccess(options?)`, `dialogs.saveFileWithAccess(suggestedName, options?)` | Enable `AllowPickedFiles`, `AllowPickedFolders`, or `AllowSaveFiles` for the relevant picker. The result carries a document-scoped `desktop.fs` grant. |
 | `ClipboardRead` | `clipboard.readText()` | `app.ReadClipboardTextAsync()` returns text or null. |
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
+| `AllowClipboardHtml()` | `clipboard.writeHtml(html, plainText?)` | `app.WriteClipboardHtmlAsync(html, plainText)` writes an HTML fragment and a plain-text fallback. |
+| `AllowSensitiveClipboardText()` | `clipboard.writeSensitiveText(text)` | `app.WriteSensitiveClipboardTextAsync(text)` writes pasteable text with the platform's sensitivity marker. |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
+| `AllowOpenerPath` | `opener.openPath(path)`, `opener.reveal(pathOrPaths)` | `app.OpenPathAsync(path)`, `app.RevealPathsAsync(paths)` |
+| `AllowFileRoot` | `fs.roots()`, `fs.stat()`, `fs.readDir()`, `fs.readFile()`, `fs.readTextFile()`, `fs.readChunks()`, `fs.open()`, `fs.writeFile()`, `fs.writeTextFile()`, `fs.truncate()`, `fs.mkdir()`, `fs.copyFile()`, `fs.rename()`, `fs.remove()`, `fs.watch()` | `builder.AddFileRoot(name, directory)` defines a root. `WindowOptions.AllowFileRoot` grants operations to a local page. |
+| `AllowFileAssets` | `fs.assetUrl(root, path)`, `fs.revokeAssetUrl(url)` | Creates and revokes a document-scoped webview resource URL for a readable file. |
+| `LogWrite` | `log.trace`, `log.debug`, `log.info`, `log.warn`, `log.error`, `log.critical` | Write to a service's `ILogger` or resolve `ILoggerFactory` from the host. |
+| `LogRead` | `log.onEntry(callback)` | `builder.ForwardLogsToWebViews()` enables live delivery to granted windows. |
+| `UpdaterCheck` | `updater.isAvailable()`, `updater.check()` | `builder.UseUpdateFeed(...)` chooses the signed manifest for the current package. |
+| `UpdaterInstall` | `updater.download(id, signal?)`, `updater.onProgress(callback)`, `updater.discard(id)`, `updater.install(id)` | Stages and installs the release checked by this document. See [check for updates from your UI](../reference/publishing.md#check-for-updates-from-your-ui). |
+| `AllowWebSocket` | `webSocket.connect(url, options?)` | `WindowOptions.AllowWebSocket` and `DenyWebSocket` scope host connections for the local page. |
 | `Notifications` | `notifications.show(title, message)`, `notifications.send(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Use `send` or `NotifyAsync` for [submission feedback](#notification-feedback). |
 | `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
+| `OsInfo` | `os.getInfo()` | `app.OsInfo` includes the OS family, architecture, version, current culture, newline and executable extension. Linux reports the kernel version. An invariant culture returns `null`. |
+| `HostName` | `os.getHostName()` | `OsInfo.GetHostName()` returns the local machine's host name or `null` if unavailable. Grant this separately when a trusted local page needs the host name. |
 | `AppLifecycle` | `app.show()`, `app.hide()`, `app.quit()` | `app.Show()`, `app.Hide()`, `app.Quit()` affect the whole application. |
+| `AppExit` | `app.exit(code?)` | `app.Exit(code)` requests graceful shutdown with a process exit status. |
+| `AppRestart` | `app.restart()` | `app.RestartAsync()` requests a fresh process for the current app. |
 | `WindowManagement` | `windows.list()`, `windows.focus(name)`, `windows.close(name)` | `app.ListWindowNames()`, `app.FocusWindow(name)`, `app.CloseWindow(name)` address local windows only. |
 | `WindowManagement` | `windows.open(name, page, title, width, height)` | `app.OpenLocalWindow(...)` on the UI thread or `await app.OpenLocalWindowAsync(...)` from any thread opens a [display-only viewer](#managing-local-windows). |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, downloads, music, pictures, videos, application data, local application data and temporary directories. Unconfigured folders can be null. |
+
+### Copy HTML and sensitive text
+
+Grant `AllowClipboardHtml()` to copy formatted content from a local page. Pass an HTML fragment and a plain-text fallback. If you omit the fallback, plain-text paste uses the HTML source. Windows, Linux and macOS support both formats. Each representation is limited to 4 MiB of UTF-8 text.
+
+```ts
+await desktop.clipboard.writeHtml('<strong>Build complete</strong>', 'Build complete');
+```
+
+Grant `AllowSensitiveClipboardText()` for a separate, user-initiated copy action. Windows sends an exclusion format for clipboard history and cloud sync. Linux sends the KDE sensitive-content hint and skips clipboard-manager storage requests. macOS sends the concealed pasteboard marker. Clipboard applications decide how to honor those markers. The text is still available to applications that can read the system clipboard. [Windows clipboard formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) · [macOS pasteboard markers](https://nspasteboard.org/).
 
 ### Notification feedback
 
@@ -124,9 +167,60 @@ const archive = await desktop.dialogs.pickFile({
 if (archive !== null) console.log(archive);
 ```
 
-`pickFiles` and `saveFile` take the same options. Pass a filename first when saving, for example `desktop.dialogs.saveFile('backup.zip', { extensions: ['zip'] })`. Use `desktop.dialogs.pickFolder({ initialDirectory: downloads })` or `app.MainWindow.PickFolderAsync(new FolderDialogOptions { InitialDirectory = app.Paths.Downloads })` to pick a directory.
+`pickFiles` and `saveFile` take the same options. Pass a filename first when saving, for example `desktop.dialogs.saveFile('backup.zip', { extensions: ['zip'] })`. Use `pickFolder()` or `PickFolderAsync()` for one directory, and `pickFolders()` or `PickFoldersAsync()` for several. Both folder pickers accept a title and an initial directory.
 
 Use an absolute local path for the starting folder. Pass extensions such as `['jpg', 'png']`, without wildcards, or omit the list to show all files. The picker groups the extensions into one filter. Check the selected file and its contents before importing it. Native filters guide selection and users may still enter a filename manually.
+
+### Use a selection from the local page
+
+Enable the specific scoped pickers the page needs. These pickers return an opaque root and a relative path for `desktop.fs` operations. The page can use the selection in the document that opened the picker. A new document must obtain its own selection.
+
+```csharp
+builder.MainWindow(w => w.AllowDesktop(DesktopAccess.Dialogs)
+    .AllowPickedFiles(FileRootAccess.Read)
+    .AllowPickedFolders(FileRootAccess.Read, allowRecursive: true)
+    .AllowSaveFiles());
+```
+
+```ts
+const chosen = await desktop.dialogs.pickFileWithAccess({ extensions: ['txt'] });
+if (chosen) {
+  const text = await desktop.fs.readTextFile(chosen.root, chosen.path);
+  console.log(chosen.name, text);
+}
+
+const destination = await desktop.dialogs.saveFileWithAccess('report.txt');
+if (destination) {
+  await desktop.fs.writeTextFile(destination.root, destination.path, 'Report\n');
+}
+```
+
+- A file or save grant covers the selected filename. A save grant starts with `Write`. Configure `AllowSaveFiles(FileRootAccess.ReadWrite)` if the page should also read the destination.
+- A folder grant uses an empty path for the folder itself. By default it covers entries immediately inside the selected folder. To access the full tree, enable `allowRecursive: true` for the required operations and pass `{ recursive: true }` to `pickFolderWithAccess()`. Choose folders whose contents and parent directories are under trusted local control.
+- Each selection returns `root`, `path`, `name`, and `kind`. Single selections resolve to `null` on cancellation. `pickFilesWithAccess()` and `pickFoldersWithAccess()` return a separate grant for each selected item and resolve to an empty array on cancellation.
+
+### Preview a local file
+
+Enable `AllowFileAssets()` to let a local page create asset URLs for files it can already read. This works with named roots and picker grants.
+
+```csharp
+builder.MainWindow(w => w.AllowDesktop(DesktopAccess.Dialogs)
+    .AllowPickedFiles(FileRootAccess.Read)
+    .AllowFileAssets());
+```
+
+```ts
+const chosen = await desktop.dialogs.pickFileWithAccess({ extensions: ['png', 'jpg'] });
+if (chosen) {
+  const image = new Image();
+  image.src = await desktop.fs.assetUrl(chosen.root, chosen.path);
+  document.body.append(image);
+}
+```
+
+The URL uses a separate resource origin and stays valid in the document that created it until navigation or `fs.revokeAssetUrl(url)`. It supports `GET`, `HEAD`, and byte ranges. Whole-file `GET` responses stream from disk. Each requested range returns up to 1000 KiB. A page that processes a whole file incrementally can read from the Fetch response's `body`.
+
+If the frontend sets its own Content Security Policy, allow the asset origin in the directives that use it, such as `img-src`, `media-src`, and `connect-src`. WebView2 and Chromium use `https://sharpite-assets.localhost`. System WebKit uses `sharpite-asset://localhost`.
 
 ## Desktop integration
 
@@ -207,6 +301,35 @@ If the app reports an incompatible native adapter, run `dotnet clean`, check tha
 Local development sessions report script errors and unhandled rejections. Use `builder.CaptureFrontendErrors()` to opt in outside development. `app.Error` receives local diagnostics, including navigation, native and renderer errors. Messages may include user data. Sharpite does not upload reports. `app.Stopping` signals background tasks on shutdown. Bound methods should observe their cancellation tokens so document scopes can be retired safely. By default disposal waits for them. `builder.ShutdownTimeout(TimeSpan.FromSeconds(5))` limits that wait, reports a timeout and leaves disposal running until work completes. An unhandled managed exception during `Run` can still terminate the process after the local error handler runs.
 
 `RecoverWebViews(n)` permits up to `n` recreations per window name during this process. Recovery starts a fresh document from the window configuration. Persist unsaved changes separately. The default budget is zero. When the budget is exhausted the host exits with a failure code.
+
+### Log from the frontend and host
+
+Grant `LogWrite` to send frontend messages through the host's .NET logging pipeline. Messages use the `Sharpite.Frontend` category and include the window name. Configure console output, severity and category filters with `builder.Logging`. Use `AddLogFile()` for a rotating local file and `ForwardLogsToWebViews()` to send live entries to windows with `LogRead`. [Logging in .NET](https://learn.microsoft.com/en-us/dotnet/core/extensions/logging/overview).
+
+```csharp
+using Microsoft.Extensions.Logging;
+using Sharpite;
+
+var builder = SharpiteApp.CreateBuilder(args).Identity("org.example.editor", "Editor");
+var logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    "org.example.editor", "logs", "editor.jsonl");
+builder.AddLogFile(logs, maxBytes: 2 * 1024 * 1024, archives: 3)
+    .ForwardLogsToWebViews()
+    .MainWindow(w => w.AllowDesktop(DesktopAccess.LogWrite | DesktopAccess.LogRead));
+builder.Logging.AddFilter("Sharpite.Frontend", LogLevel.Information);
+```
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const stop = desktop.log.onEntry(entry => console.log(`[${entry.category}] ${entry.message}`));
+await desktop.log.info('Document opened', { keyValues: { kind: 'template' } });
+// Call stop() when the log view unmounts.
+```
+
+`onEntry()` receives live entries from the host and other granted windows. It returns an unsubscribe function. Each entry contains its UTC timestamp, severity, category, event ID and name, message, and structured fields. The optional `file`, `line` and `keyValues` fields can add context to a frontend entry.
+
+The file destination writes JSON Lines. Its default maximum is 4 MiB per file with three numbered archives. A single record larger than the configured maximum is skipped. Use a distinct path for each app process that needs its own file writer. Both the file and webview destinations bound their pending queues and discard the oldest queued entry when full. Disposing the app flushes queued file entries.
 
 ## Multiple windows
 
@@ -290,6 +413,302 @@ Files are limited to 1 MiB and keys to 256 characters. The store synchronizes ac
 
 Grant `DesktopAccess.Settings` only to a trusted local page. The grant permits reading, writing, removing and clearing all settings for the app. A missing key reads as `null` in JavaScript. Values must be JSON-compatible.
 
+### Named JSON stores
+
+Use named stores for independent sets of preferences, cached metadata or workspace state. Register a store with `AddStore` or open one in C# on demand with `app.OpenStore`. `app.GetStore` returns the shared instance for an existing name. Names can contain lowercase ASCII letters, digits and hyphens, must begin with a letter or digit and are limited to 64 characters. Each store has its own file in the app's local data directory.
+
+```csharp
+builder.AddStore("preferences", new JsonStoreOptions
+{
+    Defaults = new Dictionary<string, JsonElement> { ["theme"] = JsonElement.Parse("\"system\"") }
+});
+builder.MainWindow(w => w.AllowStore("preferences"));
+builder.Window("preview", w => w.Navigate("/preview.html").AllowStore("preferences", JsonStoreAccess.Read));
+```
+
+Grant only the names each local document needs. `Read` allows reads and change notifications. `Write` allows editing, saving and reloading. `AllowStore` grants both by default. `list()` returns the registered stores available to the calling document.
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const stop = desktop.stores.onChanged(change => {
+  if (change.store === 'preferences' && Object.hasOwn(change.updated, 'theme')) {
+    console.log(change.updated.theme);
+  }
+});
+await desktop.stores.write('preferences', 'theme', 'dark');
+await desktop.stores.save('preferences');
+stop();
+```
+
+Use `read`, `has` and `entries` to inspect a store. `has` distinguishes a missing key from an explicit JSON null. `remove` deletes a key, `clear` removes all entries and `reset` restores the configured defaults. Each edit emits a change with `updated` values and `removed` keys. Edits from C# use the same notifications.
+
+Stores load on first access. By default, file entries overlay the configured defaults. Set `UseDefaultsOnLoad` to `false` to use an existing file exactly. Set `StartFromDefaults` to begin from defaults and replace the old file on the next save. `reload(name)` overlays disk entries on the current state. `reload(name, true)` replaces it with the file contents and discards buffered edits. Reloading emits no change event.
+
+The host saves edits about 100 ms after the last change by default. Set `AutoSaveDelay` to a different delay or to `null` to batch edits and call `Save` explicitly. Graceful app disposal flushes pending edits, including before a Sharpite restart. Named stores use atomic file replacement and a 1 MiB serialized limit. Use a single-instance app when several launches would write the same store file.
+
+### Send HTTP requests from the host
+
+Use `desktop.http.fetch()` when a local page needs the host to make an HTTP request. The host resolves the destination and sends the request outside the webview. Configure the allowed URLs and methods for that window in C#.
+
+```csharp
+builder.MainWindow(w => w
+    .AllowHttp("https://api.example.com/v1/", "GET", "POST")
+    .DenyHttp("https://api.example.com/v1/internal/"));
+```
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const controller = new AbortController();
+const response = await desktop.http.fetch('https://api.example.com/v1/items', {
+  signal: controller.signal,
+});
+if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+const items = await response.json();
+```
+
+An origin matches all its paths. A path with a trailing slash matches its base path and descendants. A path without a trailing slash matches that exact path. `https://*.example.com/` matches subdomains of `example.com`. The scheme and port must match. Query parameters may accompany a matching request. Omitting methods matches any supported method. `DenyHttp` takes precedence over `AllowHttp`.
+
+The host checks each followed redirect against the destination rules and limits chains to ten redirects. A change of origin drops caller-supplied headers and prevents replay of a request body. Use `redirect: 'manual'` to inspect a redirect response or `redirect: 'error'` to fail on a redirect. The host uses normal TLS validation and makes requests without the webview's cookies.
+
+HTTP error statuses return a `Response` with the original status and body. A denied destination rejects with `forbidden`. Read `response.body` to consume the response as a stream. Use an `AbortSignal` to cancel throughout the request and response, or cancel the response body when it is no longer needed. Replacing the document also cancels its requests.
+
+Request bodies can use the normal `Request` body types, including JSON strings, forms and bytes. Sharpite buffers each request body before sending it. The limit is 16 MiB with the raw binary transport and 512 KiB with the inline transport. The response is streamed in bounded chunks.
+
+### Upload and download files
+
+Use the host to transfer files that are too large to pass through the webview bridge. A local page needs the transfer direction, a matching HTTP grant and a readable source or writable destination. Pass the file's root name and relative path. A document-owned file selection from the native picker can also supply the filesystem grant.
+
+```csharp
+builder.AddFileRoot("outbox", outboxDirectory)
+    .AddFileRoot("inbox", inboxDirectory)
+    .MainWindow(w => w.AllowFileRoot("outbox", FileRootAccess.Read)
+        .AllowFileRoot("inbox", FileRootAccess.Write)
+        .AllowHttp("https://api.example.com/upload", "POST")
+        .AllowHttp("https://api.example.com/export", "GET", "POST")
+        .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download));
+```
+
+```ts
+const controller = new AbortController();
+const receipt = await desktop.http.uploadFile('outbox', 'report.zip', 'https://api.example.com/upload', {
+  headers: { 'Content-Type': 'application/zip' },
+  signal: controller.signal,
+  onProgress: progress => console.log(progress.transferred, progress.total),
+});
+
+const saved = await desktop.http.downloadFile('inbox', 'latest.csv', 'https://api.example.com/export', {
+  replace: false,
+  signal: controller.signal,
+});
+```
+
+Uploads send the file as the raw request body. They default to `POST` and also accept `PUT` or `PATCH` when the HTTP grant includes that method. The receipt includes status, final URL, file byte count and response text. Downloads default to `GET`. Supply a string `body` of up to 512 KiB in UTF-8 to send a `POST` request instead. The download result includes status, final URL and bytes written.
+
+Progress includes the bytes in the last chunk, the accumulated bytes, the total when available, the average bytes per second and the upload attempt number. A same-origin redirect that replays an upload starts a new attempt. The host checks redirect destinations and methods again before following them.
+
+The destination's parent directory must exist. Downloads replace an existing file by default. Use `replace: false` to require a new file. The host spools incoming bytes to temporary disk storage and commits the destination after the response completes. An interrupted or unsuccessful download leaves an existing destination intact. The temporary file and destination staging file both need space during the final copy.
+
+An `AbortSignal` cancels a transfer, and replacing the page cancels its active requests. HTTP error statuses reject with an error such as `transfer_http_404`.
+
+### Open local files and reveal them in the file manager
+
+Open an existing file or folder in its default application, or select one or more items in the desktop file manager. Give each local window explicit path grants and choose the operations it needs.
+
+```csharp
+builder.MainWindow(w => w
+    .AllowOpenerPath(reportPath, OpenerAccess.Open | OpenerAccess.Reveal)
+    .AllowOpenerPath(exportsDirectory, OpenerAccess.Reveal, includeDescendants: true)
+    .DenyOpenerPath(privateExports, OpenerAccess.Reveal, includeDescendants: true));
+```
+
+```ts
+const opened = await desktop.opener.openPath(reportPath);
+const revealed = await desktop.opener.reveal([reportPath, summaryPath]);
+```
+
+Grants match an exact, case-sensitive absolute path by default. Windows accepts drive-qualified paths and normalizes the drive letter. Use `includeDescendants: true` to grant a directory and its descendants. Denies take precedence. Sharpite resolves existing links in paths configured by the host and checks the requested paths for links introduced after configuration. Grant `Open` only where the local page should be able to launch the default handler. Use `Reveal` on its own when a page only needs to show files in the desktop file manager.
+
+A reveal takes up to 64 paths and verifies the entire selection before contacting the desktop. `true` means the request was accepted. `false` means an item was missing or the desktop could not accept the request, such as a Linux desktop without a FileManager1 service. Requests outside the window's grants reject with `forbidden`. C# host code can call `OpenPathAsync` and `RevealPathsAsync` directly.
+
+### Remember native file selections
+
+Opt in per named local window with `PersistPickedFileSelections()`. A successful scoped native open or save dialog saves the selection in private application data. The selection retains its original read, write, watch and directory-depth limits. The regular dialog APIs that return paths continue to use their existing behavior.
+
+```csharp
+builder.MainWindow(w => w.AllowDesktop(DesktopAccess.Dialogs)
+    .AllowPickedFiles(FileRootAccess.Read)
+    .AllowPickedFolders(FileRootAccess.Read, allowRecursive: true)
+    .PersistPickedFileSelections());
+```
+
+```ts
+const remembered = await desktop.fs.restoreSelections();
+const item = remembered.find(entry => entry.kind === 'file' && entry.selection);
+if (item?.selection) {
+  const { root, path } = item.selection;
+  const contents = await desktop.fs.readTextFile(root, path);
+}
+```
+
+Use a stable app identity and window name across launches. A restored selection gets a fresh document root token. The remembered ID stays stable and is also returned as `persistentId` on new scoped picks. If the path is missing, redirected through a new link, or outside current picker policy, the entry has `selection: null`. A recursive folder can reopen with a shallower grant when the app narrows its policy. A saved destination can reopen before its file exists.
+
+Call `desktop.fs.forgetSelection(id)` to remove the record and revoke the calling document's roots, open file operations, watches and asset URLs for it. Restoring again or reopening the app will skip a forgotten selection. A separate process that already restored it still owns its current document grants until that document ends. An app with `AllowFileAssets()` can issue a fresh asset URL for a restored readable file.
+
+### Work with files in a named root
+
+Register an existing app-controlled directory, then give the local page only the operations it needs. Keep the root and its parent directories under trusted local control. Each request uses a root name and a relative path with `/` separators. Pass an empty path to list, inspect or watch the root itself. Sharpite checks the grant before accessing a path, rejects parent traversal and symbolic links, and keeps absolute host paths out of directory entries and watch events.
+
+```csharp
+var workspace = Directory.CreateDirectory(Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    "org.example.editor", "workspace"));
+
+builder.AddFileRoot("workspace", workspace.FullName)
+    .MainWindow(w => w.AllowFileRoot("workspace", FileRootAccess.ReadWrite | FileRootAccess.Watch));
+```
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+await desktop.fs.mkdir('workspace', 'drafts', true);
+await desktop.fs.writeTextFile('workspace', 'drafts/note.txt', 'First draft\n');
+const note = await desktop.fs.readTextFile('workspace', 'drafts/note.txt');
+
+const changes = desktop.fs.watch('workspace', 'drafts', true);
+await changes.next(); // The first item reports that the watcher is ready.
+await desktop.fs.writeTextFile('workspace', 'drafts/note.txt', 'More notes\n', 'append');
+for await (const change of changes) {
+  console.log(change.kind, change.path);
+  break; // Leaving the loop releases the watcher.
+}
+```
+
+- `Read` enables metadata, listings and file reads. `stat()` returns `null` for a missing item. `readTextFile()` decodes UTF-8. `readFile()` returns an `ArrayBuffer` up to the bridge limit of 16 MiB for binary assets or 512 KiB for inline delivery. Use `readChunks()` to stream larger files with backpressure.
+- `Write` enables directory creation and file writes. `writeFile()` accepts an `ArrayBuffer` or a typed-array view. Write modes are `replace` (the default), `create` (fail if the path exists) and `append`. Writes use a temporary sibling file and commit only after the new contents are ready. `copyFile()` also requires `Read` and keeps an existing destination unless you opt into replacement.
+- `Delete` enables removal and, combined with `Write`, renaming. `rename()` stays within the named root and requires an unused destination. `remove()` returns `false` for a missing item. Recursive directory removal requires an explicit `true`. The root itself is protected from removal or rename.
+- `Watch` and `Read` together enable file and directory change streams. An `overflow` item tells the page to rescan. Breaking out of the loop, calling `return()` or retiring the document releases the watcher.
+
+Text operations are limited to 512 KiB of UTF-8, excluding transport encoding. The binary write limit is 16 MiB with raw uploads and 512 KiB with inline delivery. Listings hold up to 4096 entries. A denied operation rejects with `forbidden`, a missing required file with `fs_not_found`, and a filesystem error with `fs_io`.
+
+#### Watch one or more paths
+
+Pass one path or a list of paths under the same root to `fs.watch()`. Directory watches are nonrecursive unless you pass `{ recursive: true }` or the boolean `true`. A file watch follows the pathname, so it continues reporting changes when the file is replaced or recreated. You can also watch a file that has yet to be created if its parent directory exists.
+
+```ts
+const changes = desktop.fs.watch('workspace', ['settings.json', 'drafts'], {
+  recursive: true,
+  debounceMs: 200,
+});
+await changes.next(); // All paths are ready.
+for await (const change of changes) {
+  console.log(change.kind, change.path, change.oldPath);
+}
+```
+
+By default, the stream delivers changes as the host receives them. Set `debounceMs` to collect updates in delivery windows of up to 30 seconds and collapse consecutive identical reports. The first item is `ready`. Its path is empty for a group or the root itself. A rename exposes both paths when both are covered by the watch. A move across the watch boundary reports the affected watched path. Operating systems can report moves as separate creation and deletion events. Each document can hold up to 16 watched paths across its streams.
+
+#### Open a file handle
+
+Use `fs.open()` to seek, patch, or write a file in bounded chunks. The default access is `read`. Request `write` or `readWrite` for updates and grant the corresponding permissions on the root. The path must exist unless you specify `create: 'ifMissing'` or `create: 'exclusive'`. Exclusive creation fails when the path exists. Creation and `truncate: true` require write access. In-place writes and truncation require a regular file with one hard link.
+
+```ts
+const file = await desktop.fs.open('workspace', 'drafts/note.txt', { access: 'readWrite' });
+try {
+  await file.seek(0, 'end');
+  await file.write(new TextEncoder().encode('More notes\n'));
+  await file.seek(0);
+  console.log(new TextDecoder().decode(await file.read(4096)));
+} finally {
+  await file.close();
+}
+```
+
+Each `read(length)` or `write(chunk)` transfers up to 512 KiB. Read results can be shorter at end of file, and an empty buffer signals that no bytes remain. For large writes, await each `write(chunk)` as the data arrives. The handle serializes its operations in call order. `stat()` and `seek(offset, 'end')` require read access. `truncate(length)` resizes the open file and preserves its current position. Use `fs.truncate(root, path, length)` to resize an existing file without keeping a handle. Both truncate methods default to zero bytes.
+
+Handle writes take effect as their calls complete. Use `writeFile()` for an atomic replacement within the whole-file transfer limit. Each document can hold up to 16 handles. Close a handle to wait for queued operations and release it. Document retirement also releases its handles.
+
+### Open WebSockets from the host
+
+Grant the local page access to the WS or WSS destinations it needs. `AllowWebSocket` and `DenyWebSocket` match scheme, host, port and path independently of HTTP grants. A trailing slash includes the base path and its descendants. Use `*.` before a DNS host to match subdomains. A matching deny wins, and the client rejects redirects before another destination can be contacted.
+
+```csharp
+builder.MainWindow(w => w
+    .AllowWebSocket("wss://updates.example.com/events/")
+    .DenyWebSocket("wss://updates.example.com/events/internal/"));
+```
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const controller = new AbortController();
+const socket = await desktop.webSocket.connect('wss://updates.example.com/events/live', {
+  protocols: ['events.v1'],
+  signal: controller.signal,
+});
+
+await socket.send('subscribe');
+for await (const message of socket.messages) {
+  if (message.type === 'text') console.log(message.data);
+  if (message.type === 'close') console.log(message.code, message.reason);
+}
+```
+
+The host uses standard TLS validation, sends no webview cookies, and rejects request headers that override the destination or control the WebSocket handshake. Use the `protocols` option for subprotocol negotiation and read `socket.protocol` for the result. The `headers` option supplies other request headers.
+
+`send()` accepts text, `ArrayBuffer` or a typed-array view. Incoming `text` and `binary` items contain complete messages, including reassembled fragments. The limit is 512 KiB per message and 16 concurrent connections per document. Read messages with one iterator to apply backpressure. A pending read can stay open while the server is idle.
+
+Call `await socket.close()` to send a close frame, then keep reading for the peer's `close` item. Call `socket.abort()`, abort the original signal, or exit the `for await` loop to stop immediately. Sharpite also closes the connection when its document is replaced or retired.
+
+### Run a registered command
+
+Register an executable in C# and grant operations by name to the local windows that need it. Provide an absolute path for an installed tool or a path relative to the installed app for a bundled sidecar. Sharpite uses an argument list and launches the executable directly.
+
+```csharp
+var executable = OperatingSystem.IsWindows() ? "sidecars/catalog-info.exe" : "sidecars/catalog-info";
+builder.RegisterCommand("catalogInfo", executable, command =>
+{
+    command.FixedArguments = ["--summary"];
+    command.ValidateArguments = args => args is ["books"] or ["music"];
+});
+builder.MainWindow(window => window.AllowCommand("catalogInfo", ShellAccess.Execute));
+```
+
+The page can supply only the arguments accepted by the validator. A registration without a validator accepts an empty argument list. The executable, fixed arguments, working directory and environment come from the host configuration. Set `WorkingDirectory` to change the default executable directory and add values to `Environment` to pass them explicitly. The child receives Windows `SystemRoot` when available. A registered executable runs with the app user's operating-system permissions.
+
+```ts
+const result = await desktop.shell.execute('catalogInfo', { args: ['books'] });
+const description = new TextDecoder().decode(result.stdout);
+if (result.code !== 0) console.error(new TextDecoder().decode(result.stderr));
+```
+
+Grant `ShellAccess.Spawn` to receive a process with a PID and an async `events` iterator. Read `stdout` and `stderr` events as byte chunks and the final `exit` event as the operating-system exit code. Consume the iterator while the child runs so it can continue writing output. `ShellAccess.Write` grants `write()` and `closeInput()`. `ShellAccess.Kill` grants an explicit `kill()` call and lets you continue reading through the exit event. Returning from the iterator, calling `abort()`, aborting the supplied `AbortSignal` or unloading the page ends the document-owned process session.
+
+Each document can run up to eight commands at a time. `execute()` collects up to 4 MiB across both output streams. Use `spawn()` for larger output or interactive input. Input writes accept strings or byte views up to 64 KiB per call.
+
+Publish the sidecar for the same OS and architecture as the app. Set `SharpiteSidecarDirectory` to the prepared directory. Sharpite copies the full tree under `sidecars/` in both build and publish output, including runtime files used by self-contained sidecars.
+
+```xml
+<PropertyGroup>
+  <SharpiteSidecarDirectory>tools</SharpiteSidecarDirectory>
+</PropertyGroup>
+```
+
+Preserve executable permissions when packaging for Linux or macOS. The command registration resolves the path from the installed app directory when the host is built.
+
+### Exiting with a status code
+
+Grant `DesktopAccess.AppExit` to a trusted local page to allow `desktop.app.exit(42)`. Both `desktop.app.exit()` and `app.Exit()` use zero by default. Supply an integer in the signed 32-bit range. Values from 0 to 255 have portable process status semantics.
+
+Sharpite stops the desktop host and its hosted services through the normal shutdown path. The calling page closes during shutdown. The first accepted exit or restart request determines the outcome. Dispose the app after `Run()` returns as usual. If your entry point returns an integer, return `Environment.ExitCode` after disposal to pass the requested status to the operating system. [Exit code behavior in .NET](https://learn.microsoft.com/en-us/dotnet/api/system.environment.exitcode).
+
+### Restarting the app
+
+Save pending edits before calling `await app.RestartAsync()` in C#. The task completes once the request is scheduled. Sharpite closes the windows, stops hosted services, disposes document scopes and the service provider, and releases single-instance ownership before launching a replacement. A shutdown or launch failure can propagate from `app.Run()`.
+
+Grant `DesktopAccess.AppRestart` to a trusted local page to allow `desktop.app.restart()`. The call takes no arguments. Save any pending changes first because the calling document closes during shutdown. The replacement receives the original process arguments and the working directory captured when the app was built. Standard apphost executables and `dotnet app.dll` launches are supported. In `sharpite dev`, the supervisor starts the replacement after the child exits and keeps the existing development server alive.
+
 ### Managing local windows
 
 Give a trusted page `WindowManagement` to open a local HTML viewer or manage other local windows by name. Add `AppLifecycle` separately if the page should be able to hide or show **all** windows, including remote windows, or call `app.quit()` directly. Closing the last window through `windows.close()` can also end the app under its normal close policy. Neither `AppInfo` nor the single-window `Window` grant enables these operations.
@@ -322,6 +741,7 @@ In C#, `await app.OpenLocalWindowAsync("preview", "/#/preview", "Preview", 800, 
 ## Platform details
 
 - Sizes are logical pixels. Desktop positions and display rectangles use physical pixels on Windows and desktop points on Linux and macOS. Match display rectangles to positions in the same coordinate system. Wayland can restrict placement, centering and focus. Some window managers ignore requests to stay on top.
+- Use `SetSizeConstraints` or `WindowOptions.SizeConstraints` to set independent limits on the content area. Once configured, the paired minimum and maximum setters also use content dimensions. Each call to `setSizeConstraints` replaces all four limits. Omitted dimensions use the system default, and `null` clears every app-set limit. For example, `await desktop.window.setSizeConstraints({ minWidth: 480, maxHeight: 720 })` leaves the other two dimensions free.
 - The [HTML example](../../../../samples/Sharpite.Demo/frontend/main.js) shows how to zoom, toggle fullscreen and pick a folder.
 - Native pickers and print dialogs can stay open longer than the ordinary 30-second bridge deadline.
 - Check [platform support](../reference/implementation.md) before relying on OS-specific behavior.

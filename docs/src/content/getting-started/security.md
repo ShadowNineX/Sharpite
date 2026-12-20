@@ -6,7 +6,7 @@ Treat JavaScript that runs in a local app window as part of your desktop applica
 
 | Page | Your C# exports | Built-in desktop APIs |
 | --- | --- | --- |
-| Local app window | Available to the connected document | Only the flags granted to that window |
+| Local app window | Available to the connected document | Only the capabilities granted to that window |
 | Local viewer opened by `desktop.windows.open` | No bridge | None |
 | Remote HTTPS page | Only explicitly allowed origin and member pairs on supported backends | None |
 
@@ -41,6 +41,28 @@ The [desktop API reference](../desktop/desktop-api.md#api-reference) lists the g
 
 Grant `Settings` only to pages you trust with every saved preference. The settings file contains plain JSON. Keep credentials in an appropriate secret store. With `AppActions`, a page can show or hide tasks that C# registered. Treat a task ID like any other launch argument. Check authorization inside the handler before performing a sensitive action.
 
+Use `AllowStore` to grant access to one named store. Read access covers current values and change events. Write access covers edits, saves and reloads. [Named JSON stores](../desktop/desktop-api.md#named-json-stores).
+
+Grant `LogWrite` for frontend messages. `LogRead` requires the app to enable the webview log destination and gives the page access to live entries from the host and other windows. Grant it only to pages trusted with those records. Keep credentials and user content out of the app's logs. [Frontend and host logging](../desktop/desktop-api.md#log-from-the-frontend-and-host).
+
+Grant `UpdaterCheck` to trusted local pages that display releases from the app's configured feed. Grant `UpdaterInstall` only to a page that may stage an update and shut down the app to install it. The host chooses the feed and verifies the signed release before staging. Update IDs expire when the document retires. [Frontend updater](../reference/publishing.md#check-for-updates-from-your-ui).
+
+Grant `AllowHttp` only for destinations the local page needs. Specify an exact origin and path scope where possible, and use `DenyHttp` to exclude routes from a broader grant. Sharpite checks the destination again at every followed redirect. Host-backed requests use host DNS and proxy settings and are outside the webview's CORS checks. [Host-backed HTTP](../desktop/desktop-api.md#send-http-requests-from-the-host).
+
+Native file transfers also require `AllowFileTransfers` for the direction and a readable source or writable destination. The host checks both grants before transferring a file and stages downloads before committing them. [Scoped file transfers](../desktop/desktop-api.md#upload-and-download-files).
+
+Use `AllowOpenerPath` for designated files or app-controlled directories. An `Open` grant lets the page launch the default handler for matching paths. Use a `Reveal` grant to select files without opening them. Treat each grant as authority to ask the desktop to act on those files, and keep the granted directories under the control of the app or user who chose them. [Local file opener](../desktop/desktop-api.md#open-local-files-and-reveal-them-in-the-file-manager).
+
+Use `AddFileRoot` for directories controlled by the app. A local page must have a separate `AllowFileRoot` grant for that root and operation. Restrict destructive operations with the `Delete` bit. The path checks constrain the page's requests. Keep the root and its parent directories under trusted control, since the local filesystem can change between checks and operations. [Scoped filesystem API](../desktop/desktop-api.md#work-with-files-in-a-named-root).
+
+Grant host-backed WebSocket URLs separately with `AllowWebSocket` and `DenyWebSocket`. These connections use the host's network settings and standard TLS validation. The host rejects handshake redirects and releases each connection when its local document retires. [Host-backed WebSockets](../desktop/desktop-api.md#open-websockets-from-the-host).
+
+Grant named executable access with `AllowCommand`. The app controls the executable, validates page-supplied arguments and supplies the environment. The window grant controls which commands the local page can execute, spawn, write to or terminate. Child sessions and their input handles belong to the calling document. [Registered commands](../desktop/desktop-api.md#run-a-registered-command).
+
+`PersistPickedFileSelections()` remembers native picker grants for one named local window. The store is separate from application settings and protected from the generated filesystem API. Restoration rechecks the path and intersects the saved grant with current picker permissions. [Remembered selections](../desktop/desktop-api.md#remember-native-file-selections).
+
+Grant `OsInfo` for local operating system details. A page needs the separate `HostName` grant to read the machine's network name.
+
 Your own exports are a separate route to C#. Registering a dependency in `builder.Services` keeps it internal. Adding `[JsFunction]` or `Expose<T>()` makes a contract available to the bridge. A service that reads a file or launches a process must check the request itself, even when the page has no desktop grants. Validate inputs and the user's authority in C# before doing the work. TypeScript declarations help the editor and cannot enforce these checks at runtime.
 
 ## Navigation and remote allowlists
@@ -58,7 +80,7 @@ builder.Window("catalog", w => w
 - **Navigation** can continue to other HTTPS origins. `AllowOrigin` controls bridge access. It does not block outgoing requests or redirects.
 - **Origins** include the scheme, host and effective port. Omit the route. Every page on the granted origin can use the grant, including pages outside `/items`. A subdomain needs its own entry.
 - **Members** are case-sensitive method, event or request names. Pass all permitted names for an origin in one call. A later call for the same origin replaces its list. Use the names in your [generated client](../reference/tooling.md#export-bindings-to-a-directory).
-- **Document changes** retire the prior document's calls and subscriptions. Register listeners when each page loads and observe cancellation in long-running C# methods.
+- **Document changes** retire the prior document's calls, streams and subscriptions. Register listeners when each page loads and observe cancellation in long-running C# methods.
 
 Serve the generated client with your remote site if it needs the bindings. The local `/sharpite/bindings.js` asset belongs to the desktop app. Test the page with and without a grant, after redirects and in an ordinary browser without the desktop host.
 
@@ -80,6 +102,8 @@ For a plain HTML app with local scripts and styles and no network calls, put a s
 ```
 
 This example blocks inline scripts, inline styles and network requests from page scripts. Vite development needs a connection for hot reload. The Razor starter uses a base URL and inline startup code. Adapt the policy for those cases. A meta policy cannot set `frame-ancestors`. See [MDN's CSP guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) and [frame-ancestors reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+
+Use `connect-src 'self'` to let binary bindings use Sharpite's private app origin. Each transfer uses a one-time ticket scoped to the calling document. Sharpite checks the binding grant before it issues an upload ticket. Unused transfers expire after 30 seconds, and replacing the document revokes its tickets. [Returning binary data](../frontend/bindings.md#return-binary-data) · [Sending binary data](../frontend/bindings.md#send-binary-data).
 
 ## Before shipping
 

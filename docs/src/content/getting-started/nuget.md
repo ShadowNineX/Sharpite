@@ -15,6 +15,23 @@ Choose from [seven frontends](development.md#choose-a-frontend). The default HTM
 
 To use `sharpite dev`, `sharpite doctor` and `sharpite bindings` directly, [install the CLI](../reference/tooling.md#use-the-global-command) separately with `dotnet tool install --global Sharpite.Cli`. Run `sharpite --version` to verify it.
 
+## Create an Android app
+
+The Android starter is available from a local package build. Set up the .NET 11 Android workload, a compatible Android SDK and Java SDK, and an Android emulator or device. [Build the local packages](https://github.com/ShadowNineX/Sharpite/blob/main/docs/contributors/testing.md#android-package-qualification) · [Install .NET for Android](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/net-android) · [Install Android build dependencies](https://learn.microsoft.com/en-us/dotnet/android/getting-started/installation/dependencies).
+
+Install the templates package from that build. Choose an application ID unique to your app.
+
+```sh
+dotnet new install /path/to/packages/Sharpite.Templates.SHARPITE_VERSION.nupkg
+dotnet new sharpite-android -n MyApp --application-id com.example.myapp
+cd MyApp
+dotnet build -t:Run "-p:RestoreAdditionalProjectSources=/path/to/packages"
+```
+
+With several devices connected, pass `-p:Device=<serial>` to target the serial shown by `adb devices`. Edit the HTML in `frontend/` and register C# services in `backend/MainActivity.cs`. The app targets Android API 24 and later. Its build embeds the frontend and generates the JavaScript client for the greeting service.
+
+An existing .NET 11 Android project can use the same setup. Reference matching versions of `Sharpite.Android` for `SharpiteActivity` and `Sharpite` for the asset and binding targets. Derive your launcher activity from `SharpiteActivity` and expose services in `ConfigureSharpite`. [Mobile clipboard](../frontend/bindings.md#mobile-clipboard) · [Android haptics](../frontend/bindings.md#android-haptic-feedback) · [Android deep links](../frontend/bindings.md#android-deep-links).
+
 ## Add Sharpite to an existing project
 
 From a .NET 11 executable project, add the runtime. It includes the native adapters, build targets and binding generator.
@@ -68,3 +85,11 @@ For the full change list, see the [release notes](https://github.com/ShadowNineX
 ## Package an app
 
 Use `dotnet publish -c Release` to build for your desktop. The [publishing guide](../reference/publishing.md) covers self-contained apps, platform targets, Native AOT and external assets.
+
+From an Android starter project, publish an ARM64 Android App Bundle with the same local package source used to build the app.
+
+```sh
+dotnet publish -c Release -r android-arm64 -p:AndroidPackageFormats=aab "-p:RestoreAdditionalProjectSources=/path/to/packages"
+```
+
+By default the Android workload uses its local debug certificate. Configure your app's upload key before submitting the bundle to Google Play. [Android signing build properties](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-properties#androidkeystore).

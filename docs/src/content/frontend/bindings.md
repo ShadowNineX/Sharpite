@@ -36,6 +36,112 @@ const message = await greeter.greet('Alex');
 
 For a client you can import by relative path, [export the bindings to a directory](../reference/tooling.md#export-bindings-to-a-directory).
 
+## Android haptic feedback
+
+In a `SharpiteActivity` derived class, register the Android haptic service and expose its contract to the packaged local page. Combine the operations that the activity needs.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddHaptics(builder, HapticAccess.Impact | HapticAccess.Selection);
+    builder.Expose<IHaptics>();
+}
+```
+
+```ts
+import { haptics } from '/sharpite/bindings.js';
+
+await haptics.impactFeedback('light');
+await haptics.selectionFeedback();
+```
+
+`impactFeedback()` accepts `light`, `medium`, `heavy`, `soft`, or `rigid` and defaults to `medium`. `notificationFeedback()` accepts `success`, `warning`, or `error` and defaults to `success`. `vibrate(durationMs)` accepts a positive integer duration in milliseconds. Use `HapticAccess.Notification` and `HapticAccess.Vibrate` to grant those operations.
+
+Android requires `android.permission.VIBRATE` in the app manifest for impact, notification and timed vibration. Those calls return `false` if the device has no vibrator or the manifest permission is missing. Selection feedback uses Android's view feedback API and returns its submission result. All four calls return `false` while the activity is paused. An ungranted operation throws the declared `HapticsDeniedException` with code `haptics_denied`. Device hardware and system settings determine what the user feels. [Android haptics APIs](https://developer.android.com/develop/ui/views/haptics/haptics-apis).
+
+## Mobile clipboard
+
+In an Android `SharpiteActivity` or iOS `SharpiteViewController`, grant the operations the app needs with `AddClipboard`. Call `Expose<IMobileClipboard>()` to make the service available to the packaged local page. This example gives the page copy and paste access for plain text.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddClipboard(builder, MobileClipboardAccess.WriteText | MobileClipboardAccess.ReadText);
+    builder.Expose<IMobileClipboard>();
+}
+```
+
+```js
+import { mobileClipboard } from '/sharpite/bindings.js';
+
+async function copyText() {
+  await mobileClipboard.writeText('Copied from Sharpite');
+}
+
+function pasteText() {
+  return mobileClipboard.readText();
+}
+```
+
+| Grant | JavaScript call | Behavior |
+| --- | --- | --- |
+| `ReadText` | `readText()` | Reads the first item's plain text, or returns `null` when plain text is unavailable. |
+| `WriteText` | `writeText(text)` | Replaces the clipboard with plain text. |
+| `WriteSensitiveText` | `writeSensitiveText(text)` | Marks the Android preview as sensitive or keeps the iOS item on the current device. |
+| `Clear` | `clear()` | Removes the current clipboard contents. On Android API 24 to 27, clearing writes an empty string. |
+
+Call `readText()` from an explicit paste or read action. Android may show a clipboard access notice, and iOS may prompt the user for paste permission. Calls require a resumed, focused Android activity or a foreground-active iOS scene. The promise rejects with `clipboard_denied` when the grant is missing and `clipboard_unavailable` when the host is inactive or its clipboard service is unavailable. [Android copy and paste](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste) · [iOS paste permission](https://developer.apple.com/documentation/uikit/uipastecontrol).
+
+Other apps can still paste sensitive text under the platform's clipboard rules. Sharpite caps Android writes at 262,144 UTF-16 code units to leave space in the system Binder buffer. [Android sensitive clipboard marker](https://developer.android.com/privacy-and-security/risks/secure-clipboard-handling) · [iOS pasteboard options](https://developer.apple.com/documentation/uikit/uipasteboard).
+
+## Android deep links
+
+Declare an Android intent filter for each custom scheme or web origin your activity accepts. The Sharpite URL policy checks each incoming `ACTION_VIEW` intent, including explicit launches. A single-activity app can use `LaunchMode.SingleTop` so Android delivers later links to the existing activity when it is on top of its task. [Android deep-link delivery](https://developer.android.com/guide/navigation/design/deep-link#handle-deep-links).
+
+```csharp
+using Android.App;
+using Android.Content;
+using Android.Content.PM;
+using Sharpite;
+using Sharpite.Android;
+
+[assembly: JsEvent<MobileDeepLinkOpened>]
+
+[Activity(MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTop)]
+[IntentFilter([Intent.ActionView],
+    Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
+    DataScheme = "my-app")]
+public sealed class MainActivity : SharpiteActivity
+{
+    protected override void ConfigureSharpite(SharpiteBuilder builder)
+    {
+        AddDeepLinks(builder, options => options.AllowScheme("my-app"));
+        builder.Expose<IMobileDeepLinks>();
+    }
+}
+```
+
+Subscribe before reading the current URL. The sequence lets the page discard a snapshot it has already seen as an event. The latest accepted URL is restored with the activity's saved state. Incoming URLs are delivered as data for your app's routing code.
+
+```ts
+import { deepLinks, events } from '/sharpite/bindings.js';
+
+let lastSequence = 0;
+function showLink(link: { url: string; sequence: number } | null) {
+  if (!link || link.sequence <= lastSequence) return;
+  lastSequence = link.sequence;
+  const output = document.querySelector('#current-link');
+  if (output) output.textContent = link.url;
+}
+
+events.mobileDeepLinkOpened.on(showLink);
+showLink(await deepLinks.getCurrent());
+```
+
+For Android App Links, use a separate web intent filter with `AutoVerify = true`, the registered host, and the HTTP and HTTPS scheme declarations. Call `options.AllowWebLink("https://links.example.com/open", includeDescendants: true)` to allow that exact origin and the `/open` route and its descendants. Publish `assetlinks.json` on your domain with your app ID and the fingerprint of its distribution certificate so Android can verify the association. [Configure Android App Links](https://developer.android.com/training/app-links/add-applinks) · [Verify Android App Links](https://developer.android.com/training/app-links/verify-applinks).
+
+From C#, resolve `IMobileDeepLinks` to read `GetCurrent()` and subscribe to `Opened` for later activations. The `JsEvent` assembly attribute exposes events from referenced libraries through the generated client. Omit the attribute and `Expose<IMobileDeepLinks>()` for a native-only registration.
+
 ## Optional arguments
 
 Give a C# parameter a default value to let callers omit it. A nullable parameter such as `string? accountId` still requires an argument until you supply a default.
@@ -155,9 +261,94 @@ Return the value from C# directly. Sharpite handles JSON on the wire and generat
 | `string?` | `Promise<string \| null>` |
 | `List<string>` | `Promise<Array<string>>` |
 | `Task<Server[]>` for `record Server(string Name, bool Online)` | `Promise<Array<{ name: string; online: boolean }>>` |
+| `IAsyncEnumerable<Server>` | `AsyncIterableIterator<{ name: string; online: boolean }, void>` |
 | `JsonElement` | `Promise<unknown>` |
 
 A method that returns a serialized string gives the client a string. Prefer one method per operation when the return shape varies by command. Use `JsonElement` for genuinely dynamic data and narrow it before reading fields. Sharpite represents `long`, `ulong` and `decimal` as strings to preserve precision.
+
+## Stream results
+
+Return `IAsyncEnumerable<T>` from an exported method to deliver values to the calling document as they become available. Sharpite also accepts `Task<IAsyncEnumerable<T>>` and `ValueTask<IAsyncEnumerable<T>>` when the service needs asynchronous setup.
+
+```csharp
+using System.Runtime.CompilerServices;
+using Sharpite;
+
+/// <summary>Produces progress messages for the page.</summary>
+public static class ProgressFeed
+{
+    /// <summary>Yields each step in order.</summary>
+    [JsFunction]
+    public static async IAsyncEnumerable<int> CountAsync(int steps,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        for (var step = 1; step <= steps; step++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+            yield return step;
+        }
+    }
+}
+```
+
+```ts
+import { count } from '@sharpite/bindings';
+
+for await (const step of count(5)) {
+  console.log(step);
+}
+```
+
+The first `next()` starts the call. Each subsequent `next()` asks C# to produce the next item. Read sequentially or use `for await...of`. Breaking out of the loop, calling `await stream.return?.()`, navigating away or closing the window cancels the stream. Pass the supplied cancellation token into work that can block. An idle stream or a read that takes longer than 30 seconds expires. Streams use the same export rules, origin grants and declared errors as other calls.
+
+## Return binary data
+
+Use `BinaryResult` for a result that JavaScript should receive as an `ArrayBuffer`. For a series of chunks, return `IAsyncEnumerable<BinaryResult>` and read it with `for await...of`. Regular `byte[]` bindings continue to produce base64 strings.
+
+```csharp
+using Sharpite;
+
+/// <summary>Provides a binary sample to the page.</summary>
+public static class Samples
+{
+    /// <summary>Returns three bytes.</summary>
+    [JsFunction]
+    public static BinaryResult GetSample() => new(new byte[] { 0, 128, 255 });
+}
+```
+
+```ts
+import { getSample } from '@sharpite/bindings';
+
+const bytes = new Uint8Array(await getSample());
+```
+
+Packaged local Windows and Linux windows can fetch binary results from the app's private asset origin, with a 16 MiB limit per result or chunk. Use `connect-src 'self'` if your [content security policy](../getting-started/security.md#content-security-policy) restricts app fetches. Vite development windows, authorized remote windows and the macOS System webview use inline delivery with the same JavaScript type and a 512 KiB limit per result or chunk. A result can reject with `binary_limit` if it exceeds the transport or outstanding asset limit.
+
+## Send binary data
+
+Declare one required `BinaryInput` on an exported method to receive an `ArrayBuffer` or `Uint8Array` from JavaScript. Other parameters still use the usual JSON bindings. A `Uint8Array` subarray sends only the bytes in that view. Methods that return a stream can also take a `BinaryInput`.
+
+```csharp
+using Sharpite;
+
+/// <summary>Counts bytes sent by the page.</summary>
+public static class Uploads
+{
+    /// <summary>Returns the byte count for a labeled payload.</summary>
+    [JsFunction]
+    public static string DescribeBytes(string label, BinaryInput data) =>
+        $"{label} ({data.Bytes.Length} bytes)";
+}
+```
+
+```ts
+import { describeBytes } from '@sharpite/bindings';
+
+const description = await describeBytes('sample', new Uint8Array([0, 128, 255]));
+```
+
+In packaged local windows, WebView2, Chromium and WebKitGTK 2.40 or newer send up to 16 MiB per call through a one-time request to Sharpite's private asset origin. If you restrict fetches with a content security policy, allow `connect-src 'self'`. Vite development windows, authorized remote windows, older WebKitGTK and the macOS System webview use inline delivery up to 512 KiB. The same export and origin grants apply in both modes. Oversized calls and calls that would exceed the document's 64 MiB reservation limit reject with `binary_limit`.
 
 ## Handle a declared error
 

@@ -9,6 +9,7 @@ Read the [repository guidelines](../../AGENTS.md) before making changes. For cur
 | [Product plan](plan.md) | Design decisions, defaults and scope |
 | [Architecture](architecture.md) | Runtime design, binding generation and asset delivery |
 | [Roadmap](roadmap.md) | Follow-up features and acceptance checks |
+| [Wails and Tauri feature parity](feature-parity.md) | Upstream capabilities, Sharpite gaps and acceptance evidence |
 | [Desktop review](desktop-review.md) | Prior reliability findings and manual verification |
 | [Implementation notes](implementation-notes.md) | Historical build details and platform experiments |
 

@@ -2,6 +2,8 @@
 
 [Product decisions](plan.md) · [Technical design and sample app](architecture.md)
 
+The [Wails and Tauri parity matrix](feature-parity.md) tracks the broader goal, including mobile, app distribution and official plugins. The milestones below describe the desktop foundation.
+
 Build a small app that reads a theme from C#, then use it to prove each additional feature. The first engineering risk is whether the native host can identify who sent a message. The first developer milestone is opening a plain HTML app and calling C# without writing any bridge code.
 
 Each milestone ends with a runnable example or a repeatable check. The [implementation status](../src/content/reference/implementation.md) records the current test coverage and outstanding platform checks.
