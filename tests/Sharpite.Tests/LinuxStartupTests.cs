@@ -80,6 +80,57 @@ public sealed class LinuxStartupTests
         Assert.Equal(modified, File.ReadAllText(foreign));
     }
 
+    /// <summary>Configured arguments replace an existing owned entry and the legacy form remains supported.</summary>
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public void ReconcilesArgumentsAndLegacyEntries()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        Assert.True(fixture.Set(1));
+        var legacy = File.ReadAllText(fixture.Entry);
+        string[] initial = ["--quiet", "", "space quoted", "%f %%", "$HOME", "東京"];
+        Assert.True(fixture.Set(1, initial));
+
+        var original = File.ReadAllText(fixture.Entry);
+        var executable = LinuxStartup.QuoteExec(Fixture.Executable);
+        var encoded = """
+            "--quiet" "" "space\squoted" "%%f\s%%%%" "\\$HOME" "東京"
+            """;
+        Assert.Contains($"\nExec={executable} {encoded}\n", original, StringComparison.Ordinal);
+        Assert.True(fixture.Set(1, initial));
+        Assert.Equal(original, File.ReadAllText(fixture.Entry));
+
+        Assert.True(fixture.Set(-1, "--next"));
+        Assert.Equal(original, File.ReadAllText(fixture.Entry));
+        Assert.True(fixture.Set(1, "--next"));
+        var replaced = File.ReadAllText(fixture.Entry);
+        Assert.Contains($"\nExec={executable} \"--next\"\n", replaced, StringComparison.Ordinal);
+        Assert.DoesNotContain("--quiet", replaced, StringComparison.Ordinal);
+
+        Assert.True(fixture.Set(1));
+        Assert.Equal(legacy, File.ReadAllText(fixture.Entry));
+        Assert.True(fixture.Set(1, "--next"));
+        Assert.False(fixture.Set(0));
+        Assert.False(File.Exists(fixture.Entry));
+    }
+
+    /// <summary>Entries with edited argument text resist both replacement and removal.</summary>
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public void PreservesEditedArgumentEntries()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        Assert.True(fixture.Set(1, "--original"));
+        var tampered = File.ReadAllText(fixture.Entry).Replace("--original", "--edited", StringComparison.Ordinal);
+        File.WriteAllText(fixture.Entry, tampered);
+        Assert.Throws<InvalidOperationException>(() => fixture.Set(-1, "--edited"));
+        Assert.Throws<InvalidOperationException>(() => fixture.Set(1, "--edited"));
+        Assert.Throws<InvalidOperationException>(() => fixture.Set(0));
+        Assert.Equal(tampered, File.ReadAllText(fixture.Entry));
+    }
+
     [SupportedOSPlatform("linux")]
     private sealed class Fixture : IDisposable
     {
@@ -90,6 +141,7 @@ public sealed class LinuxStartupTests
         internal string Entry => Path.Combine(Autostart, $"Sharpite-{SharpiteApp.StorageKey(AppId)}.desktop");
 
         internal bool Set(int mode) => LinuxStartup.Set(Autostart, AppId, "Startup Test", Executable, mode);
+        internal bool Set(int mode, params string[] arguments) => LinuxStartup.Set(Autostart, AppId, "Startup Test", Executable, mode, arguments);
         public void Dispose() => root.Delete(true);
     }
 }

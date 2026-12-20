@@ -100,6 +100,21 @@ public sealed class FeatureTests
         Assert.Throws<ArgumentException>(() => SharpiteApp.CreateBuilder().Identity("../x", "bad"));
     }
 
+    /// <summary>Startup arguments are separately configured and copied.</summary>
+    [Fact]
+    public void StartupArgumentsDoNotInheritTheCurrentLaunch()
+    {
+        var builder = SharpiteApp.CreateBuilder(["--open", "current.txt"]);
+        Assert.Empty(builder.StartupArguments);
+        string[] configured = ["--background", "", "two words", "café"];
+        builder.WithStartupArguments(configured);
+        configured[0] = "--modified";
+        Assert.Equal(["--background", "", "two words", "café"], builder.StartupArguments);
+        Assert.Equal(["--open", "current.txt"], builder.Arguments);
+        Assert.Throws<ArgumentException>(() => builder.WithStartupArguments("embedded\0nul"));
+        Assert.Throws<ArgumentException>(() => builder.WithStartupArguments("\uD800"));
+    }
+
     /// <summary>Every desktop method and event has an explicit local permission with no remote fallback.</summary>
     [Fact]
     public async Task GrantsCoverAllMethodsAndEvents()
