@@ -340,6 +340,12 @@ pwsh -File eng/test-razor-interop.ps1
 
 The test builds the app, runs the TypeScript and Svelte checks, opens a desktop window and exits automatically. It checks initial props, one callback per click, updates without replacing the child, removal, stale clicks and remounts in all six directions. Use `dotnet run --project samples/Sharpite.RazorInteropDemo -- --smoke` to run the same interactions through Vite. With a matching Chromium bundle already built, use `pwsh -File eng/test-razor-interop.ps1 -Chromium`.
 
+## Typed desktop arguments qualification
+
+Run `pwsh -NoProfile -File eng/test-desktop-app-arguments.ps1 -Desktop` from a graphical session with the desktop adapter built. The fixture compiles the documented recipe and checks the generated signature, help, version, range and type validation, and response-file rejection. The desktop phase checks defaults and sends a second apphost launch with `show -z 125 -c`. The first window receives the typed subcommand and option values, and its ungranted attempt to read raw arguments returns `forbidden`. [Typed argument recipe](../src/content/reference/tooling.md#parse-desktop-application-arguments) · [Probe script](../../eng/test-desktop-app-arguments.ps1).
+
+The probe passed on Windows x64 with WebView2 and bundled Chromium in managed Release and Native AOT. To repeat both modes and engines, run with `-Desktop`, `-Desktop -Chromium`, `-Desktop -PublishAot` and `-Desktop -Chromium -PublishAot`. The Linux x64 run used a self-contained apphost cross-published from the same recipe and page. A shell harness ran all fixture assertions in WSL with WebKitGTK 2.52.6 and GTK 3.24.52. It passed on private Xvfb (X11) and on native Wayland with WSLg 1.0.79, using a private D-Bus session and app profile for each display. macOS still needs qualification.
+
 ## Desktop SQL qualification
 
 Run `pwsh -NoLogo -NoProfile -File eng/test-desktop-sql.ps1` from a desktop graphical session. Add `-Chromium` for the bundled engine, `-Aot` for Native AOT, or both. The script publishes a self-contained fixture using Microsoft.Data.Sqlite 11.0.1 and creates a fresh database under `artifacts/`. It runs base and upgrade phases through the generated frontend bindings. The managed phases verify rollback, refusal of edited history and refusal of an empty migration plan when the selected dialect has an existing journal. [SQL probe](../../eng/test-desktop-sql.ps1).
