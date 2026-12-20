@@ -152,6 +152,60 @@ A position has `latitude` and `longitude` in decimal degrees, horizontal `accura
 
 Grant `Watch` for features that need continuous updates in the foreground. Consume the async iterator with `for await`. Break out of the loop or call `await positions.return?.()` on the iterator when its UI closes. Backgrounding or retiring the page ends the watch. Start a new watch when the active page needs updates again. The bridge's 30-second stream inactivity limit still applies. [Stream lifetime](#stream-results).
 
+## Mobile biometrics
+
+Use the system authentication prompt from an Android `SharpiteActivity` or iOS `SharpiteViewController`. In `ConfigureSharpite`, register the grants your app needs and expose the service to its packaged local page. This example lets the page check availability and ask for biometric confirmation.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddBiometrics(builder, BiometricAccess.Check | BiometricAccess.Authenticate);
+    builder.Expose<IBiometrics>();
+}
+```
+
+| Grant | JavaScript call | Behavior |
+| --- | --- | --- |
+| `Check` | `checkStatus(allowDeviceCredential?)` | Checks whether the requested authentication policy can run without opening a prompt. |
+| `Authenticate` | `authenticate(reason, options?)` | Opens the system prompt and resolves when the OS accepts authentication. |
+| `DeviceCredential` | `checkStatus(true)` or `authenticate(reason, { allowDeviceCredential: true })` | Allows the caller to include the OS PIN, pattern or passcode in the applicable policy. The corresponding check or authenticate grant is also required. |
+
+`checkStatus()` returns `isAvailable`, `kind` and `code`. The kind is `none`, `fingerprint`, `face`, `iris`, `multiple`, or `unknown`. Treat it as device information when choosing UI text. The status code is `ready`, `unavailable`, `notEnrolled`, `lockedOut`, or `passcodeNotSet`.
+
+Call `authenticate()` from a user action and supply a localized reason that describes the action. The default policy requests biometrics. Add the separate credential grant and pass `allowDeviceCredential: true` if your app accepts the device credential. A successful call confirms local authentication under the selected policy. The OS handles biometric templates and device credentials. If confirmation must protect an operation, call `IBiometrics.AuthenticateAsync` from the C# handler for that operation and act on its result there. Use your existing sign-in flow for server identity. [Android biometric authentication](https://developer.android.com/identity/sign-in/biometric-auth) · [Apple local authentication](https://developer.apple.com/documentation/LocalAuthentication/logging-a-user-into-your-app-with-face-id-or-touch-id).
+
+```ts
+import { biometrics } from '/sharpite/bindings.js';
+
+async function confirmOpeningNotes() {
+  const status = await biometrics.checkStatus();
+  if (!status.isAvailable) return false;
+  await biometrics.authenticate('Confirm opening the private notes.');
+  return true;
+}
+```
+
+The system controls which prompt labels are displayed. Use `cancelTitle` to supply a localized cancellation label on iOS or in an Android biometric-only prompt. On Android, `title` and `subtitle` set the heading and subtitle. The reason is displayed as the description when a title is supplied. On API 29 and later, `confirmationRequired` defaults to `true` and is a hint to the OS for biometric confirmation. The reason and any supplied label must contain non-whitespace text and be at most 240 UTF-16 code units. [Android prompt options](https://developer.android.com/reference/android/hardware/biometrics/BiometricPrompt.Builder) · [Apple prompt options](https://developer.apple.com/documentation/localauthentication/lacontext).
+
+The [declared error](#handle-a-declared-error) code is `biometrics_denied` for a missing Sharpite grant, `biometrics_unavailable` when the required system policy or host is unavailable, `biometrics_canceled` when a prompt is canceled, `biometrics_failed` when the system ends authentication with a failure, or `biometrics_busy` if a prompt is already in progress. The generated call's usual 30-second deadline applies to authentication.
+
+### Configure the system prompt
+
+On Android, declare `USE_BIOMETRIC` in the app manifest. Android chooses the sensor and presents the authentication UI through `BiometricPrompt` on API 28 and later. Status checks use `BiometricManager` on API 29 and later. To check fingerprint status on API 28, also declare `USE_FINGERPRINT` with `android:maxSdkVersion="28"`. On that version the platform prompt can be available even when a status check reports `unavailable`. Device credentials require API 29 or later. [Android biometric permission and prompt](https://developer.android.com/reference/android/hardware/biometrics/BiometricPrompt) · [Android biometric status](https://developer.android.com/reference/android/hardware/biometrics/BiometricManager).
+
+```xml
+<uses-permission android:name="android.permission.USE_BIOMETRIC" />
+<!-- Optional for fingerprint status on API 28 -->
+<uses-permission android:name="android.permission.USE_FINGERPRINT" android:maxSdkVersion="28" />
+```
+
+On iOS, supply `NSFaceIDUsageDescription` in the app's `Info.plist` if the device reports Face ID. The description is required even with credential fallback, since iOS can try Face ID first. The default LocalAuthentication policy hides credential fallback. Set `allowDeviceCredential: true` to let the OS offer its passcode. [Face ID usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) · [LocalAuthentication policies](https://developer.apple.com/documentation/localauthentication/lapolicy).
+
+```xml
+<key>NSFaceIDUsageDescription</key>
+<string>Use Face ID to confirm opening your private notes.</string>
+```
+
 ## Android deep links
 
 Declare an Android intent filter for each custom scheme or web origin your activity accepts. The Sharpite URL policy checks each incoming `ACTION_VIEW` intent, including explicit launches. A single-activity app can use `LaunchMode.SingleTop` so Android delivers later links to the existing activity when it is on top of its task. [Android deep-link delivery](https://developer.android.com/guide/navigation/design/deep-link#handle-deep-links).

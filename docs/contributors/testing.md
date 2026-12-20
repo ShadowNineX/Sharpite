@@ -107,6 +107,30 @@ The signed Android Release APK passed on an Android 17 API 37 x86_64 emulator wi
 
 The iOS adapter, view controller and sample compiled in the managed reference probe using Microsoft.iOS 27.2. The probe also generated the watch binding. Permission prompts, simulated fix delivery, and background or scene teardown on iOS still need a native Apple test run.
 
+## Mobile biometric qualification
+
+Build the [Android demo](#android-webview-qualification) or [iOS demo](#ios-webview-qualification) and install it on a disposable emulator or simulator. In **Local authentication**, use **Check biometrics** before and after enrolling a simulated biometric. Press **Authenticate** to verify the matching and nonmatching paths through the OS prompt. A successful call displays **Authentication confirmed.** Record the platform release, device or simulator, available modality and authentication policy.
+
+On Android, enroll a test fingerprint in system settings. Feed the enrolled fingerprint ID to `adb -s <emulator> emu finger touch <id>` and release it with `adb -s <emulator> emu finger remove`. During app authentication, try a separate synthetic ID before supplying the enrolled ID. A failed match within the prompt should leave the OS in control of further attempts. Select **Allow device credentials** to test a separate call using a disposable emulator PIN. [Android emulator fingerprint simulation](https://developer.android.com/studio/run/emulator-console#finger).
+
+After enrolling a synthetic fingerprint, run the fixture against a standalone demo APK and a disposable emulator with English system labels. Pass the same fingerprint ID used at enrollment. The fixture checks ready status, cancellation in the system dialog and successful authentication with that fingerprint. Use `-AdbServerPort` if your ADB server uses a custom port. [Android biometric fixture](../../eng/test-android-biometrics.ps1).
+
+```powershell
+pwsh ./eng/test-android-biometrics.ps1 -AndroidSdk $env:ANDROID_HOME `
+  -Apk /path/to/org.sharpite.androiddemo-Signed.apk -Serial emulator-5554 `
+  -ExpectedAvd MyTestAvd -FingerprintId 1
+```
+
+Run the same command with `-WithoutEnrollment` in place of `-FingerprintId 1` on an emulator without enrolled biometrics. The signed Release APK passed both fixture modes on Android 17 API 37 x86_64 with System WebView 145.0.7632.218. Without enrollment, the app reported `notEnrolled` with fingerprint hardware and rejected authentication. With a confirmed synthetic enrollment, it reported `ready`, handled cancellation from the native dialog and authenticated the enrolled fingerprint on a new prompt. Device credential fallback still needs a native check.
+
+On iOS, use Simulator's Face ID or Touch ID controls to change enrollment and simulate matching and nonmatching authentication. Check the first Face ID request with the sample usage description. Repeat device-credential authentication on a target that supports a test passcode. [Apple Simulator authentication controls](https://developer.apple.com/library/archive/documentation/IDEs/Conceptual/simulator_help_topics/Chapter/Chapter.html).
+
+Cancel the prompt and check that authentication rejects without unlocking the feature. For the busy check, use a probe that starts two calls from one user action before the native prompt takes focus. Keep the first prompt open and verify that the other call reports `biometrics_busy`. Repeat prompt cleanup when the app backgrounds, the document retires or the native host is destroyed. Verify that a new prompt works after the active host returns. In a separate build, remove each Sharpite grant in turn and check that requests for the excluded operation reject. [Mobile biometric grants](../src/content/frontend/bindings.md#mobile-biometrics).
+
+Qualify API 28 fingerprint status with the [legacy Android permission](../src/content/frontend/bindings.md#configure-the-system-prompt), then repeat without it to verify the unavailable status. On Android 10, check returning from the system credential screen and going Home during the handoff. The Android 17 emulator exercises the newer framework prompt.
+
+The iOS adapter, view controller and demo compiled in the managed reference probe using Microsoft.iOS 27.2. The probe generated both biometric methods, verified their TypeScript options and declared errors, and checked that the sample UI and script were packaged. The system prompts and their lifecycle still need a native Apple test run.
+
 ## Reproduce a bridge failure
 
 The xUnit and Vitest suites run bounded fuzz tests with fixed seeds `173` and `6219`. They need no live app or network service. Run these commands from the repository root after the first build.
