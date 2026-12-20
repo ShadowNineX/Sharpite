@@ -327,7 +327,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `FileDrops` | `files.acceptsDrops()`, `files.onDropped(fn)` | Enable `w.AcceptFileDrops()` and subscribe to `window.FileDropped`. Each event contains one absolute path. Validate files before use. |
 | `Activation` | `activation.getInitialArguments()`, `getInitialDeepLinks()`, `onActivated(fn)`, `onDeepLink(fn)` | [Single instance and protocol registration](activation.md). Arguments may contain sensitive data. |
 | `Menus` | `menus.popup(items)`, `menus.onSelected(fn)` | `window.ShowContextMenuAsync(menu => …)`. A submenu has children. A selectable row has an ID. Cancellation emits no selection. |
-| `Shortcuts` | `shortcuts.register()`, `registerMany()`, `isRegistered()`, `list()`, `unregister()`, `unregisterMany()`, `unregisterAll()`, `onPressed(fn)` | See [Register global shortcuts](#register-global-shortcuts). |
+| `Shortcuts` | `shortcuts.register()`, `registerMany()`, `isRegistered()`, `list()`, `unregister()`, `unregisterMany()`, `unregisterAll()`, `onPressed(fn)`, `onReleased(fn)` | See [Register global shortcuts](#register-global-shortcuts). |
 | `Taskbar` | `taskbar.setProgress(percent, state?)`, `setIndeterminateProgress()`, `clearProgress()`, `setBadge(text)`, `flash(enabled)` | `window.SetProgressAsync`, `SetIndeterminateProgressAsync`, `ClearProgressAsync`, `SetBadgeAsync`, `FlashAsync`. Progress state can be normal, paused or error. Platform support varies. |
 | `AppActions` | `appActions.list()`, `getInitial()`, `setVisible(ids)`, `onInvoked(fn)` | Registered Windows Jump List and macOS Dock actions. See [application actions](activation.md#application-actions). |
 | `Settings` | `settings.read(key)`, `write(key, value)`, `remove(key)`, `clear()` | `app.Settings` stores app-local JSON values. Grant only to trusted pages that need access to all settings. |
@@ -355,23 +355,27 @@ Named profiles use an app ID and profile name. The unnamed profile keeps the eng
 
 Global shortcuts can fire when the app is in the background. Use `builder.GlobalShortcut(combo, action)` to register a managed shortcut at startup. At runtime, use `app.RegisterGlobalShortcutAsync` for one shortcut or `RegisterGlobalShortcutsAsync(accelerators, onPressed)` for several. The batch callback receives the accelerator that was pressed. Query those registrations with `IsGlobalShortcutRegisteredAsync` or `GetRegisteredGlobalShortcutsAsync`. Release managed shortcuts with `UnregisterGlobalShortcutAsync`, `UnregisterGlobalShortcutsAsync` or `UnregisterAllGlobalShortcutsAsync`.
 
-Grant `AllowDesktop(DesktopAccess.Shortcuts)` to a window with a trusted local page that needs its own shortcuts. Each document can register, inspect and remove its own shortcuts. Its registrations expire when the document retires. `list()` and callbacks preserve the spelling supplied at registration. `unregisterMany()` and `unregisterAll()` return the number of shortcuts released.
+Pass a release callback as the third argument to `builder.GlobalShortcut(accelerator, pressed, released)`, `app.RegisterGlobalShortcutAsync(accelerator, pressed, released)` or `app.RegisterGlobalShortcutsAsync(accelerators, pressed, released)`. Both batch callbacks receive the original accelerator string. Unregistering the shortcut or stopping the app ends delivery for that registration.
+
+Grant `AllowDesktop(DesktopAccess.Shortcuts)` to a window with a trusted local page that needs its own shortcuts. Each document can register, inspect and remove its shortcuts and receive their press and release events. Its registrations and event delivery end when the document retires. `list()`, `onPressed(fn)` and `onReleased(fn)` use the accelerator spelling supplied at registration. `unregisterMany()` and `unregisterAll()` return the number of shortcuts removed.
 
 ```ts
 const accelerators = ['Ctrl+Alt+Shift+F8', 'Ctrl+Alt+Shift+F9'];
 await desktop.shortcuts.registerMany(accelerators);
-const stop = desktop.shortcuts.onPressed(combo => console.log(combo));
+const stopPress = desktop.shortcuts.onPressed(combo => console.log('Pressed', combo));
+const stopRelease = desktop.shortcuts.onReleased(combo => console.log('Released', combo));
 console.log(await desktop.shortcuts.list());
 // When the feature closes:
-stop();
+stopPress();
+stopRelease();
 await desktop.shortcuts.unregisterMany(accelerators);
 ```
 
-The host allows up to 128 active shortcuts. Batches validate accelerator strings before making native calls. A registration batch checks for duplicate combinations and attempts to release all entries it added if a native registration fails. If the OS refuses a rollback, the affected entry remains visible to its owner. Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or a supported function key. Letters and digits require a modifier. Shortcuts report presses. The OS may reserve combinations or reject a key that is already in use.
+The host allows up to 128 active shortcuts. Batches validate accelerator strings before making native calls. A registration batch checks for duplicate combinations and attempts to release all entries it added if a native registration fails. If the OS refuses a rollback, the affected entry remains visible to its owner. Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or a supported function key. Letters and digits require a modifier. The OS may reserve combinations or reject a key that is already in use.
 
-- Windows 10 and later use system hotkeys through Win32. Windows logo key combinations can be reserved by the OS. [Windows global shortcuts](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
-- Linux uses the active keyboard map on native X11 at registration. `Alt` and `Super` must each map to an unambiguous X11 modifier when used. Release and re-register shortcuts after changing the keyboard map. Native Wayland and XWayland report the operation as unavailable. The Wayland portal uses a compositor-approved binding session. [XDG Global Shortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
-- macOS uses Carbon hotkeys. `Super` or `Cmd` maps to Command and `Alt` maps to Option. The adapter resolves letters using the active keyboard layout at registration, with ANSI key positions as a fallback. Digits use the physical number row and function keys range from F1 through F20. Existing hotkeys keep their physical key when the layout changes. The system can share a hotkey with another app.
+- Windows 10 and later use Win32 hotkey messages for presses and sample the trigger key while it is active to detect releases. Sampling runs on the event loop, so delivery can be delayed. A release followed by another press of the same trigger key in a different chord can fall between samples. Windows can report an up state when the input desktop is inaccessible. Session lock and disconnect notifications discard pending releases. Windows logo key combinations can be reserved by the OS. [Windows global shortcuts](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) · [Win32 key state](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate).
+- Linux uses the active keyboard map on native X11 at registration. Releasing the trigger key ends the shortcut even if the modifiers go up first. Holding the trigger through autorepeat produces one press and release pair. `Alt` and `Super` must each map to an unambiguous X11 modifier when used. Release and re-register shortcuts after changing the keyboard map. Native Wayland and XWayland report the operation as unavailable. The Wayland portal uses a compositor-approved binding session. [XKB autorepeat](https://xorg.freedesktop.org/releases/current/doc/libX11/XKB/xkblib.html) · [XDG Global Shortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
+- macOS uses the press and release events from Carbon hotkeys. `Super` or `Cmd` maps to Command and `Alt` maps to Option. The adapter resolves letters using the active keyboard layout at registration, with ANSI key positions as a fallback. Digits use the physical number row and function keys range from F1 through F20. Existing hotkeys keep their physical key when the layout changes. The system can share a hotkey with another app.
 
 ### Start when the user signs in
 
