@@ -362,6 +362,8 @@ The expanded batch probe passed in managed Release on Windows x64 with WebView2 
 
 After adding release callbacks, both managed Release engines passed the same registration and cleanup checks with `-SkipInput`. All eight focused tests passed. They exercised collisions and removal through User32 on a message-only window, and checked release ordering, timer lifecycle, independent registrations, repeat, reentrant replacement, suspension, removal and timer failure with controlled key state. Windows declined the probe's foreground request for the keyboard run. Native keyboard-to-release-callback delivery remains pending on Windows.
 
+After the Wayland portal changes, Windows x64 WebView2 passed `eng/test-global-shortcuts.ps1 -SkipInput` again.
+
 ## Linux global shortcut qualification
 
 Run `sh eng/test-linux-x11-hotkeys.sh` with the Linux adapter build dependencies, Xvfb with XTEST and the `xtst` development headers and library. The probe builds the native adapter, starts its own Xvfb display and puts a separate X11 client in focus. [X11 shortcut probe](../../eng/test-linux-x11-hotkeys.sh) · [Sharpite shortcut API](../src/content/desktop/desktop-api.md#register-global-shortcuts).
@@ -374,7 +376,28 @@ A published self-contained Linux x64 WebKitGTK app also passed in the isolated X
 
 A second self-contained Linux x64 WebKitGTK run in network-isolated Xvfb verified one ordered press and release pair with the original spelling, including a 650 ms hold without an early or duplicate event. A subscribed peer received neither event, and unregistering while held suppressed the later release. The app-owned startup chord delivered its two managed callbacks in order, and neither reached the page.
 
-On WSLg, the native Wayland GTK probe ran at scale 2 with `DISPLAY` unset. X11 shortcut registration returned unavailable, and the painting, input, decorations and tray fallback checks passed. Live XWayland rejection, a full Chromium frontend and a physical X11 desktop remain pending. [Native Wayland probe](../../tests/native/wayland.c).
+On WSLg, the native Wayland GTK probe ran at scale 2 with `DISPLAY` unset. Direct X11 shortcut registration returned unavailable, and the painting, input, decorations and tray fallback checks passed. A full Chromium frontend and a physical X11 desktop remain pending. [Native Wayland probe](../../tests/native/wayland.c).
+
+## Wayland global shortcut qualification
+
+Run `sh eng/test-linux-portal-hotkeys.sh` with the Linux adapter development dependencies, GIO, D-Bus tools and Xvfb. It starts a private session bus and a test portal, creates an isolated `.desktop` entry and selects the Wayland portal route while GTK runs on Xvfb. The test service can return controlled approval, denial and lifecycle signals. [Portal fixture](../../eng/test-linux-portal-hotkeys.sh).
+
+To also exercise the generated frontend bindings, use the .NET SDK and the repository's web build prerequisites to publish the probe. Pass its Linux apphost to the same script.
+
+```sh
+dotnet publish native/linux/tests/PortalShortcutProbe/PortalShortcutProbe.csproj -c Release -r linux-x64 --self-contained -o artifacts/portal-shortcut-probe
+sh eng/test-linux-portal-hotkeys.sh artifacts/portal-shortcut-probe/PortalShortcutProbe
+```
+
+On Ubuntu 26.04.1 WSL x64 with runtime `22f00d4`, the native fixture passed against the test portal with and without host Registry support. It verified registration on the same connection as Registry, early portal responses, denial or a reply without the requested binding, press and release filtering, cancellation of requests and sessions, revocation and connection-loss cleanup. The Linux native X11 tests also passed with the updated adapter in both GTK container modes, including X11 fallback rejection for a Wayland session.
+
+A generated Linux x64 WebKitGTK app passed against the same isolated service. Pending registrations stayed out of lookup and enumeration. `AbortSignal` closed the request and its session, and a denied batch rolled back its earlier binding. An approved shortcut appeared in the owner's list and delivered press and release callbacks, and revocation removed it from the list. The probe also verified that a press during batch approval and its later release stayed hidden, a subsequent press and release both arrived, and bulk removal closed both sessions. The service supplied the portal events in these tests.
+
+On a desktop with a Global Shortcuts portal provider, launch a disposable app from a matching installed `.desktop` entry. Approve a shortcut, choose a different trigger in the portal if offered and keep another app in focus while pressing and releasing that trigger. Check that the owning page receives the requested accelerator string and a peer page receives no events. Then cancel or deny a second binding and confirm the owner sees the failure. Remove an accepted shortcut and verify any other registered shortcut still fires. Reload the page during approval and verify the retired document gets no registration or callback. [Sharpite Wayland shortcuts](../src/content/desktop/desktop-api.md#approve-global-shortcuts-on-wayland) · [XDG portal protocol](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
+
+The Ubuntu 26.04.1 WSLg environment has xdg-desktop-portal 1.21.1 and the GTK provider 1.15.3. The installed GTK provider advertises other desktop portals and lacks `GlobalShortcuts`. A compositor-backed approval and key delivery run requires a desktop with a provider for that interface.
+
+Verify two accepted shortcuts can stay active together on Plasma and GNOME, then remove one and check the other still fires. KDE uses one KGlobalAccel component per app ID. A session loads that component's actions and removes loaded actions omitted from its requested set. GNOME creates sessions by handle, stores choices by app ID and looks up a single session for settings-driven rebinds. Concurrent sessions, selective removal and saved remappings remain unqualified on both desktops. [KDE session and action handling](https://github.com/KDE/xdg-desktop-portal-kde/blob/master/src/globalshortcuts.cpp) · [KDE component identity](https://github.com/KDE/xdg-desktop-portal-kde/blob/master/src/globalshortcuts.h) · [GNOME portal backend](https://github.com/GNOME/xdg-desktop-portal-gnome/blob/main/src/globalshortcuts.c) · [GNOME shortcut settings](https://github.com/GNOME/gnome-control-center/blob/main/panels/keyboard/cc-keyboard-manager.c).
 
 ## macOS global shortcut qualification
 
