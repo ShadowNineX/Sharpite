@@ -105,7 +105,33 @@ In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<i
 
 Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
 
-Ship the completed publish, including external frontend assets, sidecars and any bundled browser files. For a System app, make the [installed WebView2 runtime](../getting-started/development.md#desktop-requirements) available on target machines or [bundle a Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime). Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+Ship the completed publish, including external frontend assets, sidecars and any bundled browser files. For a System app, provision Evergreen WebView2 with the installer option below, make it available on target machines separately, or [bundle a Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime). Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+
+#### Include the Evergreen WebView2 installer
+
+For a Windows System app that uses Evergreen WebView2, add a `webView2` object to the shared NSIS and MSI manifest. Both modes embed a Microsoft setup executable you supply at package build time.
+
+| `mode` | Microsoft executable to supply | Network access on the install machine |
+| --- | --- | --- |
+| `embeddedBootstrapper` | **Evergreen Bootstrapper**. Microsoft selects the runtime architecture when setup runs. | Microsoft download access when Evergreen is missing. |
+| `offlineInstaller` | **Evergreen Standalone Installer** for your app architecture, x64 or ARM64. | The embedded installer contains the runtime for offline setup. |
+| `skip` | No executable. Omitting `webView2` or setting it to `null` has the same effect. | Provision Evergreen separately if your app uses it. |
+
+Download from Microsoft and verify the executable's Authenticode signature and publisher through your release process. Keep the prerequisite `.exe` outside the publish directory passed to `--input`. Use `(Get-FileHash -LiteralPath 'prerequisites/MicrosoftEdgeWebView2RuntimeInstallerX64.exe' -Algorithm SHA256).Hash` to get the digest of the verified file. Put the 64 hexadecimal digits in `sha256` and use an absolute `installer` path or one relative to the manifest. The bundler validates the executable format and verifies the staged bytes against the digest. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature) · [Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
+
+```json
+{
+  "webView2": {
+    "mode": "offlineInstaller",
+    "installer": "prerequisites/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "sha256": "<64 hexadecimal digits from the verified file>"
+  }
+}
+```
+
+During install or upgrade, setup reads the Evergreen `pv` registration to decide whether to run the prerequisite. A `currentUser` setup checks the machine and current user's registrations. A `perMachine` setup checks the machine registration. When necessary, setup runs the embedded Microsoft installer with `/silent /install` before installing the new app files. Microsoft chooses the runtime installation scope based on the process's elevation. The embedded executable serves as a temporary prerequisite, and app removal leaves the shared runtime installed. [Microsoft Evergreen detection and deployment](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#deploying-the-evergreen-webview2-runtime).
+
+Both installer formats treat any nonzero prerequisite exit code as a setup failure. NSIS also checks for Evergreen again after a successful exit. MSI runs the prerequisite for a fresh installation or major upgrade and skips it during same-product repair and removal. [MSI executable action return codes](https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-type-2).
 
 ### Package for Windows with MSIX
 
