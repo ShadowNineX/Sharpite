@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Storage.FileSystem;
@@ -17,6 +20,8 @@ namespace Sharpite;
 // The shell uses unmanaged COM pointers. Each acquired interface is released on its owning STA.
 internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
 {
+    private const string StartupMarkerPrefix = "Sharpite Startup v1 ";
+
     internal static void OpenUrl(string url)
     {
         if (!OpenDefault(url)) throw new InvalidOperationException("Could not open the default browser.");
@@ -102,33 +107,26 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
         finally { Marshal.FreeCoTaskMem((nint)path.Value); }
     }
 
-    // Called on the desktop STA. Never adopt a shortcut with arguments or a different target.
-    internal static bool Startup(string path, string target, int mode)
+    internal static bool Startup(string path, string target, int mode) => Startup(path, target, mode, []);
+
+    // Called on the desktop STA. Preserve shortcuts created before argument support and
+    // validate the target and saved command before editing or removing newer links.
+    internal static bool Startup(string path, string target, int mode, IReadOnlyList<string> arguments)
     {
         if (!Path.IsPathFullyQualified(path) || !Path.IsPathFullyQualified(target) || mode is < -1 or > 1)
             throw new ArgumentException("Expected an absolute shortcut path, executable path and valid startup mode.");
+        var command = mode == 1 ? StartupCommandLine(arguments) : "";
+        if (command.Length + target.Length + 4 > 32767)
+            throw new ArgumentException("The startup command exceeds the Windows command-line limit.", nameof(arguments));
         try
         {
             ShellLink.CreateInstance(out IShellLinkW* link).ThrowOnFailure();
             try
             {
-                if (CheckExisting(link, path, target, remove: mode == 0)) return mode != 0;
+                if (CheckExisting(link, path, target, command, mode)) return mode != 0;
                 if (mode != 1) return false;
-
-                link->QueryInterface(out IPersistFile* file).ThrowOnFailure();
-                try
-                {
-                    link->SetPath(target);
-                    var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-                    try
-                    {
-                        file->Save(temporary, true);
-                        File.Move(temporary, path);
-                    }
-                    finally { File.Delete(temporary); }
-                    return true;
-                }
-                finally { file->Release(); }
+                PublishStartup(path, target, command);
+                return true;
             }
             finally { link->Release(); }
         }
@@ -138,11 +136,32 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
         }
     }
 
-    // Validate and remove through one locked handle. A rename or reparse point cannot
-    // redirect deletion to a different file between the ownership check and removal.
-    private static bool CheckExisting(IShellLinkW* link, string path, string target, bool remove)
+    internal static string StartupCommandLine(IReadOnlyList<string> arguments)
     {
-        var access = FILE_ACCESS_RIGHTS.FILE_GENERIC_READ | (remove ? FILE_ACCESS_RIGHTS.DELETE : 0);
+        var command = new StringBuilder();
+        foreach (var argument in arguments)
+        {
+            if (command.Length > 0) command.Append(' ');
+            command.Append('"');
+            var backslashes = 0;
+            foreach (var c in argument)
+            {
+                if (c == '\\') backslashes++;
+                else
+                {
+                    command.Append('\\', c == '"' ? backslashes * 2 + 1 : backslashes).Append(c);
+                    backslashes = 0;
+                }
+            }
+            command.Append('\\', backslashes * 2).Append('"');
+        }
+        return command.ToString();
+    }
+
+    // Validate and remove or rename through the same locked handle.
+    private static bool CheckExisting(IShellLinkW* link, string path, string target, string command, int mode)
+    {
+        var access = FILE_ACCESS_RIGHTS.FILE_GENERIC_READ | (mode >= 0 ? FILE_ACCESS_RIGHTS.DELETE : 0);
         using var handle = PInvoke.CreateFile(path, (uint)access, FILE_SHARE_MODE.FILE_SHARE_READ, null,
             FILE_CREATION_DISPOSITION.OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT, null);
         if (handle.IsInvalid)
@@ -168,18 +187,14 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
             finally { persisted->Release(); }
         }
         finally { stream->Release(); }
-        ValidateTarget(link, target);
-        if (remove)
-        {
-            FILE_DISPOSITION_INFO disposition = new() { DeleteFile = true };
-            if (!PInvoke.SetFileInformationByHandle(handle, FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfo,
-                MemoryMarshal.AsBytes(new ReadOnlySpan<FILE_DISPOSITION_INFO>(in disposition))))
-                throw new InvalidOperationException("Cannot remove the startup shortcut.");
-        }
+        var previous = ReadOwnedStartupCommand(link, target);
+        if (mode == 0) DeleteStartupLink(handle);
+        else if (mode == 1 && !string.Equals(command, previous, StringComparison.Ordinal))
+            PublishStartup(path, target, command, handle);
         return true;
     }
 
-    private static void ValidateTarget(IShellLinkW* link, string target)
+    private static string ReadOwnedStartupCommand(IShellLinkW* link, string target)
     {
         Span<char> buffer = new char[32768];
         fixed (char* path = buffer)
@@ -189,7 +204,97 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
             throw new InvalidOperationException("The startup shortcut belongs to another installation.");
         buffer.Clear();
         link->GetArguments(buffer);
-        if (buffer[0] != '\0') throw new InvalidOperationException("The startup shortcut has unexpected arguments.");
+        length = buffer.IndexOf('\0');
+        if (length < 0) throw new InvalidOperationException("The startup shortcut argument list is too long.");
+        var command = new string(buffer[..length]);
+
+        buffer.Clear();
+        fixed (char* description = buffer)
+            link->GetDescription(description, buffer.Length);
+        length = buffer.IndexOf('\0');
+        if (length >= 0 && command.Length == 0 &&
+            !buffer[..length].StartsWith(StartupMarkerPrefix, StringComparison.Ordinal))
+            return command;
+        if (length < 0 || !buffer[..length].SequenceEqual(StartupMarker(command).AsSpan()))
+            throw new InvalidOperationException("The startup shortcut has unexpected arguments.");
+        return command;
+    }
+
+    private static string StartupMarker(string command) =>
+        StartupMarkerPrefix + Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(command)));
+
+    private static void PublishStartup(string path, string target, string command, SafeFileHandle? existing = null)
+    {
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            ShellLink.CreateInstance(out IShellLinkW* link).ThrowOnFailure();
+            try
+            {
+                link->SetPath(target);
+                if (command.Length > 0)
+                {
+                    link->SetArguments(command);
+                    link->SetDescription(StartupMarker(command));
+                }
+                link->QueryInterface(out IPersistFile* file).ThrowOnFailure();
+                try { file->Save(temporary, true); }
+                finally { file->Release(); }
+            }
+            finally { link->Release(); }
+
+            if (existing is null)
+            {
+                File.Move(temporary, path);
+                return;
+            }
+
+            // Move the verified entry out of the way without releasing its handle.
+            // Publish without overwrite, so a newly arrived foreign entry stays untouched.
+            RenameStartupLink(existing, $"{path}.{Guid.NewGuid():N}.previous");
+            try { File.Move(temporary, path); }
+            catch
+            {
+                RenameStartupLink(existing, path);
+                throw;
+            }
+            DeleteStartupLink(existing);
+        }
+        finally { File.Delete(temporary); }
+    }
+
+    private static void DeleteStartupLink(SafeFileHandle handle)
+    {
+        FILE_DISPOSITION_INFO disposition = new() { DeleteFile = true };
+        if (!PInvoke.SetFileInformationByHandle(handle, FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfo,
+            MemoryMarshal.AsBytes(new ReadOnlySpan<FILE_DISPOSITION_INFO>(in disposition))))
+            throw new IOException("Cannot remove the startup shortcut.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupLinkRename
+    {
+        internal int ReplaceIfExists;
+        internal nint RootDirectory;
+        internal uint FileNameLength;
+        internal ushort FileName;
+    }
+
+    private static void RenameStartupLink(SafeFileHandle handle, string path)
+    {
+        // FILE_RENAME_INFO ends in a variable-length UTF-16 filename.
+        var offset = (int)Marshal.OffsetOf<StartupLinkRename>(nameof(StartupLinkRename.FileName));
+        var bytes = new byte[offset + (path.Length + 1) * sizeof(char)];
+        fixed (byte* buffer = bytes)
+        {
+            var rename = (StartupLinkRename*)buffer;
+            rename->ReplaceIfExists = 0;
+            rename->RootDirectory = 0;
+            rename->FileNameLength = (uint)(path.Length * sizeof(char));
+            path.AsSpan().CopyTo(new Span<char>(&rename->FileName, path.Length));
+        }
+        if (!PInvoke.SetFileInformationByHandle(handle, FILE_INFO_BY_HANDLE_CLASS.FileRenameInfo, bytes))
+            throw new IOException("Cannot safely rename the verified startup shortcut.");
     }
 
     internal static void SetJumpList((string Id, string Title)[] actions)

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -9,22 +10,31 @@ namespace Sharpite;
 internal static partial class LinuxStartup
 {
     private const string Header = "[Desktop Entry]\nType=Application\nName=";
+    private const string DigestKey = "X-Sharpite-EntryDigest-v1=";
     private const int MaxEntrySize = 64 * 1024;
     private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     [SupportedOSPlatform("linux")]
     internal static bool Set(string appId, string name, string? executable, int mode) =>
-        Set(ConfigDirectory(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), appId, name, executable, mode);
+        Set(appId, name, executable, mode, []);
 
     [SupportedOSPlatform("linux")]
-    internal static bool Set(string directory, string appId, string name, string? executable, int mode)
+    internal static bool Set(string appId, string name, string? executable, int mode, IReadOnlyList<string> arguments) =>
+        Set(ConfigDirectory(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), appId, name, executable, mode, arguments);
+
+    [SupportedOSPlatform("linux")]
+    internal static bool Set(string directory, string appId, string name, string? executable, int mode) =>
+        Set(directory, appId, name, executable, mode, []);
+
+    [SupportedOSPlatform("linux")]
+    internal static bool Set(string directory, string appId, string name, string? executable, int mode, IReadOnlyList<string> arguments)
     {
         if (mode is < -1 or > 1) throw new ArgumentOutOfRangeException(nameof(mode));
-        var target = LaunchTarget(executable);
+        var target = QuoteExec(LaunchTarget(executable));
         var key = SharpiteApp.StorageKey(appId);
-        var tail = $"\nExec={QuoteExec(target)}\nTerminal=false\nX-Sharpite-Owner={key}\n";
+        var suffix = $"\nTerminal=false\nX-Sharpite-Owner={key}\n";
 
         try
         {
@@ -44,18 +54,22 @@ internal static partial class LinuxStartup
             // keeps all relative paths bound to that directory if it is renamed during an operation.
             Lock(directoryHandle);
             var path = $"/proc/self/fd/{directoryHandle.DangerousGetHandle().ToInt64()}/Sharpite-{key}.desktop";
-            if (OwnsEntry(path, tail, out var status))
+            var previous = ReadOwnedExec(path, target, suffix, out var status);
+            if (mode == 0 && previous is not null)
             {
-                if (mode != 0) return true;
-                if (!LinuxFiles.TryRead(path, out var current) || !current.SameContents(status))
-                    throw new IOException("The startup entry changed before removal.");
+                EnsureUnchanged(path, status);
                 File.Delete(path);
                 return false;
             }
-            if (mode != 1) return false;
+            if (mode != 1) return previous is not null;
+
+            var command = BuildExec(target, arguments);
+            if (string.Equals(previous, command, StringComparison.Ordinal)) return true;
 
             var display = string.IsNullOrWhiteSpace(name) ? appId : name;
-            Publish(path, Header + EscapeValue(display) + tail);
+            var entry = $"{Header}{EscapeValue(display)}\nExec={command}{suffix}";
+            if (arguments.Count != 0) entry += $"{DigestKey}{Digest(entry)}\n";
+            Publish(path, entry, previous is null ? null : status);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
@@ -79,10 +93,30 @@ internal static partial class LinuxStartup
         if (path.Any(c => c is < ' ' or > '~' or '=' or '%'))
             throw new PlatformNotSupportedException("The Linux startup executable path cannot be represented in a desktop entry.");
 
-        var token = new StringBuilder(path.Length + 2).Append('"');
-        foreach (var character in path)
+        return QuoteExecToken(path);
+    }
+
+    private static string BuildExec(string target, IReadOnlyList<string> arguments)
+    {
+        var command = new StringBuilder(target);
+        foreach (var argument in arguments)
+        {
+            if (argument.Length > MaxEntrySize || command.Length > MaxEntrySize)
+                throw new IOException("The startup entry is too large.");
+            if (argument.Any(character => char.IsControl(character) && character is not ('\n' or '\r' or '\t')))
+                throw new ArgumentException("The Linux startup argument contains an unsupported control character.", nameof(arguments));
+            command.Append(' ').Append(QuoteExecToken(argument));
+        }
+        return command.ToString();
+    }
+
+    private static string QuoteExecToken(string value)
+    {
+        var token = new StringBuilder(value.Length + 2).Append('"');
+        foreach (var character in value)
         {
             if (character is '"' or '`' or '$' or '\\') token.Append('\\');
+            if (character == '%') token.Append('%');
             token.Append(character);
         }
         return EscapeValue(token.Append('"').ToString());
@@ -129,10 +163,10 @@ internal static partial class LinuxStartup
     }
 
     [SupportedOSPlatform("linux")]
-    private static bool OwnsEntry(string path, string tail, out LinuxFileStatus status)
+    private static string? ReadOwnedExec(string path, string target, string suffix, out LinuxFileStatus status)
     {
         status = default;
-        if (!EntryExists(path)) return false;
+        if (!EntryExists(path)) return null;
         if (!LinuxFiles.TryRead(path, out status) || !status.IsRegular || status.Owner != LinuxFiles.EffectiveUser() ||
             (status.Permissions & OtherWriters) != 0)
             throw new IOException("The startup entry must be a private user-owned regular file.");
@@ -148,13 +182,40 @@ internal static partial class LinuxStartup
         var nameEnd = entry.IndexOf('\n', Math.Min(Header.Length, entry.Length));
         if (!entry.StartsWith(Header, StringComparison.Ordinal) || nameEnd <= Header.Length ||
             entry.AsSpan(Header.Length, nameEnd - Header.Length).ContainsAny('\r', '\0') ||
-            !entry.AsSpan(nameEnd).SequenceEqual(tail))
+            !entry.AsSpan(nameEnd).StartsWith("\nExec=", StringComparison.Ordinal))
             throw new IOException("The startup entry does not match this installation.");
-        return true;
+
+        var execStart = nameEnd + "\nExec=".Length;
+        var execEnd = entry.IndexOf('\n', execStart);
+        if (execEnd <= execStart || !entry.AsSpan(execEnd).StartsWith(suffix, StringComparison.Ordinal))
+            throw new IOException("The startup entry does not match this installation.");
+
+        var command = entry.AsSpan(execStart, execEnd - execStart);
+        var bodyEnd = execEnd + suffix.Length;
+        if (command.SequenceEqual(target) && bodyEnd == entry.Length) return target;
+
+        // The digest detects edits to a generated entry. Ownership also requires the same installed
+        // path, application key and private file, and never depends on the new argument list.
+        var digest = entry.AsSpan(bodyEnd);
+        if (command.Length <= target.Length || !command.StartsWith(target, StringComparison.Ordinal) ||
+            command[target.Length] != ' ' || digest.Length != DigestKey.Length + 65 ||
+            !digest.StartsWith(DigestKey, StringComparison.Ordinal) || digest[^1] != '\n' ||
+            !digest[DigestKey.Length..^1].SequenceEqual(Digest(entry[..bodyEnd])))
+            throw new IOException("The startup entry does not match this installation.");
+        return command.ToString();
+    }
+
+    private static string Digest(string entry) => Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(entry)));
+
+    [SupportedOSPlatform("linux")]
+    private static void EnsureUnchanged(string path, LinuxFileStatus expected)
+    {
+        if (!LinuxFiles.TryRead(path, out var current) || !current.SameContents(expected))
+            throw new IOException("The startup entry changed during access.");
     }
 
     [SupportedOSPlatform("linux")]
-    private static void Publish(string path, string entry)
+    private static void Publish(string path, string entry, LinuxFileStatus? previous)
     {
         var bytes = Utf8.GetBytes(entry);
         if (bytes.Length > MaxEntrySize) throw new IOException("The startup entry is too large.");
@@ -169,7 +230,8 @@ internal static partial class LinuxStartup
             {
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
-                File.Move(temporary, path);
+                if (previous is { } expected) EnsureUnchanged(path, expected);
+                File.Move(temporary, path, overwrite: previous.HasValue);
             }
             finally { File.Delete(temporary); }
         }

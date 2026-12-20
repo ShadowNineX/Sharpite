@@ -25,6 +25,7 @@ public sealed record AppError(string Source, string Message, string? WindowName 
 public sealed partial class SharpiteBuilder
 {
     internal string[] Arguments = [];
+    internal string[] StartupArguments { get; private set; } = [];
     internal string AppId = Assembly.GetEntryAssembly()?.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;
     internal string? DisplayName, AppVersion, IconPath;
     internal bool CaptureErrors;
@@ -43,6 +44,29 @@ public sealed partial class SharpiteBuilder
         DisplayName = DesktopInput.Text(name);
         AppVersion = version is null ? null : DesktopInput.Text(version);
         AppId = id;
+        return this;
+    }
+
+    /// <summary>Sets the fixed arguments for this app's desktop login startup entry.</summary>
+    /// <param name="arguments">Separate launch arguments in their original order.</param>
+    /// <returns>This builder.</returns>
+    /// <remarks>Enable startup separately to install or update the entry. Existing process arguments are never copied into it.</remarks>
+    public SharpiteBuilder WithStartupArguments(params string[] arguments)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        var copy = arguments.ToArray();
+        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        foreach (var argument in copy)
+        {
+            if (argument is null || argument.Contains('\0'))
+                throw new ArgumentException("Startup arguments must be nonnull strings without NUL characters.", nameof(arguments));
+            try { encoding.GetByteCount(argument); }
+            catch (EncoderFallbackException ex)
+            {
+                throw new ArgumentException("Startup arguments must contain well-formed Unicode.", nameof(arguments), ex);
+            }
+        }
+        StartupArguments = copy;
         return this;
     }
 
@@ -159,7 +183,8 @@ public sealed partial class SharpiteApp
     public Task<bool> IsStartupEnabledAsync() => OnUiAsync(() => Startup(-1));
 
     /// <summary>Enables or disables this installation's per-user desktop login startup entry.</summary>
-    /// <remarks>Use a stable Windows apphost, Linux apphost or AppImage. The entry launches without arguments.</remarks>
+    /// <remarks>Use a stable Windows apphost, Linux apphost or AppImage, or installed macOS app bundle.
+    /// The entry uses the arguments set by <see cref="SharpiteBuilder.WithStartupArguments"/>.</remarks>
     public Task<bool> SetStartupEnabledAsync(bool enabled) => OnUiAsync(() => Startup(enabled ? 1 : 0));
 
     internal bool Startup(int mode)
@@ -169,13 +194,19 @@ public sealed partial class SharpiteApp
             if (developmentRestart is not null || assets?.DevelopmentRoot is not null)
                 throw new PlatformNotSupportedException("Startup requires an installed Linux apphost or AppImage.");
             var executable = GetAppImageLaunch()?.Path ?? Environment.ProcessPath;
-            return LinuxStartup.Set(Info.Id, Info.Name, executable, mode);
+            return LinuxStartup.Set(Info.Id, Info.Name, executable, mode, builder.StartupArguments);
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            if (developmentRestart is not null || assets?.DevelopmentRoot is not null)
+                throw new PlatformNotSupportedException("Startup requires an installed macOS app bundle.");
+            return MacStartup.Set(Info.Id, Environment.ProcessPath, mode, builder.StartupArguments);
         }
         if (!OperatingSystem.IsWindowsVersionAtLeast(10) || Folder(Environment.SpecialFolder.Startup) is not { } folder ||
             Environment.ProcessPath is not { } target ||
             string.Equals(Path.GetFileName(target), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
             throw new PlatformNotSupportedException("Startup requires a Windows apphost.");
         var path = Path.Combine(folder, $"Sharpite-{StorageKey(Info.Id)}.lnk");
-        return WindowsShell.Startup(path, target, mode);
+        return WindowsShell.Startup(path, target, mode, builder.StartupArguments);
     }
 }
