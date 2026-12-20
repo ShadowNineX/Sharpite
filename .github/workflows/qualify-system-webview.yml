@@ -1,0 +1,158 @@
+name: Qualify additional system webview targets
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/qualify-system-webview.yml
+      - eng/test-rpm.sh
+      - eng/test-deb.sh
+      - eng/test-linux-file-association.sh
+      - eng/fetch-appimage-test-tools.sh
+      - eng/test-appimage.sh
+      - eng/test-macos-bundle.sh
+      - eng/test-positioner.ps1
+      - eng/test-clipboard.ps1
+      - eng/test-opener.ps1
+      - eng/test-logging.ps1
+      - eng/test-filesystem.ps1
+      - eng/test-asset-middleware.ps1
+      - eng/test-resource-schemes.ps1
+      - eng/test-opener-linux.sh
+      - tests/native/file-manager.c
+      - src/Sharpite/DesktopOpener.cs
+      - src/Sharpite/DesktopLogging.cs
+      - src/Sharpite/FileLogProvider.cs
+      - src/Sharpite/WebViewLogProvider.cs
+      - src/Sharpite/Window.Logging.cs
+      - src/Sharpite/FileRoot.cs
+      - src/Sharpite/FileRootWatcher.cs
+      - src/Sharpite/FileAssets.cs
+      - src/Sharpite/AssetMiddleware.cs
+      - src/Sharpite/ResourceSchemes.cs
+      - src/Sharpite/SharpiteApp.Assets.cs
+      - src/Sharpite/Window.Files.cs
+      - src/Sharpite/Window.cs
+      - src/Sharpite/SharpiteApp.NativeCallbacks.cs
+      - native/include/sharpite_file.h
+      - src/Sharpite/Window.Opener.cs
+      - native/macos/sharpite.m
+      - native/linux/sharpite.c
+      - src/Sharpite/WindowAnchor.cs
+      - src/Sharpite.Cli/RpmBundle.cs
+      - src/Sharpite.Cli/AppImageBundle.cs
+      - src/Sharpite.Cli/LinuxPackageFiles.cs
+      - src/Sharpite.Cli/FileAssociation.cs
+      - src/Sharpite/Activation.cs
+      - src/Sharpite.Cli/BundleFiles.cs
+      - src/Sharpite.Cli/MacBundle.cs
+      - src/Sharpite/MacMachO.cs
+      - src/Sharpite/MacUpdate*.cs
+      - src/Sharpite/MacBundleUpdate.cs
+      - src/Sharpite/SharpiteApp.cs
+      - src/Sharpite/SharpiteApp.MacUpdater.cs
+      - src/Sharpite/UpdateReadiness.cs
+      - tests/Sharpite.Tests/MacBundleUpdateTests.cs
+      - samples/Sharpite.Demo/packaging/macos/**
+      - samples/Sharpite.Demo/packaging/linux/appimage.json
+
+permissions:
+  contents: read
+
+jobs:
+  system-webview:
+    name: ${{ matrix.rid }} system webview
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            arch: arm64
+          - os: macos-15
+            rid: osx-arm64
+            arch: arm64
+          - os: macos-15-intel
+            rid: osx-x64
+            arch: x64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          architecture: ${{ matrix.arch }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install Linux webview and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
+      - name: Verify the build host and SDK target
+        shell: pwsh
+        env:
+          SHARPITE_EXPECTED_RID: ${{ matrix.rid }}
+        run: |
+          $hostRid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+          $sdkRid = dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:NETCoreSdkRuntimeIdentifier -nologo
+          if ($hostRid -ne $env:SHARPITE_EXPECTED_RID -or $sdkRid -ne $env:SHARPITE_EXPECTED_RID) {
+              throw "Expected $env:SHARPITE_EXPECTED_RID, got host $hostRid and SDK $sdkRid."
+          }
+      - name: Exercise WebKitGTK applications and local packages
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack
+          probe=$(pwsh -NoProfile -File ./eng/test-clipboard.ps1 | tail -n 1)
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' timeout -k 5s 90s "$probe" --disposable-clipboard
+      - name: Verify the ARM64 Debian and RPM packages
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+          SHARPITE_RPM_TEST_USE_SUDO: '1'
+        run: |
+          dotnet publish samples/Sharpite.Demo -c Release -r linux-arm64 --self-contained true -o artifacts/demo-linux
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            sh eng/test-deb.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            sh eng/test-rpm.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify the ARM64 AppImage
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          tools=$(sh eng/fetch-appimage-test-tools.sh artifacts/appimage-tools)
+          export PATH="$tools:$PATH"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            sh eng/test-appimage.sh artifacts/demo-linux "$tools/runtime-$(uname -m)" \
+              dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Exercise WKWebView applications and local packages
+        if: runner.os == 'macOS'
+        shell: pwsh
+        run: |
+          ./eng/build.ps1 -Test -Pack
+          . ./eng/smoke.ps1
+          $probe = ./eng/test-clipboard.ps1 | Select-Object -Last 1
+          Invoke-SharpiteSmoke $probe @('--disposable-clipboard')
+      - name: Verify the macOS app and disk image
+        if: runner.os == 'macOS'
+        env:
+          SHARPITE_EXPECTED_RID: ${{ matrix.rid }}
+        run: |
+          dotnet publish samples/Sharpite.Demo -c Release -r "$SHARPITE_EXPECTED_RID" --self-contained true -p:SharpiteAssetMode=External -o artifacts/demo-macos
+          sh eng/test-macos-bundle.sh artifacts/demo-macos dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll

@@ -1,0 +1,110 @@
+#Requires -Version 7.3
+param([switch] $Chromium)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+. "$PSScriptRoot/smoke.ps1"
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root ('artifacts/logging-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
+Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/LoggingProbe.csproj"
+Set-Content "$probe/Program.cs" @'
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Sharpite;
+using Sharpite.Samples;
+
+var id = Guid.NewGuid().ToString("N");
+var file = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".jsonl");
+var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.logging." + id, "Logging probe")
+    .ForwardLogsToWebViews(LogLevel.Trace).AddLogFile(file, LogLevel.Trace)
+    .CaptureFrontendErrors().MainWindow(w => w.Profile("logging").AllowDesktop(DesktopAccess.LogRead | DesktopAccess.LogWrite));
+builder.Logging.SetMinimumLevel(LogLevel.Trace);
+builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
+builder.Logging.AddFilter("Sharpite.Frontend", LogLevel.Information);
+if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
+var app = builder.Build();
+Probe.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("LoggingProbe.Backend");
+Environment.ExitCode = 1;
+using var smoke = new SmokeTest(TimeProvider.System, 25, error =>
+{
+    if (error is null) Environment.ExitCode = 0;
+    else Console.Error.WriteLine(error);
+    app.Quit();
+});
+Probe.Smoke = smoke;
+app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
+app.WindowReady += _ => smoke.Begin("the logging checks");
+try { app.Run(); }
+finally { app.Dispose(); }
+if (Environment.ExitCode != 0) return;
+Environment.ExitCode = 1;
+var entries = File.ReadLines(file).Select(line => JsonSerializer.Deserialize<JsonElement>(line, ProbeJson.Default.JsonElement)).ToArray();
+string Text(JsonElement entry) => entry.GetProperty("message").GetString()!;
+if (entries.Any(entry => Text(entry).StartsWith("Filtered", StringComparison.Ordinal)) ||
+    !entries.Any(entry => Text(entry) == "Backend after detach") ||
+    !entries.Any(entry => Text(entry) == "Frontend loaded {literal}" && entry.GetProperty("fields").GetProperty("project").GetString() == "sample"))
+    throw new InvalidOperationException("The persisted logs did not contain the expected records.");
+Console.WriteLine("OK: the local JSON Lines file contains frontend and host entries after shutdown");
+Console.WriteLine("PASS: frontend logging, filtering, structured metadata, live delivery, detach and local persistence");
+Environment.ExitCode = 0;
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(JsonElement))]
+internal partial class ProbeJson : System.Text.Json.Serialization.JsonSerializerContext;
+
+/// <summary>Emits fixture records and receives the browser's smoke test result.</summary>
+public static class Probe
+{
+    internal static ILogger Logger = null!;
+    internal static SmokeTest Smoke = null!;
+    /// <summary>Submits a record from a C# service.</summary>
+    [JsFunction] public static void Backend(bool attached) => Logger.LogWarning(new EventId(41, "BackendMarker"),
+        attached ? "Backend while attached" : "Backend after detach");
+    /// <summary>Reports a completed check.</summary>
+    [JsFunction] public static void Checkpoint(string message) => Console.WriteLine(message);
+    /// <summary>Completes the webview interaction.</summary>
+    [JsFunction] public static void Finish(string? error) { if (error is null) Smoke.Pass(); else Smoke.Fail(error); }
+}
+'@
+Set-Content "$probe/frontend/index.html" @'
+<!DOCTYPE html><html><body>Sharpite logging probe<script type="module">
+import {desktop, backend, checkpoint, finish} from './sharpite/bindings.js';
+const records = [];
+const off = desktop.log.onEntry(entry => records.push(entry));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+function verify(ok, reason) { if (!ok) throw new Error(reason); }
+async function find(message) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const record = records.find(entry => entry.message === message);
+    if (record) return record;
+    await wait(25);
+  }
+  throw new Error('Missing live log entry: ' + message);
+}
+try {
+  await backend(true);
+  const host = await find('Backend while attached');
+  verify(host.category === 'LoggingProbe.Backend' && host.level === 'warn' &&
+    host.eventId === 41 && host.eventName === 'BackendMarker' && !Number.isNaN(Date.parse(host.timestamp)), 'Invalid host log metadata.');
+  await desktop.log.debug('Filtered debug record');
+  await desktop.log.info('Frontend loaded {literal}', {file: 'main.ts', line: 42, keyValues: {project: 'sample'}});
+  const page = await find('Frontend loaded {literal}');
+  verify(page.category === 'Sharpite.Frontend' && page.level === 'info' && page.fields.Window === 'main' &&
+    page.fields.File === 'main.ts' && page.fields.Line === '42' && page.fields.project === 'sample', 'Invalid frontend metadata.');
+  verify(!records.some(entry => entry.message === 'Filtered debug record'), 'The host filter allowed a debug entry.');
+  off();
+  await backend(false);
+  await wait(100);
+  verify(!records.some(entry => entry.message === 'Backend after detach'), 'A detached listener received a record.');
+  await checkpoint('OK: .NET level filtering, structured frontend logging, host delivery and detach');
+  await finish(null);
+} catch (error) { off(); await finish(String(error)); }
+</script></body></html>
+'@
+
+$buildOptions = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+dotnet build "$probe/LoggingProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
+$suffix = if ($IsWindows) { '.exe' } else { '' }
+$options = @(if ($Chromium) { '--chromium' })
+Invoke-SharpiteSmoke "$probe/bin/Release/net11.0/LoggingProbe$suffix" $options

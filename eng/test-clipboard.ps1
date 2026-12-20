@@ -1,0 +1,147 @@
+#Requires -Version 7.3
+param([string] $RuntimeIdentifier, [switch] $PublishAot, [switch] $Chromium)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root ('artifacts/clipboard-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
+$project = "$probe/ClipboardProbe.csproj"
+Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
+using Sharpite;
+
+if (!args.Contains("--disposable-clipboard"))
+    throw new ArgumentException("Run this fixture only where it can replace the clipboard.");
+var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.clipboard-probe", "Clipboard probe")
+    .MainWindow(window => window.AllowDesktop(DesktopAccess.ClipboardRead | DesktopAccess.ClipboardWrite)
+        .AllowClipboardHtml().AllowSensitiveClipboardText());
+if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
+using var app = builder.Build();
+Check.App = app;
+app.Run();
+Environment.ExitCode = Check.Result;
+
+/// <summary>Checks native clipboard formats and reports the result from the live frontend.</summary>
+public static partial class Check
+{
+    internal static SharpiteApp App = null!;
+    internal static int Result = 1;
+
+    /// <summary>Reads the expected platform-specific format from the live clipboard.</summary>
+    [JsFunction] public static Task<bool> HasFormat(bool sensitive)
+    {
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.Dispatch(() =>
+        {
+            try { result.SetResult(HasNativeFormat(sensitive)); }
+            catch (Exception exception) { result.SetException(exception); }
+        });
+        return result.Task;
+    }
+
+    private static bool HasNativeFormat(bool sensitive)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var name = sensitive ? "ExcludeClipboardContentFromMonitorProcessing" : "HTML Format";
+            return IsClipboardFormatAvailable(RegisterClipboardFormat(name));
+        }
+        if (OperatingSystem.IsLinux())
+        {
+            var selection = sensitive ? "x-kde-passwordManagerHint" : "text/html";
+            var clipboard = GtkClipboardGet(GdkAtomIntern("CLIPBOARD", 0));
+            var data = GtkClipboardWait(clipboard, GdkAtomIntern(selection, 0));
+            if (data == 0) return false;
+            try
+            {
+                int length = GtkSelectionLength(data);
+                if (length < 0) return false;
+                var value = Marshal.PtrToStringUTF8(GtkSelectionBytes(data), length);
+                return value == (sensitive ? "secret" : "<b>Δ🌱</b>");
+            }
+            finally { GtkSelectionFree(data); }
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            var name = sensitive ? "org.nspasteboard.ConcealedType" : "public.html";
+            var pasteboard = ObjcSend(ObjcClass("NSPasteboard"), ObjcSelector("generalPasteboard"));
+            var type = ObjcSendString(ObjcClass("NSString"), ObjcSelector("stringWithUTF8String:"), name);
+            return ObjcSendPointer(pasteboard, ObjcSelector("dataForType:"), type) != 0;
+        }
+        throw new PlatformNotSupportedException();
+    }
+
+    /// <summary>Records the check result and closes the fixture.</summary>
+    [JsFunction] public static void Finish(string? error)
+    {
+        Result = error is null ? 0 : 1;
+        Console.WriteLine(error ?? "PASS: clipboard HTML, text fallback and sensitive format");
+        App.Quit();
+    }
+
+    [LibraryImport("user32", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint RegisterClipboardFormat(string name);
+    [LibraryImport("user32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsClipboardFormatAvailable(uint format);
+    [LibraryImport("libgdk-3.so.0", EntryPoint = "gdk_atom_intern", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint GdkAtomIntern(string name, int onlyIfExists);
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_clipboard_get")]
+    private static partial nint GtkClipboardGet(nint atom);
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_clipboard_wait_for_contents")]
+    private static partial nint GtkClipboardWait(nint clipboard, nint atom);
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_selection_data_get_data")]
+    private static partial nint GtkSelectionBytes(nint data);
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_selection_data_get_length")]
+    private static partial int GtkSelectionLength(nint data);
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_selection_data_free")]
+    private static partial void GtkSelectionFree(nint data);
+    [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_getClass", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint ObjcClass(string name);
+    [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "sel_registerName", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint ObjcSelector(string name);
+    [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static partial nint ObjcSend(nint target, nint selector);
+    [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static partial nint ObjcSendPointer(nint target, nint selector, nint value);
+    [LibraryImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint ObjcSendString(nint target, nint selector, string value);
+}
+'@
+Set-Content "$probe/frontend/index.html" @'
+<!doctype html><meta charset="utf-8"><title>Sharpite clipboard probe</title>
+<script type="module">
+import { desktop, finish, hasFormat } from './sharpite/bindings.js';
+const clipboard = desktop.clipboard;
+function check(condition, message) { if (!condition) throw new Error(message); }
+const markup = '<b>Δ🌱</b>';
+try {
+    await clipboard.writeHtml(markup, 'Δ🌱');
+    check(await clipboard.readText() === 'Δ🌱', 'HTML plain-text fallback did not round-trip.');
+    check(await hasFormat(false), 'The native rich clipboard format is missing.');
+    await clipboard.writeHtml(markup);
+    check(await clipboard.readText() === markup, 'The omitted fallback did not use the fragment source.');
+    await clipboard.writeSensitiveText('Disposable sample Δ🌱');
+    check(await clipboard.readText() === 'Disposable sample Δ🌱', 'Sensitive text could not be pasted.');
+    check(await hasFormat(true), 'The sensitive content marker is missing.');
+    check(!await hasFormat(false), 'Sensitive text retained an old HTML representation.');
+    await clipboard.writeText('ordinary text');
+    check(await clipboard.readText() === 'ordinary text', 'Plain text did not round-trip.');
+    check(!await hasFormat(true), 'An ordinary write retained the sensitive marker.');
+    await clipboard.clear();
+    check(await clipboard.readText() === null, 'Plain text is still available after clear.');
+    await finish(null);
+} catch (error) { await finish(String(error)); }
+</script>
+'@
+
+$publish = @('-c', 'Release', '--self-contained', '-p:AllowUnsafeBlocks=true', '-p:NuGetAudit=false',
+    '-p:UseSharedCompilation=false', '-m:1', '-v:q', '-o', "$probe/published")
+if ($RuntimeIdentifier) { $publish += @('-r', $RuntimeIdentifier) }
+if ($PublishAot) { $publish += '-p:PublishAot=true' }
+if ($Chromium) { $publish += '-p:SharpiteBundleChromium=true' }
+dotnet publish $project @publish
+$suffix = if ($RuntimeIdentifier -like 'win-*' -or (!$RuntimeIdentifier -and $IsWindows)) { '.exe' } else { '' }
+Write-Output "$probe/published/ClipboardProbe$suffix"

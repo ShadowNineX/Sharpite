@@ -25,8 +25,8 @@ try {
     bun install --cwd $razorInterop --frozen-lockfile
     dotnet restore Sharpite.slnx -m:1
     switch ($rid) {
-        'win-x64' { & ./native/windows/build.ps1 }
-        'linux-x64' { sh native/linux/build.sh "artifacts/native/$rid" }
+        { $_ -in 'win-x64', 'win-arm64' } { & ./native/windows/build.ps1 -Architecture $rid.Substring(4) }
+        { $_ -in 'linux-x64', 'linux-arm64' } { sh native/linux/build.sh "artifacts/native/$rid" }
         { $_ -in 'osx-x64', 'osx-arm64' } { sh native/macos/build.sh "artifacts/native/$rid" }
         default { throw "Unsupported desktop architecture $rid." }
     }
@@ -43,8 +43,22 @@ try {
         bun run --cwd $razorInterop check
         dotnet test --solution Sharpite.slnx --no-build
         pwsh -NoProfile -File ./eng/test-activation.ps1
+        pwsh -NoProfile -File ./eng/test-restart.ps1
+        pwsh -NoProfile -File ./eng/test-exit.ps1
+        pwsh -NoProfile -File ./eng/test-shell.ps1
+        pwsh -NoProfile -File ./eng/test-http.ps1
+        pwsh -NoProfile -File ./eng/test-websocket.ps1
+        pwsh -NoProfile -File ./eng/test-opener.ps1
+        pwsh -NoProfile -File ./eng/test-logging.ps1
+        pwsh -NoProfile -File ./eng/test-filesystem.ps1
+        pwsh -NoProfile -File ./eng/test-asset-middleware.ps1
+        if ($IsWindows -or $IsLinux) { pwsh -NoProfile -File ./eng/test-asset-middleware.ps1 -ViteDevelopment }
+        pwsh -NoProfile -File ./eng/test-resource-schemes.ps1
+        pwsh -NoProfile -File ./eng/test-positioner.ps1
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorInteropDemo', 'Sharpite.RazorDemo') {
-            Invoke-SharpiteSmoke dotnet @('run', '--project', "samples/$app", '--no-build', '--', '--smoke')
+            $options = @('run', '--project', "samples/$app", '--no-build', '--', '--smoke')
+            if ($app -eq 'Sharpite.Demo') { $options += '--test-size-constraints' }
+            Invoke-SharpiteSmoke dotnet $options
         }
         Invoke-SharpiteSmoke dotnet @('src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll', 'dev', '--project',
             'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--test-dev-host', '--no-tray', '--two-windows', '--transparent', '--borderless')

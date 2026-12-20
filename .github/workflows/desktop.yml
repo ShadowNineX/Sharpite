@@ -71,11 +71,20 @@ jobs:
           retention-days: 1
 
   desktop:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.rid }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        include:
+          - os: windows-2025
+            rid: win-x64
+            arch: x64
+          - os: windows-11-vs2026-arm
+            rid: win-arm64
+            arch: arm64
+          - os: ubuntu-24.04
+            rid: linux-x64
+            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -88,9 +97,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.arch }}
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          architecture: ${{ matrix.arch }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -98,11 +109,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor rpm
       - name: Build, test WebView2, pack and publish Windows apps
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./eng/build.ps1 -Test -Pack -PublishTests
+        env:
+          SHARPITE_EXPECTED_RID: ${{ matrix.rid }}
+        run: |
+          $hostRid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+          $sdkRid = dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:NETCoreSdkRuntimeIdentifier -nologo
+          if ($hostRid -ne $env:SHARPITE_EXPECTED_RID -or $sdkRid -ne $env:SHARPITE_EXPECTED_RID) {
+              throw "Expected $env:SHARPITE_EXPECTED_RID host and .NET SDK, got $hostRid and $sdkRid."
+          }
+          ./eng/build.ps1 -Test -Pack -PublishTests
       - name: Build, test WebKitGTK, pack and publish Linux apps
         if: runner.os == 'Linux'
         env:
@@ -116,25 +135,74 @@ jobs:
         run: |
           . ./eng/smoke.ps1
           Invoke-SharpiteSmoke dotnet @('run', '--project', 'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--no-tray', '--test-clipboard', '--test-notification')
+          $probe = ./eng/test-clipboard.ps1 -PublishAot | Select-Object -Last 1
+          Invoke-SharpiteSmoke $probe @('--disposable-clipboard')
       - name: Exercise taskbar and Jump List actions under Native AOT
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           . ./eng/smoke.ps1
           Invoke-SharpiteSmoke "$PWD/artifacts/demo-aot/Sharpite.Demo.exe" @('--smoke', '--no-tray', '--test-shell')
+      - name: Verify the demo MSIX package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot
+      - name: Verify the demo Debian package
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: >-
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'
+          sh eng/test-deb.sh artifacts/demo-aot dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify the demo RPM package
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+          SHARPITE_RPM_TEST_USE_SUDO: '1'
+        run: >-
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'
+          sh eng/test-rpm.sh artifacts/demo-aot dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify the demo AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          tools=$(sh eng/fetch-appimage-test-tools.sh artifacts/appimage-tools)
+          export PATH="$tools:$PATH"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            sh eng/test-appimage.sh artifacts/demo-aot "$tools/runtime-$(uname -m)" \
+              dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+          probe=$(pwsh -NoProfile -File eng/test-restart.ps1 -Configuration Release -BuildOnly | tail -n 1)
+          dotnet publish "$probe/RestartProbe.csproj" -c Release -r linux-x64 --self-contained true -o artifacts/appimage-restart-publish
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            sh eng/test-appimage-restart.sh artifacts/appimage-restart-publish "$tools/runtime-$(uname -m)" \
+              dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Exercise clipboard on an isolated Linux display
         if: runner.os == 'Linux'
         env:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
-        run: dbus-run-session -- xvfb-run -a timeout -k 5s 90s dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard
+        run: |
+          dbus-run-session -- xvfb-run -a timeout -k 5s 90s dotnet run --project samples/Sharpite.Demo --no-build -- --smoke --no-tray --test-clipboard
+          probe=$(pwsh -NoProfile -File ./eng/test-clipboard.ps1 | tail -n 1)
+          dbus-run-session -- xvfb-run -a timeout -k 5s 90s "$probe" --disposable-clipboard
       - name: Build and verify sandboxed Chromium on Windows
-        if: runner.os == 'Windows'
+        if: matrix.rid == 'win-x64'
         shell: pwsh
         run: |
           ./eng/build-chromium.ps1
           ./eng/test-chromium.ps1
+          . ./eng/smoke.ps1
+          $probe = ./eng/test-clipboard.ps1 -PublishAot -Chromium | Select-Object -Last 1
+          Invoke-SharpiteSmoke $probe @('--disposable-clipboard', '--chromium')
       - name: Verify Chromium on X11 and both backends on native Wayland
         if: runner.os == 'Linux'
         env:
@@ -144,8 +212,10 @@ jobs:
           sh eng/build-chromium.sh
           bash eng/test-chromium-ubuntu.sh
       - name: Pack the tested Chromium runtime
+        if: matrix.rid != 'win-arm64'
         run: dotnet pack src/Sharpite.Chromium/Sharpite.Chromium.csproj -c Release -o artifacts/browser-packages
       - uses: actions/upload-artifact@v7
+        if: matrix.rid != 'win-arm64'
         with:
           name: browser-${{ runner.os }}
           path: artifacts/browser-packages/*.nupkg
@@ -154,10 +224,11 @@ jobs:
           retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
-          name: native-${{ runner.os }}
+          name: native-${{ matrix.rid }}
           path: |
             artifacts/native/*/*.dll
             artifacts/native/*/*.so
+            artifacts/native/*/sharpite_update.exe
             artifacts/native/*/*.txt
           if-no-files-found: error
           retention-days: 1
@@ -190,7 +261,7 @@ jobs:
           pattern: browser-*
           path: artifacts/packages
           merge-multiple: true
-      - name: Build and verify the four-platform release candidate
+      - name: Build and verify the release candidate
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -217,12 +288,21 @@ jobs:
           retention-days: 7
 
   consumers:
-    name: Install assembled packages on ${{ matrix.os }}
+    name: Install assembled packages on ${{ matrix.rid }}
     needs: packages
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        include:
+          - os: windows-2025
+            rid: win-x64
+            arch: x64
+          - os: windows-11-vs2026-arm
+            rid: win-arm64
+            arch: arm64
+          - os: ubuntu-24.04
+            rid: linux-x64
+            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -232,9 +312,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.arch }}
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          architecture: ${{ matrix.arch }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -249,8 +331,18 @@ jobs:
           path: artifacts/packages
       - name: Restore prerequisites and test the exact distribution packages
         shell: pwsh
+        env:
+          SHARPITE_EXPECTED_RID: ${{ matrix.rid }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $hostRid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+          $sdkRid = dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:NETCoreSdkRuntimeIdentifier -nologo
+          if ($hostRid -ne $env:SHARPITE_EXPECTED_RID -or $sdkRid -ne $env:SHARPITE_EXPECTED_RID) {
+              throw "Expected $env:SHARPITE_EXPECTED_RID host and .NET SDK, got $hostRid and $sdkRid."
+          }
           bun install --cwd web --frozen-lockfile
           dotnet restore Sharpite.slnx -m:1
-          pwsh -NoProfile -File ./eng/test-packages.ps1 -RequireChromium
+          $options = @()
+          if ($IsWindows) { $options += '-SmokeWindowsSystem' }
+          if ($env:SHARPITE_EXPECTED_RID -ne 'win-arm64') { $options += '-RequireChromium' }
+          pwsh -NoProfile -File ./eng/test-packages.ps1 @options

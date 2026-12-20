@@ -27,7 +27,7 @@ if [[ ${1:-} != --existing-display ]]; then
 fi
 
 cc -std=c11 -O2 -Wno-deprecated-declarations tests/native/wayland.c \
-  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -o "$out/gtk"
+  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -ldl -o "$out/gtk"
 timeout 20s "$out/gtk"
 SHARPITE_TEST_BROWSER="$PWD/artifacts/chromium-tests/Sharpite.Demo/chromium/sharpite_browser" \
   dotnet test --project tests/Wayland/Sharpite.Wayland.Tests.csproj
@@ -55,8 +55,8 @@ smoke() {
 
 apps=artifacts/chromium-tests
 for backend in system chromium; do
-  smoke managed "$backend" "$apps/Sharpite.Demo/Sharpite.Demo" --no-tray --two-windows
-  smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless
+  smoke managed "$backend" "$apps/Sharpite.Demo/Sharpite.Demo" --no-tray --two-windows --test-size-constraints
+  smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless --test-size-constraints
   smoke interop "$backend" "$apps/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo"
 done
 

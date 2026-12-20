@@ -46,7 +46,7 @@ try {
                 throw "Published Chromium file has the wrong size for $path."
             }
         }
-        $options = if ($sample -eq 'Sharpite.Demo') { @('--no-tray', '--two-windows') } else { @() }
+        $options = if ($sample -eq 'Sharpite.Demo') { @('--no-tray', '--two-windows', '--test-size-constraints') } else { @() }
         Invoke-ChromiumSmoke "$publish/$sample$extension" $options
         if ($IsWindows -and $sample -eq 'Sharpite.Demo') {
             & ./eng/test-snap.ps1 -Executable "$publish/$sample$extension" -Chromium
@@ -60,7 +60,20 @@ try {
 
     $aot = 'artifacts/chromium-tests/demo-aot'
     dotnet publish samples/Sharpite.Demo -c Release -r $rid -o $aot -p:PublishAot=true -p:SharpiteBundleChromium=true -m:1
-    Invoke-ChromiumSmoke "$aot/Sharpite.Demo$extension" @('--no-tray', '--two-windows')
+    Invoke-ChromiumSmoke "$aot/Sharpite.Demo$extension" @('--no-tray', '--two-windows', '--test-size-constraints')
+    & "$PSScriptRoot/test-restart.ps1" -Chromium
+    & "$PSScriptRoot/test-http.ps1" -Chromium
+    & "$PSScriptRoot/test-websocket.ps1" -Chromium
+    & "$PSScriptRoot/test-opener.ps1" -Chromium
+    & "$PSScriptRoot/test-logging.ps1" -Chromium
+    & "$PSScriptRoot/test-filesystem.ps1" -Chromium
+    & "$PSScriptRoot/test-activation.ps1" -Chromium
+    if ($IsWindows) {
+        & "$PSScriptRoot/test-asset-middleware.ps1" -Chromium
+        & "$PSScriptRoot/test-asset-middleware.ps1" -Chromium -ViteDevelopment
+        & "$PSScriptRoot/test-resource-schemes.ps1" -Chromium
+    }
+    & "$PSScriptRoot/test-positioner.ps1" -Chromium
 
     # Exercise the actual Vite server and its loopback origin in Debug as well.
     $previous = $env:SHARPITE_TEST_NAVIGATION
