@@ -113,6 +113,7 @@ public sealed partial class Window
         if (method.Name is DesktopMethod.FileUpload or DesktopMethod.FileDownload) return ResolveFileTransfer(method, sender);
         if (method.Group == "webSocket") return PermitsWebSocket ? ResolveWebSocket(method, sender) : null;
         if (method.Group == "shell") return ResolveShell(method, sender);
+        if (method.Group == "sql") return ResolveDatabase(method, sender);
         if (method.Group == "opener") return ResolveOpener(method, sender);
         if (method.Name is DesktopMethod.RestoreSelections or DesktopMethod.ForgetSelection) return ResolvePersistedScopes(method, sender);
         if (method.Group == "fs") return ResolveFiles(method, sender);

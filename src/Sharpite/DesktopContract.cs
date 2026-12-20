@@ -14,6 +14,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string FileOpen = "fs.open";
     internal const string ShellExecute = "shell.execute";
     internal const string ShellSpawn = "shell.spawn";
+    internal const string SqlSelect = "sql.select";
+    internal const string SqlExecute = "sql.execute";
     internal const string ShortcutRegister = "shortcuts.register";
     internal const string ShortcutRegisterMany = "shortcuts.registerMany";
     internal const string PickFileWithAccess = "dialogs.pickFileWithAccess";
@@ -74,6 +76,10 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("shell.write", "id: string, bytes: ArrayBuffer | ArrayBufferView", ClientVisible: false, BinaryIndex: 1),
         new("shell.closeInput", "id: string", ClientVisible: false),
         new("shell.kill", "id: string", ClientVisible: false),
+        new(SqlSelect, "database: string, statement: string, parameters?: Readonly<Record<string, DatabaseValue>>, signal?: globalThis.AbortSignal",
+            "readonly DatabaseRow[]", WireArity: 3),
+        new(SqlExecute, "database: string, statement: string, parameters?: Readonly<Record<string, DatabaseValue>>, signal?: globalThis.AbortSignal",
+            "number", WireArity: 3),
         new("os.getInfo", Result: "OsInfo"),
         new("os.getHostName", Result: "string | null"),
         new("windows.list", Result: "string[]"),

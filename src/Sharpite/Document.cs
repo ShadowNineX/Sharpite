@@ -304,11 +304,12 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         }
         catch (OperationCanceledException) { reply = new("reply", name, key, Error: "cancelled"); }
         catch (Exception ex) when (ex is StoreAccessException or HttpScopeDeniedException or OpenerAccessException
-            or FileRootAccessException or ShellAccessException)
+            or FileRootAccessException or ShellAccessException or DatabaseAccessException)
         {
             reply = new("reply", name, key, Error: "forbidden");
         }
         catch (BinaryLimitException) { reply = new("reply", name, key, Error: "binary_limit"); }
+        catch (DatabaseLimitException) { reply = new("reply", name, key, Error: "database_limit"); }
         catch (HttpRequestException ex) when (ex.StatusCode is not null &&
             (name is DesktopMethod.Prefix + DesktopMethod.FileUpload or DesktopMethod.Prefix + DesktopMethod.FileDownload))
         {

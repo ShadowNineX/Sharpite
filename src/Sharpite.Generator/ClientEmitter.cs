@@ -149,6 +149,8 @@ internal sealed class ClientEmitter
               abort(): void;
             };
             export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal };
+            export type DatabaseValue = boolean | number | string | null;
+            export type DatabaseRow = Readonly<Record<string, DatabaseValue>>;
             export type ShellEvent = { type: 'stdout' | 'stderr'; data: Uint8Array<ArrayBuffer> }
               | { type: 'exit'; code: number };
             export type ShellOutput = { code: number; stdout: Uint8Array<ArrayBuffer>; stderr: Uint8Array<ArrayBuffer> };
@@ -194,6 +196,8 @@ internal sealed class ClientEmitter
                     js.Append($"    {member}: (root, path, options) => globalThis.__sharpite.fileOpen(root, path, options),\n");
                 else if (method.Name is DesktopMethod.ShellExecute or DesktopMethod.ShellSpawn)
                     js.Append($"    {member}: (name, options) => globalThis.__sharpite.{(method.Name == DesktopMethod.ShellExecute ? "shellExecute" : "shellSpawn")}(name, options),\n");
+                else if (method.Name is DesktopMethod.SqlSelect or DesktopMethod.SqlExecute)
+                    js.Append($"    {member}: (database, statement, parameters = {{}}, signal) => globalThis.__sharpite.invoke('{method.WireName}', [database, statement, parameters], undefined, signal),\n");
                 else if (method.Name is DesktopMethod.UpdateDownload or DesktopMethod.ShortcutRegister or DesktopMethod.ShortcutRegisterMany)
                     js.Append($"    {member}: (value, signal) => globalThis.__sharpite.invoke('{method.WireName}', [value], undefined, signal),\n");
                 else if (method.Name == DesktopMethod.ClipboardImageRead)
