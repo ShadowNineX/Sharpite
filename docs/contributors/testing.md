@@ -32,6 +32,20 @@ Candidate `0.1.0-desktopcheck.3` used the runtime from `4f5c2c0` and the starter
 
 Launch the generated Vite, React, Vue and Svelte starters in Release and use **Say hello** with the default name. Each window should display **Hello, Tails!** after submission. All four passed on WebView2 Evergreen 159.0.4402.72 with Windows UI Automation and a separate disposable browser profile for each app.
 
+## Windows installer qualification
+
+Run `pwsh -NoProfile -File eng/test-windows-installers.ps1 -PublishedDirectory artifacts/demo-aot` with a Windows demo publish and both compilers on `PATH`. This builds two versions of each current-user installer. Set `-Scope perMachine` for the per-machine build. Add `-WithSandbox` to exercise the installation lifecycle in a disposable guest using `wsb.exe`, available with the newer Windows Sandbox on Windows 11 version 24H2 and later. [Windows installer probe](../../eng/test-windows-installers.ps1) · [Windows Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli).
+
+WiX 5.0.2 built x64 and ARM64 MSI fixtures for both scopes. Database inspection checked the shell registrations, installer icon, Start menu shortcut and preservation of literal filenames. Validation passed, with ICE91 warnings for the intentionally per-user install paths. [Windows Installer ICE91](https://learn.microsoft.com/en-us/windows/win32/msi/ice91).
+
+NSIS 3.13 built x64 setup packages for both scopes with warnings treated as errors, using fixtures with literal dollar signs and preprocessor-like payload filenames. The Windows SDK manifest tool verified `requireAdministrator` on the per-machine x64 setup and `asInvoker` on a current-user ARM64 build made with a Windows SDK ARM64 executable fixture. The ARM64 package still needs an install and launch on ARM64 Windows.
+
+The integrated fixture used bundler commit `2e5a2ef` to build versions 1.0.0 and 1.1.0 in both formats and both scopes from a self-contained Windows x64 `Sharpite.Demo` publish with NSIS 3.13 and WiX 5.0.2. The demo MSIs also passed WiX validation. Inspection with 7-Zip confirmed the Unicode NSIS format, embedded apphost and correct version-specific payload markers in both current-user setups. The apphost extracted from one NSIS setup matched the published SHA-256 digest and passed the WebView2 smoke with a private profile.
+
+Windows Sandbox rejected a second guest with `0x800401F6` while another session was active. Setup execution, installed launch, upgrade, shell activation and uninstall remain pending.
+
+Publish two versions of a disposable Windows app with the same installer ID, scope and MSI upgrade code. Build the [NSIS and MSI packages](../src/content/reference/publishing.md#package-for-windows-with-nsis-or-msi), install the first version and launch its Start menu entry. Compare the installed payload with the publish folder. Open a registered URL and a registered document whose path contains spaces. Upgrade and repeat activation on the newer version. Then uninstall, check that the launcher and owned registrations are removed, and check that user data survives. Use a disposable Windows installation for the per-machine case.
+
 ## CLI shell completion qualification
 
 With `sharpite` on `PATH`, generate a script for each shell and load it in a disposable session. Check `sharpite bu` for `bundle`, `sharpite bundle ap` for matching packaging subcommands and `sharpite completions --shell po` for `powershell`. Check that suggestions stop after `sharpite dev --` and that an unsupported shell exits with code 2. [Generate shell completions](../src/content/reference/tooling.md#enable-shell-completions).

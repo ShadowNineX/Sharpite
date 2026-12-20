@@ -36,6 +36,50 @@ For an existing System app, add this property group below your main settings. Ke
 | A native DLL or PDB beside the EXE | Check the extraction and debug symbol settings above. Publish into a new empty directory to rule out old files. |
 | A `chromium/` or `frontend/` directory | Keep it with the EXE. Bundled Chromium and explicitly external frontend assets need their own files. |
 
+### Package for Windows with NSIS or MSI
+
+Start with a published Windows apphost in a fresh directory. On your Windows build host, make `makensis.exe` from NSIS 3 available on `PATH` for a setup executable or `wix.exe` from WiX 5 or later for an MSI. The bundler invokes your existing compiler. [NSIS compiler](https://nsis.sourceforge.io/Docs/Chapter3.html) · [WiX command line](https://docs.firegiant.com/wix/tools/wixexe/).
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained true -o ../windows-publish
+sharpite bundle nsis --input ../windows-publish --manifest ./installer.json -o '../My App-setup.exe'
+sharpite bundle msi --input ../windows-publish --manifest ./installer.json -o '../My App.msi'
+```
+
+The default filenames are `<id>-<version>-<arch>-setup.exe` and `<id>-<version>-<arch>.msi` in the current directory. For an explicit output, choose a new file outside the publish directory. Package creation preserves an existing destination.
+
+WiX v7 requires acceptance of its EULA. When WiX already records acceptance for the build user, run the MSI command as shown. To pass explicit acceptance for a single build, append `--accept-wix-eula wix7`. [WiX EULA acceptance](https://docs.firegiant.com/wix/osmf/#accept-the-eula-wix-v7-and-later).
+
+Both commands accept the same installer manifest.
+
+```json
+{
+  "id": "org.example.myapp",
+  "name": "My App",
+  "publisher": "Example",
+  "version": "1.2.0",
+  "executable": "MyApp.exe",
+  "upgradeCode": "d4466405-1537-43ce-8a72-e952ad154878",
+  "scope": "currentUser",
+  "schemes": ["example-notes"],
+  "fileAssociations": [
+    {
+      "name": "Example Note",
+      "mimeType": "application/x-example-note",
+      "extensions": ["example-note"]
+    }
+  ]
+}
+```
+
+Use the published apphost filename for `executable`. The bundler reads the architecture from the apphost and accepts `win-x64` and `win-arm64` publishes. NSIS setup requires Windows 10 or later on the matching native architecture. Stock NSIS uses an emulated x86 setup launcher to install the native ARM64 app. Use three numeric `version` fields within the Windows Installer limits of 255, 255 and 65,535 respectively. Supply a unique `upgradeCode` GUID for each MSI release family. Keep the installer format, `id`, `scope` and any `upgradeCode` stable as the version increases. [Windows Installer product version](https://learn.microsoft.com/en-us/windows/win32/msi/productversion) · [MSI upgrade code](https://learn.microsoft.com/en-us/windows/win32/msi/upgradecode).
+
+In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
+
+Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
+
+Ship the completed publish, including any external frontend assets, sidecars and Chromium files. For a System app, make the [WebView2 runtime](../getting-started/development.md#desktop-requirements) available on target machines. Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+
 ### Package for Windows with MSIX
 
 Install the Windows SDK and open a Developer PowerShell where `MakeAppx.exe` is available. Use a fresh staging directory and publish a self-contained app for the desired Windows architecture.
@@ -282,7 +326,7 @@ The replacement has 45 seconds to report its app ID and version after its first 
 
 ## Apply a Windows installer update
 
-Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the app project. The publish embeds a helper for the selected Windows architecture and still supports single-file and Native AOT output. Set the app ID and current semantic version with `builder.Identity`. Publish a self-contained MSI or an EXE installer such as NSIS that updates the existing install path. Keep the setup process alive until installation completes and let Sharpite relaunch the app.
+Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the app project. The publish embeds a helper for the selected Windows architecture and still supports single-file and Native AOT output. Set the app ID and current semantic version with `builder.Identity`. Package a self-contained publish as an [MSI or NSIS installer](#package-for-windows-with-nsis-or-msi) that updates the existing install path. Keep the setup process alive until installation completes and let Sharpite relaunch the app.
 
 Sign the finished installer with `sharpite update sign`, using the corresponding target `win-x64-msi`, `win-arm64-msi`, `win-x64-exe` or `win-arm64-exe`. Use a separate signed feed for each target. Apply your normal Windows code signing before signing the feed.
 
@@ -374,7 +418,7 @@ Upload the payload to the `sourceUrl` release location. Include `PKGBUILD`, `.SR
 
 ## Register file associations
 
-For app-owned document types, add `fileAssociations` to a Debian, RPM, Pacman, AppImage or macOS app manifest. List file extensions without the leading dot. Use a unique MIME type and keep these identifiers stable across releases.
+For app-owned document types, add `fileAssociations` to a Windows NSIS or MSI, Debian, RPM, Pacman, AppImage or macOS app manifest. List file extensions without the leading dot. Use a unique MIME type and keep these identifiers stable across releases.
 
 ```json
 {
@@ -390,7 +434,8 @@ For app-owned document types, add `fileAssociations` to a Debian, RPM, Pacman, A
 
 - Debian, RPM, and Pacman bundles install a shared MIME declaration and add its types to the desktop launcher. AppImages carry the same metadata inside the image. Keep using `mimeTypes` for existing MIME registrations. The installed desktop's MIME and application caches handle recognition and default app selection. [Shared MIME-info specification](https://specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html).
 - macOS bundles advertise the document types and export their content identifiers in `Info.plist`. Set `typeIdentifier` to supply a reverse-DNS identifier, or keep the default bundle identifier followed by the first extension. `role` defaults to `Viewer` and also accepts `Editor`. For existing content types or custom declarations, supply the relevant properties through `infoPlist`. [Apple document types](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundledocumenttypes).
-- For MSIX, add a `windows.fileTypeAssociation` extension following the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml). The `Parameters` attribute passes the selected path as one quoted argument. For an unpackaged build, register the association in your installer and pass the full path as one argument. [Microsoft packaged app file associations](https://learn.microsoft.com/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
+- For [NSIS or MSI](#package-for-windows-with-nsis-or-msi), the installer registers the declared handler with the published apphost. Windows manages the default app for each extension. [Windows default apps](https://support.microsoft.com/en-us/windows/apps/change-default-apps-in-windows).
+- For MSIX, add a `windows.fileTypeAssociation` extension following the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml). The `Parameters` attribute passes the selected path as one quoted argument. [Microsoft packaged app file associations](https://learn.microsoft.com/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
 
 Use the same extension in [`HandleFileExtension`](../desktop/activation.md#open-associated-documents) to receive document opens at runtime.
 
