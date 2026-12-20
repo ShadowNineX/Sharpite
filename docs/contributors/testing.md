@@ -22,13 +22,15 @@ Run `bun run --cwd docs build` to check links, search entries, README images and
 After building and restoring the checkout, pack a local candidate and test its installed CLI and templates in disposable consumers. On Windows, `-SmokeWindowsSystem` adds a live WebView2 check. [Package probe](../../eng/test-packages.ps1).
 
 ```powershell
-$candidate = '0.1.0-desktopcheck.1'
+$candidate = '0.1.0-desktopcheck.3'
 $packages = 'artifacts/desktop-readiness/packages'
 pwsh ./eng/pack.ps1 -NoRestore -Version $candidate -OutputDirectory $packages
 pwsh ./eng/test-packages.ps1 -Packages $packages -Version $candidate -SmokeWindowsSystem
 ```
 
-The local candidate passed on Windows x64. The HTML, Vite, React, Vue, Svelte, Razor and Razor Interop starters each generated bindings and built in Debug and Release. The HTML and Razor starters each published a single Windows GUI executable. The installed HTML starter ran a development session on WebView2 Evergreen 159.0.4402.72. The page received the expected Windows x64 OS information and a denial for an operation outside its grant.
+Candidate `0.1.0-desktopcheck.3` used the runtime from `4f5c2c0` and the starter sources committed as `5e84753`. It passed on Windows x64 with .NET SDK 11.0.101, Bun 1.4.5 and Node.js 26.12.1. The HTML, Vite, React, Vue, Svelte, Razor and Razor Interop starters each generated bindings and built in Debug and Release. The five Vite-based starters passed their app and tooling type checks. The HTML and Razor starters each published a single Windows GUI executable. The installed HTML starter ran a development session on WebView2 Evergreen 159.0.4402.72. The page received the expected Windows x64 OS information and a denial for an operation outside its grant.
+
+Launch the generated Vite, React, Vue and Svelte starters in Release and use **Say hello** with the default name. Each window should display **Hello, Tails!** after submission. All four passed on WebView2 Evergreen 159.0.4402.72 with Windows UI Automation and a separate disposable browser profile for each app.
 
 ## Android WebView qualification
 
@@ -332,7 +334,7 @@ Enable `WindowStateParts.Decorations`, change to a borderless frame, save and re
 
 The live Windows x64 probe passed on a WebView2 window that started framed, a transparent WebView2 window that started borderless, and a bundled Chromium window that started framed. It checked the native frame styles, stable bounds, retained menu, independent resize policy, hidden and maximized state, deferred fullscreen changes and DPI-adjusted client size limits. The native Snap target returned `HTMAXBUTTON` when borderless and returned after leaving fullscreen. Pointer gestures, transparency pixels and moving across displays with different DPI settings still need separate checks.
 
-Run `pwsh -NoProfile -File ./eng/test-window-state.ps1` to exercise the generated decoration API and persistence from seed to restart. Add `-Chromium` to select the bundled engine. Both Release runs passed on Windows x64. [Window state smoke test](../../eng/test-window-state.ps1).
+Run `pwsh -NoProfile -File ./eng/test-window-state.ps1` to exercise the generated decoration API and persistence from seed to restart. Add `-Chromium` to select the bundled engine and `-NativeAot` to publish a native executable. Windows x64 passed with both engines in managed Release and Native AOT. [Window state smoke test](../../eng/test-window-state.ps1).
 
 The Linux x64 native probe passed on Ubuntu 26.04.1 WSL with GTK 3.24.52 and WebKitGTK 2.52.6. Isolated Xvfb verified requested frame state, changes from both initial frame styles, state notifications, unchanged resize policy and X11 title-theme hints. WSLg XWayland also confirmed fullscreen entry, a frame change while fullscreen, the retained request after fullscreen exit and restoration of the previous dark title-theme hint. These probes verified GTK state and X11 hints. Compositor-drawn appearance and AppKit still need native checks.
 

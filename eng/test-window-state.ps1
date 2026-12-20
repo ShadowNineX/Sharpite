@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Chromium)
+param([switch] $Chromium, [switch] $NativeAot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -193,8 +193,15 @@ if (name === 'main') {
 '@
 
 $properties = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/WindowStateProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @properties
-$exe = "$probe/bin/Release/net11.0/WindowStateProbe.exe"
+if ($NativeAot) {
+    $rid = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+    dotnet publish "$probe/WindowStateProbe.csproj" -c Release -m:1 -r $rid -p:PublishAot=true `
+        -p:UseSharedCompilation=false -o "$probe/publish" -v:q @properties
+    $exe = "$probe/publish/WindowStateProbe.exe"
+} else {
+    dotnet build "$probe/WindowStateProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @properties
+    $exe = "$probe/bin/Release/net11.0/WindowStateProbe.exe"
+}
 $backend = @(if ($Chromium) { '--chromium' })
 Invoke-SharpiteSmoke $exe (@('seed', $key) + $backend) -TimeoutSeconds 42
 Invoke-SharpiteSmoke $exe (@('verify', $key) + $backend) -TimeoutSeconds 42
