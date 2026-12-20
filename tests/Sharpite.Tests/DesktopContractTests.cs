@@ -75,6 +75,7 @@ public sealed class DesktopContractTests
                 DesktopAccess.AppRestart => ["desktop:app.restart"],
                 DesktopAccess.OsInfo => ["desktop:os.getInfo"],
                 DesktopAccess.HostName => ["desktop:os.getHostName"],
+                DesktopAccess.Window => methods.Where(m => m.Name != "window.setDecorations").Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
@@ -92,6 +93,27 @@ public sealed class DesktopContractTests
                 document.Receive(new("unsubscribe", route));
                 Assert.False(document.Observes(route));
             }
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Mutable native decorations require their own local grant.</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task OnlyLocalWindowsCanOptInToChangingDecorations(bool remote, bool allowed)
+    {
+        const string decorate = "desktop:window.setDecorations";
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("test").AllowWindowDecorations();
+        if (remote) options.Navigate("https://example.invalid").AllowOrigin("https://example.invalid", decorate);
+        var owner = new Window(app, 1, options, null, null);
+        var grants = remote ? new HashSet<string> { decorate } : null;
+        var document = new Document(app.Services, app.Exports, grants, "test", _ => { }, _ => { }, owner: owner);
+        try
+        {
+            Assert.Equal(allowed, owner.ResolveDesktop(decorate, document) is not null);
+            Assert.Null(owner.ResolveDesktop("desktop:window.getState", document));
         }
         finally { await document.EndAsync(); }
     }
@@ -146,6 +168,7 @@ public sealed class DesktopContractTests
     {
         await using var app = SharpiteApp.CreateBuilder().Build();
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
+            .AllowWindowDecorations()
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

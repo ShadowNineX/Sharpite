@@ -10,7 +10,7 @@ namespace Sharpite;
 internal enum WindowControl
 {
     Title = 1, Size, Position, Center, Focus, Topmost, Resizable, Fullscreen,
-    MinSize, MaxSize, Zoom, Back, Forward, Print
+    MinSize, MaxSize, Zoom, Back, Forward, Print, Decorations, DecorationsQuery
 }
 
 internal enum DialogKind { OpenFiles = 1, OpenFolder, SaveFile, Confirm, OpenFile, OpenFolders }

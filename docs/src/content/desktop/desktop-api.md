@@ -60,6 +60,27 @@ await desktop.window.setTitleBarTheme('system'); // 'system' | 'light' | 'dark'
 
 This setting leaves `desktop.theme.get()` reporting the desktop preference. Style a custom borderless title bar in CSS. Windows honors high contrast, macOS applies the appearance to the native window, and X11 window managers can choose whether to honor the decoration hint. Native Wayland uses the desktop's decorations. A desktop that cannot apply a runtime override can reject the request.
 
+## Toggle native window decorations
+
+Use `window.SetDecorations(false)` to switch a live window to custom chrome. Pass `true` to restore the native frame. The bridge updates `data-sharpite-borderless` on the local page so its [custom window controls](../getting-started/development.md#custom-windows) can follow the change.
+
+A local page needs `AllowWindowDecorations()` to change decorations. Grant `DesktopAccess.Window` separately if the page also reads window state or uses other window controls.
+
+```csharp
+builder.MainWindow(w => w.Title("Editor")
+    .AllowDesktop(DesktopAccess.Window)
+    .AllowWindowDecorations());
+```
+
+```ts
+await desktop.window.setDecorations(false);
+const state = await desktop.window.getState();
+```
+
+`WindowState.IsDecorated` in C# and `isDecorated` in the generated client report the frame state when the adapter can determine it. A backend can report an unknown state or reject a change when the requested frame is unavailable. On GTK the field reports the application's decoration request. An X11 window manager or Wayland compositor can keep drawing its own frame, particularly when the window is already visible. Use `WindowStateParts.Decorations` to remember the frame selection across runs. [GTK window decorations](https://docs.gtk.org/gtk3/method.Window.set_decorated.html) · [AppKit window styles](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct).
+
+On Windows and macOS, changing decorations in fullscreen updates the frame the window will use when it leaves fullscreen. On Windows, a WebView2 window that starts with native decorations uses Sharpite's local-page drag handling if it switches to a borderless frame at runtime.
+
 ## Place a window by its work area or tray icon
 
 Use a work-area anchor to place a normal window on its current display. The work area accounts for reserved desktop space such as the taskbar or Dock. Sharpite uses the visible frame and keeps it within the work area when it fits. Pass `false` as the second argument to preserve the requested alignment without constraining it.
@@ -86,6 +107,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `Window` | `window.setTitle(title)`, `window.setSize(width, height)`, `window.setPosition(x, y)` | `SetTitle`, `SetSize`, `SetPosition` |
 | `Window` | `window.place(anchor, constrain?)` | `PlaceAsync(WindowAnchor, constrain)` |
 | `Window` | `window.setTitleBarTheme(theme)` | `window.SetTitleBarThemeAsync(TitleBarTheme.System)` |
+| `AllowWindowDecorations()` | `window.setDecorations(enabled)` | `window.SetDecorations(enabled)` applies the native frame request. |
 | `Window` | `window.setMinSize(width, height)`, `window.setMaxSize(width, height)` | `SetMinSize`, `SetMaxSize`. Pass `0, 0` to remove a runtime limit. |
 | `Window` | `window.setSizeConstraints(constraints?)` | `SetSizeConstraints`, `WindowOptions.SizeConstraints` |
 | `Window` | `window.center()`, `window.focus()`, `window.show()`, `window.hide()`, `window.close()` | `Center`, `Focus`, `Show`, `Hide`, `Close` |
@@ -452,7 +474,7 @@ builder.MainWindow(w => w.Title("Editor")
     .PersistState(WindowStateParts.Size | WindowStateParts.Fullscreen));
 ```
 
-The selectable parts are `Size`, `Position`, `Maximized`, `Visible` and `Fullscreen`. `All` enables all five and `None` disables automatic persistence. Sharpite uses the app identity and window name to find the stored state, so each named window can have its own selection. Stored state from earlier versions supplies the original size, position and maximized values. A selected part with no saved value uses the app's normal launch behavior. Wayland compositors can ignore a restored absolute position.
+The selectable parts are `Size`, `Position`, `Maximized`, `Visible`, `Fullscreen` and `Decorations`. `All` enables all six and `None` disables automatic persistence. Sharpite uses the app identity and window name to find the stored state, so each named window can have its own selection. Stored state from earlier versions supplies whatever values were present in the file. A selected part with no saved value uses the app's normal launch behavior. Wayland compositors can ignore a restored absolute position.
 
 Restoring a hidden main window requires an active tray. Keep a tray action that reopens the window. A native window can appear briefly before its saved hidden state is applied.
 

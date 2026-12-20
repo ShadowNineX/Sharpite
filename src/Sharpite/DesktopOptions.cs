@@ -119,6 +119,15 @@ internal static class DesktopInput
 
 public sealed partial class WindowOptions
 {
+    internal bool WindowDecorations;
+
+    /// <summary>Allows the packaged local page to change the calling window's native decorations.</summary>
+    public WindowOptions AllowWindowDecorations()
+    {
+        WindowDecorations = true;
+        return this;
+    }
+
     internal bool DisplayOnly { get; private set; }
 
     internal void ConfigureViewer(string page, string title, int width, int height, bool vite)

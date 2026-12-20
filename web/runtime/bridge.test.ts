@@ -16,6 +16,7 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'razor', id: 0, name: '', data: 'ipc' },
     { ...call, kind: 'navigate', id: 0, name: '', data: '/settings' },
     { ...call, kind: 'maximize-hover', id: 0, name: 'enter' },
+    { ...call, kind: 'window-controls', id: 0, name: '', data: true },
   ])('accepts a valid $kind envelope', message => {
     expect(readHostMessage(JSON.stringify(message))).toEqual(message);
   });
@@ -41,6 +42,7 @@ describe('TypeBox host protocol', () => {
     { ...call, kind: 'navigate', name: '', id: 0, data: 1 },
     { ...call, kind: 'razor', name: '', id: 0, data: {} },
     { ...call, kind: 'maximize-hover', id: 0, name: 'click' },
+    { ...call, kind: 'window-controls', id: 0, name: '', data: 'true' },
     { ...call, kind: 'unexpected', data: true },
   ])('ignores malformed $kind envelopes', message => {
     expect(readHostMessage(JSON.stringify(message))).toBeUndefined();
@@ -68,7 +70,7 @@ function createBridge(razor = false, uploads = false) {
     addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
     location: { reload, href: 'https://sharpite.localhost/index.html' },
     SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: razor, SHARPITE_BORDERLESS: false,
-    SHARPITE_RAW_UPLOAD: uploads, SHARPITE_MESSAGE_PORT: false,
+    SHARPITE_RAW_UPLOAD: uploads, SHARPITE_MESSAGE_PORT: false, SHARPITE_WINDOW_CONTROLS: false,
   };
   runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
   const bridge = context as typeof context & {
@@ -105,7 +107,7 @@ it('queues startup calls until the native main-frame port is transferred', async
     window, crypto, setTimeout, clearTimeout, Uint32Array, TextEncoder, TextDecoder, location: { reload },
     addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
     SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
-    SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: true,
+    SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: true, SHARPITE_WINDOW_CONTROLS: false,
   };
   runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
   const bridge = context as typeof context & {
@@ -370,7 +372,7 @@ describe('Chromium transport', () => {
     const window = { __sharpitePost: post, navigation, get top(): object { return main ? this : {}; } };
     const context = {
       window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, addEventListener: vi.fn(),
-      SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+      SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false, SHARPITE_WINDOW_CONTROLS: false,
       SHARPITE_MESSAGE_PORT: false
     };
     runInNewContext(bundle, context, { contextCodeGeneration: { strings: false, wasm: false } });
@@ -570,7 +572,7 @@ describe('bundled webview bridge', () => {
     runInNewContext(bundle, {
       window, crypto, TextEncoder, TextDecoder, setTimeout, clearTimeout,
       addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler),
-      SHARPITE_ALLOWED: true, SHARPITE_TRACE: true, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+      SHARPITE_ALLOWED: true, SHARPITE_TRACE: true, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false, SHARPITE_WINDOW_CONTROLS: false,
       SHARPITE_MESSAGE_PORT: false,
     });
     handlers.get('error')!({ filename: 'https://localhost/src/app.ts?query=private', lineno: 8, colno: 4, message: 'oops' });
@@ -599,7 +601,7 @@ describe('bundled webview bridge', () => {
         getComputedStyle: (element: Element) => ({ getPropertyValue: () => element.control }),
         addEventListener: (name: string, handler: (event: unknown) => void) => listeners.set(name, handler),
         SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: borderless,
-        SHARPITE_MESSAGE_PORT: false,
+        SHARPITE_MESSAGE_PORT: false, SHARPITE_WINDOW_CONTROLS: false,
       });
     };
     start(false);
@@ -624,6 +626,49 @@ describe('bundled webview bridge', () => {
     expect(messages).toEqual(['drag', 'toggle-maximize', ...actions]);
   });
 
+  it('updates trusted custom window actions when the host changes the frame', () => {
+    class Element {
+      getAttribute() { return null; }
+      hasAttribute() { return false; }
+      matches() { return false; }
+    }
+    const listeners = new Map<string, (event?: unknown) => void>();
+    const messages: { kind: string; name: string; documentId: string }[] = [];
+    const decoration = vi.fn();
+    const window = {
+      webkit: { messageHandlers: { sharpite: { postMessage: (text: string) => messages.push(JSON.parse(text)) } } },
+      get top() { return this; },
+    };
+    const context = {
+      window, crypto, Element, TextEncoder, TextDecoder,
+      document: { documentElement: { toggleAttribute: decoration }, createElement: () => ({}), querySelectorAll: () => [] },
+      getComputedStyle: () => ({ getPropertyValue: () => 'drag' }),
+      addEventListener: (name: string, handler: (event?: unknown) => void) => listeners.set(name, handler),
+      SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+      SHARPITE_MESSAGE_PORT: false, SHARPITE_WINDOW_CONTROLS: true,
+    };
+    runInNewContext(bundle, context);
+    const receive = (context as typeof context & { __sharpiteReceive: (text: string) => void }).__sharpiteReceive;
+    const windowActions = () => messages.filter(message => message.kind === 'window').map(message => message.name);
+    const documentId = messages.find(message => message.kind === 'hello')!.documentId;
+    const frame = (data: boolean, id = documentId) => receive(JSON.stringify({ kind: 'window-controls', name: '', id: 0, documentId: id, data }));
+    const down = listeners.get('mousedown')!;
+    const input = { target: new Element(), button: 0, isTrusted: true, preventDefault: vi.fn() };
+    listeners.get('DOMContentLoaded')!();
+    down(input);
+    frame(true, 'old-document');
+    down(input);
+    expect(windowActions()).toEqual([]);
+    frame(true);
+    down(input);
+    frame(false);
+    down(input);
+    expect(windowActions()).toEqual(['drag']);
+    expect(decoration.mock.calls).toEqual([
+      ['data-sharpite-borderless', false], ['data-sharpite-borderless', true], ['data-sharpite-borderless', false],
+    ]);
+  });
+
   it('scales the Snap target, clears it under a modal and restores the current action', () => {
     const listeners = new Map<string, () => void>();
     const regions: unknown[] = [];
@@ -635,7 +680,7 @@ describe('bundled webview bridge', () => {
     const button = {
       isConnected: true, control: 'toggle-maximize',
       getAttribute: () => null, hasAttribute: () => false, matches: () => false, closest: () => null,
-      setAttribute: vi.fn(), removeAttribute: vi.fn(), querySelectorAll: () => [],
+      setAttribute: vi.fn(), toggleAttribute: vi.fn(), removeAttribute: vi.fn(), querySelectorAll: () => [],
       contains: (element: unknown): boolean => element === button,
       getBoundingClientRect: () => ({ left: 15, top: 5, right: 65, bottom: 45, width: 50, height: 40 }),
     };
@@ -652,7 +697,7 @@ describe('bundled webview bridge', () => {
       ResizeObserver: class { observe() {} unobserve() {} },
       MutationObserver: class { observe() {} },
       SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: true,
-      SHARPITE_MESSAGE_PORT: false,
+      SHARPITE_MESSAGE_PORT: false, SHARPITE_WINDOW_CONTROLS: false,
     });
     listeners.get('DOMContentLoaded')!();
     listeners.get('scroll')!();

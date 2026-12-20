@@ -30,6 +30,7 @@ static NSString *str(const char *s) {
 static int emit(int i, int k, NSString *v, NSString *s) {
   return events ? events(i, k, v.UTF8String, s.UTF8String) : 0;
 }
+static int setTitleBarTheme(NSWindow *window, int theme);
 @interface SPDockView : NSView
 @property int progress;
 @property int state;
@@ -174,12 +175,16 @@ static SPURLHandler *urlHandler;
 @interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
                                 WKScriptMessageHandler, WKURLSchemeHandler>
 @property int ident;
+@property int titleBarTheme;
+@property BOOL decorated;
+@property BOOL fullscreenTransition;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) WKWebView *view;
 @property(nonatomic, weak) NSWindow *dialog;
 @property(nonatomic, strong) NSMapTable<id<WKURLSchemeTask>, SPAssetPump *> *assetPumps;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<WKURLSchemeTask>> *assetRequests;
+- (void)applyDecorations;
 @end
 
 // Each task has at most one scheduled read. WebKit callbacks and task
@@ -421,15 +426,59 @@ static void begin_asset_request(SPWindow *owner, id<WKURLSchemeTask> task) {
   if (!quitting)
     emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
 }
+- (void)applyDecorations {
+  NSWindow *win = self.window;
+  NSWindowStyleMask previous = win.styleMask;
+  if (self.fullscreenTransition || (previous & NSWindowStyleMaskFullScreen))
+    return;
+  const NSWindowStyleMask frame = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+  NSWindowStyleMask next = self.decorated ? previous | frame : previous & ~frame;
+  if (previous == next) return;
+
+  // Keep the content dimensions and window top-left when the native frame changes.
+  BOOL normal = !win.isZoomed && !win.isMiniaturized;
+  NSRect oldFrame = win.frame;
+  NSRect content = [win contentRectForFrameRect:oldFrame];
+  win.styleMask = next;
+  if (normal) {
+    NSRect newFrame = [win frameRectForContentRect:content];
+    newFrame.origin.x = NSMinX(oldFrame);
+    newFrame.origin.y = NSMaxY(oldFrame) - NSHeight(newFrame);
+    [win setFrame:newFrame display:win.isVisible];
+  }
+  if (self.decorated) setTitleBarTheme(win, self.titleBarTheme);
+  else win.appearance = nil;
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)n {
+  (void)n;
+  self.fullscreenTransition = YES;
+}
+- (void)finishFullscreenTransition {
+  self.fullscreenTransition = NO;
+  if (!quitting) {
+    [self applyDecorations];
+    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+  }
+}
 - (void)windowDidEnterFullScreen:(NSNotification *)n {
   (void)n;
-  if (!quitting)
-    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+  [self finishFullscreenTransition];
+}
+- (void)windowWillExitFullScreen:(NSNotification *)n {
+  (void)n;
+  self.fullscreenTransition = YES;
 }
 - (void)windowDidExitFullScreen:(NSNotification *)n {
   (void)n;
-  if (!quitting)
-    emit(self.ident, SP_WINDOW_CHANGED, nil, nil);
+  [self finishFullscreenTransition];
+}
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
+  (void)window;
+  [self finishFullscreenTransition];
+}
+- (void)windowDidFailToExitFullScreen:(NSWindow *)window {
+  (void)window;
+  [self finishFullscreenTransition];
 }
 - (BOOL)windowShouldClose:(id)sender {
   (void)sender;
@@ -760,7 +809,9 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
     w.window.backgroundColor = NSColor.clearColor;
   }
   w.window.title = str(title);
-  setTitleBarTheme(w.window, titleBarTheme);
+  w.decorated = !borderless;
+  w.titleBarTheme = titleBarTheme;
+  setTitleBarTheme(w.window, w.titleBarTheme);
   w.window.contentView = w.view;
   w.window.delegate = w;
   windows[@(windowId)] = w;
@@ -989,6 +1040,18 @@ SP int sp_control(int windowId, int command, int a, int b, const char *text) {
     else
       win.styleMask &= ~NSWindowStyleMaskResizable;
     break;
+  case SP_DECORATIONS:
+    if (a != 0 && a != 1)
+      return 0;
+    if (w.decorated != !!a) {
+      w.decorated = !!a;
+      // AppKit controls the fullscreen surface. Apply the request to its normal frame.
+      [w applyDecorations];
+      emit(windowId, SP_WINDOW_CHANGED, nil, nil);
+    }
+    break;
+  case SP_DECORATIONS_QUERY:
+    return w.decorated ? 1 : 2;
   case SP_FULLSCREEN:
     if (!!(win.styleMask & NSWindowStyleMaskFullScreen) != !!a)
       [win toggleFullScreen:nil];
@@ -1448,7 +1511,9 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
     [NSApp.dockTile display];
     return 1;
   case SP_TITLE_BAR_THEME:
-    return setTitleBarTheme(w.window, a);
+    if (!setTitleBarTheme(w.window, a)) return 0;
+    w.titleBarTheme = a;
+    return 1;
   case SP_DROPS:
     ((SPWebView *)w.view).acceptsFiles = a != 0;
     if (a)

@@ -72,7 +72,8 @@ public sealed partial class Window
             Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux() || app.Chromium is not null)
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
         var script = BridgeScript.Build(origins, secret, Options.Frameless && Options.Remote is null,
-            app.FrontendDiagnostics && Options.Remote is null, UseBinaryUploads, components is not null);
+            app.FrontendDiagnostics && Options.Remote is null, UseBinaryUploads, components is not null,
+            windowControls: Options.Remote is null);
         return (script, origins);
     }
 
@@ -185,11 +186,12 @@ public sealed partial class Window
                     else Native.sp_send(Id, data);
                 }, owner: this, useBinaryAssets: hasBinaryAssetOrigin, useBinaryUploads: UseBinaryUploads,
                 allowAppBindings: !Options.IsUpdateWindow);
+            if (IsLocalDesktopPage) document.UpdateBorderlessControls(IsBorderless);
             return;
         }
         if (document is null || document.Id != message.DocumentId) return;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {Name} received {message.Kind} ({text.Length} chars)");
-        if (message.Kind == "window" && Options.Remote is null && Options.Frameless)
+        if (message.Kind == "window" && IsLocalDesktopPage && IsBorderless)
         {
             switch (message.Name)
             {

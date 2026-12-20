@@ -64,6 +64,7 @@ public sealed partial class Window
         "clipboard" when name == DesktopMethod.ClipboardImageRead => IsLocalDesktopPage && Options.ClipboardImageRead,
         "clipboard" when name is DesktopMethod.ClipboardImageBegin
             or DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort => IsLocalDesktopPage && Options.ClipboardImageWrite,
+        "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
         _ => Permits(Capability(group, name))
     };
 
@@ -191,6 +192,7 @@ public sealed partial class Window
             case "window.setAlwaysOnTop": SetAlwaysOnTop(Flag()); break;
             case "window.setResizable": SetResizable(Flag()); break;
             case "window.setFullscreen": SetFullscreen(Flag()); break;
+            case "window.setDecorations": SetDecorations(Flag()); break;
             case "window.toggleFullscreen": ToggleFullscreen(); break;
             case "webView.setZoom": SetZoom(Number()); break;
             case "webView.zoomIn": ZoomIn(); break;

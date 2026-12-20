@@ -1,4 +1,5 @@
 #Requires -Version 7.3
+param([switch] $Chromium)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -20,8 +21,10 @@ var phase = args[0];
 var key = Guid.ParseExact(args[1], "N").ToString("N");
 var prefix = "org.sharpite.probe.windowstate." + key;
 var builder = SharpiteApp.CreateBuilder(args).Identity(prefix, "Window state probe")
+    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .CaptureFrontendErrors().MainWindow(w => w.Profile("window-state").Size(460, 315)
         .PersistState(WindowStateParts.All)
+        .AllowWindowDecorations()
         .AllowDesktop(DesktopAccess.Window | DesktopAccess.WindowState | DesktopAccess.Displays))
     .Window("secondary", w => w.Size(430, 310).PersistState(WindowStateParts.Size | WindowStateParts.Visible)
         .AllowDesktop(DesktopAccess.Window));
@@ -110,6 +113,9 @@ const state = desktop.windowState;
 const near = (a,b) => Math.abs(a-b) <= 3;
 const bounds = ({x,y,width,height}) => [x,y,width,height];
 const matches = (window, expected) => bounds(window).every((value, i) => near(value, expected[i]));
+const dressed = (window, enabled) => window.isDecorated === enabled &&
+  document.documentElement.hasAttribute('data-sharpite-borderless') === !enabled;
+const forbidden = action => action.then(() => false, error => error.message === 'forbidden');
 async function reach(predicate, label) {
   let actual;
   for (let attempt = 0; attempt < 120; attempt++) {
@@ -125,7 +131,10 @@ if (name === 'main') {
   try {
     if (phase === 'seed') {
       await waitForRestoreBoundary();
-      await checkpoint('Verified the generated restore denies a window without the grant and returns false with no selected parts.');
+      await checkpoint('Verified restoration and decoration grants are independent of the window read grant.');
+      await reach(actual => dressed(actual, true), 'initial native decorations');
+      await win.setDecorations(false);
+      await reach(actual => dressed(actual, false), 'borderless window and activated custom controls');
       const current = (await desktop.screen.getDisplays()).find(item => item.isCurrent);
       if (!current) throw new Error('Current display unavailable');
       const expected = [current.workArea.x + 91, current.workArea.y + 105, 640, 418];
@@ -136,44 +145,46 @@ if (name === 'main') {
       await state.save();
       await win.setFullscreen(true);
       await reach(actual => actual.isFullscreen, 'seed fullscreen');
+      await win.setDecorations(true);
+      await reach(actual => actual.isFullscreen && dressed(actual, true), 'native frame preference while fullscreen');
+      await win.setDecorations(false);
+      await reach(actual => actual.isFullscreen && dressed(actual, false), 'borderless preference while fullscreen');
       await hideSecondary();
       const secondary = JSON.parse(await readSavedSecondary());
       if (secondary.Visible !== false || !near(secondary.Width, 540) || !near(secondary.Height, 360) ||
-          'Maximized' in secondary || 'Fullscreen' in secondary || 'X' in secondary || 'Y' in secondary)
+          'Maximized' in secondary || 'Fullscreen' in secondary || 'X' in secondary || 'Y' in secondary || 'Decorated' in secondary)
         throw new Error(`Unexpected secondary persisted state ${JSON.stringify(secondary)}`);
       await win.hide();
       await reach(actual => !actual.isVisible && actual.isFullscreen, 'seed hidden fullscreen');
       await state.save();
       const saved = JSON.parse(await readSavedMain());
-      if (saved.Visible !== false || saved.Fullscreen !== true ||
+      if (saved.Visible !== false || saved.Fullscreen !== true || saved.Decorated !== false ||
           ![saved.X,saved.Y,saved.Width,saved.Height].every((value,i) => near(value, normal[i])))
         throw new Error(`Incorrect normal geometry in hidden fullscreen: ${JSON.stringify(saved)}`);
       await checkpoint('Verified visible/size-only JSON and preserved normal main geometry while hidden and fullscreen.');
     } else {
       const normal = JSON.parse(await readNormal());
-      await reach(actual => actual.isVisible && actual.isFullscreen, 'startup guard for hidden main without tray');
+      await reach(actual => actual.isVisible && actual.isFullscreen && dressed(actual, false), 'startup guard and persisted decorations');
       if (!await isSecondaryRestored()) throw new Error('Secondary did not reopen hidden at the saved size.');
       await win.setFullscreen(false);
-      await reach(actual => !actual.isFullscreen && matches(actual, normal), 'startup normal geometry');
+      await reach(actual => !actual.isFullscreen && matches(actual, normal) && dressed(actual, false), 'startup normal geometry');
+      await win.setDecorations(true);
+      await reach(actual => dressed(actual, true), 'restored native frame and disabled custom controls');
       await win.setSize(520, 328);
       await win.setPosition(normal[0] + 85, normal[1] + 55);
       await reach(actual => !matches(actual, normal), 'displaced geometry');
       if (!await state.restore()) throw new Error('Generated windowState.restore() did not apply saved state.');
-      await reach(actual => actual.isVisible && actual.isFullscreen, 'manually restored fullscreen');
+      await reach(actual => actual.isVisible && actual.isFullscreen && dressed(actual, false), 'manually restored fullscreen and frame preference');
       await win.setFullscreen(false);
       await reach(actual => !actual.isFullscreen && matches(actual, normal), 'manually restored normal geometry');
-      await checkpoint('Verified main remained reachable, secondary reopened hidden, and generated restore recovered fullscreen and normal geometry.');
+      await checkpoint('Verified main remained reachable, secondary reopened hidden, and generated restore recovered decorations, fullscreen and normal geometry.');
     }
     await finish(null);
   } catch (error) { await finish(String(error)); }
 } else if (name === 'secondary' && phase === 'seed') {
-  try {
-    await state.restore();
-    await finish('Restore was allowed without the window state grant.');
-  } catch (error) {
-    if (error.message !== 'forbidden') await finish(String(error));
-    else await reportDenied();
-  }
+  if (!await forbidden(state.restore()) || !await forbidden(win.setDecorations(false)))
+    await finish('A window with only the window read/control grant obtained restore or decoration access.');
+  else await reportDenied();
 } else if (name === 'unconfigured') {
   if (await state.restore() !== false) await finish('Restore without configured parts did not return false.');
   else await reportUnconfigured();
@@ -181,7 +192,9 @@ if (name === 'main') {
 </script></body></html>
 '@
 
-dotnet build "$probe/WindowStateProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q
+$properties = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+dotnet build "$probe/WindowStateProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @properties
 $exe = "$probe/bin/Release/net11.0/WindowStateProbe.exe"
-Invoke-SharpiteSmoke $exe @('seed', $key) -TimeoutSeconds 42
-Invoke-SharpiteSmoke $exe @('verify', $key) -TimeoutSeconds 42
+$backend = @(if ($Chromium) { '--chromium' })
+Invoke-SharpiteSmoke $exe (@('seed', $key) + $backend) -TimeoutSeconds 42
+Invoke-SharpiteSmoke $exe (@('verify', $key) + $backend) -TimeoutSeconds 42

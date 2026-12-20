@@ -12,6 +12,7 @@ declare const SHARPITE_ALLOWED: boolean;
 declare const SHARPITE_RAZOR: boolean;
 declare const SHARPITE_TRACE: boolean;
 declare const SHARPITE_BORDERLESS: boolean;
+declare const SHARPITE_WINDOW_CONTROLS: boolean;
 declare const SHARPITE_RAW_UPLOAD: boolean;
 declare const SHARPITE_MESSAGE_PORT: boolean;
 
@@ -117,7 +118,9 @@ interface StreamRead {
   const omissionMask = (args: unknown[]) =>
     args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
   const callsFull = () => pending.size + streams.size >= 256;
-  const hover = SHARPITE_BORDERLESS ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win')))) : undefined;
+  const windowControls = SHARPITE_BORDERLESS || SHARPITE_WINDOW_CONTROLS
+    ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win'))), SHARPITE_BORDERLESS)
+    : undefined;
   if (SHARPITE_TRACE) {
     const report = (message: string) => post("clientError", "", message.slice(0, 2048));
     addEventListener("error", event => {
@@ -243,7 +246,8 @@ interface StreamRead {
       Promise.resolve().then(() => handler(message.data))
         .then(value => respond("result", value))
         .catch(() => respond("failure", "handler_failed"));
-    } else if (kind === "maximize-hover") hover?.(name === "enter");
+    } else if (kind === "maximize-hover") windowControls?.hover(name === "enter");
+    else if (kind === "window-controls") windowControls?.setEnabled(message.data);
     else if (kind === "razor") razor?.(message.data);
     else if (kind === "navigate") location.assign(message.data);
   };

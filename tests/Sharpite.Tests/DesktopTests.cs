@@ -103,10 +103,11 @@ public sealed class DesktopTests
             return app.Create(options, _ => null, (_, _) => 1, _ => { });
         }
         var editor = Create("editor", w => w.AllowDesktop(DesktopAccess.ClipboardWrite).AllowDesktop(DesktopAccess.Window));
+        var frame = Create("frame", w => w.AllowWindowDecorations());
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -114,8 +115,8 @@ public sealed class DesktopTests
                 json => replies.Add(JsonSerializer.Deserialize(json, BridgeJson.Default.Envelope)!), owner: window);
             foreach (var method in DesktopMethod.All)
             {
-                var permitted = window == editor && (method.Group == "window" ||
-                    method.Name is "clipboard.writeText" or "clipboard.clear");
+                var permitted = method.Name == "window.setDecorations" ? window == frame :
+                    window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }
             document.Receive(new("invoke", "desktop:clipboard.readText", 1, JsonElement.Parse("[]")));

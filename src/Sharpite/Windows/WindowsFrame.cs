@@ -16,13 +16,18 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 {
     private const SET_WINDOW_POS_FLAGS Reframe = SET_WINDOW_POS_FLAGS.SWP_NOZORDER |
         SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED;
-    private readonly bool transparent, borderless;
+    private const SET_WINDOW_POS_FLAGS RefreshFrame = Reframe | SET_WINDOW_POS_FLAGS.SWP_NOMOVE |
+        SET_WINDOW_POS_FLAGS.SWP_NOSIZE;
+    private const int Caption = (int)WINDOW_STYLE.WS_CAPTION;
+    private const int Popup = unchecked((int)WINDOW_STYLE.WS_POPUP);
+    private readonly bool transparent;
     private TitleBarTheme theme;
     private int minWidth, minHeight, maxWidth, maxHeight, savedStyle;
     private WindowSizeConstraints? contentSizeLimits;
     private WINDOWPLACEMENT savedPlacement;
     internal int Id { get; }
     internal HWND Handle { get; set; }
+    internal bool Decorated { get; private set; }
     internal bool Fullscreen { get; private set; }
     internal bool Resizable { get; private set; } = true;
     internal HACCEL Accelerators { get; set; }
@@ -31,7 +36,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     {
         Id = id;
         this.transparent = transparent;
-        this.borderless = borderless;
+        Decorated = !borderless;
         this.theme = theme;
     }
 
@@ -50,7 +55,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal bool ApplyTheme(TitleBarTheme requested)
     {
-        if (borderless || !Enum.IsDefined(requested)) return false;
+        if (!Decorated || !Enum.IsDefined(requested)) return false;
         HIGHCONTRASTW contrast = new() { cbSize = (uint)sizeof(HIGHCONTRASTW) };
         bool high = PInvoke.SystemParametersInfo(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETHIGHCONTRAST, contrast.cbSize, &contrast, 0) && (contrast.dwFlags & HIGHCONTRASTW_FLAGS.HCF_HIGHCONTRASTON) != 0;
         int dark = !high && (requested == TitleBarTheme.Dark || (requested == TitleBarTheme.System && ReadTheme() == 1)) ? 1 : 0;
@@ -64,14 +69,14 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         int dpi = (int)PInvoke.GetDpiForSystem();
         width = PInvoke.MulDiv(width, dpi, 96);
         height = PInvoke.MulDiv(height, dpi, 96);
-        WINDOW_STYLE style = borderless ? WINDOW_STYLE.WS_POPUP | WINDOW_STYLE.WS_SYSMENU | WINDOW_STYLE.WS_MINIMIZEBOX | WINDOW_STYLE.WS_MAXIMIZEBOX | WINDOW_STYLE.WS_THICKFRAME : WINDOW_STYLE.WS_OVERLAPPEDWINDOW;
+        var style = (WINDOW_STYLE)DecorationStyle((int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW, Decorated);
         if (chromium) style |= WINDOW_STYLE.WS_CLIPCHILDREN;
         fixed (char* cls = "SharpiteWindow", caption = title)
             Handle = PInvoke.CreateWindowEx(0, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, default, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
         if ((nint)Handle == 0) return false;
         if (WindowsIcons.Large != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)1, (LPARAM)WindowsIcons.Large);
         if (WindowsIcons.Small != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)0, (LPARAM)WindowsIcons.Small);
-        if (borderless)
+        if (!Decorated)
         {
             MONITORINFO m = new() { cbSize = (uint)sizeof(MONITORINFO) };
             if (PInvoke.GetMonitorInfo(PInvoke.MonitorFromWindow(Handle, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY), ref m))
@@ -79,7 +84,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         }
         if (transparent)
         {
-            if (!borderless) { MARGINS margins = new() { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 }; PInvoke.DwmExtendFrameIntoClientArea(Handle, &margins); }
+            ApplyGlassMargins();
             HRGN region = PInvoke.CreateRectRgn(0, 0, -1, -1);
             if ((nint)region == 0) { PInvoke.DestroyWindow(Handle); return false; }
             DWM_BLURBEHIND blur = new() { dwFlags = 3, fEnable = true, hRgnBlur = region };
@@ -87,7 +92,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             PInvoke.DeleteObject((HGDIOBJ)region);
             if (result.Value < 0) { PInvoke.DestroyWindow(Handle); return false; }
         }
-        if (!borderless) ApplyTheme(theme);
+        if (Decorated) ApplyTheme(theme);
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_SHOW);
         return true;
     }
@@ -95,7 +100,6 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal bool Control(WindowControl command, int a, int b)
     {
         const int frameMask = (int)(WINDOW_STYLE.WS_THICKFRAME | WINDOW_STYLE.WS_MAXIMIZEBOX);
-        const SET_WINDOW_POS_FLAGS refresh = Reframe | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE;
         switch (command)
         {
             case WindowControl.MinSize: minWidth = a; minHeight = b; return true;
@@ -107,10 +111,12 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 {
                     int style = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
                     PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, Resizable ? style | frameMask : style & ~frameMask);
-                    PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, refresh);
+                    PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, RefreshFrame);
                 }
                 WindowsHost.Emit(Id, 15);
                 return true;
+            case WindowControl.Decorations:
+                return (a is 0 or 1) && SetDecorations(a == 1);
             case WindowControl.Fullscreen:
                 if ((a != 0) == Fullscreen) return true;
                 if (a != 0)
@@ -121,7 +127,9 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                     if (PInvoke.IsZoomed(Handle) || PInvoke.IsIconic(Handle)) PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_RESTORE);
                     savedStyle = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
                     Fullscreen = true;
-                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, (savedStyle & ~(int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW) | unchecked((int)WINDOW_STYLE.WS_POPUP));
+                    ClearMaximizeRegion();
+                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, (savedStyle & ~(int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW) | Popup);
+                    ApplyGlassMargins();
                     PInvoke.SetWindowPos(Handle, default, m.rcMonitor.left, m.rcMonitor.top, m.rcMonitor.right - m.rcMonitor.left, m.rcMonitor.bottom - m.rcMonitor.top, Reframe);
                 }
                 else
@@ -129,12 +137,77 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                     Fullscreen = false;
                     PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, savedStyle);
                     PInvoke.SetWindowPlacement(Handle, in savedPlacement);
-                    PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, refresh);
+                    ApplyGlassMargins();
+                    RefreshDecorations();
+                    if (Decorated) ApplyTheme(theme);
+                    else RefreshMaximizeRegion();
                 }
                 WindowsHost.Emit(Id, 15);
                 return true;
             default: return false;
         }
+    }
+
+    private static int DecorationStyle(int style, bool decorated) =>
+        (style & ~(Caption | Popup)) | (decorated ? Caption : Popup);
+
+    private bool SetDecorations(bool decorated)
+    {
+        if (Handle.IsNull) return false;
+        if (Decorated == decorated) return true;
+        if (Fullscreen)
+        {
+            savedStyle = DecorationStyle(savedStyle, decorated);
+            Decorated = decorated;
+            if (decorated) maximizeRegion = default;
+        }
+        else
+        {
+            int previous = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+            Decorated = decorated;
+            if (PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, DecorationStyle(previous, decorated)) == 0 &&
+                Marshal.GetLastPInvokeError() != 0)
+            {
+                Decorated = !decorated;
+                return false;
+            }
+            ApplyGlassMargins();
+            if (!RefreshDecorations())
+            {
+                Decorated = !decorated;
+                PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, previous);
+                ApplyGlassMargins();
+                RefreshDecorations();
+                return false;
+            }
+            if (decorated)
+            {
+                maximizeRegion = default;
+                ClearMaximizeRegion();
+                ApplyTheme(theme);
+            }
+        }
+        WindowsHost.Emit(Id, 15);
+        return true;
+    }
+
+    private void ApplyGlassMargins()
+    {
+        if (!transparent) return;
+        int margin = Decorated && !Fullscreen ? -1 : 0;
+        MARGINS margins = new() { cxLeftWidth = margin, cxRightWidth = margin, cyTopHeight = margin, cyBottomHeight = margin };
+        PInvoke.DwmExtendFrameIntoClientArea(Handle, &margins);
+    }
+
+    private bool RefreshDecorations()
+    {
+        if (Fullscreen || contentSizeLimits is not { } limits || limits == default ||
+            PInvoke.IsZoomed(Handle) || PInvoke.IsIconic(Handle))
+            return PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, RefreshFrame);
+
+        return PInvoke.GetWindowRect(Handle, out var rect) &&
+            ResizeFrame((int)PInvoke.GetDpiForWindow(Handle), rect.right - rect.left, rect.bottom - rect.top,
+                SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
     }
 
     internal bool SetSizeConstraints(WindowSizeConstraints limits)
@@ -159,7 +232,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         return ResizeFrame(dpi, PInvoke.MulDiv(width, dpi, 96), PInvoke.MulDiv(height, dpi, 96));
     }
 
-    private bool ResizeFrame(int dpi, int width, int height)
+    private bool ResizeFrame(int dpi, int width, int height, SET_WINDOW_POS_FLAGS flags = 0)
     {
         if (dpi == 0 || width <= 0 || height <= 0) return false;
         if (!Fullscreen && contentSizeLimits is { } limits && limits != default)
@@ -171,13 +244,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 FrameSize(limits.MaxHeight, dpi, vertical) ?? int.MaxValue);
         }
         return PInvoke.SetWindowPos(Handle, default, 0, 0, width, height,
-            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+            flags | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
     private bool TryInsets(int dpi, out int horizontal, out int vertical)
     {
         horizontal = vertical = 0;
-        if (borderless) return true;
+        if (!Decorated || Fullscreen) return true;
         RECT rect = default;
         var style = (WINDOW_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
         var extended = (WINDOW_EX_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
@@ -193,7 +266,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal LRESULT? HandleMessage(uint msg, WPARAM wp, LPARAM lp)
     {
-        if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && !borderless) ApplyTheme(theme);
+        if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
         if (msg == PInvoke.WM_DPICHANGED)
         {
             RECT r = *(RECT*)(nint)lp;
@@ -221,7 +294,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             if (maxHeight != 0) m->ptMaxTrackSize.Y = PInvoke.MulDiv(maxHeight, dpi, 96);
             return (LRESULT)0;
         }
-        if (msg == PInvoke.WM_NCHITTEST && borderless && Resizable && !Fullscreen && !PInvoke.IsZoomed(Handle) && PInvoke.GetWindowRect(Handle, out var bounds))
+        if (msg == PInvoke.WM_NCHITTEST && !Decorated && Resizable && !Fullscreen && !PInvoke.IsZoomed(Handle) && PInvoke.GetWindowRect(Handle, out var bounds))
         {
             int x = unchecked((short)(long)(nint)lp), y = unchecked((short)((long)(nint)lp >> 16));
             int edge = PInvoke.MulDiv(6, (int)PInvoke.GetDpiForWindow(Handle), 96);
@@ -237,7 +310,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             if (PInvoke.GetClientRect(Handle, out var area)) PInvoke.FillRect((HDC)(nint)(nuint)wp, &area, (HBRUSH)(nint)PInvoke.GetStockObject(GET_STOCK_OBJECT_FLAGS.BLACK_BRUSH));
             return (LRESULT)1;
         }
-        if (msg == PInvoke.WM_NCCALCSIZE && borderless && (nuint)wp != 0)
+        if (msg == PInvoke.WM_NCCALCSIZE && (!Decorated || Fullscreen) && (nuint)wp != 0)
         {
             if (PInvoke.IsZoomed(Handle) && !Fullscreen)
             {

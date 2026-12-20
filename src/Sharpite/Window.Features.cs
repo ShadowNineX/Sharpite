@@ -52,8 +52,10 @@ public enum WindowStateParts
     Visible = 8,
     /// <summary>Whether the window is fullscreen.</summary>
     Fullscreen = 16,
+    /// <summary>Whether the window uses the system's native frame.</summary>
+    Decorations = 32,
     /// <summary>All supported state.</summary>
-    All = Size | Position | Maximized | Visible | Fullscreen
+    All = Size | Position | Maximized | Visible | Fullscreen | Decorations
 }
 
 public sealed partial class WindowOptions

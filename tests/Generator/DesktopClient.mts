@@ -59,7 +59,7 @@ const examples = {
     center: noArgs, focus: noArgs, show: noArgs, hide: noArgs, minimize: noArgs, maximize: noArgs,
     place: [['bottomRight', true], true],
     restore: noArgs, toggleMaximize: noArgs, close: noArgs,
-    setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null],
+    setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null], setDecorations: [[false], null],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     onChanged: ['window.changed', state],
   },
@@ -193,6 +193,7 @@ const window = { ...transports[transport], get top(): object { return this; } };
 Object.assign(globalThis, {
   window, addEventListener() {},
   SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
+  SHARPITE_WINDOW_CONTROLS: false,
   SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: false,
 });
 runInThisContext(readFileSync('bridge.js', 'utf8').replace('%%secret%%', 'fixture'));

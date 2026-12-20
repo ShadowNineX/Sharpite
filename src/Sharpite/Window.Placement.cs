@@ -8,13 +8,14 @@ namespace Sharpite;
 internal partial class PlacementJson : JsonSerializerContext;
 
 internal sealed record Placement(int? X = null, int? Y = null, int? Width = null, int? Height = null,
-    bool? Maximized = null, bool? Visible = null, bool? Fullscreen = null)
+    bool? Maximized = null, bool? Visible = null, bool? Fullscreen = null, bool? Decorated = null)
 {
     internal WindowStateParts Parts => (X.HasValue && Y.HasValue ? WindowStateParts.Position : WindowStateParts.None) |
         (ValidSize(Width, Height) ? WindowStateParts.Size : WindowStateParts.None) |
         (Maximized.HasValue ? WindowStateParts.Maximized : WindowStateParts.None) |
         (Visible.HasValue ? WindowStateParts.Visible : WindowStateParts.None) |
-        (Fullscreen.HasValue ? WindowStateParts.Fullscreen : WindowStateParts.None);
+        (Fullscreen.HasValue ? WindowStateParts.Fullscreen : WindowStateParts.None) |
+        (Decorated.HasValue ? WindowStateParts.Decorations : WindowStateParts.None);
 
     internal static Placement? Read(string path)
     {
@@ -45,7 +46,8 @@ internal sealed record Placement(int? X = null, int? Y = null, int? Width = null
         return new(parts.HasFlag(WindowStateParts.Position) ? X : null, parts.HasFlag(WindowStateParts.Position) ? Y : null,
             parts.HasFlag(WindowStateParts.Size) ? Width : null, parts.HasFlag(WindowStateParts.Size) ? Height : null,
             parts.HasFlag(WindowStateParts.Maximized) ? Maximized : null, parts.HasFlag(WindowStateParts.Visible) ? Visible : null,
-            parts.HasFlag(WindowStateParts.Fullscreen) ? Fullscreen : null);
+            parts.HasFlag(WindowStateParts.Fullscreen) ? Fullscreen : null,
+            parts.HasFlag(WindowStateParts.Decorations) ? Decorated : null);
     }
 
     internal Placement Capture(WindowState state)
@@ -55,11 +57,12 @@ internal sealed record Placement(int? X = null, int? Y = null, int? Width = null
             normal ? state.Width : Width, normal ? state.Height : Height,
             state.IsMinimized || state.IsFullscreen ? (state.IsMaximized ? true : Maximized) : state.IsMaximized,
             state.IsMinimized ? Visible ?? true : state.IsVisible,
-            state.IsMinimized && !state.IsFullscreen ? Fullscreen : state.IsFullscreen);
+            state.IsMinimized && !state.IsFullscreen ? Fullscreen : state.IsFullscreen,
+            state.IsDecorated ?? Decorated);
     }
 
     internal Placement Merge(Placement saved) => new(saved.X ?? X, saved.Y ?? Y, saved.Width ?? Width, saved.Height ?? Height,
-        saved.Maximized ?? Maximized, saved.Visible ?? Visible, saved.Fullscreen ?? Fullscreen);
+        saved.Maximized ?? Maximized, saved.Visible ?? Visible, saved.Fullscreen ?? Fullscreen, saved.Decorated ?? Decorated);
 
     internal bool VisibleOn(DesktopRect area) => X is { } x && Y is { } y &&
         x >= area.X && (long)x + Math.Min(64, Width ?? 64) <= (long)area.X + area.Width &&
@@ -106,8 +109,10 @@ public sealed partial class Window
                 current.IsFullscreen && saved.Maximized.HasValue)) return WindowStateParts.None;
 
             restoringPlacement = true;
-            if (geometry != 0) saved = RestoreGeometry(saved);
             var applied = saved.Parts;
+            if (saved.Decorated is { } decorated && decorated != current.IsDecorated && !ApplyDecorations(decorated))
+                applied &= ~WindowStateParts.Decorations;
+            if (geometry != 0) saved = RestoreGeometry(saved);
             if (saved.Maximized is { } maximized && maximized != current.IsMaximized)
             {
                 if (!maximized) Restore();

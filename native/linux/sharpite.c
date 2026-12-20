@@ -715,7 +715,7 @@ SP int sp_create_window(int id, const char *title, int width, int height,
   g_signal_connect(w->window, "destroy", G_CALLBACK(destroyed), w);
   g_hash_table_insert(windows, GINT_TO_POINTER(id), w);
   // GTK publishes its own decoration hint when mapping the window.
-  w->title_bar_theme = borderless ? SP_THEME_SYSTEM : title_bar_theme;
+  w->title_bar_theme = title_bar_theme;
   g_signal_connect_after(w->window, "map", G_CALLBACK(refresh_window_style), w);
   g_signal_connect_after(w->window, "style-updated", G_CALLBACK(refresh_window_style), w);
   gtk_widget_show_all(w->window);
@@ -1120,6 +1120,18 @@ SP int sp_control(int id, int command, int a, int b, const char *text) {
   case SP_RESIZABLE:
     gtk_window_set_resizable(win, !!a);
     break;
+  case SP_DECORATIONS:
+    if (a != 0 && a != 1)
+      return 0;
+    if (gtk_window_get_decorated(win) != a) {
+      gtk_window_set_decorated(win, a);
+      refresh_window_style(w->window, w);
+      widget_changed(w->window, w);
+    }
+    break;
+  case SP_DECORATIONS_QUERY:
+    // GTK tracks the requested style. The compositor controls the visible frame.
+    return gtk_window_get_decorated(win) ? 1 : 2;
   case SP_FULLSCREEN:
     if (a)
       gtk_window_fullscreen(win);

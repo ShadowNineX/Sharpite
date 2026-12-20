@@ -14,12 +14,14 @@ internal static class BridgeScript
     internal static string CreateSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
     internal static string Build(string[] origins, string secret, bool borderless = false,
-        bool trace = false, bool rawUpload = false, bool razor = false, bool messagePort = false)
+        bool trace = false, bool rawUpload = false, bool razor = false, bool messagePort = false,
+        bool windowControls = false)
     {
         var allowed = string.Join(" || ", origins.Select(origin =>
             "location.protocol + '//' + location.host === " + JsonSerializer.Serialize(origin, BridgeJson.Default.String)));
         return Template.Value.Replace("SHARPITE_ALLOWED", allowed.Length > 0 ? $"({allowed})" : "false")
             .Replace("SHARPITE_BORDERLESS", borderless ? "true" : "false")
+            .Replace("SHARPITE_WINDOW_CONTROLS", windowControls ? "true" : "false")
             .Replace("SHARPITE_TRACE", trace ? "true" : "false")
             .Replace("SHARPITE_RAW_UPLOAD", rawUpload ? "true" : "false")
             .Replace("SHARPITE_RAZOR", razor ? "true" : "false")

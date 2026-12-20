@@ -31,6 +31,10 @@ const hostMessage = Type.Union([
     name: Type.Union([Type.Literal('enter'), Type.Literal('leave')]),
   }, strict),
   Type.Object({
+    documentId: nonEmpty, kind: Type.Literal('window-controls'), id: Type.Literal(0),
+    name: Type.Literal(''), data: Type.Boolean(),
+  }, strict),
+  Type.Object({
     documentId: nonEmpty, kind: Type.Literal('event'), id: Type.Literal(0),
     name: nonEmpty, data: Type.Unknown(),
   }, strict),

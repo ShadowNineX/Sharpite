@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 
 namespace Sharpite;
 
@@ -21,7 +22,12 @@ namespace Sharpite;
 /// <param name="CanGoForward">Whether navigation history has a later entry.</param>
 public sealed record WindowState(string Name, string Title, int X, int Y, int Width, int Height,
     bool IsVisible, bool IsFocused, bool IsMinimized, bool IsMaximized, bool IsFullscreen,
-    bool IsAlwaysOnTop, bool IsResizable, int Zoom, bool CanGoBack, bool CanGoForward);
+    bool IsAlwaysOnTop, bool IsResizable, int Zoom, bool CanGoBack, bool CanGoForward)
+{
+    /// <summary>The native frame configuration outside fullscreen, or null when the backend cannot report it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsDecorated { get; init; }
+}
 
 public sealed partial class Window
 {
@@ -99,7 +105,41 @@ public sealed partial class Window
         i.Maximized != 0, i.Fullscreen != 0, i.Topmost != 0, i.Resizable != 0,
         app.Chromium is null ? i.Zoom : browserZoom,
         app.Chromium is null ? i.CanBack != 0 : (browserHistory & 1) != 0,
-        app.Chromium is null ? i.CanForward != 0 : (browserHistory & 2) != 0);
+        app.Chromium is null ? i.CanForward != 0 : (browserHistory & 2) != 0)
+    {
+        IsDecorated = GetDecorations()
+    };
+
+    private bool? GetDecorations()
+    {
+        if (Native.Windows) return WindowsHost.Find(Id)?.Decorated;
+        return Native.sp_control(Id, WindowControl.DecorationsQuery, 0, 0, "") switch
+        {
+            1 => true,
+            2 => false,
+            _ => null
+        };
+    }
+
+    private bool IsBorderless => !(GetDecorations() ?? !Options.Frameless);
+
+    /// <summary>Switches between the native window frame and a borderless window.</summary>
+    /// <param name="enabled">Whether native decorations should be shown outside fullscreen.</param>
+    /// <remarks>The desktop may apply the frame change when the window leaves fullscreen.</remarks>
+    public void SetDecorations(bool enabled) => app.Dispatch(() =>
+    {
+        if (!ApplyDecorations(enabled)) throw new PlatformNotSupportedException("Window decorations are unavailable.");
+    });
+
+    private bool ApplyDecorations(bool enabled)
+    {
+        var accepted = Native.Windows ? WindowsHost.Find(Id)?.Control(WindowControl.Decorations, enabled ? 1 : 0, 0) == true :
+            Native.sp_control(Id, WindowControl.Decorations, enabled ? 1 : 0, 0, "") != 0;
+        if (!accepted) return false;
+        if (IsLocalDesktopPage) document?.UpdateBorderlessControls(IsBorderless);
+        QueueStateChange();
+        return true;
+    }
 
     private bool TryInspect(out NativeWindowInfo info)
     {

@@ -382,6 +382,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     internal bool Observes(string name) => !ended && subscriptions.Contains(name);
     internal bool ObservesWindow => Observes(DesktopMethod.Changed);
 
+    internal void UpdateBorderlessControls(bool enabled) =>
+        Send(new("window-controls", Data: JsonSerializer.SerializeToElement(enabled, BridgeJson.Default.Boolean)));
+
     internal void WindowChanged(WindowState state)
     {
         if (ObservesWindow && grants is null && owner?.Permits(DesktopAccess.Window) == true)

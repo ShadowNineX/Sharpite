@@ -145,9 +145,10 @@ SP void sp_window_action(int id, int action);
 enum sp_control_kind {
   SP_TITLE = 1, SP_SIZE, SP_POSITION, SP_CENTER, SP_FOCUS, SP_TOPMOST,
   SP_RESIZABLE, SP_FULLSCREEN, SP_MIN_SIZE, SP_MAX_SIZE, SP_ZOOM,
-  SP_BACK, SP_FORWARD, SP_PRINT
+  SP_BACK, SP_FORWARD, SP_PRINT, SP_DECORATIONS, SP_DECORATIONS_QUERY
 };
 // Returns 1 when accepted, 0 when unavailable. Size limits (0,0) clear.
+// SP_DECORATIONS_QUERY returns 1 for decorated, 2 for undecorated, and 0 if unavailable.
 SP int sp_control(int id, int command, int a, int b, const char *text);
 #ifndef _WIN32
 // Logical content size limits, with zero clearing each dimension independently.

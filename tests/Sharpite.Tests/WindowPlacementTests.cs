@@ -31,11 +31,17 @@ public sealed class WindowPlacementTests
             Assert.Equal(-800, old.X);
             Assert.Null(old.Visible);
             Assert.Null(old.Fullscreen);
+            Assert.Null(old.Decorated);
 
             var selected = (old with { Visible = false, Fullscreen = false }).Select(WindowStateParts.Visible | WindowStateParts.Fullscreen);
             selected.Write(path);
             Assert.Equal(selected, Placement.Read(path));
             Assert.Equal("""{"Visible":false,"Fullscreen":false}""", File.ReadAllText(path));
+
+            var decorated = (old with { Decorated = false }).Select(WindowStateParts.Decorations);
+            decorated.Write(path);
+            Assert.Equal(decorated, Placement.Read(path));
+            Assert.Equal("""{"Decorated":false}""", File.ReadAllText(path));
 
             File.WriteAllText(path, """{"Width":640,"Visible":false}""");
             Assert.Null(Placement.Read(path));

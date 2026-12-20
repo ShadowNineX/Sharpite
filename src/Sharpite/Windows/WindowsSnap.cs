@@ -12,6 +12,7 @@ namespace Sharpite;
 internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-code -- The Snap child window uses a static WNDPROC pointer.
 {
     private HWND snap;
+    private RECT maximizeRegion;
     private bool snapHover, toggleMaximize;
 
     internal static bool RegisterSnapClass()
@@ -25,14 +26,17 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal void MaximizeRegion(int left, int top, int right, int bottom, int toggle)
     {
-        if (!borderless) return;
+        maximizeRegion = new() { left = left, top = top, right = right, bottom = bottom };
         toggleMaximize = toggle != 0;
-        RECT requested = new() { left = left, top = top, right = right, bottom = bottom };
-        if (!PInvoke.GetClientRect(Handle, out var client) || !PInvoke.IntersectRect(out var clipped, in client, in requested))
+        RefreshMaximizeRegion();
+    }
+
+    private void RefreshMaximizeRegion()
+    {
+        if (Decorated || Fullscreen || !PInvoke.GetClientRect(Handle, out var client) ||
+            !PInvoke.IntersectRect(out var clipped, in client, in maximizeRegion))
         {
-            if ((nint)snap != 0) PInvoke.DestroyWindow(snap);
-            snap = default;
-            snapHover = false;
+            ClearMaximizeRegion();
             return;
         }
         if ((nint)snap == 0)
@@ -48,6 +52,22 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if ((nint)snap != 0) PInvoke.SetWindowPos(snap, default, clipped.left, clipped.top, clipped.right - clipped.left, clipped.bottom - clipped.top, SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
+    private void ClearMaximizeRegion()
+    {
+        var target = snap;
+        snap = default;
+        if (!target.IsNull)
+        {
+            if (PInvoke.GetCapture() == target) PInvoke.ReleaseCapture();
+            PInvoke.DestroyWindow(target);
+        }
+        if (snapHover)
+        {
+            snapHover = false;
+            WindowsHost.Emit(Id, 14, "leave");
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT SnapProc(HWND hwnd, uint msg, WPARAM wp, LPARAM lp)
     {
@@ -55,7 +75,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         {
             HWND parent = PInvoke.GetParent(hwnd);
             var frame = WindowsHost.Find(parent);
-            if (frame is null) return PInvoke.DefWindowProc(hwnd, msg, wp, lp);
+            if (frame is null || frame.Decorated || frame.Fullscreen || frame.snap != hwnd)
+                return PInvoke.DefWindowProc(hwnd, msg, wp, lp);
             switch (msg)
             {
                 case PInvoke.WM_NCHITTEST: return (LRESULT)(nint)PInvoke.HTMAXBUTTON;

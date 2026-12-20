@@ -31,7 +31,7 @@ function visibleButton(element: Element) {
   return atCenter !== null && element.contains(atCenter);
 }
 
-function nativeRegions(post: Post) {
+function nativeRegions(post: Post, enabled: () => boolean) {
   let maximize: Element | undefined;
   let previous = "";
   let scheduled = false;
@@ -53,6 +53,7 @@ function nativeRegions(post: Post) {
 
   function refresh() {
     scheduled = false;
+    if (!enabled()) return;
     for (const root of dirty) {
       if (!root.isConnected) continue;
       update(root);
@@ -85,7 +86,7 @@ function nativeRegions(post: Post) {
   }
 
   function schedule() {
-    if (scheduled) return;
+    if (scheduled || !enabled()) return;
     scheduled = true;
     requestAnimationFrame(refresh);
   }
@@ -99,6 +100,7 @@ function nativeRegions(post: Post) {
   // Check only changed subtrees on edits. Scrolling needs a new rectangle,
   // not a computed-style walk of the entire application.
   new MutationObserver(records => {
+    if (!enabled()) return;
     for (const record of records) {
       if (record.type === "attributes" && record.target instanceof Element) dirty.add(record.target);
       record.addedNodes.forEach(node => { if (node instanceof Element) dirty.add(node); });
@@ -118,34 +120,60 @@ function nativeRegions(post: Post) {
   addEventListener("animationend", schedule);
   addEventListener("pageshow", () => { previous = ""; rescan(); });
   rescan();
-  return (hovered: boolean) => maximize?.toggleAttribute("data-sharpite-hover", hovered);
+  return {
+    rescan() { previous = ""; rescan(); },
+    hover(hovered: boolean) { maximize?.toggleAttribute("data-sharpite-hover", hovered); },
+  };
 }
 
-export function installWindowControls(post: Post, windows: boolean) {
-  let hover: ((hovered: boolean) => void) | undefined;
-  addEventListener("DOMContentLoaded", () => {
-    document.documentElement.setAttribute("data-sharpite-borderless", "");
+export function installWindowControls(post: Post, windows: boolean, enabled: boolean) {
+  let ready = false;
+  let installed = false;
+  let regions: ReturnType<typeof nativeRegions> | undefined;
+  function apply() {
+    document.documentElement.toggleAttribute("data-sharpite-borderless", enabled);
+    if (!enabled) {
+      regions?.hover(false);
+      document.querySelectorAll('[data-sharpite-native]').forEach(node => node.removeAttribute('data-sharpite-native'));
+      return;
+    }
+    if (installed) {
+      regions?.rescan();
+      return;
+    }
+    installed = true;
     const style = document.createElement("style");
     style.textContent = `
       @property --sharpite-region { syntax: "*"; inherits: false; initial-value: none }
-      [data-sharpite-native="drag"] { -webkit-app-region: drag }
-      [data-sharpite-native="no-drag"], [data-sharpite-native="drag"] :is(${interactive}) { -webkit-app-region: no-drag }
+      [data-sharpite-borderless] [data-sharpite-native="drag"] { -webkit-app-region: drag }
+      [data-sharpite-borderless] :is([data-sharpite-native="no-drag"], [data-sharpite-native="drag"] :is(${interactive})) { -webkit-app-region: no-drag }
     `;
     document.head?.append(style);
-    if (windows) hover = nativeRegions(post);
+    if (windows) regions = nativeRegions(post, () => enabled);
+  }
+  addEventListener("DOMContentLoaded", () => {
+    ready = true;
+    apply();
   }, { once: true });
   addEventListener("mousedown", event => {
-    if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
+    if (!enabled || !event.isTrusted || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
     if (hit(event.target) !== "drag") return;
     event.preventDefault();
     post("window", event.detail === 2 ? "toggle-maximize" : "drag");
   });
   addEventListener("click", event => {
-    if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
+    if (!enabled || !event.isTrusted || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
     const action = hit(event.target);
     if (!controls.has(action)) return;
     event.preventDefault();
     post("window", action);
   });
-  return (hovered: boolean) => hover?.(hovered);
+  return {
+    setEnabled(value: boolean) {
+      if (enabled === value) return;
+      enabled = value;
+      if (ready) apply();
+    },
+    hover(hovered: boolean) { if (enabled) regions?.hover(hovered); },
+  };
 }
