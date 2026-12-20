@@ -565,6 +565,79 @@ Stores load on first access. By default, file entries overlay the configured def
 
 The host saves edits about 100 ms after the last change by default. Set `AutoSaveDelay` to a different delay or to `null` to batch edits and call `Save` explicitly. Graceful app disposal flushes pending edits, including before a Sharpite restart. Named stores use atomic file replacement and a 1 MiB serialized limit. Use a single-instance app when several launches would write the same store file.
 
+### Query a registered database
+
+Use `AddDatabase` to register a connection factory and named SQL statements in C#. Database and statement names contain up to 64 lowercase ASCII letters, digits or hyphens and begin with a letter or digit. The app references its ADO.NET provider. Return a new closed `DbConnection` on every factory call. Sharpite opens and disposes that connection for the request. The provider controls pooling, credentials and whether to create a database. Keep those settings in the host and pass only the database name, statement name and declared parameter values from the page.
+
+This example uses `Microsoft.Data.Sqlite` to create a local notes database in the app's data directory. [Microsoft.Data.Sqlite package](https://www.nuget.org/packages/Microsoft.Data.Sqlite/) · [SQLite connection modes](https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/connection-strings).
+
+```csharp
+using System.Data;
+using Microsoft.Data.Sqlite;
+
+var dataDirectory = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExampleNotes");
+Directory.CreateDirectory(dataDirectory);
+var connectionString = new SqliteConnectionStringBuilder
+{
+    DataSource = Path.Combine(dataDirectory, "notes.db"),
+    Mode = SqliteOpenMode.ReadWriteCreate
+}.ToString();
+
+builder.AddDatabase("notes", () => new SqliteConnection(connectionString), database =>
+{
+    database.UseMigrationDialect(DatabaseDialect.Sqlite);
+    database.AddMigration(1, "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL)");
+    database.Select("get-note", "SELECT id, title FROM notes WHERE id = @id",
+        new DatabaseParameter("id", DbType.Int32));
+    database.Execute("add-note", "INSERT INTO notes (id, title) VALUES (@id, @title)",
+        new DatabaseParameter("id", DbType.Int32), new DatabaseParameter("title", DbType.String));
+});
+
+builder.MainWindow(w => w.AllowDatabase("notes", DatabaseAccess.Select | DatabaseAccess.Execute,
+    "get-note", "add-note"));
+```
+
+Grant `AllowDatabase` to a trusted local window. The grant limits the database, operations and named statements available to that document. Omitting the statement names grants all registered statements for the selected operations on that database. Each parameter declaration and case-sensitive JSON key uses the SQL placeholder name without `@`. Supply a value for every declaration. Use `AllowNull` to permit an explicit `null`. Keep the SQL registered with `Select` read-only and use provider credentials with the permissions the app needs.
+
+```ts
+import { desktop } from '@sharpite/bindings';
+
+const affected = await desktop.sql.execute('notes', 'add-note', { id: 1, title: 'First note' });
+const rows = await desktop.sql.select('notes', 'get-note', { id: 1 });
+console.log(affected, rows[0]?.title);
+```
+
+`select()` returns `readonly DatabaseRow[]`, with each row keyed by column name. `execute()` returns the provider's affected-row count. The optional parameter object defaults to `{}`. Pass an `AbortSignal` as the fourth argument to cancel a request, using `undefined` in the parameter position for statements that take no values. Cancellation of an active command follows the provider's capabilities. A write can already have committed when cancellation arrives.
+
+The generated `DatabaseValue` type is `boolean | number | string | null`. Values are validated against the declared `DbType` before opening a connection.
+
+| Parameter type | JSON value |
+| --- | --- |
+| Boolean | A boolean. |
+| 8-, 16- or 32-bit integer, `Single` or `Double` | A finite number within the declared type's range. |
+| `Int64` or `UInt64` | An integer within JavaScript's safe integer range, or a decimal digit string in the full .NET type's range. |
+| `Decimal`, `Currency` or `VarNumeric` | An invariant decimal string such as `'12.50'` that fits .NET decimal exactly. |
+| Text or XML | A string. |
+| `Binary` | Base64 text such as `'AQID'`. |
+| `Guid` | A hyphenated GUID string. |
+| Date or time | A date like `'2026-03-01'` or a time like `'12:30:00'`. |
+| `DateTime`, `DateTime2` or `DateTimeOffset` | An ISO 8601 date and time. Use `Z` or omit the offset for `DateTime` and `DateTime2`. Supply `Z` or an explicit offset for `DateTimeOffset`. |
+
+Results use the provider's CLR column types. The bridge returns 64-bit integers, `BigInteger` and decimals as invariant strings, including SQLite `INTEGER` results. It emits dates, times and GUIDs as strings, binary values as base64 and SQL nulls as JSON `null`. Use unique column aliases in joins and convert provider-specific values to supported scalars in the registered query.
+
+A statement can declare up to 64 parameters. The bridge caps results at 1,024 rows and 128 columns. Parameters and results each have a 256 KiB JSON limit. Grant failures return `forbidden`, payload and result limits return `database_limit`, and invalid parameters or provider errors return `call_failed`. For larger result sets, register a parameterized query that reads one page at a time.
+
+#### Choose a provider and migration dialect
+
+For SQLite, use `Microsoft.Data.Sqlite` and return `new SqliteConnection(connectionString)` as in the example. A `:memory:` connection creates a separate database on each open. Use a file for persistent data or use a named, shared in-memory database with a separate host connection kept open across calls. [SQLite provider versions](https://www.nuget.org/packages/Microsoft.Data.Sqlite/) · [Shared SQLite databases in memory](https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/in-memory-databases).
+
+For PostgreSQL, use `Npgsql` and pass `dataSource.CreateConnection` from an app-owned `NpgsqlDataSource`. For MySQL, use `MySqlConnector` and return `new MySqlConnection(connectionString)` or pass `dataSource.CreateConnection` from an app-owned `MySqlDataSource`. Keep a shared data source alive until the app shuts down so its connections can be pooled. [Npgsql usage](https://www.npgsql.org/doc/basic-usage.html) · [Npgsql versions](https://www.nuget.org/packages/Npgsql/) · [MySqlConnector data sources](https://mysqlconnector.net/api/mysqlconnector/mysqldatasourcetype/) · [MySqlConnector versions](https://www.nuget.org/packages/MySqlConnector/).
+
+To apply schema changes through Sharpite, select `DatabaseDialect.Sqlite`, `DatabaseDialect.PostgreSql` or `DatabaseDialect.MySql` and register SQL with `AddMigration`. The first allowed call prepares the database. Call `await app.InitializeDatabaseAsync("notes")` from C# to prepare it before the UI starts. This reports migration failures through a sanitized `InvalidOperationException` that can include the registered database name and migration version. Migrations use unique positive version numbers and run in ascending order. The applied history in `__sharpite_schema_migrations` must match the beginning of the configured list, including the exact SQL text. Keep applied definitions and append new versions. Let the host manage transactions, and run operations that need a separate transaction policy, such as `CREATE INDEX CONCURRENTLY`, through your own deployment workflow. [PostgreSQL index creation](https://www.postgresql.org/docs/current/sql-createindex.html).
+
+SQLite and PostgreSQL apply pending migrations and journal updates transactionally. MySQL migrations require a selected schema and session autocommit. MySQL can commit a schema change during a migration, so Sharpite first records that the migration is in progress. A failed or interrupted migration can leave partial changes. Sharpite blocks further calls that encounter an incomplete migration. Restore a consistent database and journal from backup or reconcile them before resuming. [MySQL DDL and transactions](https://dev.mysql.com/doc/refman/8.4/en/atomic-ddl.html).
+
 ### Send HTTP requests from the host
 
 Use `desktop.http.fetch()` when a local page needs the host to make an HTTP request. The host resolves the destination and sends the request outside the webview. Configure the allowed URLs and methods for that window in C#.

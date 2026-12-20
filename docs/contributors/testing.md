@@ -340,6 +340,16 @@ pwsh -File eng/test-razor-interop.ps1
 
 The test builds the app, runs the TypeScript and Svelte checks, opens a desktop window and exits automatically. It checks initial props, one callback per click, updates without replacing the child, removal, stale clicks and remounts in all six directions. Use `dotnet run --project samples/Sharpite.RazorInteropDemo -- --smoke` to run the same interactions through Vite. With a matching Chromium bundle already built, use `pwsh -File eng/test-razor-interop.ps1 -Chromium`.
 
+## Desktop SQL qualification
+
+Run `pwsh -NoLogo -NoProfile -File eng/test-desktop-sql.ps1` from a desktop graphical session. Add `-Chromium` for the bundled engine, `-Aot` for Native AOT, or both. The script publishes a self-contained fixture using Microsoft.Data.Sqlite 11.0.1 and creates a fresh database under `artifacts/`. It runs base and upgrade phases through the generated frontend bindings. The managed phases verify rollback, refusal of edited history and refusal of an empty migration plan when the selected dialect has an existing journal. [SQL probe](../../eng/test-desktop-sql.ps1).
+
+Runtime `d900ed5` passed all five phases on Windows x64 with both WebView2 and bundled Chromium in managed Release and Native AOT. The three local documents verified independent grants and allowed operations, validation of exact parameters, base64 and 64-bit integer round trips, row-count limits and aborting before execution. The managed phases preserved the upgraded data and journal after a failed migration, edited history and an empty plan. A separate SQLite 3.46.1 SQL-level probe also checked concurrent writer exclusion and rollback of schema, data and journal changes.
+
+Linux x64 WebKitGTK 2.52.6 and GTK 3.24.52 passed all five phases over a private Xvfb X11 display and over native Wayland on WSLg 1.0.79 (Weston `a7e35fdab455`). Both runs used private D-Bus and application state. The published provider bundle loaded native SQLite 3.53.4. The browser exercised the base and upgrade phases. Rollback and migration history checks ran through the same provider without opening a window. PostgreSQL and MySQL server runs, Linux Chromium and Native AOT, macOS, mobile and ARM64 are pending.
+
+Use a disposable database file and a local page with generated SQL bindings. Register named read and write statements with declared parameter types. Give one page access to the statements it needs, then check a peer with narrower access and a page without a grant. Verify wrong or missing parameters are rejected before the connection factory runs. Write and read rows, compare the affected-row count and result values, then restart with the same migration history and confirm it is reused. Use a disposable copy to verify refusal when an applied migration is changed. [Sharpite database setup](../src/content/desktop/desktop-api.md#query-a-registered-database).
+
 ## Window state qualification
 
 Run `pwsh -NoProfile -File ./eng/test-window-state.ps1` after building the Windows desktop adapter. The probe builds a Release app and runs its seed and restart phases under a fresh app identity. [Window state smoke test](../../eng/test-window-state.ps1).
