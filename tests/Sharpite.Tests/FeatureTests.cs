@@ -6,6 +6,22 @@ namespace Sharpite.Tests;
 /// <summary>Desktop feature contracts and lifecycle checks without changing desktop settings.</summary>
 public sealed class FeatureTests
 {
+    /// <summary>Fixed Version directories resolve beneath the app output on either build host.</summary>
+    [Fact]
+    public void FixedWebView2DirectoryIsAnExplicitPublishRelativeOption()
+    {
+        var builder = SharpiteApp.CreateBuilder();
+        Assert.Null(builder.FixedWebView2Runtime);
+        Assert.Same(builder, builder.UseFixedWebView2Runtime());
+        Assert.Equal("webview2", builder.FixedWebView2Runtime);
+        builder.UseFixedWebView2Runtime("browser\\pinned runtime");
+        Assert.Equal(Path.Combine("browser", "pinned runtime"), builder.FixedWebView2Runtime);
+
+        foreach (var invalid in new[] { "", "..", "./browser", "browser/../other", "/browser", @"C:\browser", "C:browser", "browser:stream" })
+            Assert.Throws<ArgumentException>(() => builder.UseFixedWebView2Runtime(invalid));
+        Assert.Equal(Path.Combine("browser", "pinned runtime"), builder.FixedWebView2Runtime);
+    }
+
     /// <summary>Old adapters must fail before any callback registration.</summary>
     [Fact]
     public void RequiresMatchingAbi()
