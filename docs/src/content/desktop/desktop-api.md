@@ -387,13 +387,23 @@ Sharpite opens one portal session per accelerator so a shortcut can be removed i
 
 ### Start when the user signs in
 
-Use `builder.Identity(...)` with a stable app ID. Grant `DesktopAccess.Startup` to a local window that exposes a launch-at-sign-in preference. Read `desktop.startup.isEnabled()` when opening the preference and call `desktop.startup.setEnabled(enabled)` when the user changes it. In C#, call `app.IsStartupEnabledAsync()` and `app.SetStartupEnabledAsync(enabled)`. The methods return the app's enabled state.
+Use `builder.Identity(...)` with a stable app ID and run from an installed app at a stable path. `WithStartupArguments` sets the fixed argument list written when startup is enabled. Pass each argument as a separate, well-formed Unicode string without a NUL character and handle those flags in your app. The default is an empty argument list. Use non-sensitive values because the arguments are stored in the user's sign-in entry.
 
-On Windows, run from a stable installed apphost. Enabling creates a per-user Startup shortcut to that executable. Disabling checks the target before removal. The operation uses the Startup folder without registry writes.
+```csharp
+builder.Identity("org.example.editor", "Editor")
+    .WithStartupArguments("--from-startup", "--workspace", "My Notes")
+    .MainWindow(w => w.AllowDesktop(DesktopAccess.Startup));
+```
 
-On Linux, Sharpite uses a per-user `Sharpite-<storage-key>.desktop` entry in `$XDG_CONFIG_HOME/autostart`. If the variable is absent or relative, Sharpite uses `~/.config/autostart`. Run from a stable apphost or AppImage. The entry points to the installed executable or original AppImage and launches it without arguments. Development sessions and `dotnet app.dll` are unavailable for login startup. Use a printable ASCII executable path without `=` or `%`. Login launch requires a desktop session that processes XDG autostart entries. [XDG autostart specification](https://specifications.freedesktop.org/autostart/latest/) · [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/) · [Desktop Entry `Exec` key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
+Grant `DesktopAccess.Startup` to a trusted local window that offers a launch-at-sign-in preference. Read `desktop.startup.isEnabled()` when opening the preference, and call `desktop.startup.setEnabled(enabled)` when the user changes it. In C#, call `app.IsStartupEnabledAsync()` and `app.SetStartupEnabledAsync(enabled)`. Both methods return the app's registered state for the current user, so disabling returns `false`. The desktop's settings and policies decide whether to launch the app at a future sign-in.
 
-Sharpite checks the current user's ownership and launch target before changing a Linux entry. An existing entry with a mismatched target or unexpected arguments is preserved and the operation fails.
+After changing the configured arguments, enable startup again to update the existing entry for the same installation. Queries and removal also accept that installation's previously configured argument list. A conflicting or externally edited entry can cause the operation to fail and stays in place.
+
+On Windows, Sharpite creates a Shell Link to the stable apphost in the user's Startup folder and encodes the configured arguments for the Windows command line. Existing Sharpite zero-argument shortcuts remain compatible. [Windows startup applications](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows) · [Shell Link arguments](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-setarguments).
+
+On Linux, Sharpite writes a `Sharpite-<storage-key>.desktop` entry in `$XDG_CONFIG_HOME/autostart`. If the variable is absent or relative, Sharpite uses `~/.config/autostart`. Use the installed apphost or original AppImage at a printable ASCII path that excludes `=` and `%`. Arguments can contain Unicode and literal percent signs. The supported control characters are tabs, carriage returns and line feeds. Existing Sharpite zero-argument entries remain compatible. The desktop session must process XDG autostart entries for sign-in launch. [XDG autostart specification](https://specifications.freedesktop.org/autostart/latest/) · [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/) · [Desktop Entry `Exec` key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
+
+On macOS, use the main executable of an installed `.app` at a stable local path. Install the app before enabling startup if you distribute it on a mounted disk image. Sharpite writes a per-user LaunchAgent in `~/Library/LaunchAgents` for the graphical login session. The executable path comes first in `ProgramArguments`, followed by each argument as a separate string. Use characters supported by XML property lists. Sharpite associates the entry with the installed bundle identifier. Review the system's Login Items and background activity controls when testing sign-in. [Apple LaunchAgents guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) · [Login Items settings](https://support.apple.com/guide/mac-help/open-items-automatically-when-you-log-in-mh15189/mac).
 
 ### Diagnostics and recovery
 

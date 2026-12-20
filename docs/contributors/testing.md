@@ -452,6 +452,12 @@ The [desktop contract](../../src/Sharpite/DesktopContract.cs) is the inventory f
 | Interactive Razor and Razor Interop apps | DOM clicks, both mounting directions in React, Vue and Svelte, prop changes, callbacks, stale clicks and remounts | Edit a live component, test forms, keyboard focus and the expected HMR or reload behavior. |
 | Tooling and shipping | Doctor, activation, generated declarations, template installation, embedded and external assets, Native AOT HTML, Vite, Razor and Razor Interop, minification and optional obfuscation | Test the packaged app offline on a clean target with no developer tools. |
 
+## Windows login startup qualification
+
+In a disposable Windows account, run a published apphost with a separate app identity and a local window granted `DesktopAccess.Startup`. Configure representative fixed arguments, enable startup and inspect the created Shell Link. Check that the target and argument vector survive a second launch. Disable startup and verify removal, including preservation of any unrelated shortcut. Validate actual launch separately by signing out and signing in to the disposable account. [Sharpite startup API](../src/content/desktop/desktop-api.md#start-when-the-user-signs-in) · [Windows startup applications](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows).
+
+The checked-in `WindowsShellTests` passed on Windows x64 using Shell Links in a temporary directory. They read the arguments back from the link and used `CommandLineToArgvW` to verify exact boundaries for empty strings, whitespace, quotes, backslashes and Unicode. They also checked conversion from a legacy zero-argument link, a later argument update, removal and byte-for-byte preservation of foreign or edited links. Launch through sign-in still needs qualification.
+
 ## Linux login startup qualification
 
 Use a published apphost in a stable path with an opt-in `DesktopAccess.Startup` window and an isolated, absolute `XDG_CONFIG_HOME`. Check that `desktop.startup.isEnabled()` starts out false. Enable startup, verify that the generated `autostart/Sharpite-*.desktop` file references the apphost, and relaunch the same build to check that startup remains enabled. Use `gio launch <entry>` to verify desktop-entry parsing and the executable target directly. Disable startup and confirm the entry is gone. Check an existing entry with a different target and verify its original contents are preserved. [Desktop startup grant](../src/content/desktop/desktop-api.md#start-when-the-user-signs-in).
@@ -460,7 +466,15 @@ The self-contained Linux x64 app passed on Ubuntu 26.04.1 LTS under WSL with Web
 
 The bundled Linux x64 AppImage passed in extraction mode in the same session. The fixture verified grant denial, registration, removal and collision preservation. GIO launched the original AppImage at its stable path, which contained spaces, with zero arguments.
 
+The fixed-argument backend probe passed using GIO 2.88.0 and a disposable XDG profile on Ubuntu WSL. It launched the apphost with all 15 arguments intact, including empty values, spaces, tabs, carriage returns and line feeds, Unicode, quotes, backslashes, dollar signs and literal percent sequences. Re-enabling updated a verified entry's arguments, and disabling removed an entry with a previously configured argument list. The probe accepted the legacy zero-argument entry and preserved an externally edited `Exec` line. All six focused `LinuxStartupTests` passed against the tracked backend.
+
 Verify actual sign-in separately in a disposable desktop session that reads the isolated XDG profile. Enable startup, sign out, sign in and check the launched app's identity. Disable startup and repeat the sign-in to check removal. AppImage FUSE mode, installed distribution packages, ARM64 and additional desktop sessions still need native checks.
+
+## macOS login startup qualification
+
+Install a disposable `.app` with a separate app identity, and configure fixed startup arguments. Enable startup and inspect the user's LaunchAgent plist with `plutil -lint` and `plutil -p`. Check that `ProgramArguments` references the installed app and keeps each supplied argument separate. Check the system Login Items settings, sign out and back in to verify launch, disable startup and repeat the sign-in to verify removal. [Sharpite startup API](../src/content/desktop/desktop-api.md#start-when-the-user-signs-in) · [Apple LaunchAgents guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html).
+
+All five `MacStartupTests` passed on Windows using scratch `.app` bundles with XML manifests. They covered exact arguments and LaunchAgent keys, existing-entry updates, repeated removal, protection of foreign and edited entries, symlink rejection and validation of the declared bundle executable. Python's `plistlib` independently read the generated plist and recovered the expected value types and arguments, including empty strings, line breaks and literal shell punctuation. Native macOS sign-in, approval controls, Darwin file ownership checks and the binary `Info.plist` path still need qualification.
 
 ## Platform qualification
 
