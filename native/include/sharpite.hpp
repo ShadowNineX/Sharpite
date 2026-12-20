@@ -209,7 +209,8 @@ static inline int sp_clipboard_image_size(int width, int height) {
 SP int sp_open_url(const char *url); // absolute http(s) URL checked by host
 SP int sp_open_path(const char *path); // absolute local path checked by host
 // access: 1 read, 2 write, 3 both. create: 0 existing, 1 if missing, 2 exclusive.
-SP int sp_open_regular_file(const char *path, int access, int create); // owned file descriptor, or -1
+SP int sp_open_regular_file(const char *path, int access, int create); // access bit 2 requests append
+SP int sp_write_append(intptr_t descriptor, const uint8_t *bytes, int length);
 SP int sp_reveal_paths(int count, const char *const *paths);
 #endif
 // Only serve https://sharpite.localhost/ on Windows; sharpite://localhost/ on

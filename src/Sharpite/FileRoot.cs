@@ -48,6 +48,7 @@ internal readonly record struct FileRootPath(string Absolute, string Relative, F
 internal sealed class FileRoot(string directory, string? selectedFile = null, bool recursive = true, CancellationToken lifetime = default)
 {
     internal const int ChunkSize = 64 * 1024;
+    private const int NativeAppendAccess = 4;
     internal static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private const int ListLimit = 4096;
     private const string TemporaryPrefix = ".sharpite-file-";
@@ -145,7 +146,7 @@ internal sealed class FileRoot(string directory, string? selectedFile = null, bo
     private static FileStream OpenRead(FileRootPath path) =>
         OpenFile(path, FileAccess.Read, FileCreateMode.Existing, sequential: true);
 
-    internal static FileStream OpenFile(FileRootPath path, FileAccess access, FileCreateMode create, bool sequential = false)
+    internal static FileStream OpenFile(FileRootPath path, FileAccess access, FileCreateMode create, bool sequential = false, bool append = false)
     {
         if (create == FileCreateMode.Existing) path.RequireFile();
         else if (path.Directory || path.Exists && create == FileCreateMode.Exclusive)
@@ -153,6 +154,7 @@ internal sealed class FileRoot(string directory, string? selectedFile = null, bo
         var bufferSize = sequential ? ChunkSize : 1;
         if (OperatingSystem.IsWindows())
         {
+            if (append) return Native.OpenAppendFile(path.Absolute, access, create);
             var mode = create switch
             {
                 FileCreateMode.IfMissing => FileMode.OpenOrCreate,
@@ -166,7 +168,7 @@ internal sealed class FileRoot(string directory, string? selectedFile = null, bo
             throw new IOException("Expected a regular file with one link.");
         }
 
-        int descriptor = Native.sp_open_regular_file(path.Absolute, (int)access, (int)create);
+        int descriptor = Native.sp_open_regular_file(path.Absolute, (int)access | (append ? NativeAppendAccess : 0), (int)create);
         if (descriptor < 0) throw new IOException("Could not open a regular file in the granted root.");
         var handle = new SafeFileHandle(descriptor, ownsHandle: true);
         try { return new FileStream(handle, access, bufferSize, isAsync: false); }

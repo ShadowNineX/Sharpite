@@ -536,11 +536,11 @@ await groupedWatch.return?.();
 assert.equal(messages.shift()?.kind, 'cancel');
 assert.equal(messages.length, 0);
 
-const openingFile = desktop.fs.open('work', 'hello.txt', { access: 'readWrite', create: 'ifMissing' });
+const openingFile = desktop.fs.open('work', 'hello.txt', { access: 'readWrite', create: 'ifMissing', append: true });
 const openFile = messages.shift()!;
 assert.equal(openFile.kind, 'stream');
 assert.equal(openFile.name, 'desktop:fs.open');
-assert.deepEqual(openFile.data, ['work', 'hello.txt', { access: 'readWrite', create: 'ifMissing' }]);
+assert.deepEqual(openFile.data, ['work', 'hello.txt', { access: 'readWrite', create: 'ifMissing', append: true }]);
 receive({ name: openFile.name, id: openFile.id, kind: 'stream-item', sequence: 1, data: 'file-handle' });
 const handle = await openingFile;
 const seekingFile: Promise<number> = handle.seek(1, 'end');

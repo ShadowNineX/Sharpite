@@ -698,9 +698,8 @@ By default, the stream delivers changes as the host receives them. Set `debounce
 Use `fs.open()` to seek, patch, or write a file in bounded chunks. The default access is `read`. Request `write` or `readWrite` for updates and grant the corresponding permissions on the root. The path must exist unless you specify `create: 'ifMissing'` or `create: 'exclusive'`. Exclusive creation fails when the path exists. Creation and `truncate: true` require write access. In-place writes and truncation require a regular file with one hard link.
 
 ```ts
-const file = await desktop.fs.open('workspace', 'drafts/note.txt', { access: 'readWrite' });
+const file = await desktop.fs.open('workspace', 'drafts/note.txt', { access: 'readWrite', append: true });
 try {
-  await file.seek(0, 'end');
   await file.write(new TextEncoder().encode('More notes\n'));
   await file.seek(0);
   console.log(new TextDecoder().decode(await file.read(4096)));
@@ -710,6 +709,8 @@ try {
 ```
 
 Each `read(length)` or `write(chunk)` transfers up to 512 KiB. Read results can be shorter at end of file, and an empty buffer signals that no bytes remain. For large writes, await each `write(chunk)` as the data arrives. The handle serializes its operations in call order. `stat()` and `seek(offset, 'end')` require read access. `truncate(length)` resizes the open file and preserves its current position. Use `fs.truncate(root, path, length)` to resize an existing file without keeping a handle. Both truncate methods default to zero bytes.
+
+With `append: true`, the operating system writes at the end of the open file for each write, even if another handle extends the file. The default access for append is `write`. Use `readWrite` to also read or inspect the file. Appending preserves the handle's read and seek position. Append handles reject `truncate: true` when opened and `truncate()` after opening.
 
 Handle writes take effect as their calls complete. Use `writeFile()` for an atomic replacement within the whole-file transfer limit. Each document can hold up to 16 handles. Close a handle to wait for queued operations and release it. Document retirement also releases its handles.
 

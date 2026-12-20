@@ -3,13 +3,14 @@ using System.Text.Json;
 
 namespace Sharpite;
 
-internal sealed record FileOpenOptions(string? Access, string? Create, bool Truncate);
+internal sealed record FileOpenOptions(string? Access, string? Create, bool Truncate, bool Append);
 
-internal sealed class ScopedFileHandle(FileStream file, string name, FileRoot root) : IAsyncDisposable
+internal sealed class ScopedFileHandle(FileStream file, string name, FileRoot root, bool append) : IAsyncDisposable
 {
     private readonly SemaphoreSlim operations = new(1, 1);
     private bool closed;
     internal FileRoot Root => root;
+    internal bool Append => append;
 
     internal async ValueTask<T> Use<T>(FileAccess access, Func<FileStream, ValueTask<T>> action, CancellationToken token)
     {
@@ -64,6 +65,7 @@ public sealed partial class Window
         var options = args[2].Deserialize(DesktopJson.Default.FileOpenOptions) ?? throw new ArgumentException("Expected file options.");
         var access = options.Access switch
         {
+            null when options.Append => FileAccess.Write,
             null or "read" => FileAccess.Read,
             "write" => FileAccess.Write,
             "readWrite" => FileAccess.ReadWrite,
@@ -76,7 +78,8 @@ public sealed partial class Window
             "exclusive" => FileCreateMode.Exclusive,
             _ => throw new ArgumentException("Unknown file creation mode.")
         };
-        if (access == FileAccess.Read && (create != FileCreateMode.Existing || options.Truncate))
+        if (access == FileAccess.Read && (create != FileCreateMode.Existing || options.Truncate || options.Append) ||
+            options.Append && options.Truncate)
             throw new FileRootAccessException();
         var grant = access switch
         {
@@ -94,11 +97,11 @@ public sealed partial class Window
             if (sender.FileHandles.Count >= MaxFileHandles) throw new FileRootLimitException();
             var path = root.Resolve(Text(args[1]));
             token.ThrowIfCancellationRequested();
-            var file = FileRoot.OpenFile(path, access, create);
+            var file = FileRoot.OpenFile(path, access, create, append: options.Append);
             try
             {
                 if (options.Truncate) file.SetLength(0);
-                handle = new(file, Path.GetFileName(path.Absolute), root);
+                handle = new(file, Path.GetFileName(path.Absolute), root, options.Append);
                 if (!sender.FileHandles.TryAdd(id, handle)) throw new InvalidOperationException("File handle identifier in use.");
             }
             catch { await file.DisposeAsync().ConfigureAwait(false); throw; }
@@ -169,11 +172,14 @@ public sealed partial class Window
             switch (method.Name)
             {
                 case "fs.handleWrite":
-                    if (input.Bytes.Length > BinaryAssets.MaxInline || file.Position > MaxFilePosition - input.Bytes.Length)
+                    var writePosition = handle.Append ? file.Length : file.Position;
+                    if (input.Bytes.Length > BinaryAssets.MaxInline || writePosition > MaxFilePosition - input.Bytes.Length)
                         throw new BinaryLimitException();
-                    await file.WriteAsync(input.Bytes, token).ConfigureAwait(false);
+                    if (handle.Append) await AppendFile(file, input.Bytes, token).ConfigureAwait(false);
+                    else await file.WriteAsync(input.Bytes, token).ConfigureAwait(false);
                     break;
                 case "fs.handleTruncate":
+                    if (handle.Append) throw new FileRootAccessException();
                     var position = file.Position;
                     file.SetLength(FilePosition(args[1].GetInt64()));
                     file.Position = position;
@@ -182,6 +188,19 @@ public sealed partial class Window
             }
             return JsonSerializer.SerializeToElement((string?)null, BridgeJson.Default.String);
         }, token).ConfigureAwait(false);
+    }
+
+    private static async ValueTask AppendFile(FileStream file, ReadOnlyMemory<byte> bytes, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (bytes.IsEmpty) return;
+        var readPosition = file.Position;
+        try
+        {
+            if (OperatingSystem.IsWindows()) await file.WriteAsync(bytes, token).ConfigureAwait(false);
+            else Native.WriteAppend(file.SafeFileHandle, bytes.Span);
+        }
+        finally { FileRoot.Seek(file, readPosition); }
     }
 
     internal static long FilePosition(long position) => position is >= 0 and <= MaxFilePosition

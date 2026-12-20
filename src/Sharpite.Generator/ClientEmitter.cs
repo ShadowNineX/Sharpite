@@ -107,6 +107,7 @@ internal sealed class ClientEmitter
               access?: 'read' | 'write' | 'readWrite';
               create?: 'ifMissing' | 'exclusive';
               truncate?: boolean;
+              append?: boolean;
             };
             export type HostFileHandle = {
               read(length: number): Promise<ArrayBuffer>;

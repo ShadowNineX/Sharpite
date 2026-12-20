@@ -3,6 +3,8 @@ using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Storage.FileSystem;
 
 namespace Sharpite;
 
@@ -65,6 +67,47 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_regular_file(string path, int access, int create);
+
+    [LibraryImport(Library)]
+    private static partial int sp_write_append(SafeFileHandle file, byte* bytes, int length);
+
+    internal static void WriteAppend(SafeFileHandle file, ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* buffer = bytes)
+            if (sp_write_append(file, buffer, bytes.Length) != bytes.Length)
+                throw new IOException("Could not append to the open file.");
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static FileStream OpenAppendFile(string path, FileAccess access, FileCreateMode create)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600)) throw new PlatformNotSupportedException();
+        var rights = FILE_ACCESS_RIGHTS.FILE_APPEND_DATA | FILE_ACCESS_RIGHTS.FILE_READ_ATTRIBUTES | FILE_ACCESS_RIGHTS.SYNCHRONIZE;
+        if (access == FileAccess.ReadWrite) rights |= FILE_ACCESS_RIGHTS.FILE_GENERIC_READ;
+        var mode = create switch
+        {
+            FileCreateMode.IfMissing => FILE_CREATION_DISPOSITION.OPEN_ALWAYS,
+            FileCreateMode.Exclusive => FILE_CREATION_DISPOSITION.CREATE_NEW,
+            _ => FILE_CREATION_DISPOSITION.OPEN_EXISTING
+        };
+        var handle = PInvoke.CreateFile(@"\\?\" + path, (uint)rights,
+            FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE | FILE_SHARE_MODE.FILE_SHARE_DELETE,
+            null, mode, FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OVERLAPPED | FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT, null);
+        try
+        {
+            if (handle.IsInvalid)
+                throw (WIN32_ERROR)Marshal.GetLastPInvokeError() switch
+                {
+                    WIN32_ERROR.ERROR_FILE_NOT_FOUND => new FileNotFoundException(),
+                    WIN32_ERROR.ERROR_PATH_NOT_FOUND => new DirectoryNotFoundException(),
+                    WIN32_ERROR.ERROR_ACCESS_DENIED => new UnauthorizedAccessException(),
+                    _ => new IOException("Could not open the file for appending.")
+                };
+            if (!IsSingleLinkFile(handle)) throw new IOException("Expected a regular file with one link.");
+            return new FileStream(handle, access, bufferSize: 1, isAsync: true);
+        }
+        catch { handle.Dispose(); throw; }
+    }
 
     [SupportedOSPlatform("windows")]
     internal static bool IsSingleLinkFile(SafeFileHandle handle) =>

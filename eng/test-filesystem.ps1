@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Chromium, [switch] $CheckIdle)
+param([switch] $Chromium, [switch] $CheckIdle, [switch] $NativeAot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -262,6 +262,7 @@ async function checkScopedFiles() {
   if (fifo) await rejects(fs.open(work, 'pipe', { access: 'write', create: 'ifMissing' }), 'fs_io');
   if (hardLink) {
     await rejects(fs.open(work, 'shared.bin', { access: 'write', truncate: true }), 'fs_io');
+    await rejects(fs.open(work, 'shared.bin', { append: true }), 'fs_io');
     await rejects(fs.truncate(work, 'shared.bin'), 'fs_io');
     verify(await fs.readTextFile(work, 'shared.bin') === 'outside the grant', 'A hard link was mutated.');
   }
@@ -300,6 +301,50 @@ async function checkScopedFiles() {
   await replacement.close();
   verify((await fs.stat(work, output))?.size === 0, 'Truncate on open failed.');
 
+  const log = 'append.bin';
+  await rejects(fs.open(work, log, { append: true }), 'fs_not_found');
+  await rejects(fs.open(work, log, { append: true, create: 'ifMissing', truncate: true }), 'forbidden');
+  await rejects(fs.open(work, log, { append: true, access: 'read', create: 'ifMissing' }), 'forbidden');
+  await rejects(fs.open('reference', 'readme.txt', { append: true }), 'forbidden');
+  if (links) await rejects(fs.open(work, 'outside-link', { append: true }), 'forbidden');
+  if (fifo) await rejects(fs.open(work, 'pipe', { append: true, create: 'ifMissing' }), 'fs_io');
+  verify(await fs.stat(work, log) === null, 'A refused append open created a file.');
+
+  const appendOnly = await fs.open(work, log, { append: true, create: 'ifMissing' });
+  try {
+    await appendOnly.write(Uint8Array.of(101, 102));
+    await rejects(appendOnly.read(1), 'forbidden');
+    await rejects(appendOnly.stat(), 'forbidden');
+    await rejects(appendOnly.seek(0, 'end'), 'forbidden');
+    await rejects(appendOnly.truncate(), 'forbidden');
+    await rejects(fs.open(work, log, { append: true, create: 'exclusive' }), 'fs_io');
+
+    const appendReader = await fs.open(work, log, { access: 'readWrite', append: true });
+    try {
+      await appendReader.seek(1);
+      await appendOnly.seek(12345);
+      const recordLength = 4096;
+      const records = Array.from({ length: 16 }, (_, index) => new Uint8Array(recordLength).fill(index));
+      await Promise.all(records.map((record, index) => (index % 2 ? appendOnly : appendReader).write(record)));
+      verify(await appendOnly.seek(0, 'current') === 12345, 'An append changed the write-only cursor.');
+      verify(await appendReader.seek(0, 'current') === 1, 'An append changed the read cursor.');
+      verify(new Uint8Array(await appendReader.read(1))[0] === 102, 'An append changed the byte at the read cursor.');
+      await rejects(appendReader.truncate(0), 'forbidden');
+
+      const contents = new Uint8Array(await fs.readFile(work, log));
+      verify(contents.length === 2 + records.length * recordLength && contents[0] === 101 && contents[1] === 102,
+        'Concurrent appends lost existing bytes or changed the final length.');
+      const seen = new Set();
+      for (let start = 2; start < contents.length; start += recordLength) {
+        const record = contents.subarray(start, start + recordLength);
+        verify(record[0] < records.length && !seen.has(record[0]) && record.every(byte => byte === record[0]),
+          'Concurrent append handles duplicated or interleaved a record.');
+        seen.add(record[0]);
+      }
+    } finally { await appendReader.close(); }
+  } finally { await appendOnly.close(); }
+  await checkpoint('OK: native append handles, preserved cursors, concurrent writes and append permissions');
+
   const pinned = await Promise.all(Array.from({ length: 16 }, () => fs.open(work, 'large.bin')));
   try { await rejects(fs.open(work, 'large.bin'), 'fs_limit'); }
   finally { await Promise.all(pinned.map(handle => handle.close())); }
@@ -325,8 +370,16 @@ try {
 '@
 
 $buildOptions = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/FilesystemProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
-$fixture = Join-Path $probe 'bin/Release/net11.0/filesystem fixture'
+if ($NativeAot) {
+    $rid = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+    $output = "$probe/publish"
+    dotnet publish "$probe/FilesystemProbe.csproj" -c Release -m:1 -r $rid -p:PublishAot=true `
+        -p:UseSharedCompilation=false -o $output -v:q @buildOptions
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build "$probe/FilesystemProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
+}
+$fixture = Join-Path $output 'filesystem fixture'
 New-Item -ItemType Directory -Path "$fixture/hidden", "$fixture/work" | Out-Null
 Set-Content "$fixture/hidden/outside.txt" 'fixture'
 New-Item -ItemType HardLink -Path "$fixture/work/shared.bin" -Target "$fixture/hidden/outside.txt" | Out-Null
@@ -335,4 +388,4 @@ $options = @(
     if ($Chromium) { '--chromium' }
     if ($CheckIdle) { '--check-idle' }
 )
-Invoke-SharpiteSmoke "$probe/bin/Release/net11.0/FilesystemProbe$suffix" $options
+Invoke-SharpiteSmoke "$output/FilesystemProbe$suffix" $options

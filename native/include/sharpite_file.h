@@ -7,7 +7,9 @@
 #include <unistd.h>
 
 SP int sp_open_regular_file(const char *path, int access, int create) {
-  if (!path || access < 1 || access > 3 || create < 0 || create > 2)
+  int append = access & 4;
+  access &= ~4;
+  if (!path || access < 1 || access > 3 || (append && access == 1) || create < 0 || create > 2)
     return -1;
   struct stat info;
   if (lstat(path, &info) == 0) {
@@ -19,6 +21,8 @@ SP int sp_open_regular_file(const char *path, int access, int create) {
   // Inspect the same descriptor that FileStream will use. Opening with
   // O_NONBLOCK prevents a FIFO from blocking before it can be rejected.
   int flags = access == 3 ? O_RDWR : (access == 2 ? O_WRONLY : O_RDONLY);
+  if (append)
+    flags |= O_APPEND;
   if (create != 0)
     flags |= O_CREAT;
   if (create == 2)
@@ -30,6 +34,20 @@ SP int sp_open_regular_file(const char *path, int access, int create) {
     return fd;
   close(fd);
   return -1;
+}
+
+// Use write rather than positioned I/O so O_APPEND selects EOF on every Unix target.
+SP int sp_write_append(intptr_t descriptor, const uint8_t *bytes, int length) {
+  int written = 0;
+  while (written < length) {
+    ssize_t count = write((int)descriptor, bytes + written, (size_t)(length - written));
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return -1;
+    written += (int)count;
+  }
+  return written;
 }
 
 #endif
