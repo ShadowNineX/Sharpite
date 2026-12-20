@@ -94,6 +94,64 @@ Call `readText()` from an explicit paste or read action. Android may show a clip
 
 Other apps can still paste sensitive text under the platform's clipboard rules. Sharpite caps Android writes at 262,144 UTF-16 code units to leave space in the system Binder buffer. [Android sensitive clipboard marker](https://developer.android.com/privacy-and-security/risks/secure-clipboard-handling) · [iOS pasteboard options](https://developer.apple.com/documentation/uikit/uipasteboard).
 
+## Mobile geolocation
+
+Use the system location service from a foreground Android activity or iOS scene. In `ConfigureSharpite`, register the grants your page needs and expose the service to the packaged local frontend.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddGeolocation(builder, GeolocationAccess.CheckPermission
+        | GeolocationAccess.RequestPermission | GeolocationAccess.Read);
+    builder.Expose<IMobileGeolocation>();
+}
+```
+
+| Grant | JavaScript call | Behavior |
+| --- | --- | --- |
+| `CheckPermission` | `checkPermissions()` | Reports the current foreground permission status. |
+| `RequestPermission` | `requestPermissions(precise?)` | Asks the OS for foreground location access from an active host. |
+| `Read` | `getCurrentPosition(options?)` | Reads one location fix under the existing permission. |
+| `Watch` | `watchPosition(options?)` | Streams location fixes under the existing permission. |
+
+The permission calls report `notGranted`, `approximate`, `precise`, or `unavailable`. Call `requestPermissions()` when the user asks for a location-dependent feature. Reads and watches use the current OS permission and leave prompting to the explicit request. The grant for one-shot reads is separate from the grant for watches. A missing Sharpite grant or an OS denial on a location read fails with `geolocation_denied`. An inactive host or unavailable location provider can fail with `geolocation_unavailable`. If an acceptable fix misses the deadline, the read or watch fails with `geolocation_timeout`.
+
+```js
+import { mobileGeolocation } from '/sharpite/bindings.js';
+
+async function locate() {
+  const permission = await mobileGeolocation.requestPermissions();
+  if (permission === 'approximate' || permission === 'precise') {
+    return await mobileGeolocation.getCurrentPosition();
+  }
+  return null;
+}
+```
+
+### Configure the platform permission
+
+On Android, declare `android.permission.ACCESS_COARSE_LOCATION` for approximate access. Include `android.permission.ACCESS_FINE_LOCATION` alongside it if the app requests precise location. The default `requestPermissions()` asks for approximate access. Pass `true` to request both permissions from the focused, resumed activity. On API 31 and later, the user can choose approximate access when asked for precise location. Turning off location services leaves the Android permission grant in place and makes position reads and watches unavailable. [Request Android location access](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime).
+
+```xml
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+```
+
+On iOS, set `NSLocationWhenInUseUsageDescription` in the app's `Info.plist`. Both values of the request's `precise` argument use the platform's When In Use authorization. The user's Precise Location choice determines whether the app receives approximate or precise access. Use system settings to change existing authorization. [Request permission in Core Location](https://developer.apple.com/documentation/corelocation/cllocationmanager/requestwheninuseauthorization%28%29) · [Core Location accuracy authorization](https://developer.apple.com/documentation/corelocation/claccuracyauthorization).
+
+```xml
+<key>NSLocationWhenInUseUsageDescription</key>
+<string>Show your current location on the map when you ask.</string>
+```
+
+### Read and watch positions
+
+Pass `enableHighAccuracy` to prefer the high-accuracy provider when the OS has granted precise access. `timeoutMilliseconds` sets the wait for each fix and accepts integers from 1 to 29,000. It defaults to 10,000. `maximumAgeMilliseconds` sets how old a cached fix may be at startup. Its default of zero requires a fresh fix.
+
+A position has `latitude` and `longitude` in decimal degrees, horizontal `accuracy` in meters, and a numeric `timestamp` in Unix milliseconds. When available, `altitude` and `altitudeAccuracy` are in meters, `heading` is in degrees clockwise from north, and `speed` is in meters per second.
+
+Grant `Watch` for features that need continuous updates in the foreground. Consume the async iterator with `for await`. Break out of the loop or call `await positions.return?.()` on the iterator when its UI closes. Backgrounding or retiring the page ends the watch. Start a new watch when the active page needs updates again. The bridge's 30-second stream inactivity limit still applies. [Stream lifetime](#stream-results).
+
 ## Android deep links
 
 Declare an Android intent filter for each custom scheme or web origin your activity accepts. The Sharpite URL policy checks each incoming `ACTION_VIEW` intent, including explicit launches. A single-activity app can use `LaunchMode.SingleTop` so Android delivers later links to the existing activity when it is on top of its task. [Android deep-link delivery](https://developer.android.com/guide/navigation/design/deep-link#handle-deep-links).

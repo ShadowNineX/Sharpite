@@ -86,6 +86,27 @@ Use the **Clipboard** section on a disposable simulator to copy text, read it ba
 
 The shared frontend and origin checks have been exercised in the managed suite, Android demo and an isolated WebKitGTK transport probe. iOS simulator launch, lifecycle, signing and physical-device behavior need a native Apple test run.
 
+## Mobile geolocation qualification
+
+Use a disposable emulator or simulator with synthetic coordinates. On Android, send a fix to a running emulator with `adb -s <emulator> emu geo fix -122.084 37.422`. The console takes longitude first. On iOS, supply a simulated location through Xcode or Simulator. [Android emulator location commands](https://developer.android.com/studio/run/emulator-console#geo) · [Test with simulated locations in Xcode](https://developer.apple.com/documentation/xcode/testing-complex-location-scenarios-with-simulated-location-data).
+
+Build a standalone demo APK using the [Android build instructions](#android-webview-qualification). On a disposable emulator with the demo's location permission unset, run the fixture with the APK path and your emulator's console serial and AVD name.
+
+```powershell
+pwsh ./eng/test-android-geolocation.ps1 -AndroidSdk $env:ANDROID_HOME `
+  -Apk /path/to/org.sharpite.androiddemo-Signed.apk -Serial emulator-5554 -ExpectedAvd MyTestAvd
+```
+
+The fixture checks the initial permission status, the denied read, the precise permission prompt, and the one-shot fix and updates from synthetic positions. It checks the watch result after cancellation and when the activity returns from backgrounding. Pass `-AdbServerPort` if your ADB server uses a custom port. [Android geolocation fixture](../../eng/test-android-geolocation.ps1).
+
+For additional permission coverage, check that an ungranted watch leaves the permission prompt closed. Request foreground access explicitly and try denial and approximate access where the device offers those choices. Use `enableHighAccuracy: true` for a precise GPS fixture on Android. Compare precise coordinates with the synthetic fixes and record approximate results separately. Check horizontal accuracy and the Unix millisecond timestamp for each reported fix.
+
+Return from the watch and verify that no more updates arrive. Start a fresh watch, then repeat with navigation, activity or scene teardown, and backgrounding. Test timeout with a fresh fix withheld and an expired or disabled cache. Use builds with individual Sharpite grants removed to check that permission queries, prompts, reads and watches are gated independently. [Mobile geolocation grants](../src/content/frontend/bindings.md#mobile-geolocation).
+
+The signed Android Release APK passed on an Android 17 API 37 x86_64 emulator with System WebView 145.0.7632.218. The probe verified a denied read with no prompt, the explicit precise permission flow, a one-shot synthetic GPS fix, two watched fixes, explicit cancellation, and watch shutdown on backgrounding.
+
+The iOS adapter, view controller and sample compiled in the managed reference probe using Microsoft.iOS 27.2. The probe also generated the watch binding. Permission prompts, simulated fix delivery, and background or scene teardown on iOS still need a native Apple test run.
+
 ## Reproduce a bridge failure
 
 The xUnit and Vitest suites run bounded fuzz tests with fixed seeds `173` and `6219`. They need no live app or network service. Run these commands from the repository root after the first build.
