@@ -86,6 +86,18 @@ Use the **Clipboard** section on a disposable simulator to copy text, read it ba
 
 The shared frontend and origin checks have been exercised in the managed suite, Android demo and an isolated WebKitGTK transport probe. iOS simulator launch, lifecycle, signing and physical-device behavior need a native Apple test run.
 
+## iOS haptics qualification
+
+In the iOS demo, use **Haptic feedback** to submit impact, notification, selection and vibration effects. Use a disposable build granting only impact and selection to check that the other calls report `haptics_denied`. On a physical iPhone, check all five impacts and three notification outcomes with system haptics enabled and disabled. In the demo's call to `haptics.vibrate`, try 31,000 milliseconds to exercise the system alert fallback. Try 5,000 milliseconds and background the scene during playback to check that the vibration stops. [iOS haptics API](../src/content/frontend/bindings.md#ios-haptic-feedback).
+
+The host and demo compiled against Microsoft.iOS 27.2 references. The managed probe verified all four generated bindings and the packaged sample controls. UIKit submission in Simulator, timed vibration, system alert fallback and cleanup on scene teardown still require native checks.
+
+## Mobile OS information qualification
+
+Use the **Operating system** panel in the [Android demo](#android-webview-qualification) or [iOS demo](#ios-webview-qualification) to read the platform, OS release, architecture and culture through the generated client. To verify the grants in an app, test `getInfo()` and `getHostName()` with the individual grants enabled separately. The shipped mobile demo grants general information only. [Mobile OS information grants](../src/content/frontend/bindings.md#mobile-operating-system-information).
+
+The Android 17 API 37 x86_64 emulator with System WebView 145.0.7632.218 ran the signed Release demo and reported `android 17 (x64), en-US` through the page. Six managed tests exercised the report shape, missing-release fallback, culture and independent grants. The iOS host and demo compiled against Microsoft.iOS 27.2 references. The managed probe verified generated bindings for both operations and the packaged OS information panel. Live iOS and mobile hostname behavior still need native checks.
+
 ## Mobile geolocation qualification
 
 Use a disposable emulator or simulator with synthetic coordinates. On Android, send a fix to a running emulator with `adb -s <emulator> emu geo fix -122.084 37.422`. The console takes longitude first. On iOS, supply a simulated location through Xcode or Simulator. [Android emulator location commands](https://developer.android.com/studio/run/emulator-console#geo) · [Test with simulated locations in Xcode](https://developer.apple.com/documentation/xcode/testing-complex-location-scenarios-with-simulated-location-data).

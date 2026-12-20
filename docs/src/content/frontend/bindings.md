@@ -59,6 +59,46 @@ await haptics.selectionFeedback();
 
 Android requires `android.permission.VIBRATE` in the app manifest for impact, notification and timed vibration. Those calls return `false` if the device has no vibrator or the manifest permission is missing. Selection feedback uses Android's view feedback API and returns its submission result. All four calls return `false` while the activity is paused. An ungranted operation throws the declared `HapticsDeniedException` with code `haptics_denied`. Device hardware and system settings determine what the user feels. [Android haptics APIs](https://developer.android.com/develop/ui/views/haptics/haptics-apis).
 
+## iOS haptic feedback
+
+In a `SharpiteViewController` derived class, use the same `AddHaptics` and `Expose<IHaptics>()` registration as on Android. Grant the effects your page uses. iOS requires no haptics entry in `Info.plist`.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddHaptics(builder, HapticAccess.Impact | HapticAccess.Notification
+        | HapticAccess.Selection | HapticAccess.Vibrate);
+    builder.Expose<IHaptics>();
+}
+```
+
+The generated `haptics` service uses UIKit for the five impact styles, three notification outcomes and selection feedback. Calls require an active foreground scene. `true` from a UIKit call means the event was submitted to iOS. The device and system settings determine whether an effect plays. [Apple feedback generators](https://developer.apple.com/documentation/uikit/uifeedbackgenerator) · [Playing haptic feedback](https://developer.apple.com/documentation/applepencil/playing-haptic-feedback-in-your-app).
+
+`vibrate(durationMs)` uses Core Haptics for requests up to 30,000 milliseconds. If timed playback is unavailable or the request is longer than 30,000 milliseconds, a physical iPhone can submit one system alert vibration with a system-controlled duration. The call returns `false` when neither path can run. Starting another timed vibration replaces the previous one. Backgrounding or detaching the scene stops an active Core Haptics vibration. Missing grants reject with `haptics_denied`. [Core Haptics continuous events](https://developer.apple.com/documentation/corehaptics/chhapticevent/eventtype/hapticcontinuous).
+
+## Mobile operating system information
+
+In an Android `SharpiteActivity` or iOS `SharpiteViewController`, register the local OS information service and grant the fields your packaged page needs. This example allows general system details.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddOsInfo(builder, MobileOsInfoAccess.Info);
+    builder.Expose<IMobileOsInfo>();
+}
+```
+
+```ts
+import { mobileOsInfo } from '/sharpite/bindings.js';
+
+const { platform, version, architecture } = await mobileOsInfo.getInfo();
+console.log(`${platform} ${version} (${architecture})`);
+```
+
+`getInfo()` returns the same fields as desktop OS information. `platform` is `android` or `ios`, `family` is `unix` and `architecture` uses .NET labels such as `x64` and `arm64`. `version` reports the OS release, such as Android `17`, and uses `unknown` when the release is unavailable. `locale` is the current .NET culture's language tag or `null` for the invariant culture. `newLine` is `\n` and `executableExtension` is an empty string on both mobile platforms. [Desktop API reference](../desktop/desktop-api.md#api-reference).
+
+Grant `MobileOsInfoAccess.HostName` independently when the page needs `getHostName()`. That call returns the local name the OS provides, which can be generic or `null`. Both methods reject with `mobile_os_info_denied` when their grant is absent.
+
 ## Mobile clipboard
 
 In an Android `SharpiteActivity` or iOS `SharpiteViewController`, grant the operations the app needs with `AddClipboard`. Call `Expose<IMobileClipboard>()` to make the service available to the packaged local page. This example gives the page copy and paste access for plain text.
