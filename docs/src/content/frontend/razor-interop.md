@@ -16,7 +16,7 @@ dotnet run
 
 Debug runs the Vite development server. Frontend edits use Vite HMR. Edits to C# or Razor restart the app. A managed `dotnet publish -c Release` embeds the Vite bundle by default.
 
-The template includes `@using Sharpite` in `backend/_Imports.razor` so Razor recognizes `WebIsland` in your own namespace.
+Edit `frontend/src/interop/` for the React, Vue and Svelte integrations, or `frontend/src/styles/app.css` for the frontend styles. The template includes `@using Sharpite` in `backend/_Imports.razor` so Razor recognizes `WebIsland` in your own namespace.
 
 ## Add interop to an existing app
 

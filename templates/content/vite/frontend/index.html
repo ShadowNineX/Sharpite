@@ -4,15 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>StarterProject</title>
-  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <main>
     <h1>StarterProject</h1>
     <p>Send your name to C# for a greeting.</p>
-    <label for="name">Your name</label>
-    <div class="row"><input id="name" value="Tails"><button id="greet">Say hello</button></div>
-    <p id="result" role="status"></p>
+    <form id="greeting">
+      <label for="name">Your name</label>
+      <div class="row">
+        <input id="name" name="name" value="Tails">
+        <button id="greet" type="submit">Say hello</button>
+      </div>
+      <p id="result" role="status"></p>
+    </form>
   </main>
   <script type="module" src="/src/main.ts"></script>
 </body>

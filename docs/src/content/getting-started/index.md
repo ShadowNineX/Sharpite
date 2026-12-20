@@ -52,7 +52,7 @@ bun install
 bun run dev
 ```
 
-Edit `src/App.vue` for the UI, `src/useGreeting.ts` for the call to C# and `../backend/Greetings.cs` for the response. `bun sharpite dev` starts the same session. For a terminal command that works without the `bun` prefix, [install the optional CLI](../reference/tooling.md#use-the-global-command).
+Edit `src/components/GreetingForm.vue` for the UI, `src/composables/useGreeting.ts` for the call to C# and `../backend/Greetings.cs` for the response. `bun sharpite dev` starts the same session. For a terminal command that works without the `bun` prefix, [install the optional CLI](../reference/tooling.md#use-the-global-command).
 
 For a C# UI, create an [interactive Razor app](../frontend/razor.md) from your projects folder.
 

@@ -22,9 +22,10 @@
     <!-- Reuse the exercised component pairs without shipping the demo's navigation and smoke probes. -->
     <None Include="$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/svelte/frontend/" />
     <None Include="$(_RazorInterop)/backend/App.razor;$(_RazorInterop)/backend/Counter.razor" Pack="true" PackagePath="content/razor-interop/backend/" />
-    <None Include="$(_RazorInterop)/frontend/tsconfig.json;$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/razor-interop/frontend/" />
-    <None Include="$(_RazorInterop)/frontend/src/Counter.svelte;$(_RazorInterop)/frontend/src/Owner.svelte;$(_RazorInterop)/frontend/src/react.tsx;$(_RazorInterop)/frontend/src/vue.ts;$(_RazorInterop)/frontend/src/types.ts;$(_RazorInterop)/frontend/src/style.css"
-          Pack="true" PackagePath="content/razor-interop/frontend/src/" />
+    <None Include="$(_RazorInterop)/frontend/svelte.config.ts" Pack="true" PackagePath="content/razor-interop/frontend/" />
+    <None Include="$(_RazorInterop)/frontend/src/Counter.svelte;$(_RazorInterop)/frontend/src/Owner.svelte;$(_RazorInterop)/frontend/src/react.tsx;$(_RazorInterop)/frontend/src/vue.ts;$(_RazorInterop)/frontend/src/types.ts"
+          Pack="true" PackagePath="content/razor-interop/frontend/src/interop/" />
+    <None Include="$(_RazorInterop)/frontend/src/style.css" Pack="true" PackagePath="content/razor-interop/frontend/src/styles/app.css" />
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <Target Name="StageTemplates" BeforeTargets="_GetPackageFiles">

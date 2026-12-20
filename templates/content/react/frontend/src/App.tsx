@@ -1,27 +1,11 @@
-import { useState, type FormEvent } from 'react';
-import { greet } from '@sharpite/bindings';
+import GreetingForm from './components/GreetingForm';
 
 export default function App() {
-  const [name, setName] = useState('Tails');
-  const [result, setResult] = useState('');
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    try {
-      setResult(await greet(name));
-    } catch (error) {
-      setResult(String(error));
-    }
-  }
-
   return (
-    <form onSubmit={submit}>
-      <label htmlFor="name">Your name</label>
-      <div className="row">
-        <input id="name" value={name} onChange={event => setName(event.target.value)} />
-        <button type="submit">Say hello</button>
-      </div>
-      <p role="status">{result}</p>
-    </form>
+    <>
+      <h1>StarterProject</h1>
+      <p>Send your name to C# for a greeting.</p>
+      <GreetingForm />
+    </>
   );
 }

@@ -1,4 +1,8 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
+import './styles/app.css';
 
-mount(App, { target: document.getElementById('app')! });
+const target = document.getElementById('app');
+if (!target) throw new Error('The Svelte app mount element is missing.');
+
+mount(App, { target });

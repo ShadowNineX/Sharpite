@@ -103,6 +103,18 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
         }
     }
     if ($frontend -in $viteFrontends) {
+        $layout = switch ($frontend) {
+            'vite' { 'src/main.ts' }
+            'react' { 'src/main.tsx'; 'src/components/GreetingForm.tsx' }
+            'vue' { 'src/main.ts'; 'src/components/GreetingForm.vue'; 'src/composables/useGreeting.ts' }
+            'svelte' { 'src/main.ts'; 'src/lib/components/GreetingForm.svelte' }
+            'razor-interop' { 'src/main.ts'; 'src/interop/Counter.svelte'; 'src/interop/react.tsx'; 'src/interop/vue.ts' }
+        }
+        foreach ($file in @('tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json', 'src/styles/app.css') + $layout) {
+            if (!(Test-Path -LiteralPath "$project/frontend/$file" -PathType Leaf)) {
+                throw "The $frontend starter did not generate frontend/$file."
+            }
+        }
         $manifestPath = "$project/frontend/package.json"
         $json = Get-Content $manifestPath -Raw
         $manifest = $json | ConvertFrom-Json
@@ -148,8 +160,8 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
                 bun sharpite bindings
                 bun sharpite bindings --typescript -o "$project/frontend/src/generated"
                 if (!(Test-Path "$project/frontend/src/generated/bindings.ts")) { throw 'Missing generated Vue client.' }
-                $client = "$project/frontend/src/useGreeting.ts"
-                Set-Content $client (Get-Content $client -Raw).Replace('@sharpite/bindings', './generated/bindings')
+                $client = "$project/frontend/src/composables/useGreeting.ts"
+                Set-Content $client (Get-Content $client -Raw).Replace('@sharpite/bindings', '../generated/bindings')
                 bun run --cwd "$project/frontend" check
             }
         } finally { Pop-Location }

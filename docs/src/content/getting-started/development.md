@@ -33,7 +33,7 @@ Use `--frontend` when you create the project. HTML and Razor work with just .NET
 | [Razor](../frontend/razor.md) | `dotnet new sharpite -n MyApp --frontend razor` | `frontend/App.razor` |
 | Vite | `dotnet new sharpite -n MyApp --frontend vite` | `frontend/src/main.ts` |
 | React | `dotnet new sharpite -n MyApp --frontend react` | `frontend/src/App.tsx` |
-| Vue | `dotnet new sharpite -n MyApp --frontend vue` | `frontend/src/App.vue` |
+| Vue | `dotnet new sharpite -n MyApp --frontend vue` | `frontend/src/components/GreetingForm.vue` |
 | Svelte | `dotnet new sharpite -n MyApp --frontend svelte` | `frontend/src/App.svelte` |
 | [Razor Interop](../frontend/razor-interop.md) | `dotnet new sharpite -n MyApp --frontend razor-interop` | `backend/App.razor` |
 
@@ -51,6 +51,12 @@ Use the same Bun step for Vite, Vue, Svelte and Razor Interop. Bun installs [@sh
 For older projects, [upgrade the app packages and scripts](nuget.md#upgrade-an-existing-app) before using the project-local commands.
 
 If you prefer working in `frontend/`, run `bun install` there once. Start the same desktop session with `bun run dev` or `bun sharpite dev`. Use `bun sharpite bindings` followed by `bun run check` to check frontend types. These commands work without a global CLI.
+
+The Vite-based starters keep their entry module in `frontend/src/` and load styles from `src/styles/app.css`. React and Vue put shared components in `src/components/`, Svelte uses `src/lib/components/`, and Razor Interop keeps its framework integrations in `src/interop/`.
+
+For all Vite-based starters, `tsconfig.app.json` checks browser code and `tsconfig.node.json` checks `vite.config.ts` and related build tooling. The Vue starter's `bun run check` uses `vue-tsc` to check `.vue` files as well as TypeScript. It pins TypeScript 6.0.3 for the JavaScript compiler API that `vue-tsc` uses. [Vue type-checking guide](https://vuejs.org/guide/typescript/overview.html) · [Vue Language Tools compiler compatibility](https://github.com/vuejs/language-tools/issues/6156).
+
+Svelte and Razor Interop use `svelte-check` for browser code. It reports its TypeScript 7 support as experimental.
 
 To type `sharpite dev` directly in your terminal, install the CLI once with `dotnet tool install --global Sharpite.Cli`. Check the installation with `sharpite --version`. If the command isn't recognized, [check the tools directory on your PATH](../reference/tooling.md#command-not-found).
 

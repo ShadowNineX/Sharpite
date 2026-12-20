@@ -1,10 +1,11 @@
 import { startRazorInterop } from '@sharpite/razor-interop';
 import { svelteComponent } from '@sharpite/razor-interop/svelte';
 import { mount } from 'svelte';
-import { React, startReact } from './react';
-import { Vue, startVue } from './vue';
-import Counter from './Counter.svelte';
-import Owner from './Owner.svelte';
+import { React, startReact } from './interop/react';
+import { Vue, startVue } from './interop/vue';
+import Counter from './interop/Counter.svelte';
+import Owner from './interop/Owner.svelte';
+import './styles/app.css';
 
 async function main() {
   await startRazorInterop({ React, Vue, Svelte: svelteComponent(Counter) });

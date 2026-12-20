@@ -100,12 +100,19 @@
       "modifiers": [
         {
           "condition": "(componentApp)",
-          "exclude": ["frontend/index.html", "frontend/package.json", "frontend/vite.config.ts", "frontend/src/main.ts"]
-        },
-        { "condition": "(frontend == \"svelte\")", "exclude": ["frontend/tsconfig.json"] }
+          "exclude": [
+            "frontend/index.html",
+            "frontend/package.json",
+            "frontend/vite.config.ts",
+            "frontend/src/main.ts",
+            "frontend/tsconfig.json",
+            "frontend/tsconfig.app.json",
+            "frontend/tsconfig.node.json"
+          ]
+        }
       ]
     },
-    { "source": "./vite-app/", "target": "./", "condition": "(componentApp)" },
+    { "source": "./vite-app/", "target": "./", "condition": "(frontend == \"vue\" || frontend == \"svelte\")" },
     { "source": "./react/", "target": "./", "condition": "(frontend == \"react\")" },
     { "source": "./vue/", "target": "./", "condition": "(frontend == \"vue\")" },
     { "source": "./svelte/", "target": "./", "condition": "(frontend == \"svelte\")" },

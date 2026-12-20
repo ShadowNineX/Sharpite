@@ -6,13 +6,13 @@
   "scripts": {
     "dev": "dotnet run --project ..",
     "sharpite": "dotnet tool exec Sharpite.Cli@0.0.0-sharpite --",
-    "check": "tsc --noEmit",
+    "check": "tsc -b",
     "build": "dotnet build .. -c Release"
   },
   "devDependencies": {
     "@sharpite/vite": "0.0.0-sharpite",
     "rolldown": "1.5.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.4"
   }
 }
