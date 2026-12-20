@@ -16,7 +16,7 @@ if (!args.Contains("--disposable-clipboard"))
     throw new ArgumentException("Run this fixture only where it can replace the clipboard.");
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.clipboard-probe", "Clipboard probe")
     .MainWindow(window => window.AllowDesktop(DesktopAccess.ClipboardRead | DesktopAccess.ClipboardWrite)
-        .AllowClipboardHtml().AllowSensitiveClipboardText());
+        .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite());
 if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
 using var app = builder.Build();
 Check.App = app;
@@ -30,27 +30,28 @@ public static partial class Check
     internal static int Result = 1;
 
     /// <summary>Reads the expected platform-specific format from the live clipboard.</summary>
-    [JsFunction] public static Task<bool> HasFormat(bool sensitive)
+    [JsFunction] public static Task<bool> HasFormat(bool sensitive, bool image = false)
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         App.Dispatch(() =>
         {
-            try { result.SetResult(HasNativeFormat(sensitive)); }
+            try { result.SetResult(HasNativeFormat(sensitive, image)); }
             catch (Exception exception) { result.SetException(exception); }
         });
         return result.Task;
     }
 
-    private static bool HasNativeFormat(bool sensitive)
+    private static bool HasNativeFormat(bool sensitive, bool image)
     {
         if (OperatingSystem.IsWindows())
         {
+            if (image) return IsClipboardFormatAvailable(17); // CF_DIBV5
             var name = sensitive ? "ExcludeClipboardContentFromMonitorProcessing" : "HTML Format";
             return IsClipboardFormatAvailable(RegisterClipboardFormat(name));
         }
         if (OperatingSystem.IsLinux())
         {
-            var selection = sensitive ? "x-kde-passwordManagerHint" : "text/html";
+            var selection = image ? "image/png" : sensitive ? "x-kde-passwordManagerHint" : "text/html";
             var clipboard = GtkClipboardGet(GdkAtomIntern("CLIPBOARD", 0));
             var data = GtkClipboardWait(clipboard, GdkAtomIntern(selection, 0));
             if (data == 0) return false;
@@ -58,6 +59,7 @@ public static partial class Check
             {
                 int length = GtkSelectionLength(data);
                 if (length < 0) return false;
+                if (image) return length > 8 && Marshal.ReadByte(GtkSelectionBytes(data)) == 137;
                 var value = Marshal.PtrToStringUTF8(GtkSelectionBytes(data), length);
                 return value == (sensitive ? "secret" : "<b>Δ🌱</b>");
             }
@@ -65,7 +67,7 @@ public static partial class Check
         }
         if (OperatingSystem.IsMacOS())
         {
-            var name = sensitive ? "org.nspasteboard.ConcealedType" : "public.html";
+            var name = image ? "public.png" : sensitive ? "org.nspasteboard.ConcealedType" : "public.html";
             var pasteboard = ObjcSend(ObjcClass("NSPasteboard"), ObjcSelector("generalPasteboard"));
             var type = ObjcSendString(ObjcClass("NSString"), ObjcSelector("stringWithUTF8String:"), name);
             return ObjcSendPointer(pasteboard, ObjcSelector("dataForType:"), type) != 0;
@@ -77,7 +79,7 @@ public static partial class Check
     [JsFunction] public static void Finish(string? error)
     {
         Result = error is null ? 0 : 1;
-        Console.WriteLine(error ?? "PASS: clipboard HTML, text fallback and sensitive format");
+        Console.WriteLine(error ?? "PASS: clipboard HTML, text fallback, sensitive format and RGBA image");
         App.Quit();
     }
 
@@ -132,8 +134,33 @@ try {
     check(!await hasFormat(true), 'An ordinary write retained the sensitive marker.');
     await clipboard.clear();
     check(await clipboard.readText() === null, 'Plain text is still available after clear.');
+    check(await clipboard.readImage() === null, 'An empty clipboard returned an image.');
+    await verifyImage(3, 2, new Uint8Array([
+        255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255,
+        255, 255, 0, 255, 9, 128, 80, 255, 55, 55, 55, 255,
+    ]));
+    const large = new Uint8Array(3840 * 2160 * 4);
+    for (let i = 0; i < large.length; i += 4) {
+        large[i] = (i / 4) & 255;
+        large[i + 1] = (i >>> 13) & 255;
+        large[i + 2] = 65;
+        large[i + 3] = 255;
+    }
+    await verifyImage(3840, 2160, large);
+    await clipboard.clear();
+    check(await clipboard.readImage() === null, 'An image was still available after clear.');
     await finish(null);
 } catch (error) { await finish(String(error)); }
+
+async function verifyImage(width, height, rgba) {
+    await clipboard.writeImage(width, height, rgba);
+    check(await hasFormat(false, true), 'The native image clipboard format is missing.');
+    check(await clipboard.readText() === null, 'The image retained an old text representation.');
+    const image = await clipboard.readImage();
+    check(image?.width === width && image.height === height, 'The clipboard image has unexpected dimensions.');
+    const pixels = new Uint8Array(image.rgba);
+    check(pixels.length === rgba.length && pixels.every((value, i) => value === rgba[i]), 'Clipboard pixels changed.');
+}
 </script>
 '@
 

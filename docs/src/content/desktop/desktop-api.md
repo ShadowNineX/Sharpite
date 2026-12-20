@@ -102,6 +102,8 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `ClipboardWrite` | `clipboard.writeText(text)`, `clipboard.clear()` | `app.WriteClipboardTextAsync(text)`, `app.ClearClipboardAsync()` |
 | `AllowClipboardHtml()` | `clipboard.writeHtml(html, plainText?)` | `app.WriteClipboardHtmlAsync(html, plainText)` writes an HTML fragment and a plain-text fallback. |
 | `AllowSensitiveClipboardText()` | `clipboard.writeSensitiveText(text)` | `app.WriteSensitiveClipboardTextAsync(text)` writes pasteable text with the platform's sensitivity marker. |
+| `AllowClipboardImageRead()` | `clipboard.readImage()` | `app.ReadClipboardImageAsync()` returns an image or null. |
+| `AllowClipboardImageWrite()` | `clipboard.writeImage(width, height, rgba)` | `app.WriteClipboardImageAsync(image)` replaces the system clipboard with an image. |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
 | `AllowOpenerPath` | `opener.openPath(path)`, `opener.reveal(pathOrPaths)` | `app.OpenPathAsync(path)`, `app.RevealPathsAsync(paths)` |
 | `AllowFileRoot` | `fs.roots()`, `fs.stat()`, `fs.readDir()`, `fs.readFile()`, `fs.readTextFile()`, `fs.readChunks()`, `fs.open()`, `fs.writeFile()`, `fs.writeTextFile()`, `fs.truncate()`, `fs.mkdir()`, `fs.copyFile()`, `fs.rename()`, `fs.remove()`, `fs.watch()` | `builder.AddFileRoot(name, directory)` defines a root. `WindowOptions.AllowFileRoot` grants operations to a local page. |
@@ -132,6 +134,39 @@ await desktop.clipboard.writeHtml('<strong>Build complete</strong>', 'Build comp
 ```
 
 Grant `AllowSensitiveClipboardText()` for a separate, user-initiated copy action. Windows sends an exclusion format for clipboard history and cloud sync. Linux sends the KDE sensitive-content hint and skips clipboard-manager storage requests. macOS sends the concealed pasteboard marker. Clipboard applications decide how to honor those markers. The text is still available to applications that can read the system clipboard. [Windows clipboard formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) · [macOS pasteboard markers](https://nspasteboard.org/).
+
+### Copy and paste images
+
+Grant `AllowClipboardImageRead()` for paste and `AllowClipboardImageWrite()` for copy. The grants apply independently to the local page. Text clipboard grants cover the text methods and clearing.
+
+```csharp
+builder.MainWindow(w => w.AllowClipboardImageRead().AllowClipboardImageWrite());
+```
+
+In copy and paste handlers, use a canvas's two-dimensional rendering context to exchange pixels with the clipboard. To copy an image loaded by the page, draw it on the canvas first.
+
+```js
+import { desktop } from '/sharpite/bindings.js';
+
+async function copyCanvas(context) {
+  const image = context.getImageData(0, 0, context.canvas.width, context.canvas.height);
+  await desktop.clipboard.writeImage(image.width, image.height, image.data);
+}
+
+async function pasteCanvas(context) {
+  const image = await desktop.clipboard.readImage();
+  if (image === null) return;
+
+  context.canvas.width = image.width;
+  context.canvas.height = image.height;
+  const pixels = new Uint8ClampedArray(image.rgba);
+  context.putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
+}
+```
+
+Supply positive pixel dimensions and exactly `width * height * 4` bytes in RGBA order. Rows run from top to bottom with no padding, and color channels use straight alpha. The JavaScript write method accepts an `ArrayBuffer` or an `ArrayBufferView`. A read returns `{ width, height, rgba }` with an `ArrayBuffer` for the pixels, or `null` when the clipboard has no image. Sharpite limits an image to 64 MiB including the eight bytes for its dimensions. JavaScript transfers the pixels in chunks, so the same limit applies on webviews that use inline binary delivery. A write replaces the system clipboard after all pixels have arrived.
+
+C# uses the same layout through `new ClipboardImage(width, height, rgba)`, where `rgba` is a `ReadOnlyMemory<byte>`. Call `app.WriteClipboardImageAsync(image)` to copy it. Use `app.ReadClipboardImageAsync()` to retrieve a `ClipboardImage` and access `Width`, `Height` and `Rgba`.
 
 ### Notification feedback
 
