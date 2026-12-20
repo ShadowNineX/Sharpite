@@ -12,6 +12,7 @@ public abstract class SharpiteViewController : UIViewController
     private IHost? host;
     private EmbeddedWebView? session;
     private IosWebView? webView;
+    private IosGeolocation? geolocation;
     private Task startup = Task.CompletedTask;
     private Task? shutdown;
 
@@ -27,6 +28,19 @@ public abstract class SharpiteViewController : UIViewController
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddSingleton<IMobileClipboard>(new IosClipboard(this, access));
+    }
+
+    /// <summary>Registers native foreground geolocation for this scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="access">The location operations available to the registered service.</param>
+    /// <remarks>Declare <c>NSLocationWhenInUseUsageDescription</c> in the app manifest to show the system prompt.
+    /// Call <c>builder.Expose&lt;IMobileGeolocation&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddGeolocation(SharpiteBuilder builder, GeolocationAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (geolocation is not null) throw new InvalidOperationException("Geolocation is already registered for this scene.");
+        geolocation = new IosGeolocation(this, access);
+        builder.Services.AddSingleton<IMobileGeolocation>(geolocation);
     }
 
     /// <summary>Gets the scene's root service provider after creation.</summary>
@@ -118,8 +132,12 @@ public abstract class SharpiteViewController : UIViewController
         return Task.FromResult(work());
     });
 
+    internal Task<T> RunGeolocationAsync<T>(Func<UIWindowScene?, T> work) => OnMainThread(() =>
+        Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View.Window?.WindowScene)));
+
     private void ReplaceWebView(UIView replacement)
     {
+        geolocation?.Stop();
         var browser = webView;
         webView = null;
         browser?.Close();

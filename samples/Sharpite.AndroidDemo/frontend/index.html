@@ -52,6 +52,18 @@
       </div>
       <p id="clipboard-result" role="status"></p>
     </section>
+    <section id="location" hidden>
+      <h2>Geolocation</h2>
+      <label><input id="location-precise" type="checkbox"> Prefer precise location</label>
+      <div class="feedback">
+        <button type="button" data-location="permission">Check location permission</button>
+        <button type="button" data-location="allow">Request location permission</button>
+        <button type="button" data-location="read">Read location</button>
+        <button type="button" data-location="watch">Watch location</button>
+        <button type="button" data-location="stop" disabled>Stop watching</button>
+      </div>
+      <output id="location-result" aria-live="polite"></output>
+    </section>
   </main>
 </body>
 </html>

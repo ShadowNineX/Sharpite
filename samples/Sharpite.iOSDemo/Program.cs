@@ -65,6 +65,8 @@ namespace Sharpite.iOSDemo
             builder.Expose<IGreeter, Greeter>();
             AddClipboard(builder, MobileClipboardAccess.All);
             builder.Expose<IMobileClipboard>();
+            AddGeolocation(builder, GeolocationAccess.All);
+            builder.Expose<IMobileGeolocation>();
         }
     }
 

@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content.PM;
 using Android.Webkit;
 using Android.Widget;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,7 @@ public abstract class SharpiteActivity : Activity
     private WebView? webView;
     private Task startup = Task.CompletedTask;
     private bool resumed;
+    private AndroidGeolocation? geolocation;
     private MobileDeepLinks? deepLinks;
     private string? launchLink;
 
@@ -46,6 +48,21 @@ public abstract class SharpiteActivity : Activity
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddSingleton<IMobileClipboard>(new AndroidClipboard(this, access));
+    }
+
+    /// <summary>Registers native location operations for this foreground activity.</summary>
+    /// <param name="builder">The activity's application builder.</param>
+    /// <param name="access">The location operations available to the registered service.</param>
+    /// <remarks>Declare the Android foreground location permissions used by the app and call
+    /// <c>builder.Expose&lt;IMobileGeolocation&gt;()</c> to expose this service to the local frontend.
+    /// Location reserves Android permission request code <c>0x5347</c>. When overriding permission
+    /// results, forward them to this activity's base implementation.</remarks>
+    protected void AddGeolocation(SharpiteBuilder builder, GeolocationAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (geolocation is not null) throw new InvalidOperationException("Geolocation is already registered for this activity.");
+        geolocation = new AndroidGeolocation(this, access);
+        builder.Services.AddSingleton<IMobileGeolocation>(geolocation);
     }
 
     /// <summary>Registers a URL policy and the deep-link service for this activity.</summary>
@@ -152,14 +169,23 @@ public abstract class SharpiteActivity : Activity
     protected override void OnPause()
     {
         resumed = false;
+        geolocation?.StopWatches();
         webView?.OnPause();
         base.OnPause();
+    }
+
+    /// <inheritdoc />
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AndroidGeolocation.PermissionRequestCode) geolocation?.CompletePermissionRequest();
     }
 
     /// <inheritdoc />
     protected override void OnDestroy()
     {
         var cancellation = stopping.CancelAsync();
+        geolocation?.Destroy();
         ReleaseWebView();
         _ = StopAsync(cancellation);
         base.OnDestroy();
@@ -186,7 +212,9 @@ public abstract class SharpiteActivity : Activity
         OnUiThread(() => (session?.Document ?? throw new InvalidOperationException("No connected document."))
             .RequestAsync(request, timeout ?? TimeSpan.FromSeconds(30), cancellationToken));
 
-    private Task<T> OnUiThread<T>(Func<Task<T>> work)
+    internal bool CanUseGeolocation => resumed && !stopping.IsCancellationRequested && webView is not null;
+
+    internal Task<T> OnUiThread<T>(Func<Task<T>> work)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         RunOnUiThread(async () =>
@@ -213,6 +241,7 @@ public abstract class SharpiteActivity : Activity
 
     private void ReleaseWebView()
     {
+        geolocation?.StopWatches();
         client?.Disconnect();
         if (webView is not { } view) return;
         webView = null;

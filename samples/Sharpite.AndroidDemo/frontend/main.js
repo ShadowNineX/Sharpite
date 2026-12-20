@@ -1,6 +1,6 @@
 import * as bindings from '/sharpite/bindings.js';
 
-const { greeter, haptics, deepLinks, events, mobileClipboard } = bindings;
+const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation } = bindings;
 
 const form = document.querySelector('form');
 const name = document.querySelector('#name');
@@ -93,6 +93,73 @@ if (mobileClipboard) {
         else result.textContent = 'Clipboard operation failed.';
       }
     });
+  }
+  section.hidden = false;
+}
+
+if (mobileGeolocation) {
+  const section = document.querySelector('#location');
+  const precise = section.querySelector('#location-precise');
+  const result = section.querySelector('#location-result');
+  const watchButton = section.querySelector('[data-location="watch"]');
+  const stopButton = section.querySelector('[data-location="stop"]');
+  const options = () => ({ enableHighAccuracy: precise.checked });
+  let iterator;
+
+  function showPosition(prefix, position) {
+    result.textContent = `${prefix} ${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}`;
+  }
+
+  function showError(error) {
+    result.textContent = {
+      geolocation_denied: 'Location access is denied.',
+      geolocation_unavailable: 'Location is unavailable.',
+      geolocation_timeout: 'No location arrived before the deadline.',
+    }[error.code] ?? 'Location request failed.';
+  }
+
+  const actions = {
+    permission: async () => {
+      result.textContent = `Location permission: ${await mobileGeolocation.checkPermissions()}`;
+    },
+    allow: async () => {
+      result.textContent = `Location permission: ${await mobileGeolocation.requestPermissions(precise.checked)}`;
+    },
+    read: async () => {
+      result.textContent = 'Waiting for location…';
+      showPosition('Location:', await mobileGeolocation.getCurrentPosition(options()));
+    },
+    watch: async () => {
+      const current = mobileGeolocation.watchPosition(options());
+      iterator = current;
+      watchButton.disabled = true;
+      stopButton.disabled = false;
+      result.textContent = 'Waiting for location updates…';
+      try {
+        for await (const position of current) {
+          if (iterator === current) showPosition('Watched location:', position);
+        }
+      } catch (error) {
+        if (iterator === current) showError(error);
+      } finally {
+        if (iterator === current) {
+          iterator = undefined;
+          watchButton.disabled = false;
+          stopButton.disabled = true;
+        }
+      }
+    },
+    stop: async () => {
+      const current = iterator;
+      iterator = undefined;
+      await current?.return?.();
+      watchButton.disabled = false;
+      stopButton.disabled = true;
+      result.textContent = 'Location watch stopped.';
+    },
+  };
+  for (const button of section.querySelectorAll('[data-location]')) {
+    button.addEventListener('click', () => void actions[button.dataset.location]().catch(showError));
   }
   section.hidden = false;
 }
