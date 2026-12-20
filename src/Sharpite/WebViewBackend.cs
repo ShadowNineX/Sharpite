@@ -30,8 +30,10 @@ public sealed partial class SharpiteBuilder
     public SharpiteBuilder UseFixedWebView2Runtime(string directory = "webview2")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        var segments = directory.Split(['/', '\\']);
-        if (segments.Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ') ||
+        var segments = directory.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(segment => segment != ".").ToArray();
+        if (directory[0] is '/' or '\\' || segments.Length == 0 ||
+            segments.Any(segment => segment.EndsWith('.') || segment.EndsWith(' ') ||
             segment.Any(character => char.IsControl(character) || character is '<' or '>' or ':' or '"' or '|' or '?' or '*')))
             throw new ArgumentException("Use a relative Windows directory below the application base directory.", nameof(directory));
         FixedWebView2Runtime = Path.Combine(segments);

@@ -16,8 +16,10 @@ public sealed class FeatureTests
         Assert.Equal("webview2", builder.FixedWebView2Runtime);
         builder.UseFixedWebView2Runtime("browser\\pinned runtime");
         Assert.Equal(Path.Combine("browser", "pinned runtime"), builder.FixedWebView2Runtime);
+        builder.UseFixedWebView2Runtime("./browser/pinned runtime/");
+        Assert.Equal(Path.Combine("browser", "pinned runtime"), builder.FixedWebView2Runtime);
 
-        foreach (var invalid in new[] { "", "..", "./browser", "browser/../other", "/browser", @"C:\browser", "C:browser", "browser:stream" })
+        foreach (var invalid in new[] { "", ".", "..", "browser/../other", "/browser", @"C:\browser", "C:browser", "browser:stream" })
             Assert.Throws<ArgumentException>(() => builder.UseFixedWebView2Runtime(invalid));
         Assert.Equal(Path.Combine("browser", "pinned runtime"), builder.FixedWebView2Runtime);
     }
