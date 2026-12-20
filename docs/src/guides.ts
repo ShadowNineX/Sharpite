@@ -23,6 +23,9 @@ const groups = {
     'razor-interop': 'Razor Interop',
     chromium: 'Bundled Chromium'
   },
+  'Build mobile apps': {
+    'native-mobile-plugins': 'Native plugins'
+  },
   'Ship your app': {
     implementation: 'Platform support',
     publishing: 'Publish an app'
