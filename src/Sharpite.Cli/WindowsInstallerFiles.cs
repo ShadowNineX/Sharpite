@@ -1,4 +1,5 @@
 using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -6,12 +7,16 @@ namespace Sharpite.Cli;
 
 internal sealed record WindowsInstallManifest(string Id, string Name, string Publisher, string Version,
     string Executable, Guid? UpgradeCode = null, string Scope = "currentUser", string? Icon = null,
-    string[]? Schemes = null, FileAssociation[]? FileAssociations = null);
+    string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null);
+
+internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null);
 
 /// <summary>Validates and stages input shared by the Windows installer builders.</summary>
 internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, string source, DirectoryInfo staging,
-    string payload, string target, IReadOnlyList<string> relativeFiles, string? icon) : IDisposable
+    string payload, string target, IReadOnlyList<string> relativeFiles, string? icon, string? webView2Installer) : IDisposable
 {
+    internal const string WebView2RuntimeKey = @"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
@@ -25,6 +30,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
     internal string Target { get; } = target;
     internal IReadOnlyList<string> RelativeFiles { get; } = relativeFiles;
     internal string? IconPath { get; } = icon;
+    internal string? WebView2InstallerPath { get; } = webView2Installer;
     internal string ShortcutName => IsWindowsLeaf(Manifest.Name) ? Manifest.Name : Manifest.Id;
 
     internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token)
@@ -38,6 +44,8 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         var staging = Directory.CreateTempSubdirectory("sharpite-windows-installer-");
         try
         {
+            var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
+            var prerequisite = StageWebView2Installer(application.WebView2, publish, staging.FullName, manifestDirectory, token);
             var payload = Directory.CreateDirectory(Path.Combine(staging.FullName, "payload")).FullName;
             List<string> files = [];
             CopyTree(publish, payload, "", files, token);
@@ -52,7 +60,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             string? stagedIcon = null;
             if (application.Icon is { } icon)
             {
-                var path = Path.GetFullPath(icon, Path.GetDirectoryName(Path.GetFullPath(manifestPath))!);
+                var path = Path.GetFullPath(icon, manifestDirectory);
                 if (!Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException("Use an ICO file for the installer icon.");
                 if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
@@ -60,13 +68,57 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
                 stagedIcon = Path.Combine(staging.FullName, "product.ico");
                 CopyFile(path, stagedIcon);
             }
-            return new(application, publish, staging, payload, target, files, stagedIcon);
+            return new(application, publish, staging, payload, target, files, stagedIcon, prerequisite);
         }
         catch
         {
             staging.Delete(recursive: true);
             throw;
         }
+    }
+
+    private static string? StageWebView2Installer(WindowsWebView2Installer? settings, string publish, string staging,
+        string manifestDirectory, CancellationToken token)
+    {
+        if (settings is null or { Mode: "skip", Installer: null, Sha256: null }) return null;
+        if (settings.Mode is not ("embeddedBootstrapper" or "offlineInstaller"))
+            throw new ArgumentException("Choose webView2.mode 'skip', 'embeddedBootstrapper' or 'offlineInstaller'. " +
+                "Omit installer and sha256 in skip mode.");
+        if (string.IsNullOrWhiteSpace(settings.Installer) || settings.Sha256 is not { Length: 64 } digest ||
+            !digest.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("Set webView2.installer to the Microsoft Evergreen installer and webView2.sha256 to its 64-digit SHA-256 digest.");
+
+        var path = Path.GetFullPath(settings.Installer, manifestDirectory);
+        path = Path.Combine(BundleFiles.ResolveDirectory(Path.GetDirectoryName(path)!), Path.GetFileName(path));
+        var relative = Path.GetRelativePath(publish, path);
+        if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new ArgumentException("Keep the WebView2 prerequisite outside the application publish directory so it is only embedded in the installer.");
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0 ||
+            new FileInfo(path).Length == 0)
+            throw new ArgumentException("The WebView2 prerequisite must be a regular Windows installer executable.");
+
+        token.ThrowIfCancellationRequested();
+        var staged = Path.Combine(staging, "webview2-evergreen.exe");
+        CopyFile(path, staged);
+        using var file = File.OpenRead(staged);
+        if (!Convert.ToHexString(SHA256.HashData(file)).Equals(digest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The WebView2 prerequisite does not match webView2.sha256.");
+        token.ThrowIfCancellationRequested();
+        file.Position = 0;
+        try
+        {
+            using var image = new PEReader(file);
+            var headers = image.PEHeaders;
+            if (headers.PEHeader is null || headers.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
+                headers.CoffHeader.Machine is not (Machine.I386 or Machine.Amd64 or Machine.Arm64))
+                throw new BadImageFormatException();
+        }
+        catch (BadImageFormatException ex)
+        {
+            throw new InvalidDataException("The WebView2 prerequisite must be a Windows installer executable for x86, x64 or ARM64.", ex);
+        }
+        return staged;
     }
 
     internal string ResolveDestination(string? output, string extension, string suffix = "")

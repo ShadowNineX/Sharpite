@@ -9,6 +9,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
 {
     private const string CompiledInstaller = "sharpite-package.exe";
     private const string Uninstaller = "uninstall.exe";
+    private const string WebView2Installer = "webview2-evergreen.exe";
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -28,6 +29,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
             File.Move(Path.Combine(files.PayloadDirectory, files.RelativeFiles[i]), Path.Combine(sources.FullName, SourceName(i)));
         }
         if (files.IconPath is { } icon) File.Copy(icon, Path.Combine(working, "product.ico"));
+        if (files.WebView2InstallerPath is { } runtime)
+            File.Copy(runtime, Path.Combine(working, WebView2Installer));
         File.WriteAllText(Path.Combine(working, "setup.nsi"), Generate(files, token), new UTF8Encoding(true));
 
         string option = OperatingSystem.IsWindows() ? "/" : "-";
@@ -175,6 +178,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             """);
         AppendPathCheck(nsi, "");
         AppendPathCheck(nsi, "un.");
+        if (files.WebView2InstallerPath is not null) AppendWebView2Prerequisite(nsi, machine);
         AppendInstall(nsi, files, paths, folders, shortcut, startMenu, appPath, identity, token);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
         return nsi.ToString();
@@ -200,6 +204,165 @@ internal sealed class NsisBundle(ProcessRunner processes)
             ${EndIf}
         FunctionEnd
         """);
+
+    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine)
+    {
+        nsi.AppendLine($$"""
+
+            Function IsPositiveWebView2Version
+                StrCpy $1 0 ; result
+                StrCpy $2 0 ; index
+                StrCpy $3 0 ; component separators
+                StrCpy $4 0 ; digits in the current component
+                StrCpy $5 0 ; nonzero digit seen
+            evergreen_version_next:
+                StrCpy $6 $0 1 $2
+                StrCmp $6 "" evergreen_version_end
+                IntOp $2 $2 + 1
+                StrCmp $6 "." evergreen_version_separator
+                IntFmt $7 "%u" $6
+                StrCmp $6 $7 0 evergreen_version_done
+                IntOp $4 $4 + 1
+                StrCmp $6 "0" evergreen_version_next
+                StrCpy $5 1
+                Goto evergreen_version_next
+            evergreen_version_separator:
+                StrCmp $4 0 evergreen_version_done
+                StrCpy $4 0
+                IntOp $3 $3 + 1
+                Goto evergreen_version_next
+            evergreen_version_end:
+                StrCmp $3 3 0 evergreen_version_done
+                StrCmp $4 0 evergreen_version_done
+                StrCpy $1 $5
+            evergreen_version_done:
+            FunctionEnd
+
+            Function HasWebView2Runtime
+                SetRegView 32
+                ReadRegStr $0 HKLM "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
+                SetRegView 64
+                Call IsPositiveWebView2Version
+            """);
+        if (!machine)
+            nsi.AppendLine($$"""
+                    ${If} $1 != 1
+                        ReadRegStr $0 HKCU "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
+                        Call IsPositiveWebView2Version
+                    ${EndIf}
+                """);
+        nsi.AppendLine($$"""
+            FunctionEnd
+
+            Function EnsureWebView2Runtime
+                Call HasWebView2Runtime
+                ${If} $1 == 1
+                    Return
+                ${EndIf}
+
+                ; GetTokenInformation(TokenElevation) on the actual process, including run-as-administrator.
+                System::Call 'advapi32::OpenProcessToken(p -1, i 8, *p .r0) i.r1'
+                StrCmp $1 1 0 evergreen_failed
+                System::Call 'advapi32::GetTokenInformation(p r0, i 20, *i .r2, i 4, *i .r3) i.r1'
+                System::Call 'kernel32::CloseHandle(p r0)'
+                StrCmp $1 1 0 evergreen_failed
+                StrCmp $3 4 0 evergreen_failed
+                StrCpy $R2 $2
+            """);
+        if (machine)
+            nsi.AppendLine("    StrCmp $R2 1 0 evergreen_failed");
+        else
+            nsi.AppendLine("    StrCmp $R2 0 evergreen_current_user\n    StrCmp $R2 1 0 evergreen_failed");
+        nsi.AppendLine($$"""
+
+                ; Require the OS-resolved value and the machine's native Program Files registration to agree.
+                ReadRegStr $R4 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion" "ProgramFilesDir"
+                StrCmp $R4 "" evergreen_failed
+                StrCmp $R4 $PROGRAMFILES64 0 evergreen_failed
+                StrCpy $0 $R4 3
+                StrCmp $0 $R4 evergreen_failed
+                System::Call 'kernel32::GetDriveTypeW(w r0) i.r1'
+                StrCmp $1 3 0 evergreen_failed
+                System::Call 'kernel32::GetVolumeInformationW(w r0, p 0, i 0, p 0, p 0, *i .r1, p 0, i 0) i.r2'
+                StrCmp $2 1 0 evergreen_failed
+                IntOp $1 $1 & 8 ; FILE_PERSISTENT_ACLS
+                StrCmp $1 8 0 evergreen_failed
+                StrCpy $4 $0 2
+                StrCpy $5 $R4
+            evergreen_check_ancestor:
+                System::Call 'kernel32::GetFileAttributesW(w r5) i.r0'
+                StrCmp $0 -1 evergreen_failed
+                IntOp $0 $0 & 0x410 ; FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT
+                IntCmp $0 0x10 0 evergreen_failed evergreen_failed
+                ${GetParent} "$5" $5
+                StrCmp $5 "" evergreen_failed
+                StrCmp $5 $4 0 evergreen_check_ancestor
+
+                System::Alloc 16
+                Pop $0
+                StrCmp $0 0 evergreen_failed
+                System::Call 'ole32::CoCreateGuid(p r0) i.r1'
+                ${If} $1 != 0
+                    System::Free $0
+                    Goto evergreen_failed
+                ${EndIf}
+                System::Call 'ole32::StringFromGUID2(p r0, w .r1, i 39) i.r2'
+                System::Free $0
+                IntCmp $2 39 0 evergreen_failed evergreen_failed
+                StrCpy $R1 "$R4\Sharpite-WebView2-$1"
+
+                ; The protected DACL inherits to the executable. Owner Rights suppresses the creator's implicit WRITE_DAC.
+                System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)", i 1, *p .r0, p 0) i.r1'
+                StrCmp $1 1 0 evergreen_failed
+                ; This setup uses NSIS's 32-bit Unicode stub (12-byte SECURITY_ATTRIBUTES).
+                System::Call '*(i 12, p r0, i 0) p.r1'
+                ${If} $1 == 0
+                    System::Call 'kernel32::LocalFree(p r0)'
+                    Goto evergreen_failed
+                ${EndIf}
+                System::Call 'kernel32::CreateDirectoryW(w r11, p r1) i.r2'
+                System::Free $1
+                System::Call 'kernel32::LocalFree(p r0)'
+                StrCmp $2 1 0 evergreen_failed
+                StrCpy $R0 $R1
+            """);
+        if (!machine)
+            nsi.AppendLine("    Goto evergreen_extract\n    evergreen_current_user:\n    InitPluginsDir\n    StrCpy $R0 $PLUGINSDIR\n    StrCmp $R0 \"\" evergreen_failed\n    evergreen_extract:");
+        nsi.AppendLine($$"""
+                ClearErrors
+                SetOutPath "$R0"
+                IfErrors evergreen_cleanup_failed
+                File "/oname={{WebView2Installer}}" "{{WebView2Installer}}"
+                IfErrors evergreen_cleanup_failed
+                DetailPrint "Installing the Microsoft Edge WebView2 Runtime."
+                ClearErrors
+                ExecWait '"$R0\{{WebView2Installer}}" /silent /install' $R3
+                IfErrors evergreen_cleanup_failed
+                Call RemoveWebView2Staging
+                ${If} $R3 != 0
+                    DetailPrint "WebView2 installer exit code: $R3"
+                    Goto evergreen_failed
+                ${EndIf}
+                Call HasWebView2Runtime
+                StrCmp $1 1 evergreen_done evergreen_failed
+            evergreen_cleanup_failed:
+                Call RemoveWebView2Staging
+            evergreen_failed:
+                MessageBox MB_OK|MB_ICONSTOP "Setup could not install the Microsoft Edge WebView2 Runtime. Install or repair the Runtime, then run setup again." /SD IDOK
+                SetErrorLevel 1
+                Abort
+            evergreen_done:
+            FunctionEnd
+
+            Function RemoveWebView2Staging
+                SetOutPath "$SYSDIR"
+                Delete "$R0\{{WebView2Installer}}"
+                ${If} $R2 == 1
+                    RMDir "$R0"
+                ${EndIf}
+            FunctionEnd
+            """);
+    }
 
     private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
         string shortcut, string startMenu, string appPath, string identity, CancellationToken token)
@@ -229,6 +392,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             uninstaller_checked:
             """);
         AppendProtocolPreflight(nsi, app);
+        if (files.WebView2InstallerPath is not null) nsi.AppendLine("    Call EnsureWebView2Runtime");
         nsi.AppendLine($$"""
                 ClearErrors
                 WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"

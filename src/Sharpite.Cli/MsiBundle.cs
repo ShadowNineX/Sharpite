@@ -86,6 +86,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
             package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", icon)),
                 Element("Property", new XAttribute("Id", "ARPPRODUCTICON"), new XAttribute("Value", ProductIcon)));
         }
+        if (files.WebView2InstallerPath is { } webView2Installer)
+            AddWebView2Prerequisite(package, webView2Installer, perUser);
         var install = Element("Directory", new XAttribute("Id", InstallFolder), Attribute("Name", manifest.Id));
         package.Add(Element("StandardDirectory", new XAttribute("Id", "ProgramMenuFolder")), Element("StandardDirectory",
             new XAttribute("Id", perUser ? "LocalAppDataFolder" : "ProgramFiles64Folder"), install));
@@ -128,6 +130,37 @@ internal sealed class MsiBundle(ProcessRunner processes)
             install.Add(folders);
         }
         return new XDocument(Element("Wix", package));
+    }
+
+    private static void AddWebView2Prerequisite(XElement package, string installer, bool perUser)
+    {
+        const string machineVersion = "SHARPITE_WEBVIEW2_MACHINE_VERSION";
+        const string userVersion = "SHARPITE_WEBVIEW2_USER_VERSION";
+        const string binary = "WebView2RuntimeInstaller";
+        const string action = "InstallWebView2Evergreen";
+        var condition = $"NOT Installed AND NOT (REMOVE~=\"ALL\") AND {Missing(machineVersion)}";
+        package.Add(Search(machineVersion, "HKLM"));
+        if (perUser)
+        {
+            package.Add(Search(userVersion, "HKCU"));
+            condition += $" AND {Missing(userVersion)}";
+        }
+
+        // Keep removal within the app transaction and provision before the new app's files.
+        package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", installer)),
+            Element("CustomAction", new XAttribute("Id", action), new XAttribute("BinaryRef", binary),
+                new XAttribute("ExeCommand", "/silent /install"), new XAttribute("Execute", "deferred"),
+                new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")),
+            Element("InstallExecuteSequence", Element("Custom", new XAttribute("Action", action),
+                new XAttribute("After", "RemoveExistingProducts"), new XAttribute("Condition", condition))));
+
+        static string Missing(string property) => $"(NOT {property} OR {property} = \"0.0.0.0\")";
+
+        static XElement Search(string property, string hive) =>
+            Element("Property", new XAttribute("Id", property), new XAttribute("Secure", "yes"),
+                Element("RegistrySearch", new XAttribute("Id", property), new XAttribute("Root", hive),
+                    Attribute("Key", WindowsInstallerFiles.WebView2RuntimeKey), new XAttribute("Name", "pv"),
+                    new XAttribute("Type", "raw"), new XAttribute("Bitness", "always32")));
     }
 
     private static XElement GetDirectory(string relative, Dictionary<string, XElement> directories)
