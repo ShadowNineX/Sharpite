@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>org.sharpite.iosnativeplugindemo</ApplicationId>
+    <ApplicationTitle>Sharpite Swift Plugin Demo</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;NativeGreetingService.cs" />
+    <ProjectReference Include="../../src/Sharpite.iOS/Sharpite.iOS.csproj" />
+    <ProjectReference Include="Binding/Sharpite.iOSNativePluginDemo.Binding.csproj" />
+  </ItemGroup>
+  <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
+</Project>

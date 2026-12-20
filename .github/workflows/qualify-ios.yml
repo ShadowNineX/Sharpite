@@ -5,10 +5,12 @@ on:
     paths:
       - .github/workflows/qualify-ios.yml
       - eng/test-ios-simulator.sh
+      - eng/test-ios-native-plugin.sh
       - global.json
       - samples/Sharpite.AndroidDemo/Greeter.cs
       - samples/Sharpite.AndroidDemo/frontend/**
       - samples/Sharpite.iOSDemo/**
+      - samples/Sharpite.iOSNativePluginDemo/**
       - src/Sharpite.iOS/**
       - src/Sharpite.Build/Sharpite.targets
       - src/Sharpite.Generator/**
@@ -42,7 +44,7 @@ jobs:
         run: |
           dotnet workload install ios --skip-manifest-update
           bun install --cwd web --frozen-lockfile
-      - name: Verify the shared mobile greeting on iOS
+      - name: Verify the iOS WebView and native plugin bridge
         shell: bash
         run: |
           device=$(xcrun simctl list devices available -j | node -e '
@@ -57,3 +59,4 @@ jobs:
           ')
           xcrun simctl bootstatus "$device" -b
           sh eng/test-ios-simulator.sh "$device"
+          sh eng/test-ios-native-plugin.sh "$device"

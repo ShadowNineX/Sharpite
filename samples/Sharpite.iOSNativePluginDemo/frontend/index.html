@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sharpite Swift Plugin Demo</title>
+    <script src="/_sharpite/bridge.js"></script>
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Swift greeting</h1>
+      <form>
+        <label for="name">Name</label>
+        <input id="name" name="name" value="Sharpite" maxlength="80" required>
+        <button type="submit">Greet</button>
+      </form>
+      <p><output id="greeting" aria-live="polite"></output></p>
+      <p><output id="callback" aria-live="polite"></output></p>
+    </main>
+  </body>
+</html>

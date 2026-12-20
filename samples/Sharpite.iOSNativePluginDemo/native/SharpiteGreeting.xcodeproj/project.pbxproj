@@ -1,0 +1,157 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    A71000000000000000000001 = {
+      isa = PBXProject;
+      buildConfigurationList = A7100000000000000000000C;
+      compatibilityVersion = "Xcode 14.0";
+      developmentRegion = en;
+      hasScannedForEncodings = 0;
+      knownRegions = (en, Base);
+      mainGroup = A71000000000000000000002;
+      productRefGroup = A71000000000000000000004;
+      projectDirPath = "";
+      projectRoot = "";
+      targets = (A71000000000000000000006);
+    };
+    A71000000000000000000002 = {
+      isa = PBXGroup;
+      children = (A71000000000000000000003, A71000000000000000000004);
+      sourceTree = "<group>";
+    };
+    A71000000000000000000003 = {
+      isa = PBXGroup;
+      children = (A7100000000000000000000A, A7100000000000000000000B);
+      path = SharpiteGreeting;
+      sourceTree = "<group>";
+    };
+    A71000000000000000000004 = {
+      isa = PBXGroup;
+      children = (A71000000000000000000005);
+      name = Products;
+      sourceTree = "<group>";
+    };
+    A71000000000000000000005 = {
+      isa = PBXFileReference;
+      explicitFileType = wrapper.framework;
+      path = SharpiteGreeting.framework;
+      sourceTree = BUILT_PRODUCTS_DIR;
+    };
+    A71000000000000000000006 = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = A7100000000000000000000D;
+      buildPhases = (A71000000000000000000007, A71000000000000000000008, A71000000000000000000009);
+      buildRules = ();
+      dependencies = ();
+      name = SharpiteGreeting;
+      productName = SharpiteGreeting;
+      productReference = A71000000000000000000005;
+      productType = "com.apple.product-type.framework";
+    };
+    A71000000000000000000007 = {
+      isa = PBXHeadersBuildPhase;
+      buildActionMask = 2147483647;
+      files = (A71000000000000000000013);
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    A71000000000000000000008 = {
+      isa = PBXSourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = (A71000000000000000000012);
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    A71000000000000000000009 = {
+      isa = PBXFrameworksBuildPhase;
+      buildActionMask = 2147483647;
+      files = ();
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    A7100000000000000000000A = {
+      isa = PBXFileReference;
+      lastKnownFileType = sourcecode.swift;
+      path = GreetingPlugin.swift;
+      sourceTree = "<group>";
+    };
+    A7100000000000000000000B = {
+      isa = PBXFileReference;
+      lastKnownFileType = sourcecode.c.h;
+      path = SharpiteGreeting.h;
+      sourceTree = "<group>";
+    };
+    A7100000000000000000000C = {
+      isa = XCConfigurationList;
+      buildConfigurations = (A7100000000000000000000E, A7100000000000000000000F);
+      defaultConfigurationIsVisible = 0;
+      defaultConfigurationName = Release;
+    };
+    A7100000000000000000000D = {
+      isa = XCConfigurationList;
+      buildConfigurations = (A71000000000000000000010, A71000000000000000000011);
+      defaultConfigurationIsVisible = 0;
+      defaultConfigurationName = Release;
+    };
+    A7100000000000000000000E = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        CLANG_ENABLE_MODULES = YES;
+        IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+        SDKROOT = iphoneos;
+        SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+        SWIFT_VERSION = 5.0;
+      };
+      name = Debug;
+    };
+    A7100000000000000000000F = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        CLANG_ENABLE_MODULES = YES;
+        IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+        SDKROOT = iphoneos;
+        SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+        SWIFT_VERSION = 5.0;
+      };
+      name = Release;
+    };
+    A71000000000000000000010 = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        BUILD_LIBRARY_FOR_DISTRIBUTION = YES;
+        CODE_SIGNING_ALLOWED = NO;
+        DEFINES_MODULE = YES;
+        GENERATE_INFOPLIST_FILE = YES;
+        INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+        PRODUCT_BUNDLE_IDENTIFIER = org.sharpite.native.greeting;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        SKIP_INSTALL = NO;
+      };
+      name = Debug;
+    };
+    A71000000000000000000011 = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        BUILD_LIBRARY_FOR_DISTRIBUTION = YES;
+        CODE_SIGNING_ALLOWED = NO;
+        DEFINES_MODULE = YES;
+        GENERATE_INFOPLIST_FILE = YES;
+        INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+        PRODUCT_BUNDLE_IDENTIFIER = org.sharpite.native.greeting;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        SKIP_INSTALL = NO;
+      };
+      name = Release;
+    };
+    A71000000000000000000012 = {
+      isa = PBXBuildFile;
+      fileRef = A7100000000000000000000A;
+    };
+    A71000000000000000000013 = {
+      isa = PBXBuildFile;
+      fileRef = A7100000000000000000000B;
+      settings = { ATTRIBUTES = (Public); };
+    };
+  };
+  rootObject = A71000000000000000000001;
+}
