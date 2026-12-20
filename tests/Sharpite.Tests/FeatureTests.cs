@@ -114,6 +114,7 @@ public sealed class FeatureTests
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
                 .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+                .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
                 .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
                 .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
                 .AllowFileAssets()

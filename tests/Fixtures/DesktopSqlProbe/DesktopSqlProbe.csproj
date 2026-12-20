@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../samples/SmokeTest.cs" Link="SmokeTest.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <ProjectReference Include="../../../src/Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Sharpite.Build/Sharpite.targets" />
+</Project>

@@ -36,6 +36,25 @@ public sealed class DesktopContractTests
         Assert.Empty(app.GetRegisteredShortcuts(null));
     }
 
+    /// <summary>Database grants preserve statement and operation boundaries when combined.</summary>
+    [Fact]
+    public void DatabaseStatementsHaveIndependentGrants()
+    {
+        string[] statements = ["entries"];
+        var options = new WindowOptions("library").AllowDatabase("library", DatabaseAccess.Select, statements)
+            .AllowDatabase("library", DatabaseAccess.Execute, "insert")
+            .AllowDatabase("archive", DatabaseAccess.Select);
+        statements[0] = "private";
+
+        Assert.True(options.AllowsDatabase("library", "entries", DatabaseAccess.Select));
+        Assert.True(options.AllowsDatabase("library", "insert", DatabaseAccess.Execute));
+        Assert.True(options.AllowsDatabase("archive", "entries", DatabaseAccess.Select));
+        Assert.False(options.AllowsDatabase("library", "private", DatabaseAccess.Select));
+        Assert.False(options.AllowsDatabase("library", "insert", DatabaseAccess.Select));
+        Assert.False(options.AllowsDatabase("library", "entries", DatabaseAccess.Execute));
+        Assert.False(options.AllowsDatabase("archive", "insert", DatabaseAccess.Execute));
+    }
+
     private static readonly DesktopAccess All = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
 
     /// <summary>A single capability must expose precisely its own methods and subscriptions.</summary>
@@ -149,6 +168,7 @@ public sealed class DesktopContractTests
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
                 .AllowWebSocket("wss://api.example.invalid/")
                 .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+                .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
                 .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
                 .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
                 .AllowFileAssets()
@@ -188,6 +208,7 @@ public sealed class DesktopContractTests
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
             .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
+            .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
             .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
             .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
             .AllowFileAssets()

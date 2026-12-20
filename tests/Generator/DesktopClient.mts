@@ -44,6 +44,10 @@ const examples = {
       downloads: '/example/downloads', music: null, videos: null,
       appData: '/example/data', localAppData: null, temp: '/example/tmp' }],
   },
+  sql: {
+    select: [['library', 'entries', {}], [{ id: '1', name: 'Notebook' }]],
+    execute: [['library', 'insert', { title: 'Notebook' }], 1],
+  },
   screen: {
     getDisplays: [[], [{ name: 'Display', bounds, workArea: { ...bounds, height: 960 },
       scalePercent: 150, isPrimary: true, isCurrent: false }]],
