@@ -171,10 +171,17 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             throw new InvalidOperationException("Only one desktop host may run per process.");
         try
         {
+            var fixedWebView2Runtime = builder.FixedWebView2Runtime;
+            if (fixedWebView2Runtime is not null)
+            {
+                if (!Native.Windows || Backend != WebViewBackend.System)
+                    throw new InvalidOperationException("A fixed WebView2 runtime requires the Windows system webview backend.");
+                fixedWebView2Runtime = WindowsWebView.ResolveFixedRuntime(AppContext.BaseDirectory, fixedWebView2Runtime);
+            }
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load(InterceptAssets);
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
-            if (NativeCallbacks.Initialize(browser is not null) == 0)
+            if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             usesHotkeyPortal = Native.UseHotkeyPortal(Info.Id);
             SupportsBinaryUploads = browser is not null || Native.sp_supports_upload() == 1;

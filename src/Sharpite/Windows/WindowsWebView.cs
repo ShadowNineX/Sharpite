@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Windows.Win32;
@@ -10,6 +11,54 @@ namespace Sharpite;
 [SupportedOSPlatform("windows10.0.14393")]
 internal static class WindowsWebView
 {
+    internal static string ResolveFixedRuntime(string baseDirectory, string directory)
+    {
+        var runtime = Path.GetFullPath(directory, baseDirectory);
+        if (runtime.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(runtime).DriveType == DriveType.Network)
+            throw new InvalidOperationException("A fixed WebView2 runtime must be on a local drive.");
+
+        var executable = Path.Combine(runtime, "msedgewebview2.exe");
+        try
+        {
+            using var file = File.OpenRead(executable);
+            using var image = new PEReader(file);
+            var headers = image.PEHeaders;
+            if (headers.PEHeader is null || headers.CoffHeader.Characteristics.HasFlag(Characteristics.Dll))
+                throw new BadImageFormatException("Expected a Windows executable.");
+            var machine = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => Machine.Amd64,
+                Architecture.Arm64 => Machine.Arm64,
+                _ => Machine.Unknown,
+            };
+            if (machine == Machine.Unknown || headers.CoffHeader.Machine != machine)
+                throw new InvalidOperationException("The fixed WebView2 runtime must match the application's x64 or ARM64 architecture.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            throw new InvalidOperationException($"Could not read the fixed WebView2 runtime at '{executable}'. " +
+                "Deploy the complete Fixed Version runtime next to your app.", ex);
+        }
+        return runtime;
+    }
+
+    internal static int Attach(int id, nint parent, string url, string initJs, int transparent, int borderless,
+        string profile, int width, int height, string? runtime)
+    {
+        var folder = ProfileDirectory(profile);
+        if (runtime is null)
+            return Native.sp_webview_attach(id, parent, url, initJs, transparent, borderless, folder, width, height);
+        try
+        {
+            return Native.sp_webview_attach_with_runtime(id, parent, url, initJs, transparent, borderless, folder, width, height, runtime);
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new InvalidOperationException("The loaded Sharpite native adapter does not support fixed WebView2 runtimes. " +
+                "Rebuild or deploy the adapter that matches the Sharpite package.", ex);
+        }
+    }
+
     internal static string ProfileDirectory(string profile)
     {
         if (profile.Any(c => !char.IsAsciiLetterOrDigit(c))) throw new ArgumentException("Invalid profile key.", nameof(profile));

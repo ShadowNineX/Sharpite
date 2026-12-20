@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <WebView2.h>
 #include <algorithm>
+#include <cwchar>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -367,9 +368,34 @@ void sp_webview_bounds(int id, int moved, int width, int height) {
   else
     w->controller->put_Bounds(w->bounds);
 }
-int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
-                      const wchar_t *script, int transparent, int borderless,
-                      const wchar_t *folder, int width, int height) {
+
+// wingdi.h also defines SP_ERROR. Use Sharpite's event code for Fixed Version
+// startup diagnostics without changing the existing Win32 event paths.
+#pragma push_macro("SP_ERROR")
+#undef SP_ERROR
+static constexpr int fixedRuntimeStartupError = SP_ERROR;
+#pragma pop_macro("SP_ERROR")
+
+static void emitWebViewInitializationError(int id, bool fixedRuntime,
+                                           const wchar_t *failure, HRESULT result) {
+  if (!fixedRuntime) {
+    emit(id, SP_ERROR, failure);
+    return;
+  }
+  wchar_t code[11]{};
+  swprintf_s(code, L"0x%08lX", static_cast<unsigned long>(result));
+  std::wstring message = failure;
+  message += L" for the Fixed Version runtime (";
+  message += code;
+  message += L"). Check the runtime files, architecture and permissions, "
+             L"and the writable WebView2 profile.";
+  emit(id, fixedRuntimeStartupError, message);
+}
+
+static int attachWebView(int id, uintptr_t parent, const wchar_t *url,
+                         const wchar_t *script, int transparent, int borderless,
+                         const wchar_t *folder, int width, int height,
+                         const wchar_t *runtime) {
   if (id <= 0 || !parent || !url || !script || !folder || !*folder || windows.count(id))
     return 0;
   auto w = std::make_shared<Window>();
@@ -381,14 +407,16 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
   w->url = url;
   w->script = script;
   windows[id] = w;
+  const bool fixedRuntime = runtime != nullptr;
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, folder, nullptr,
+      runtime, folder, nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-          [w](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
+          [w, fixedRuntime](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             if (!windows.count(w->id) || windows[w->id].get() != w.get())
               return S_OK;
             if (FAILED(result) || !env) {
-              emit(w->id, SP_ERROR, L"WebView2 environment failed");
+              emitWebViewInitializationError(w->id, fixedRuntime,
+                  L"WebView2 environment failed", FAILED(result) ? result : E_UNEXPECTED);
               return S_OK;
             }
             ComPtr<ICoreWebView2Environment> keep = env;
@@ -396,7 +424,7 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                 w->hwnd,
                 Callback<
                     ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                    [w, keep](HRESULT result,
+                    [w, keep, fixedRuntime](HRESULT result,
                               ICoreWebView2Controller *controller) -> HRESULT {
                       if (!windows.count(w->id) ||
                           windows[w->id].get() != w.get()) {
@@ -404,7 +432,8 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                         return S_OK;
                       }
                       if (FAILED(result) || !controller) {
-                        emit(w->id, SP_ERROR, L"WebView2 controller failed");
+                        emitWebViewInitializationError(w->id, fixedRuntime,
+                            L"WebView2 controller failed", FAILED(result) ? result : E_UNEXPECTED);
                         return S_OK;
                       }
                       w->controller = controller;
@@ -689,16 +718,37 @@ int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
                     })
                     .Get());
             if (FAILED(controllerResult))
-              emit(w->id, SP_ERROR, L"WebView2 controller creation failed");
+              emitWebViewInitializationError(w->id, fixedRuntime,
+                  L"WebView2 controller creation failed", controllerResult);
             return S_OK;
           })
           .Get());
   if (FAILED(hr)) {
     windows.erase(id);
+    if (fixedRuntime)
+      emitWebViewInitializationError(id, true, L"WebView2 environment creation failed", hr);
     return 0;
   }
   return 1;
 }
+
+int sp_webview_attach(int id, uintptr_t parent, const wchar_t *url,
+                      const wchar_t *script, int transparent, int borderless,
+                      const wchar_t *folder, int width, int height) {
+  return attachWebView(id, parent, url, script, transparent, borderless, folder,
+                       width, height, nullptr);
+}
+
+extern "C" SP int sp_webview_attach_with_runtime(
+    int id, uintptr_t parent, const wchar_t *url, const wchar_t *script,
+    int transparent, int borderless, const wchar_t *folder, int width, int height,
+    const wchar_t *runtime) {
+  if (!runtime || !*runtime)
+    return 0;
+  return attachWebView(id, parent, url, script, transparent, borderless, folder,
+                       width, height, runtime);
+}
+
 int sp_inspect(int id, sp_window_info *out) {
   auto it = windows.find(id);
   if (it == windows.end() || !out)

@@ -19,6 +19,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     private static DPI_AWARENESS_CONTEXT previousDpi;
     private static volatile nint dispatcher;
     private static bool initialized, quitting, pumping;
+    private static string? fixedWebView2Runtime;
     private static int theme;
     private static uint taskbarCreated, taskbarButtonCreated;
 
@@ -28,11 +29,12 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     internal static WindowsFrame? Find(HWND hwnd) => handles.GetValueOrDefault(hwnd);
     internal static int Emit(int id, int kind, string value = "") => SharpiteApp.WindowsEvent(id, kind, value);
 
-    internal static int Initialize(bool chromium)
+    internal static int Initialize(bool chromium, string? runtime = null)
     {
         if (initialized || PInvoke.OleInitialize().Failed) return 0;
         initialized = true;
         Chromium = chromium;
+        fixedWebView2Runtime = runtime;
         quitting = false;
         try
         {
@@ -72,8 +74,8 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             if (!frame.Create(title, width, height, Chromium) || !frames.ContainsKey(id)) return 0;
             if (!Chromium)
             {
-                if (Parent(id, out int w, out int h) == 0 || Native.sp_webview_attach(id, (nint)frame.Handle,
-                    url, initJs, transparent, borderless, WindowsWebView.ProfileDirectory(profile), w, h) == 0) return 0;
+                if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
+                    url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime) == 0) return 0;
             }
             created = true;
             return 1;
@@ -154,6 +156,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         WindowsIcons.Release();
         if ((nint)previousDpi != 0) PInvoke.SetThreadDpiAwarenessContext(previousDpi);
         PInvoke.OleUninitialize();
+        fixedWebView2Runtime = null;
         initialized = false;
     }
 

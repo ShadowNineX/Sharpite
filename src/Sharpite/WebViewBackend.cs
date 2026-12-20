@@ -12,6 +12,7 @@ public enum WebViewBackend
 public sealed partial class SharpiteBuilder
 {
     internal WebViewBackend Backend;
+    internal string? FixedWebView2Runtime { get; private set; }
 
     /// <summary>Selects the browser engine. Chromium requires the matching bundled runtime for the target platform.</summary>
     /// <param name="backend">The engine to use. The default is <see cref="WebViewBackend.System"/>.</param>
@@ -20,6 +21,20 @@ public sealed partial class SharpiteBuilder
     {
         if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
         Backend = backend;
+        return this;
+    }
+
+    /// <summary>Uses a bundled Fixed Version WebView2 Runtime with the Windows system backend.</summary>
+    /// <param name="directory">The runtime directory relative to the application base directory.</param>
+    /// <returns>This builder.</returns>
+    public SharpiteBuilder UseFixedWebView2Runtime(string directory = "webview2")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        var segments = directory.Split(['/', '\\']);
+        if (segments.Any(segment => segment.Length == 0 || segment.EndsWith('.') || segment.EndsWith(' ') ||
+            segment.Any(character => char.IsControl(character) || character is '<' or '>' or ':' or '"' or '|' or '?' or '*')))
+            throw new ArgumentException("Use a relative Windows directory below the application base directory.", nameof(directory));
+        FixedWebView2Runtime = Path.Combine(segments);
         return this;
     }
 }
