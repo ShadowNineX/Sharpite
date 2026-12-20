@@ -56,6 +56,33 @@
     <None Remove="$(SharpiteFrontendDirectory)/**" />
   </ItemGroup>
 
+  <!-- Fixed Version WebView2 is an external browser runtime, including for single-file and Native AOT apps. -->
+  <PropertyGroup Condition="'$(SharpiteWebView2RuntimePath)' != ''">
+    <_SpFixedWebView2Supported Condition="('$(_SpRid)' == 'win-x64' or '$(_SpRid)' == 'win-arm64') and
+        ('$(_SpPlatform)' == '' or '$(_SpPlatform)' == 'windows') and '$(_SpExecutable)' == 'true'">true</_SpFixedWebView2Supported>
+    <_SpFixedWebView2Root Condition="'$(_SpFixedWebView2Supported)' == 'true' and
+        $([System.IO.File]::Exists($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(SharpiteWebView2RuntimePath)', 'msedgewebview2.exe'))))">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(SharpiteWebView2RuntimePath)'))</_SpFixedWebView2Root>
+    <_SpFixedWebView2ContainsProject Condition="'$(_SpFixedWebView2Root)' != '' and $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)').StartsWith('$(_SpFixedWebView2Root)', System.StringComparison.OrdinalIgnoreCase))">true</_SpFixedWebView2ContainsProject>
+    <_SpFixedWebView2Files Condition="'$(_SpFixedWebView2Root)' != '' and '$(_SpFixedWebView2ContainsProject)' != 'true'">$([MSBuild]::Escape('$(_SpFixedWebView2Root)'))**/*</_SpFixedWebView2Files>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_SpFixedWebView2Files)' != ''">
+    <Compile Remove="$(_SpFixedWebView2Files)" />
+    <EmbeddedResource Remove="$(_SpFixedWebView2Files)" />
+    <None Remove="$(_SpFixedWebView2Files)" />
+    <Content Remove="$(_SpFixedWebView2Files)" />
+    <Content Include="$(_SpFixedWebView2Files)" Link="webview2/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="ValidateSharpiteFixedWebView2" BeforeTargets="PrepareForBuild;ComputeFilesToPublish"
+          Condition="'$(SharpiteWebView2RuntimePath)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2Supported)' != 'true'"
+           Text="SharpiteWebView2RuntimePath requires a Windows executable project targeting win-x64 or win-arm64. The selected RID is $(_SpRid)." />
+    <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2ContainsProject)' == 'true'"
+           Text="SharpiteWebView2RuntimePath must point to a dedicated extracted WebView2 folder, outside the project root or in a subdirectory." />
+    <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2Files)' == ''"
+           Text="Set SharpiteWebView2RuntimePath to the extracted Fixed Version WebView2 folder containing msedgewebview2.exe for $(_SpRid). Current value: $(SharpiteWebView2RuntimePath)." />
+  </Target>
+
   <!-- CEF is a separate, optional runtime. Keep helper binaries and resources together even for single-file apps. -->
   <PropertyGroup Condition="'$(SharpiteBundleChromium)' == 'true'">
     <SharpiteChromiumRoot Condition="'$(SharpiteChromiumRoot)' == '' and '$(_SpSource)' == 'true'">$(_SpRoot)artifacts/chromium/$(_SpRid)</SharpiteChromiumRoot>
