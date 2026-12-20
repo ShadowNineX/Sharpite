@@ -1,6 +1,6 @@
 import * as bindings from '/sharpite/bindings.js';
 
-const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation, biometrics } = bindings;
+const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation, biometrics, mobileOsInfo } = bindings;
 
 const form = document.querySelector('form');
 const name = document.querySelector('#name');
@@ -196,5 +196,17 @@ if (biometrics) {
       }
     });
   }
+  section.hidden = false;
+}
+
+if (mobileOsInfo) {
+  const section = document.querySelector('#system-info');
+  const result = section.querySelector('output');
+  section.querySelector('button').addEventListener('click', async () => {
+    try {
+      const { platform, version, architecture, locale } = await mobileOsInfo.getInfo();
+      result.textContent = `${platform} ${version} (${architecture})${locale ? `, ${locale}` : ''}`;
+    } catch { result.textContent = 'System details are unavailable.'; }
+  });
   section.hidden = false;
 }

@@ -31,6 +31,16 @@ public abstract class SharpiteViewController : UIViewController
         builder.Services.AddSingleton<IMobileClipboard>(new IosClipboard(this, access));
     }
 
+    /// <summary>Registers native operating system details for this scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="access">The operating system details available to the registered service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileOsInfo&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddOsInfo(SharpiteBuilder builder, MobileOsInfoAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddSingleton<IMobileOsInfo>(new MobileOsInfo(access, "ios", Environment.OSVersion.Version.ToString()));
+    }
+
     /// <summary>Registers native biometric authentication for the active scene.</summary>
     /// <param name="builder">The scene's application builder.</param>
     /// <param name="access">The biometric operations available to the registered service.</param>

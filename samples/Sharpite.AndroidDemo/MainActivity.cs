@@ -33,5 +33,7 @@ public sealed class MainActivity : SharpiteActivity
         builder.Expose<IMobileGeolocation>();
         AddBiometrics(builder, BiometricAccess.All);
         builder.Expose<IBiometrics>();
+        AddOsInfo(builder, MobileOsInfoAccess.Info);
+        builder.Expose<IMobileOsInfo>();
     }
 }

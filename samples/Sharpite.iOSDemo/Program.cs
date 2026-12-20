@@ -69,6 +69,8 @@ namespace Sharpite.iOSDemo
             builder.Expose<IMobileGeolocation>();
             AddBiometrics(builder, BiometricAccess.All);
             builder.Expose<IBiometrics>();
+            AddOsInfo(builder, MobileOsInfoAccess.Info);
+            builder.Expose<IMobileOsInfo>();
         }
     }
 

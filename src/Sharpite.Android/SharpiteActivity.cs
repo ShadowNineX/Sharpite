@@ -64,6 +64,16 @@ public abstract class SharpiteActivity : Activity
         builder.Services.AddSingleton<IMobileClipboard>(new AndroidClipboard(this, access));
     }
 
+    /// <summary>Registers native operating system details for this activity.</summary>
+    /// <param name="builder">The activity's application builder.</param>
+    /// <param name="access">The operating system details available to the registered service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileOsInfo&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddOsInfo(SharpiteBuilder builder, MobileOsInfoAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddSingleton<IMobileOsInfo>(new MobileOsInfo(access, "android", global::Android.OS.Build.VERSION.Release));
+    }
+
     /// <summary>Registers native location operations for this foreground activity.</summary>
     /// <param name="builder">The activity's application builder.</param>
     /// <param name="access">The location operations available to the registered service.</param>

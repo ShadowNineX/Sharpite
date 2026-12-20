@@ -47,11 +47,11 @@ public sealed record AppInfo(string Name, string Version, string Platform, strin
     public WebViewBackend Backend { get; init; }
 }
 
-/// <summary>Operating system details for the machine running the desktop host.</summary>
-/// <param name="Platform">The desktop operating system.</param>
+/// <summary>Operating system details for the device running the app.</summary>
+/// <param name="Platform">The operating system, such as windows, android or ios.</param>
 /// <param name="Family">The operating system family, either windows or unix.</param>
 /// <param name="Architecture">The operating system architecture, such as x64 or arm64.</param>
-/// <param name="Version">The OS version reported by .NET. On Linux this is the kernel version.</param>
+/// <param name="Version">The operating system version. On Linux this is the kernel version, and on Android it is the system release.</param>
 /// <param name="Locale">The current .NET culture's language tag, or null for the invariant culture.</param>
 /// <param name="NewLine">The operating system's newline sequence.</param>
 /// <param name="ExecutableExtension">The executable extension without a dot, or an empty string on Unix.</param>
