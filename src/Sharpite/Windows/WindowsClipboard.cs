@@ -10,7 +10,7 @@ namespace Sharpite;
 
 [SupportedOSPlatform("windows5.1.2600")]
 // Clipboard buffers are borrowed only while the global memory block is locked.
-internal static unsafe class WindowsClipboard // sonda-ignore: cs/unsafe-code
+internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe-code
 {
     private const uint UnicodeText = (uint)CLIPBOARD_FORMAT.CF_UNICODETEXT;
 

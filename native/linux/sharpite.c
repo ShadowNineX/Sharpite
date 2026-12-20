@@ -1427,6 +1427,152 @@ SP int sp_clipboard_write_formats(const char *text, const char *html, int sensit
   }
   return 1;
 }
+
+static void sp_clipboard_image_prepared(GdkPixbufLoader *loader, int width, int height,
+                                         gpointer data) {
+  if (!sp_clipboard_image_size(width, height)) {
+    *(gboolean *)data = FALSE;
+    gdk_pixbuf_loader_set_size(loader, 1, 1);
+  }
+}
+
+static GdkPixbuf *sp_clipboard_decode_image(GtkClipboard *clipboard, GdkAtom target,
+                                             const char *mime) {
+  GtkSelectionData *selection = gtk_clipboard_wait_for_contents(clipboard, target);
+  if (!selection)
+    return NULL;
+  GdkPixbuf *image = NULL;
+  int length = gtk_selection_data_get_length(selection);
+  if (length > 0 && length <= 2 * SP_CLIPBOARD_IMAGE_LIMIT) {
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_mime_type(mime, NULL);
+    if (loader) {
+      gboolean valid = TRUE;
+      g_signal_connect(loader, "size-prepared", G_CALLBACK(sp_clipboard_image_prepared), &valid);
+      const guchar *data = gtk_selection_data_get_data(selection);
+      for (int offset = 0; data && valid && offset < length;) {
+        int chunk = MIN(65536, length - offset);
+        valid = gdk_pixbuf_loader_write(loader, data + offset, (gsize)chunk, NULL) && valid;
+        offset += chunk;
+      }
+      if (gdk_pixbuf_loader_close(loader, NULL) && data && valid) {
+        GdkPixbuf *pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
+        if (pixbuf)
+          image = g_object_ref(pixbuf);
+      }
+      g_object_unref(loader);
+    }
+  }
+  gtk_selection_data_free(selection);
+  return image;
+}
+
+SP void sp_clipboard_read_image(void *ctx, sp_clipboard_image_reply_fn reply) {
+  GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (!clipboard) {
+    reply(ctx, -1, 0, 0, NULL, 0);
+    return;
+  }
+  const char *const formats[] = {"image/png", "image/tiff", "image/jpeg", "image/bmp",
+                                  "image/x-bmp", "image/x-MS-bmp", "image/gif", "image/webp"};
+  GdkAtom *targets = NULL;
+  int count = 0;
+  int status = 0;
+  GdkPixbuf *image = NULL;
+  if (gtk_clipboard_wait_for_targets(clipboard, &targets, &count)) {
+    for (guint i = 0; i < G_N_ELEMENTS(formats) && !image; i++) {
+      GdkAtom target = gdk_atom_intern(formats[i], FALSE);
+      for (int j = 0; j < count; j++) {
+        if (targets[j] == target) {
+          status = -1;
+          image = sp_clipboard_decode_image(clipboard, target, formats[i]);
+          break;
+        }
+      }
+    }
+  }
+  g_free(targets);
+  if (!image) {
+    reply(ctx, status, 0, 0, NULL, 0);
+    return;
+  }
+  int width = gdk_pixbuf_get_width(image);
+  int height = gdk_pixbuf_get_height(image);
+  int length = sp_clipboard_image_size(width, height);
+  int channels = gdk_pixbuf_get_n_channels(image);
+  int stride = gdk_pixbuf_get_rowstride(image);
+  const guchar *pixels = gdk_pixbuf_read_pixels(image);
+  if (!length || !pixels || gdk_pixbuf_get_bits_per_sample(image) != 8 ||
+      gdk_pixbuf_get_colorspace(image) != GDK_COLORSPACE_RGB ||
+      channels != (gdk_pixbuf_get_has_alpha(image) ? 4 : 3) || stride < width * channels ||
+      (guint64)stride * (height - 1) + width * channels > gdk_pixbuf_get_byte_length(image)) {
+    reply(ctx, -1, 0, 0, NULL, 0);
+  } else if (channels == 4 && stride == width * 4) {
+    reply(ctx, 1, width, height, pixels, length);
+  } else {
+    guchar *rgba = g_try_malloc((gsize)length);
+    if (rgba) {
+      for (int y = 0; y < height; y++) {
+        const guchar *src = pixels + (gsize)y * stride;
+        guchar *dst = rgba + (gsize)y * width * 4;
+        if (channels == 4)
+          memcpy(dst, src, (gsize)width * 4);
+        else
+          for (int x = 0; x < width; x++, src += 3, dst += 4) {
+            memcpy(dst, src, 3);
+            dst[3] = 255;
+          }
+      }
+      reply(ctx, 1, width, height, rgba, length);
+      g_free(rgba);
+    } else {
+      reply(ctx, -1, 0, 0, NULL, 0);
+    }
+  }
+  g_object_unref(image);
+}
+
+static void sp_clipboard_get_image(GtkClipboard *clipboard, GtkSelectionData *selection,
+                                    guint format, gpointer data) {
+  (void)clipboard;
+  (void)format;
+  gtk_selection_data_set_pixbuf(selection, data);
+}
+
+static void sp_clipboard_free_image(GtkClipboard *clipboard, gpointer data) {
+  (void)clipboard;
+  g_object_unref(data);
+}
+
+SP int sp_clipboard_write_image(int width, int height, const unsigned char *data, int length) {
+  if (!data || length <= 0 || sp_clipboard_image_size(width, height) != length)
+    return 0;
+  GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (!clipboard)
+    return 0;
+  GdkPixbuf *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height);
+  if (!image)
+    return 0;
+  guchar *pixels = gdk_pixbuf_get_pixels(image);
+  int stride = gdk_pixbuf_get_rowstride(image);
+  for (int y = 0; y < height; y++)
+    memcpy(pixels + (gsize)y * stride, data + (gsize)y * width * 4, (gsize)width * 4);
+
+  GtkTargetList *list = gtk_target_list_new(NULL, 0);
+  gtk_target_list_add_image_targets(list, 0, TRUE);
+  int count;
+  GtkTargetEntry *targets = gtk_target_table_new_from_list(list, &count);
+  gtk_target_list_unref(list);
+  gboolean assigned = count > 0 && gtk_clipboard_set_with_data(clipboard, targets, count,
+      sp_clipboard_get_image, sp_clipboard_free_image, image);
+  gtk_target_table_free(targets, count);
+  if (!assigned) {
+    g_object_unref(image);
+    return 0;
+  }
+  gtk_clipboard_set_can_store(clipboard, NULL, 0);
+  gtk_clipboard_store(clipboard);
+  return 1;
+}
 SP int sp_open_url(const char *url) {
   if (!url)
     return 0;

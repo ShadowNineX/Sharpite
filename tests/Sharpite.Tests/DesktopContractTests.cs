@@ -146,7 +146,7 @@ public sealed class DesktopContractTests
     {
         await using var app = SharpiteApp.CreateBuilder().Build();
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
-            .AllowClipboardHtml().AllowSensitiveClipboardText()
+            .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
             .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
@@ -162,7 +162,7 @@ public sealed class DesktopContractTests
         {
             var token = TestContext.Current.CancellationToken;
             long id = 0;
-            foreach (var method in DesktopMethod.All)
+            foreach (var method in DesktopMethod.All.Where(method => !method.ClientOnly))
             {
                 document.Receive(new("invoke", method.WireName, ++id, JsonElement.Parse("{}")));
                 var reply = Assert.Single(replies);

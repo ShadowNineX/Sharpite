@@ -5,6 +5,7 @@ import { connectThroughHost, type WebSocketOptions } from './websocket';
 import { openFileHandle } from './file-handle';
 import { executeCommand, spawnCommand, type ShellOptions } from './shell';
 import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
+import { readClipboardImage, writeClipboardImage } from './clipboard';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
@@ -420,6 +421,12 @@ interface StreamRead {
     },
     shellSpawn(name: string, options?: ShellOptions) {
       return spawnCommand(name, options, args => iterate('desktop:shell.spawn', args), invoke);
+    },
+    clipboardReadImage() {
+      return readClipboardImage(iterate('desktop:clipboard.readImage', []));
+    },
+    clipboardWriteImage(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView) {
+      return writeClipboardImage(width, height, rgba, invoke);
     },
     invoke,
     on,

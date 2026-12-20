@@ -3,7 +3,7 @@ namespace Sharpite;
 // Compiled into both the host and the binding generator. A colon separates
 // this private namespace from valid application method and event names.
 internal sealed record DesktopMethod(string Name, string Parameters = "", string Result = "void", int? WireArity = null,
-    bool ClientVisible = true, int BinaryIndex = -1, bool Stream = false)
+    bool ClientVisible = true, int BinaryIndex = -1, bool Stream = false, bool ClientOnly = false)
 {
     internal const string Prefix = "desktop:";
     internal const string HttpFetch = "http.fetch";
@@ -24,6 +24,11 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string Changed = Prefix + "window.changed";
     internal const string LogEntry = Prefix + "log.entry";
     internal const string UpdateDownload = "updater.download";
+    internal const string ClipboardImageRead = "clipboard.readImage";
+    internal const string ClipboardImageWrite = "clipboard.writeImage";
+    internal const string ClipboardImageBegin = "clipboard.beginImageWrite";
+    internal const string ClipboardImageChunk = "clipboard.writeImageChunk";
+    internal const string ClipboardImageAbort = "clipboard.abortImageWrite";
     internal const string UpdateProgress = Prefix + "updater.progress";
     internal string Group { get; } = Name[..Name.IndexOf('.')];
     internal bool IsScopedPicker => Name is PickFileWithAccess or PickFilesWithAccess or PickFolderWithAccess or
@@ -107,6 +112,11 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new(PickFoldersWithAccess, "options?: ScopedFolderDialogOptions", "PickedFile[]"),
         new(SaveFileWithAccess, "suggestedName: string, options?: FileDialogOptions", "PickedFile | null"),
         new("clipboard.readText", Result: "string | null"),
+        new(ClipboardImageRead, Result: "{ readonly width: number; readonly height: number; readonly rgba: ArrayBuffer } | null", Stream: true),
+        new(ClipboardImageWrite, "width: number, height: number, rgba: ArrayBuffer | ArrayBufferView", ClientOnly: true),
+        new(ClipboardImageBegin, WireArity: 2, ClientVisible: false),
+        new(ClipboardImageChunk, WireArity: 3, ClientVisible: false, BinaryIndex: 2),
+        new(ClipboardImageAbort, WireArity: 1, ClientVisible: false),
         new("clipboard.writeText", "text: string"),
         new("clipboard.writeHtml", "html: string, plainText?: string | null"),
         new("clipboard.writeSensitiveText", "text: string"),

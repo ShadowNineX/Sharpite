@@ -3,10 +3,14 @@
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
 #import <UserNotifications/UserNotifications.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 static sp_event_fn events;
 static sp_asset_fn assets;
@@ -1201,6 +1205,169 @@ SP int sp_clipboard_write_formats(const char *text, const char *html, int sensit
   [p clearContents];
   return [p writeObjects:@[item]];
 }
+
+static CGImageRef sp_clipboard_decode_image(NSData *data) {
+  if (!data.length || data.length > 2 * SP_CLIPBOARD_IMAGE_LIMIT)
+    return NULL;
+  NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache: @NO};
+  CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data,
+                                                       (__bridge CFDictionaryRef)options);
+  if (!source)
+    return NULL;
+  NSDictionary *size = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+  unsigned long long width = [size[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedLongLongValue];
+  unsigned long long height = [size[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedLongLongValue];
+  CGImageRef image = NULL;
+  if (width <= INT_MAX && height <= INT_MAX && sp_clipboard_image_size((int)width, (int)height))
+    image = CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  CFRelease(source);
+  return image;
+}
+
+// Keep straight-alpha components intact when ImageIO already gives us sRGB RGBA8.
+static int sp_clipboard_reply_rgba(CGImageRef image, CGColorSpaceRef srgb, int width, int height,
+                                    int length, void *ctx, sp_clipboard_image_reply_fn reply) {
+  CGColorSpaceRef source = CGImageGetColorSpace(image);
+  CGBitmapInfo info = CGImageGetBitmapInfo(image);
+  CGBitmapInfo order = info & kCGBitmapByteOrderMask;
+  size_t stride = CGImageGetBytesPerRow(image);
+  size_t row = (size_t)width * 4;
+  CGDataProviderRef provider = CGImageGetDataProvider(image);
+  if (!source || !CFEqual(srgb, source) || CGImageGetBitsPerComponent(image) != 8 ||
+      CGImageGetBitsPerPixel(image) != 32 || CGImageGetAlphaInfo(image) != kCGImageAlphaLast ||
+      (order != kCGBitmapByteOrderDefault && order != kCGBitmapByteOrder32Big) ||
+      !provider || stride < row || stride > (size_t)SP_CLIPBOARD_IMAGE_LIMIT / height)
+    return 0;
+  CFDataRef bytes = CGDataProviderCopyData(provider);
+  if (!bytes)
+    return 0;
+  int delivered = 0;
+  if ((size_t)CFDataGetLength(bytes) >= stride * (height - 1) + row) {
+    const unsigned char *pixels = CFDataGetBytePtr(bytes);
+    if (stride == row) {
+      reply(ctx, 1, width, height, pixels, length);
+      delivered = 1;
+    } else {
+      unsigned char *rgba = malloc((size_t)length);
+      if (rgba) {
+        for (int y = 0; y < height; y++)
+          memcpy(rgba + y * row, pixels + y * stride, row);
+        reply(ctx, 1, width, height, rgba, length);
+        free(rgba);
+        delivered = 1;
+      }
+    }
+  }
+  CFRelease(bytes);
+  return delivered;
+}
+
+static int sp_clipboard_draw_rgba(CGImageRef image, CGColorSpaceRef srgb, int width, int height,
+                                    int length, void *ctx, sp_clipboard_image_reply_fn reply) {
+  CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)width, (size_t)height, 8,
+                                               (size_t)width * 4, srgb,
+                                               kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  if (!bitmap)
+    return 0;
+  unsigned char *rgba = CGBitmapContextGetData(bitmap);
+  if (rgba) {
+    CGContextSetBlendMode(bitmap, kCGBlendModeCopy);
+    CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
+    CGContextFlush(bitmap);
+    for (int i = 0; i < length; i += 4) {
+      unsigned alpha = rgba[i + 3];
+      if (alpha > 0 && alpha < 255)
+        for (int c = 0; c < 3; c++)
+          rgba[i + c] = (unsigned char)MIN(255u, (rgba[i + c] * 255u + alpha / 2) / alpha);
+    }
+    reply(ctx, 1, width, height, rgba, length);
+  }
+  CGContextRelease(bitmap);
+  return rgba != NULL;
+}
+
+SP void sp_clipboard_read_image(void *ctx, sp_clipboard_image_reply_fn reply) {
+  @autoreleasepool {
+    NSPasteboard *p = NSPasteboard.generalPasteboard;
+    NSPasteboardType type = [p availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF,
+        @"public.jpeg", @"com.microsoft.bmp", @"com.compuserve.gif", @"org.webmproject.webp"]];
+    if (!type) {
+      reply(ctx, p ? 0 : -1, 0, 0, NULL, 0);
+      return;
+    }
+    CGImageRef image = sp_clipboard_decode_image([p dataForType:type]);
+    if (!image) {
+      reply(ctx, -1, 0, 0, NULL, 0);
+      return;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    int delivered = 0;
+    int length = width <= INT_MAX && height <= INT_MAX
+        ? sp_clipboard_image_size((int)width, (int)height) : 0;
+    if (length) {
+      CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      if (srgb) {
+        delivered = sp_clipboard_reply_rgba(image, srgb, (int)width, (int)height, length, ctx, reply) ||
+            sp_clipboard_draw_rgba(image, srgb, (int)width, (int)height, length, ctx, reply);
+        CGColorSpaceRelease(srgb);
+      }
+    }
+    CGImageRelease(image);
+    if (!delivered)
+      reply(ctx, -1, 0, 0, NULL, 0);
+  }
+}
+
+static NSData *sp_clipboard_encode_image(CGImageRef image, CFStringRef type) {
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef destination =
+      CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, type, 1, NULL);
+  if (!destination)
+    return nil;
+  CGImageDestinationAddImage(destination, image, NULL);
+  BOOL encoded = CGImageDestinationFinalize(destination);
+  CFRelease(destination);
+  return encoded ? data : nil;
+}
+
+SP int sp_clipboard_write_image(int width, int height, const unsigned char *data, int length) {
+  if (!data || length <= 0 || sp_clipboard_image_size(width, height) != length)
+    return 0;
+  @autoreleasepool {
+    CFDataRef bytes = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, data, length, kCFAllocatorNull);
+    if (!bytes)
+      return 0;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(bytes);
+    CFRelease(bytes);
+    if (!provider)
+      return 0;
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = srgb
+        ? CGImageCreate((size_t)width, (size_t)height, 8, 32, (size_t)width * 4, srgb,
+                        kCGImageAlphaLast | kCGBitmapByteOrder32Big, provider, NULL, false,
+                        kCGRenderingIntentDefault)
+        : NULL;
+    if (srgb)
+      CGColorSpaceRelease(srgb);
+    CGDataProviderRelease(provider);
+    if (!image)
+      return 0;
+
+    NSData *png = sp_clipboard_encode_image(image, (__bridge CFStringRef)NSPasteboardTypePNG);
+    NSData *tiff = png ? sp_clipboard_encode_image(image, (__bridge CFStringRef)NSPasteboardTypeTIFF) : nil;
+    CGImageRelease(image);
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (!png || ![item setData:png forType:NSPasteboardTypePNG])
+      return 0;
+    if (tiff)
+      [item setData:tiff forType:NSPasteboardTypeTIFF];
+    NSPasteboard *p = NSPasteboard.generalPasteboard;
+    [p clearContents];
+    return [p writeObjects:@[item]];
+  }
+}
+
 SP int sp_open_url(const char *url) {
   NSURL *u = url ? [NSURL URLWithString:str(url)] : nil;
   return u && [NSWorkspace.sharedWorkspace openURL:u];

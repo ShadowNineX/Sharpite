@@ -9,6 +9,9 @@ type Example<F> =
   F extends (callback: (event: infer E) => void) => () => void ? [route: string, payload: E] : never;
 
 type Examples<T> = { [G in keyof T]: { [K in keyof T[G]]: Example<T[G][K]> } };
+type SimpleDesktop = Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell' | 'clipboard'> & {
+  clipboard: Omit<typeof desktop.clipboard, 'readImage' | 'writeImage'>;
+};
 
 const state: WindowState = {
   name: 'editor', title: 'Åland', x: -840, y: 12, width: 800, height: 600, isVisible: true, isFocused: true,
@@ -144,7 +147,7 @@ const examples = {
     download: [['release-id'], null], discard: [['release-id'], null], install: [['release-id'], null],
     onProgress: ['updater.progress', { id: 'release-id', received: 512, total: 1024 }],
   },
-} satisfies Examples<Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell'>>;
+} satisfies Examples<SimpleDesktop>;
 
 const textEntry = { name: 'hello.txt', kind: 'file', size: 2, modified: '2026-12-19T00:00:00Z' } as const;
 const fileExamples = {
@@ -255,12 +258,90 @@ function checkEvent(name: string, subscribe: Subscribe, data: unknown) {
 assert.deepEqual(Object.keys(desktop).sort(), [...Object.keys(examples), 'http', 'webSocket', 'fs', 'shell'].sort());
 for (const [group, members] of Object.entries(examples)) {
   const api = desktop[group as keyof typeof desktop] as Record<string, Invoke | Subscribe>;
-  assert.deepEqual(Object.keys(api).sort(), Object.keys(members).sort(), group);
+  const imageMembers = group === 'clipboard' ? ['readImage', 'writeImage'] : [];
+  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(members), ...imageMembers].sort(), group);
   for (const [member, [args, data]] of Object.entries(members)) {
     if (typeof args === 'string') checkEvent('desktop:' + args, api[member] as Subscribe, data);
     else await checkMethod('desktop:' + group + '.' + member, api[member] as Invoke, args, data);
   }
 }
+await checkClipboardImages();
+
+async function checkClipboardImages() {
+  const readName = 'desktop:clipboard.readImage';
+  const beginName = 'desktop:clipboard.beginImageWrite';
+  const chunkName = 'desktop:clipboard.writeImageChunk';
+  const abortName = 'desktop:clipboard.abortImageWrite';
+
+  function sent(kind: string, name: string) {
+    assert.equal(messages.length, 1, name);
+    const message = messages.shift()!;
+    assert.equal(message.kind, kind, name);
+    assert.equal(message.name, name);
+    return message;
+  }
+
+  function reply(message: Message, data: unknown) {
+    receive({ kind: 'reply', name: message.name, id: message.id, data });
+  }
+
+  const reading = desktop.clipboard.readImage();
+  const read = sent('stream', readName);
+  assert.deepEqual(read.data, []);
+  const header = Buffer.alloc(8);
+  header.writeInt32LE(2, 0);
+  header.writeInt32LE(1, 4);
+  const pixels = Uint8Array.of(255, 0, 0, 255, 0, 20, 200, 127);
+  for (const [index, bytes] of [header, pixels.subarray(0, 4), pixels.subarray(4)].entries()) {
+    receive({ kind: 'stream-item', name: readName, id: read.id, sequence: index + 1,
+      binary: 'base64', data: Buffer.from(bytes).toString('base64') });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const next = sent('stream-next', readName);
+    assert.equal(next.id, read.id);
+    assert.equal(next.sequence, index + 2);
+  }
+  reply(read, null);
+  assert.deepEqual(await reading, { width: 2, height: 1, rgba: pixels.buffer });
+
+  const missing = desktop.clipboard.readImage();
+  reply(sent('stream', readName), null);
+  assert.equal(await missing, null);
+
+  const width = 512;
+  const height = 257;
+  const storage = new Uint8Array(width * height * 4 + 2);
+  const source = storage.subarray(1, -1);
+  source.set(pixels);
+  source.set(pixels, source.length - pixels.length);
+  const snapshot = source.slice();
+  const writing = desktop.clipboard.writeImage(width, height, source);
+  storage.fill(5);
+  const begin = sent('invoke', beginName);
+  assert.deepEqual(begin.data, [width, height]);
+  const ticket = 'a'.repeat(32);
+  reply(begin, ticket);
+  const chunkLimit = 512 * 1024;
+  for (const offset of [0, chunkLimit]) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const chunk = sent('invoke', chunkName);
+    assert.deepEqual(chunk.data, [ticket, offset, Buffer.from(snapshot.subarray(offset, offset + chunkLimit)).toString('base64')]);
+    reply(chunk, null);
+  }
+  await writing;
+  assert.equal(messages.length, 0);
+
+  const rejected = desktop.clipboard.writeImage(2, 1, pixels.buffer);
+  const denied = assert.rejects(rejected, { message: 'forbidden' });
+  reply(sent('invoke', beginName), ticket);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const failed = sent('invoke', chunkName);
+  receive({ kind: 'reply', name: failed.name, id: failed.id, error: 'forbidden' });
+  await denied;
+  const aborted = sent('invoke', abortName);
+  assert.deepEqual(aborted.data, [ticket]);
+  reply(aborted, null);
+}
+
 const updateAbort = new AbortController();
 const download = desktop.updater.download('release-id', updateAbort.signal);
 const downloadRequest = messages.shift()!;

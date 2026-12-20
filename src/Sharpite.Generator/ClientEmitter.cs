@@ -21,6 +21,8 @@ internal sealed class ClientEmitter
             fileOpen(root: string, path: string, options?: FileOpenOptions): Promise<HostFileHandle>;
             shellExecute(name: string, options?: ShellOptions): Promise<ShellOutput>;
             shellSpawn(name: string, options?: ShellOptions): Promise<HostProcess>;
+            clipboardReadImage(): Promise<{ readonly width: number; readonly height: number; readonly rgba: ArrayBuffer } | null>;
+            clipboardWriteImage(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView): Promise<void>;
             isBindingError(error: unknown): error is { name: string; message: string; code: string; details: unknown };
             on<T>(name: string, callback: (value: T) => void): () => void;
             once<T>(name: string, callback: (value: T) => void): () => void;
@@ -178,7 +180,8 @@ internal sealed class ClientEmitter
             {
                 var member = method.Name[(group.Key.Length + 1)..];
                 var result = method.Result == "OsInfo" ? FormatModel(method.Result) : method.Result;
-                var returnType = method.Stream ? $"globalThis.AsyncIterableIterator<{result}, void>" : $"Promise<{result}>";
+                var returnType = method.Stream && method.Name != DesktopMethod.ClipboardImageRead
+                    ? $"globalThis.AsyncIterableIterator<{result}, void>" : $"Promise<{result}>";
                 ts.Append($"    {member}({method.Parameters}): {returnType};\n");
                 if (method.Name == DesktopMethod.HttpFetch)
                     js.Append($"    {member}: (input, init) => globalThis.__sharpite.httpFetch(input, init),\n");
@@ -192,6 +195,10 @@ internal sealed class ClientEmitter
                     js.Append($"    {member}: (name, options) => globalThis.__sharpite.{(method.Name == DesktopMethod.ShellExecute ? "shellExecute" : "shellSpawn")}(name, options),\n");
                 else if (method.Name == DesktopMethod.UpdateDownload)
                     js.Append($"    {member}: (id, signal) => globalThis.__sharpite.invoke('{method.WireName}', [id], undefined, signal),\n");
+                else if (method.Name == DesktopMethod.ClipboardImageRead)
+                    js.Append($"    {member}: () => globalThis.__sharpite.clipboardReadImage(),\n");
+                else if (method.Name == DesktopMethod.ClipboardImageWrite)
+                    js.Append($"    {member}: (width, height, rgba) => globalThis.__sharpite.clipboardWriteImage(width, height, rgba),\n");
                 else if (method.Stream)
                     js.Append($"    {member}: (...args) => globalThis.__sharpite.stream('{method.WireName}', args),\n");
                 else if (method.BinaryIndex >= 0)

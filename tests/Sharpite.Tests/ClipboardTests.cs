@@ -6,6 +6,60 @@ namespace Sharpite.Tests;
 /// <summary>Exercises clipboard format encoding and permissions without opening the system clipboard.</summary>
 public sealed class ClipboardTests
 {
+    /// <summary>Image permissions are independent of text and apply only to local pages with a bridge.</summary>
+    [Fact]
+    public async Task ImageClipboardRequiresItsOwnGrants()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        await Check(new WindowOptions("text").AllowDesktop(DesktopAccess.ClipboardRead | DesktopAccess.ClipboardWrite), false, false);
+        await Check(new WindowOptions("read").AllowClipboardImageRead(), true, false);
+        await Check(new WindowOptions("write").AllowClipboardImageWrite(), false, true);
+        await Check(new WindowOptions("remote").AllowClipboardImageRead().AllowClipboardImageWrite()
+            .Navigate("https://example.org"), false, false);
+
+        async Task Check(WindowOptions options, bool read, bool write)
+        {
+            var window = new Window(app, 1, options, null, null);
+            var document = new Document(app.Services, app.Exports, null, "doc", _ => { }, _ => { }, owner: window);
+            try
+            {
+                Assert.Equal(read, window.ResolveDesktop("desktop:clipboard.readImage", document)?.InvokeStream is not null);
+                Assert.Equal(write, window.ResolveDesktop("desktop:clipboard.beginImageWrite", document) is not null);
+                Assert.Equal(write, window.ResolveDesktop("desktop:clipboard.writeImageChunk", document)?.InvokeInput is not null);
+                Assert.Equal(write, window.ResolveDesktop("desktop:clipboard.abortImageWrite", document) is not null);
+            }
+            finally { await document.EndAsync(); }
+        }
+    }
+
+    /// <summary>A clipboard image snapshots the pixels and rejects mismatched or overflowing dimensions.</summary>
+    [Fact]
+    public void ImagesValidateDimensionsAndSnapshotPixels()
+    {
+        byte[] source = [51, 82, 144, 233];
+        var image = new ClipboardImage(1, 1, source);
+        source[0] = 0;
+        Assert.Equal(51, image.Rgba.Span[0]);
+        Assert.Throws<ArgumentException>(() => new ClipboardImage(1, 2, source));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ClipboardImage(int.MaxValue, int.MaxValue, source));
+        Assert.Equal(33_177_600, ClipboardImage.ByteCount(3840, 2160));
+    }
+
+    /// <summary>Staged writes assemble strictly ordered pixels and complete only once.</summary>
+    [Fact]
+    public void ClipboardImageUploadsRequireExactOrderedChunks()
+    {
+        using var upload = new ClipboardImageUpload(2, 1, TimeProvider.System);
+        Assert.Throws<ArgumentException>(() => upload.Append(4, [1, 2, 3, 4]));
+        Assert.Null(upload.Append(0, [1, 2, 3, 4]));
+        Assert.Throws<ArgumentException>(() => upload.Append(4, [5, 6, 7, 8, 9]));
+        var image = Assert.IsType<ClipboardImage>(upload.Append(4, [5, 6, 7, 8]));
+        Assert.Equal(2, image.Width);
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, image.Rgba.ToArray());
+        Assert.False(upload.Active);
+        Assert.Throws<ArgumentException>(() => upload.Append(0, [1]));
+    }
+
     /// <summary>New clipboard formats have independent grants restricted to local windows.</summary>
     [Fact]
     public async Task ClipboardFormatGrantsAreIndependent()

@@ -52,6 +52,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     private bool ended;
     internal string Id => id;
     internal int BinaryResultLimit => binaryAssets is null ? BinaryAssets.MaxInline : BinaryAssets.MaxValue;
+    internal TimeProvider Time => clock ?? TimeProvider.System;
+    internal ClipboardImageUpload? ClipboardUpload { get; set; }
+    internal int ClipboardImageReading;
     internal ConcurrentDictionary<string, DesktopWebSocket> WebSockets { get; } = new();
     internal ConcurrentDictionary<string, ScopedFileHandle> FileHandles { get; } = new();
     internal ConcurrentDictionary<string, ShellProcess> ShellProcesses { get; } = new();
@@ -433,6 +436,8 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     {
         if (ended) return;
         ended = true;
+        ClipboardUpload?.Dispose();
+        ClipboardUpload = null;
         binaryAssets?.Dispose();
         uploads.Clear();
         PickedFiles.Clear();

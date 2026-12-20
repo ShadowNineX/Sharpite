@@ -43,7 +43,8 @@ internal partial class DesktopJson : JsonSerializerContext;
 public sealed partial class Window
 {
     private static readonly Dictionary<string, DesktopMethod> DesktopMethods =
-        DesktopMethod.All.ToDictionary(method => method.WireName, StringComparer.Ordinal);
+        DesktopMethod.All.Where(method => !method.ClientOnly)
+            .ToDictionary(method => method.WireName, StringComparer.Ordinal);
 
     private bool IsLocalDesktopPage => Options.Remote is null && !Options.DisplayOnly;
 
@@ -60,6 +61,9 @@ public sealed partial class Window
             : Options.StoreGrants.Count > 0),
         "clipboard" when name == "clipboard.writeHtml" => IsLocalDesktopPage && Options.ClipboardHtml,
         "clipboard" when name == "clipboard.writeSensitiveText" => IsLocalDesktopPage && Options.ClipboardSensitiveText,
+        "clipboard" when name == DesktopMethod.ClipboardImageRead => IsLocalDesktopPage && Options.ClipboardImageRead,
+        "clipboard" when name is DesktopMethod.ClipboardImageBegin
+            or DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort => IsLocalDesktopPage && Options.ClipboardImageWrite,
         _ => Permits(Capability(group, name))
     };
 
@@ -111,6 +115,8 @@ public sealed partial class Window
         if (method.Name is DesktopMethod.RestoreSelections or DesktopMethod.ForgetSelection) return ResolvePersistedScopes(method, sender);
         if (method.Group == "fs") return ResolveFiles(method, sender);
         if (!PermitsRoute(method.Group, method.Name)) return null;
+        if (method.Name is DesktopMethod.ClipboardImageRead or DesktopMethod.ClipboardImageBegin or
+            DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort) return ResolveClipboardImage(method, sender);
         if (method.IsScopedPicker) return ResolveFilePicker(method, sender);
         if (method.Group == "log") return ResolveLog(method, sender);
         if (method.Group == "updater") return ResolveUpdater(method, sender);

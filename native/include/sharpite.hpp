@@ -193,6 +193,18 @@ SP void sp_dialog_ex(int id, int kind, const char *title, const char *text,
 SP void sp_clipboard_read(void *ctx, sp_reply_fn reply);
 SP int sp_clipboard_write(const char *text); // NULL clears the clipboard
 SP int sp_clipboard_write_formats(const char *text, const char *html, int sensitive);
+// Top-down, tightly packed, straight-alpha RGBA8. Read replies synchronously
+// once with 1 for borrowed pixels, 0 for no image, or -1 for failure.
+typedef void (*sp_clipboard_image_reply_fn)(void *ctx, int status, int width, int height,
+                                            const unsigned char *data, int length);
+SP void sp_clipboard_read_image(void *ctx, sp_clipboard_image_reply_fn reply);
+SP int sp_clipboard_write_image(int width, int height, const unsigned char *data, int length);
+#define SP_CLIPBOARD_IMAGE_LIMIT (64 * 1024 * 1024 - 8)
+static inline int sp_clipboard_image_size(int width, int height) {
+  if (width <= 0 || height <= 0 || width > SP_CLIPBOARD_IMAGE_LIMIT / 4 / height)
+    return 0;
+  return width * height * 4;
+}
 SP int sp_open_url(const char *url); // absolute http(s) URL checked by host
 SP int sp_open_path(const char *path); // absolute local path checked by host
 // access: 1 read, 2 write, 3 both. create: 0 existing, 1 if missing, 2 exclusive.

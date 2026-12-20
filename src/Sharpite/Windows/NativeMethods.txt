@@ -1,6 +1,8 @@
 AddPackageDependency
 AppendMenu
 CLIPBOARD_FORMAT
+CLSID_WICImagingFactory
+CLSID_WICPngDecoder
 COMDLG_FILTERSPEC
 CREATESTRUCTW
 CW_USEDEFAULT
@@ -82,6 +84,7 @@ GlobalFree
 GlobalLock
 GlobalSize
 GlobalUnlock
+GUID_WICPixelFormat32bppRGBA
 HIGHCONTRASTW
 HKEY_CURRENT_USER
 HTBOTTOM
@@ -104,6 +107,8 @@ IDataObject
 IDropTarget
 IFileOpenDialog
 IFileSaveDialog
+IWICBitmapDecoder
+IWICImagingFactory
 IObjectCollection
 IPersistFile
 IPersistStream

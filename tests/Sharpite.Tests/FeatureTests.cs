@@ -109,7 +109,7 @@ public sealed class FeatureTests
         foreach (bool remote in new[] { false, true })
         {
             var options = new WindowOptions("test").AllowDesktop(all).AllowStore("preferences")
-                .AllowClipboardHtml().AllowSensitiveClipboardText()
+                .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
                 .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
@@ -122,7 +122,7 @@ public sealed class FeatureTests
             var owner = new Window(app, 1, options, null, null);
             var doc = new Document(app.Services, app.Exports, null, "id", _ => { }, _ => { }, owner: owner);
             foreach (var method in DesktopMethod.All)
-                Assert.Equal(!remote, owner.ResolveDesktop(method.WireName, doc) is not null);
+                Assert.Equal(!remote && !method.ClientOnly, owner.ResolveDesktop(method.WireName, doc) is not null);
             foreach (var item in DesktopMethod.Events)
                 Assert.Equal(!remote, owner.PermitsEvent(DesktopMethod.Prefix + item.Name));
             Assert.False(owner.PermitsEvent("desktop:theme.unknown"));
