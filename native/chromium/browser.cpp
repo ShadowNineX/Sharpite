@@ -32,6 +32,14 @@ class Inspector final : public CefClient {
   IMPLEMENT_REFCOUNTING(Inspector);
 };
 
+class CacheClearCompletion final : public CefCompletionCallback {
+ public:
+  void OnComplete() override {}
+
+ private:
+  IMPLEMENT_REFCOUNTING(CacheClearCompletion);
+};
+
 constexpr char local_origin[] = "https://sharpite.localhost/";
 constexpr char resource_host_suffix[] = ".sharpite-resource.localhost";
 
@@ -370,7 +378,8 @@ void Execute(const wire::Frame& frame) {
     case wire::Inspect: host->ShowDevTools(CefWindowInfo(), new Inspector(), CefBrowserSettings(), CefPoint()); break;
     case wire::Clear: {
       auto context = host->GetRequestContext();
-      if (frame.number & 1) context->ClearHttpCache(nullptr);
+      // CEF 156 invokes this callback even when the caller provides a null value.
+      if (frame.number & 1) context->ClearHttpCache(new CacheClearCompletion());
       if (frame.number & 2) context->GetCookieManager(nullptr)->DeleteCookies("", "", nullptr);
       break;
     }

@@ -121,25 +121,23 @@ try {
   await stage("activation listeners attached");
   const [forwarded, deepLink, file] = await Promise.all([later, link, opened]);
   await stage("arguments, deep link and opened document received");
-  if (!values.includes('--chromium')) {
-    await desktop.storage.clear("cache");
-    await stage("browser cache cleared");
-    await desktop.windowState.save();
-    await desktop.windowState.reset();
-    await stage("window placement reset");
-    const hostName = await desktop.os.getHostName();
-    if (hostName !== null && (typeof hostName !== "string" || hostName.length === 0)) throw new Error("Invalid host name response");
-    await stage("host name permission exercised");
-    if ((await desktop.app.getInfo()).platform === "windows") {
-      try {
-        await desktop.taskbar.setProgress(50);
-        await desktop.taskbar.setProgress(-1);
-        await desktop.taskbar.setBadge("2");
-        await desktop.taskbar.setBadge("");
-      } catch (error) {
-        // A runner can lack a taskbar or Explorer session.
-        if (error.message !== "desktop_unavailable") throw error;
-      }
+  await desktop.storage.clear("cache");
+  await stage("browser cache clear requested");
+  await desktop.windowState.save();
+  await desktop.windowState.reset();
+  await stage("window placement reset");
+  const hostName = await desktop.os.getHostName();
+  if (hostName !== null && (typeof hostName !== "string" || hostName.length === 0)) throw new Error("Invalid host name response");
+  await stage("host name permission exercised");
+  if ((await desktop.app.getInfo()).platform === "windows") {
+    try {
+      await desktop.taskbar.setProgress(50);
+      await desktop.taskbar.setProgress(-1);
+      await desktop.taskbar.setBadge("2");
+      await desktop.taskbar.setBadge("");
+    } catch (error) {
+      // A runner can lack a taskbar or Explorer session.
+      if (error.message !== "desktop_unavailable") throw error;
     }
   }
   await finish(initialFiles.length === 1 && initialFiles[0] === values[1] && forwarded[1] === "file with spaces" &&
