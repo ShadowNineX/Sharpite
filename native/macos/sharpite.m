@@ -299,9 +299,9 @@ SP void sp_asset_middleware(sp_asset_request_fn request, sp_asset_cancel_fn canc
     if (name.length) [schemes addObject:[@"sharpite-res-" stringByAppendingString:name]];
   resource_schemes = schemes;
 }
-SP void sp_asset_complete(int id, int ticket, int status, const char *mime,
+SP void sp_asset_complete(int windowId, int ticket, int status, const char *mime,
                           const char *headers, const void *body, int length, const sp_asset_stream *stream) {
-  SPWindow *owner = windows[@(id)];
+  SPWindow *owner = windows[@(windowId)];
   id<WKURLSchemeTask> task = owner.assetRequests[@(ticket)];
   if (!task) {
     if (stream) stream->close(stream->ctx);
