@@ -34,7 +34,34 @@ For an existing System app, add this property group below your main settings. Ke
 | A console opens beside the app | Open the published EXE directly. Check that the Release project evaluates to `WinExe`. The development launcher keeps a console for logs and Ctrl+C. |
 | The console stays open after you close the window | With [close to tray](../desktop/desktop-api.md#close-to-the-tray), use **Quit** to stop the app. |
 | A native DLL or PDB beside the EXE | Check the extraction and debug symbol settings above. Publish into a new empty directory to rule out old files. |
+| A `webview2/` directory | Distribute it with the EXE when you opt into a Fixed Version WebView2 Runtime. |
 | A `chromium/` or `frontend/` directory | Keep it with the EXE. Bundled Chromium and explicitly external frontend assets need their own files. |
+
+### Bundle a Fixed Version WebView2 Runtime
+
+The Windows System backend normally uses the installed WebView2 Runtime. To deploy a specific release with the app, download Microsoft's **Fixed Version** CAB for `win-x64` or `win-arm64` and extract it with `expand.exe`. Select the extracted directory that directly contains `msedgewebview2.exe`. Keep its complete directory tree. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Microsoft Fixed Version deployment guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-runtime-distribution-mode).
+
+Set `SharpiteWebView2RuntimePath` in the `.csproj` for your Windows executable. The setting accepts an absolute path or a path relative to the project file. In a multi-platform project, set the property only for the matching Windows target.
+
+```xml
+<PropertyGroup>
+  <SharpiteWebView2RuntimePath>vendor\webview2-x64</SharpiteWebView2RuntimePath>
+</PropertyGroup>
+```
+
+In the Windows System app, opt in before building the app host.
+
+```csharp
+builder.UseFixedWebView2Runtime();
+```
+
+For code shared across platforms, call this method only when running the System backend on Windows. The method defaults to `webview2/` under `AppContext.BaseDirectory`. To stage the runtime yourself, pass a relative directory such as `builder.UseFixedWebView2Runtime("browser/webview2")` and place the complete runtime at the corresponding path in the publish output. `SharpiteWebView2RuntimePath` always stages files in `webview2/`. The runtime executable must exist and match the app's architecture. WebView2 reports initialization errors for a runtime that fails to load.
+
+Publish to a fresh directory, for example with `dotnet publish -c Release -r win-x64 --self-contained true -o ../windows-publish`. The app and its runtime stay side by side, including when you use single-file publishing or Native AOT. Include the whole publish directory in your NSIS, MSI, MSIX or portable distribution. Sharpite uses the runtime you supply and leaves downloading and releasing new security updates to the app publisher. [Evergreen and Fixed Version updates](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/evergreen-vs-fixed-version).
+
+Deploy to a local drive. For an unpackaged Windows 10 app with Fixed Version 120 or later, grant inheritable read and execute permission on the deployed runtime directory to **ALL APPLICATION PACKAGES** and **ALL RESTRICTED APPLICATION PACKAGES**. Apply Microsoft's ACL instructions in your deployment process and verify permissions after installation. [Windows 10 Fixed Version permissions](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-runtime-distribution-mode).
+
+Sharpite keeps the writable WebView2 user-data profile under `%LOCALAPPDATA%\Sharpite`. WebView2 environment variables such as `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` and `WEBVIEW2_USER_DATA_FOLDER`, and administrative policy, can override the runtime and profile locations. When testing the package, verify the browser process path and version with the target user's policy in effect. [WebView2 loader options](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions) · [WebView2 policy settings](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-webview-policies).
 
 ### Package for Windows with NSIS or MSI
 
@@ -78,7 +105,7 @@ In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<i
 
 Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
 
-Ship the completed publish, including any external frontend assets, sidecars and Chromium files. For a System app, make the [WebView2 runtime](../getting-started/development.md#desktop-requirements) available on target machines. Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+Ship the completed publish, including external frontend assets, sidecars and any bundled browser files. For a System app, make the [installed WebView2 runtime](../getting-started/development.md#desktop-requirements) available on target machines or [bundle a Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime). Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
 ### Package for Windows with MSIX
 
@@ -96,7 +123,7 @@ Place an `AppxManifest.xml` in the staging directory. Adapt the [demo manifest](
 MakeAppx.exe pack /no /d ../msix-stage /p ../MyApp.msix
 ```
 
-Keep the app's complete publish output in the package, including any external frontend assets and browser files. A System app needs the [WebView2 runtime](../getting-started/development.md#desktop-requirements) on its target machine. Save user data through the usual application data directories. Windows manages the installed application directory.
+Keep the app's complete publish output in the package, including external frontend assets and any bundled browser files. A System app uses the [installed WebView2 runtime](../getting-started/development.md#desktop-requirements) or the [Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime) you bundle. Save user data through the usual application data directories. Windows manages the installed application directory.
 
 Sign the package through your normal release signing process with the SHA-256 digest used by MakeAppx. Verify the signature and test installation, Start menu launch, upgrade and removal in a disposable Windows environment. For apps with a registered protocol, also exercise cold and warm activation. [Microsoft's MSIX signing guide](https://learn.microsoft.com/windows/msix/package/sign-app-package-using-signtool).
 
