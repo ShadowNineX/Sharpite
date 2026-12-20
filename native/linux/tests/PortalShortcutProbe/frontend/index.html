@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shortcut portal probe</title></head>
+<body>
+<p>Checking generated portal shortcut bindings.</p>
+<script type="module">
+import { desktop, plan, pulse, inspectFixture, finish, checkpoint } from './sharpite/bindings.js';
+
+const shortcuts = desktop.shortcuts;
+const received = [];
+const chord = 'Ctrl+Shift+F10';
+const second = 'Ctrl+Shift+F11';
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function require(condition, label) { if (!condition) throw new Error(label); }
+async function reach(callback, label) {
+  for (let attempt = 0; attempt < 75; attempt++) {
+    if (await callback()) return;
+    await delay(30);
+  }
+  throw new Error(label);
+}
+async function empty(label) {
+  require(!(await shortcuts.list()).length && !await shortcuts.isRegistered(chord) &&
+          !await shortcuts.isRegistered(second), label);
+}
+
+try {
+  shortcuts.onPressed(key => received.push(['press', key]));
+  shortcuts.onReleased(key => received.push(['release', key]));
+
+  await plan('hold-bind');
+  const controller = new AbortController();
+  const pending = shortcuts.register(chord, controller.signal).then(
+    () => 'registered', error => error.name);
+  await reach(async () => (await inspectFixture())[1] === 1, 'pending native binding did not reach the portal');
+  await empty('pending registration appeared in the generated lookup');
+  controller.abort();
+  require(await pending === 'AbortError', 'bridge did not return AbortError');
+  await reach(async () => {
+    const state = await inspectFixture();
+    return state[2] === 1 && state[3] === 1 && state[4] === 0;
+  }, 'abort did not close the request and its session');
+  await checkpoint('Verified pending registration stays private and AbortSignal closes its request and session.');
+
+  await plan('grant-then-reject');
+  const denied = await shortcuts.registerMany([chord, second]).then(
+    () => 'registered', error => error.message);
+  require(denied === 'desktop_unavailable', 'denied batch did not return desktop_unavailable: ' + denied);
+  await empty('denied batch left a registered shortcut');
+  await reach(async () => {
+    const state = await inspectFixture();
+    return state[1] === 3 && state[2] === 3 && state[4] === 0;
+  }, 'denied batch did not release its already granted session');
+  await checkpoint('Verified one grant followed by one denial is rolled back through the generated batch API.');
+
+  await shortcuts.register(chord);
+  const list = await shortcuts.list();
+  require(list.length === 1 && list[0] === chord && await shortcuts.isRegistered(chord), 'granted shortcut missing');
+  await pulse('pressed');
+  await pulse('released');
+  await reach(() => received.length >= 2, 'generated press and release did not arrive');
+  require(JSON.stringify(received) === JSON.stringify([['press', chord], ['release', chord]]),
+          'unexpected event payload or order');
+  await pulse('revoked');
+  await reach(async () => !(await shortcuts.list()).length, 'revocation left a registered shortcut');
+  await empty('revocation did not invalidate the generated lookup');
+  require((await inspectFixture())[5] === 1, 'production app did not use the Registry on its portal connection');
+
+  received.length = 0;
+  const before = await inspectFixture();
+  await plan('grant-then-hold');
+  const batch = shortcuts.registerMany([chord, second]);
+  await reach(async () => {
+    const state = await inspectFixture();
+    return state[1] === before[1] + 2 && state[4] === 2;
+  }, 'the second binding was not held while the first was granted');
+  await pulse('prior-pressed');
+  await empty('a staged binding was visible before the batch committed');
+  await pulse('complete-pending');
+  await batch;
+  require((await shortcuts.list()).length === 2, 'successful batch was not committed');
+  await pulse('prior-released');
+  await delay(100);
+  require(!received.length, 'an early press or its late release escaped the batch boundary');
+  await pulse('prior-pressed');
+  await pulse('prior-released');
+  await reach(() => received.length >= 2, 'committed registration did not receive a later pair');
+  require(JSON.stringify(received) === JSON.stringify([['press', chord], ['release', chord]]),
+          'unexpected event payload or order after commit');
+  require(await shortcuts.unregisterAll() === 2, 'unregisterAll did not retire both committed registrations');
+  await reach(async () => (await inspectFixture())[4] === 0, 'batch sessions remained active after unregisterAll');
+  await checkpoint('Verified a staged press and its late release stay hidden across the batch commit.');
+  await finish(null);
+} catch (error) { await finish(String(error)); }
+</script>
+</body>
+</html>

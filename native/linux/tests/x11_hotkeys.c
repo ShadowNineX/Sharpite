@@ -101,6 +101,7 @@ int main(int argc, char **argv) {
     g_print("PASS: Wayland session rejected the X11 fallback shortcut.\n");
     return 0;
   }
+  check(!sp_use_hotkey_portal("org.sharpite.HotkeyProbe"), "native X11 continues to use passive grabs");
 
   GdkDisplay *competitor = gdk_display_open(private_display);
   check(competitor && competitor != active && active == gdk_display_get_default(),

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../samples/SmokeTest.cs" Link="SmokeTest.cs" />
+    <ProjectReference Include="../../../../src/Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+  <Import Project="../../../../src/Sharpite.Build/Sharpite.targets" />
+</Project>
