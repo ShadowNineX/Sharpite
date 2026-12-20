@@ -1,4 +1,5 @@
 using Foundation;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using UIKit;
 
@@ -17,6 +18,16 @@ public abstract class SharpiteViewController : UIViewController
     /// <summary>Configures dependency injection, hosted services and generated binding exports for this scene.</summary>
     /// <param name="builder">The scene's application builder.</param>
     protected abstract void ConfigureSharpite(SharpiteBuilder builder);
+
+    /// <summary>Registers native clipboard text operations for the active scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="access">The clipboard operations available to the registered service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileClipboard&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddClipboard(SharpiteBuilder builder, MobileClipboardAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddSingleton<IMobileClipboard>(new IosClipboard(this, access));
+    }
 
     /// <summary>Gets the scene's root service provider after creation.</summary>
     protected IServiceProvider Services => host?.Services ?? throw new InvalidOperationException("The scene host is unavailable.");
@@ -98,6 +109,14 @@ public abstract class SharpiteViewController : UIViewController
         });
         return result.Task;
     }
+
+    internal Task<T> RunClipboardAsync<T>(Func<T> work) => OnMainThread(() =>
+    {
+        if (stopping.IsCancellationRequested ||
+            webView?.View.Window?.WindowScene?.ActivationState != UISceneActivationState.ForegroundActive)
+            throw new MobileClipboardUnavailableException();
+        return Task.FromResult(work());
+    });
 
     private void ReplaceWebView(UIView replacement)
     {

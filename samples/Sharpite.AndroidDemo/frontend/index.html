@@ -8,8 +8,8 @@
   <script type="module" src="/main.js"></script>
   <style>
     :root { color-scheme: light dark; font: 1.125rem system-ui, sans-serif; }
-    main { max-width: 24rem; margin: 4rem auto 0; padding: 1rem; }
-    form { display: grid; gap: .75rem; }
+    main { max-width: 24rem; margin: 4rem auto 0; padding: 1rem 1rem 4rem; }
+    form, .clipboard-controls { display: grid; gap: .75rem; }
     input, button { font: inherit; padding: .6rem .75rem; }
     output { display: block; margin-top: 1rem; }
     .feedback { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -37,6 +37,20 @@
     <section id="links" hidden>
       <h2>Deep links</h2>
       <p id="current-link" role="status">No link received.</p>
+    </section>
+    <section id="clipboard" hidden>
+      <h2>Clipboard</h2>
+      <div class="clipboard-controls">
+        <label for="clipboard-text">Text to copy</label>
+        <input id="clipboard-text" value="Sharpite clipboard 🦊" maxlength="80">
+        <div class="feedback">
+          <button type="button" data-clipboard="copy">Copy text</button>
+          <button type="button" data-clipboard="sensitive">Copy as sensitive</button>
+          <button type="button" data-clipboard="read">Read clipboard</button>
+          <button type="button" data-clipboard="clear">Clear clipboard</button>
+        </div>
+      </div>
+      <p id="clipboard-result" role="status"></p>
     </section>
   </main>
 </body>

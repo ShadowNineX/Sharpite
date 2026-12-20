@@ -1,6 +1,6 @@
 import * as bindings from '/sharpite/bindings.js';
 
-const { greeter, haptics, deepLinks, events } = bindings;
+const { greeter, haptics, deepLinks, events, mobileClipboard } = bindings;
 
 const form = document.querySelector('form');
 const name = document.querySelector('#name');
@@ -59,5 +59,40 @@ if (deepLinks) {
   };
   events.mobileDeepLinkOpened.on(showLink);
   void deepLinks.getCurrent().then(showLink);
+  section.hidden = false;
+}
+
+if (mobileClipboard) {
+  const section = document.querySelector('#clipboard');
+  const text = section.querySelector('#clipboard-text');
+  const result = section.querySelector('#clipboard-result');
+  const actions = {
+    copy: async () => {
+      await mobileClipboard.writeText(text.value);
+      return 'Text copied.';
+    },
+    sensitive: async () => {
+      await mobileClipboard.writeSensitiveText(text.value);
+      return 'Sensitive text copied.';
+    },
+    read: async () => {
+      const value = await mobileClipboard.readText();
+      return value ? `Clipboard: ${value}` : 'Clipboard is empty.';
+    },
+    clear: async () => {
+      await mobileClipboard.clear();
+      return 'Clipboard cleared.';
+    },
+  };
+  for (const button of section.querySelectorAll('[data-clipboard]')) {
+    button.addEventListener('click', async () => {
+      try { result.textContent = await actions[button.dataset.clipboard](); }
+      catch (error) {
+        if (error.code === 'clipboard_denied') result.textContent = 'Clipboard operation disabled.';
+        else if (error.code === 'clipboard_unavailable') result.textContent = 'Clipboard is unavailable.';
+        else result.textContent = 'Clipboard operation failed.';
+      }
+    });
+  }
   section.hidden = false;
 }

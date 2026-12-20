@@ -38,6 +38,16 @@ public abstract class SharpiteActivity : Activity
         builder.Services.AddSingleton<IHaptics>(new AndroidHaptics(this, access));
     }
 
+    /// <summary>Registers native clipboard text operations for the focused activity.</summary>
+    /// <param name="builder">The activity's application builder.</param>
+    /// <param name="access">The clipboard operations available to the registered service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileClipboard&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddClipboard(SharpiteBuilder builder, MobileClipboardAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddSingleton<IMobileClipboard>(new AndroidClipboard(this, access));
+    }
+
     /// <summary>Registers a URL policy and the deep-link service for this activity.</summary>
     /// <param name="builder">The activity's application builder.</param>
     /// <param name="configure">The custom schemes and web URLs the activity can accept.</param>
@@ -192,6 +202,13 @@ public abstract class SharpiteActivity : Activity
     {
         cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(resumed && !stopping.IsCancellationRequested && webView is { } view && play(view));
+    });
+
+    internal Task<T> RunClipboardAsync<T>(Func<T> work) => OnUiThread(() =>
+    {
+        if (!resumed || !HasWindowFocus || stopping.IsCancellationRequested || webView is null)
+            throw new MobileClipboardUnavailableException();
+        return Task.FromResult(work());
     });
 
     private void ReleaseWebView()

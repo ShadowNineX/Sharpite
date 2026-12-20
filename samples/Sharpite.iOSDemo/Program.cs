@@ -60,7 +60,12 @@ namespace Sharpite.iOSDemo
 
     internal sealed class DemoController : SharpiteViewController
     {
-        protected override void ConfigureSharpite(SharpiteBuilder builder) => builder.Expose<IGreeter, Greeter>();
+        protected override void ConfigureSharpite(SharpiteBuilder builder)
+        {
+            builder.Expose<IGreeter, Greeter>();
+            AddClipboard(builder, MobileClipboardAccess.All);
+            builder.Expose<IMobileClipboard>();
+        }
     }
 
     /// <summary>Reports the simulator smoke result through the sample's generated bindings.</summary>

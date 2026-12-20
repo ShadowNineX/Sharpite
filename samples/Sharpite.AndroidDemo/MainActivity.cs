@@ -24,5 +24,7 @@ public sealed class MainActivity : SharpiteActivity
         builder.Expose<IHaptics>();
         AddDeepLinks(builder, options => options.AllowScheme("sharpite-demo"));
         builder.Expose<IMobileDeepLinks>();
+        AddClipboard(builder, MobileClipboardAccess.All);
+        builder.Expose<IMobileClipboard>();
     }
 }
