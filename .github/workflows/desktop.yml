@@ -60,7 +60,7 @@ jobs:
             mkdir -p "artifacts/native/$rid"
             lib="artifacts/native/$rid/libsharpite_native.dylib"
             clang -arch "$arch" -fobjc-arc -dynamiclib -fvisibility=hidden native/macos/sharpite.m \
-              -framework Cocoa -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers \
+              -framework Carbon -framework Cocoa -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers \
               -framework CoreGraphics -framework ImageIO -o "$lib"
             nm -gU "$lib" | grep ' _sp_abi_version$'
           done

@@ -31,6 +31,7 @@ static int emit(int i, int k, NSString *v, NSString *s) {
   return events ? events(i, k, v.UTF8String, s.UTF8String) : 0;
 }
 static int setTitleBarTheme(NSWindow *window, int theme);
+static void stopHotKeys(void);
 @interface SPDockView : NSView
 @property int progress;
 @property int state;
@@ -845,6 +846,7 @@ SP void sp_wake(void) {
 }
 SP void sp_quit(void) {
   quitting = YES;
+  stopHotKeys();
   stopDockTimer();
   if (dockView) {
     NSApp.dockTile.contentView = previousDockView;
@@ -1460,11 +1462,123 @@ SP int sp_theme(void) {
                : 0;
   return 0;
 }
+static const OSType hotKeySignature = 'SHpt';
+static EventHandlerRef hotKeyHandler;
+static NSMutableDictionary<NSNumber *, NSValue *> *hotKeys;
+
+static OSStatus hotKeyPressed(EventHandlerCallRef next, EventRef event, void *data) {
+  (void)next;
+  (void)data;
+  EventHotKeyID identifier;
+  if (quitting ||
+      GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
+                        sizeof(identifier), NULL, &identifier) != noErr ||
+      identifier.signature != hotKeySignature || !hotKeys[@(identifier.id)])
+    return eventNotHandledErr;
+  emit(0, SP_HOTKEY, [@(identifier.id) stringValue], nil);
+  return noErr;
+}
+
+static void stopHotKeys(void) {
+  for (NSValue *value in hotKeys.objectEnumerator)
+    UnregisterEventHotKey(value.pointerValue);
+  hotKeys = nil;
+  if (hotKeyHandler) {
+    RemoveEventHandler(hotKeyHandler);
+    hotKeyHandler = NULL;
+  }
+}
+
+static UInt32 letterHotKeyCode(char letter, UInt32 fallback) {
+  TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+  if (!source) return fallback;
+  CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+  if (data) {
+    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(data);
+    UInt32 keyboard = LMGetKbdType();
+    for (UInt16 code = 0; code < 128; code++) {
+      UInt32 dead = 0;
+      UniCharCount length = 0;
+      UniChar chars[4];
+      if (UCKeyTranslate(layout, code, kUCKeyActionDown, 0, keyboard,
+                         kUCKeyTranslateNoDeadKeysMask, &dead, 4, &length, chars) == noErr &&
+          length == 1 && (chars[0] == letter || chars[0] == letter + ('a' - 'A'))) {
+        fallback = code;
+        break;
+      }
+    }
+  }
+  CFRelease(source);
+  return fallback;
+}
+
+static BOOL hotKeyCode(const char *key, UInt32 *code) {
+  static const UInt16 letters[] = {
+      kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F,
+      kVK_ANSI_G, kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L,
+      kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P, kVK_ANSI_Q, kVK_ANSI_R,
+      kVK_ANSI_S, kVK_ANSI_T, kVK_ANSI_U, kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X,
+      kVK_ANSI_Y, kVK_ANSI_Z};
+  static const UInt16 digits[] = {
+      kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+      kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9};
+  static const UInt16 functions[] = {
+      kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9,
+      kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17,
+      kVK_F18, kVK_F19, kVK_F20};
+  if (!key[0]) return NO;
+  if (!key[1]) {
+    if (key[0] >= 'A' && key[0] <= 'Z')
+      *code = letterHotKeyCode(key[0], letters[key[0] - 'A']);
+    else if (key[0] >= '0' && key[0] <= '9')
+      *code = digits[key[0] - '0'];
+    else return NO;
+    return YES;
+  }
+  if (key[0] != 'F' || key[1] < '1' || key[1] > '9') return NO;
+  unsigned int number = key[1] - '0';
+  if (key[2]) {
+    if (key[2] < '0' || key[2] > '9' || key[3]) return NO;
+    number = number * 10 + (key[2] - '0');
+  }
+  if (number > sizeof(functions) / sizeof(*functions)) return NO;
+  *code = functions[number - 1];
+  return YES;
+}
+
 SP int sp_hotkey(int index, int modifiers, const char *key) {
-  (void)index;
-  (void)modifiers;
-  (void)key;
-  return 0;
+  if (!NSThread.isMainThread || !events || quitting || index < 0 || index > 0xbfff)
+    return 0;
+  NSNumber *identifier = @(index);
+  EventHotKeyRef previous = hotKeys[identifier].pointerValue;
+  if (!key) {
+    if (!previous || UnregisterEventHotKey(previous) != noErr) return 0;
+    [hotKeys removeObjectForKey:identifier];
+    return 1;
+  }
+  UInt32 code;
+  if (previous || (modifiers & ~15) || !hotKeyCode(key, &code)) return 0;
+  UInt32 nativeModifiers = ((modifiers & 1) ? optionKey : 0) |
+                           ((modifiers & 2) ? controlKey : 0) |
+                           ((modifiers & 4) ? shiftKey : 0) |
+                           ((modifiers & 8) ? cmdKey : 0);
+  EventTargetRef target = GetApplicationEventTarget();
+  if (!target) return 0;
+  if (!hotKeyHandler) {
+    EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
+    EventHandlerRef handler = NULL;
+    if (InstallEventHandler(target, hotKeyPressed, 1, &pressed, NULL, &handler) != noErr)
+      return 0;
+    hotKeyHandler = handler;
+  }
+  EventHotKeyID event = {hotKeySignature, (UInt32)index};
+  EventHotKeyRef reference = NULL;
+  if (RegisterEventHotKey(code, nativeModifiers, event, target, kEventHotKeyNoOptions,
+                         &reference) != noErr || !reference)
+    return 0;
+  if (!hotKeys) hotKeys = [NSMutableDictionary new];
+  hotKeys[identifier] = [NSValue valueWithPointer:reference];
+  return 1;
 }
 SP int sp_extra(int windowId, int kind, int a, const char *text) {
   if (kind == SP_APP_ACTIONS)
