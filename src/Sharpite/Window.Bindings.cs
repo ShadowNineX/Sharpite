@@ -245,6 +245,7 @@ public sealed partial class Window
                 app.RegisterShortcut(key, () => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender);
                 break;
             case "shortcuts.unregister": return Boolean(app.UnregisterShortcut(Text(), sender));
+            case "shortcuts.isRegistered": return Boolean(app.IsShortcutRegistered(Text(), sender));
             case "menus.popup":
                 ShowContextMenu(MenuBuilder.FromJson(args[0], id => sender.DesktopEvent("desktop:menus.selected", id)));
                 break;

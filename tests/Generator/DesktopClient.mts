@@ -108,6 +108,7 @@ const examples = {
   },
   shortcuts: {
     register: [['Ctrl+Shift+K'], null], unregister: [['Alt+F9'], true],
+    isRegistered: [['Ctrl+Alt+Shift+F18'], true],
     onPressed: ['shortcuts.pressed', 'Ctrl+Shift+K'],
   },
   menus: {

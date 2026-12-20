@@ -171,6 +171,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("activation.getInitialFiles", Result: "string[]"),
         new("shortcuts.register", "accelerator: string"),
         new("shortcuts.unregister", "accelerator: string", "boolean"),
+        new("shortcuts.isRegistered", "accelerator: string", "boolean"),
         new("menus.popup", "items: readonly MenuItem[]"),
         new("taskbar.setProgress", "percent: number, state?: TaskbarProgressState"),
         new("taskbar.setIndeterminateProgress"), new("taskbar.clearProgress"),

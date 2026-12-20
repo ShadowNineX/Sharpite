@@ -28,6 +28,11 @@ public sealed partial class SharpiteApp
     public Task<bool> UnregisterGlobalShortcutAsync(string accelerator) =>
         OnUiAsync(() => UnregisterShortcut(accelerator, null));
 
+    /// <summary>Reports whether the app registered this accelerator through its managed shortcut API.</summary>
+    /// <remarks>Each web document can query its own registrations through the desktop bridge.</remarks>
+    public Task<bool> IsGlobalShortcutRegisteredAsync(string accelerator) =>
+        OnUiAsync(() => IsShortcutRegistered(accelerator, null));
+
     internal void RegisterShortcut(string accelerator, Action pressed, Document? owner)
     {
         ArgumentNullException.ThrowIfNull(pressed);
@@ -39,6 +44,12 @@ public sealed partial class SharpiteApp
         if (Native.sp_hotkey(nextShortcut, key.Modifiers, key.Key) == 0)
             throw new PlatformNotSupportedException("Global shortcut unavailable or already in use.");
         shortcuts.Add(nextShortcut, new(key, pressed, owner));
+    }
+
+    internal bool IsShortcutRegistered(string accelerator, Document? owner)
+    {
+        var key = Accelerator.Parse(accelerator);
+        return shortcuts.Values.Any(s => s.Owner == owner && s.Key == key);
     }
 
     internal bool UnregisterShortcut(string accelerator, Document? owner)
