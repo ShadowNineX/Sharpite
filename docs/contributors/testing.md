@@ -350,11 +350,29 @@ The Linux x64 native probe passed on Ubuntu 26.04.1 WSL with GTK 3.24.52 and Web
 
 ## Windows global shortcut qualification
 
-Run `pwsh -NoLogo -NoProfile -File eng/test-global-shortcuts.ps1` in an interactive Windows session with WebView2. The probe creates its own app identity and profile. It sends its test shortcuts only while the matching probe window owns keyboard focus. [Global shortcut probe](../../eng/test-global-shortcuts.ps1).
+Run `pwsh -NoLogo -NoProfile -File eng/test-global-shortcuts.ps1` in an interactive Windows session with WebView2. Add `-Chromium` to select the bundled engine. The probe creates its own app identity and profile. It sends its test shortcuts only while the matching probe window owns keyboard focus. Add `-SkipInput` to run the registration and cleanup checks without sending keystrokes. [Global shortcut probe](../../eng/test-global-shortcuts.ps1).
 
-Use a disposable app with a managed shortcut and two local pages that have `DesktopAccess.Shortcuts`. Verify each owner's `isRegistered` result, callback delivery, explicit removal and removal when its page reloads. Include an ungranted page to check grant denial. Release every registered shortcut at the end of the run. [Sharpite shortcut API](../src/content/desktop/desktop-api.md#desktop-integration) · [Windows global shortcuts](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
+Use a disposable app with a managed shortcut and two local pages that have `DesktopAccess.Shortcuts`. Verify each owner's lookup and list, callback delivery, explicit removal and removal when its page reloads. Include an ungranted page to check grant denial. Force a native collision on the second key in a batch and verify the first key becomes available again. Check that bulk removal and remove-all touch only the caller's registrations. Release every registered shortcut at the end of the run. [Sharpite shortcut API](../src/content/desktop/desktop-api.md#register-global-shortcuts) · [Windows global shortcuts](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
 
 A Windows x64 fixture on WebView2 Evergreen 159.0.4402.72 verified the builder registration, a dynamic managed callback and exactly-once frontend delivery. A Win32 reservation caused `desktop_unavailable` and left no registration. An app-local duplicate was rejected. The owning page queried and removed its registration. An authorized peer received `false` for both operations, and an ungranted query returned `forbidden`. The probe reserved the native key again after frontend removal and after a document reload. A fresh apphost reserved both managed keys after the original host quit.
+
+The expanded batch probe passed in managed Release on Windows x64 with WebView2 Evergreen and bundled Chromium using `-SkipInput` and `-SkipInput -Chromium`. A Win32 collision triggered rollback and the fixture reserved the released key again. Invalid batches left existing registrations intact, removal counted canonical aliases once, and lists reflected the caller's ownership. Grant denial, page reload and process-exit cleanup also passed. The desktop refused focus for these runs, so keyboard delivery was exercised only in the earlier WebView2 run.
+
+## Linux global shortcut qualification
+
+Run `sh eng/test-linux-x11-hotkeys.sh` with the Linux adapter build dependencies, Xvfb with XTEST and the `xtst` development headers and library. The probe builds the native adapter, starts its own Xvfb display and puts a separate X11 client in focus. [X11 shortcut probe](../../eng/test-linux-x11-hotkeys.sh) · [Sharpite shortcut API](../src/content/desktop/desktop-api.md#register-global-shortcuts).
+
+The native adapter probe passed on Ubuntu 26.04.1 WSL x64 using private Xvfb 21.1.22 with XTEST, GTK 3.24.52 and WebKitGTK 2.52.6. Both the WebKit GTK adapter and Chromium's GTK container delivered presses while another X11 client owned focus. The probe checked modifier combinations, lock states, autorepeat, duplicate rejection, rollback after a collision on one lock state, release on removal and shutdown, and delivery of an unmatched key to the focused client. It also checked removing the last shortcut in its own callback and registering a new one afterward. The Wayland session indicator rejected registration when GTK was forced onto X11.
+
+A published self-contained Linux x64 WebKitGTK app also passed in the isolated Xvfb environment. Its local page used the generated batch registration and listing, received a synthesized X11 chord once with its original spelling, removed it through aliases, then verified that another press produced no event. Bulk removal cleared the remaining shortcut.
+
+On WSLg, the native Wayland GTK probe ran at scale 2 with `DISPLAY` unset. X11 shortcut registration returned unavailable, and the painting, input, decorations and tray fallback checks passed. Live XWayland rejection, a full Chromium frontend and a physical X11 desktop remain pending. [Native Wayland probe](../../tests/native/wayland.c).
+
+## macOS global shortcut qualification
+
+Clang and LLD 22.1.2 on WSL cross-compiled the complete adapter for arm64 and x86_64 using the macOS 15.5 SDK with a macOS 11.0 object target. Both complete Mach-O libraries linked without unresolved symbols at a macOS 14.0 deployment target. The build reported a preexisting save-dialog deprecation. The Carbon shortcut code separately compiled with `-Wall -Werror` and linked for both architectures against the macOS 11.3 SDK with a macOS 11.0 deployment target. A complete adapter link targeting macOS 11.0 remains unverified.
+
+A live macOS run is pending. Use a disposable AppKit app with managed and frontend shortcuts. Verify background delivery, use an alternate keyboard layout at registration, check that F21 returns unavailable and confirm callbacks stop after explicit removal. Validate native registration cleanup at shutdown.
 
 ## Sonda quality checks
 
