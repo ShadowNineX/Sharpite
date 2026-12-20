@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Desktop)
+param([switch] $Desktop, [switch] $Chromium, [switch] $PublishAot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -15,6 +15,11 @@ if (!$recipe.Success) { throw 'The typed desktop arguments recipe is missing.' }
 $page = [regex]::Match($guide.Substring($recipe.Index + $recipe.Length), '(?sm)^```html\r?\n(?<html>.*?)^```\s*$')
 if (!$page.Success) { throw 'The typed desktop arguments page is missing.' }
 $source = $recipe.Groups['code'].Value.Replace('org.example.launch-settings', "org.sharpite.probe.$id")
+if ($Chromium) {
+    $buildCall = '    .Build();'
+    if (!$source.Contains($buildCall)) { throw 'The launch recipe builder call has changed.' }
+    $source = $source.Replace($buildCall, "    .UseBackend(WebViewBackend.Chromium)`n$buildCall")
+}
 Set-Content -LiteralPath "$probe/Program.cs" ($source + @'
 
 /// <summary>Reports the frontend's receipt of the typed settings to the smoke test.</summary>
@@ -62,10 +67,19 @@ for (let attempt = 0; attempt < 300; attempt++) {
 $build = Join-Path $probe 'build'
 $runner = Join-Path $build 'bin/Sharpite.Cli/release/Sharpite.Cli.dll'
 $generator = Join-Path $build 'bin/Sharpite.Generator/release/Sharpite.Generator.dll'
-dotnet build "$probe/DesktopArgumentsProbe.csproj" -c Release --artifacts-path $build -m:1 `
-  -p:UseSharedCompilation=false "-p:_SpRunner=$runner" "-p:_SpGenerator=$generator" -v:q
+$project = Join-Path $probe 'DesktopArgumentsProbe.csproj'
+$options = @('-c', 'Release', '--artifacts-path', $build, '-m:1', '-p:UseSharedCompilation=false',
+    "-p:_SpRunner=$runner", "-p:_SpGenerator=$generator", '-v:q')
+if ($Chromium) { $options += '-p:SharpiteBundleChromium=true' }
 $suffix = if ($IsWindows) { '.exe' } else { '' }
-$appHost = Join-Path $build "bin/DesktopArgumentsProbe/release/DesktopArgumentsProbe$suffix"
+if ($PublishAot) {
+    $published = Join-Path $probe 'publish'
+    dotnet publish $project @options -p:PublishAot=true -p:JsonSerializerIsReflectionEnabledByDefault=false -o $published
+    $appHost = Join-Path $published "DesktopArgumentsProbe$suffix"
+} else {
+    dotnet build $project @options
+    $appHost = Join-Path $build "bin/DesktopArgumentsProbe/release/DesktopArgumentsProbe$suffix"
+}
 $bindings = Get-ChildItem -LiteralPath (Join-Path $build 'obj/DesktopArgumentsProbe') -Recurse -Filter bindings.d.ts
 $signature = 'getLaunchOptions\(\): Promise<\{ "zoomPercent": number; "compact": boolean; "preview": boolean \}>'
 if (!$bindings -or !(Select-String -LiteralPath $bindings.FullName -Quiet $signature)) {
