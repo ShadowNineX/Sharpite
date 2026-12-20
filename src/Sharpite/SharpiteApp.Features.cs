@@ -155,15 +155,22 @@ public sealed partial class SharpiteApp
         foreach (var window in windows.Values) window.DesktopEvent(eventName, data);
     }
 
-    /// <summary>Checks whether this Windows app has a matching Startup shortcut.</summary>
+    /// <summary>Checks whether this installation is registered for the current user's desktop login.</summary>
     public Task<bool> IsStartupEnabledAsync() => OnUiAsync(() => Startup(-1));
 
-    /// <summary>Enables or disables a per-user Windows Startup shortcut to this apphost.</summary>
-    /// <remarks>Use a stable installed executable. This does not edit the registry.</remarks>
+    /// <summary>Enables or disables this installation's per-user desktop login startup entry.</summary>
+    /// <remarks>Use a stable Windows apphost, Linux apphost or AppImage. The entry launches without arguments.</remarks>
     public Task<bool> SetStartupEnabledAsync(bool enabled) => OnUiAsync(() => Startup(enabled ? 1 : 0));
 
     internal bool Startup(int mode)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            if (developmentRestart is not null || assets?.DevelopmentRoot is not null)
+                throw new PlatformNotSupportedException("Startup requires an installed Linux apphost or AppImage.");
+            var executable = GetAppImageLaunch()?.Path ?? Environment.ProcessPath;
+            return LinuxStartup.Set(Info.Id, Info.Name, executable, mode);
+        }
         if (!OperatingSystem.IsWindowsVersionAtLeast(10) || Folder(Environment.SpecialFolder.Startup) is not { } folder ||
             Environment.ProcessPath is not { } target ||
             string.Equals(Path.GetFileName(target), "dotnet.exe", StringComparison.OrdinalIgnoreCase))

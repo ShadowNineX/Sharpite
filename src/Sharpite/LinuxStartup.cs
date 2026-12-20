@@ -1,0 +1,206 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Sharpite;
+
+internal static partial class LinuxStartup
+{
+    private const string Header = "[Desktop Entry]\nType=Application\nName=";
+    private const int MaxEntrySize = 64 * 1024;
+    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    [SupportedOSPlatform("linux")]
+    internal static bool Set(string appId, string name, string? executable, int mode) =>
+        Set(ConfigDirectory(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), appId, name, executable, mode);
+
+    [SupportedOSPlatform("linux")]
+    internal static bool Set(string directory, string appId, string name, string? executable, int mode)
+    {
+        if (mode is < -1 or > 1) throw new ArgumentOutOfRangeException(nameof(mode));
+        var target = LaunchTarget(executable);
+        var key = SharpiteApp.StorageKey(appId);
+        var tail = $"\nExec={QuoteExec(target)}\nTerminal=false\nX-Sharpite-Owner={key}\n";
+
+        try
+        {
+            if (mode == 1)
+                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            else if (!EntryExists(directory)) return false;
+
+            if (!LinuxFiles.TryRead(directory, out var expectedDirectory) || !expectedDirectory.IsDirectory ||
+                expectedDirectory.Owner != LinuxFiles.EffectiveUser() || (expectedDirectory.Permissions & OtherWriters) != 0)
+                throw new IOException("The startup directory must be a private user-owned directory.");
+
+            using var directoryHandle = Open(directory);
+            if (!LinuxFiles.TryRead(directoryHandle, out var actualDirectory) || !actualDirectory.SameIdentity(expectedDirectory))
+                throw new IOException("The startup directory changed during access.");
+
+            // Hold the directory lock across ownership checks and mutations. An open directory handle
+            // keeps all relative paths bound to that directory if it is renamed during an operation.
+            Lock(directoryHandle);
+            var path = $"/proc/self/fd/{directoryHandle.DangerousGetHandle().ToInt64()}/Sharpite-{key}.desktop";
+            if (OwnsEntry(path, tail, out var status))
+            {
+                if (mode != 0) return true;
+                if (!LinuxFiles.TryRead(path, out var current) || !current.SameContents(status))
+                    throw new IOException("The startup entry changed before removal.");
+                File.Delete(path);
+                return false;
+            }
+            if (mode != 1) return false;
+
+            var display = string.IsNullOrWhiteSpace(name) ? appId : name;
+            Publish(path, Header + EscapeValue(display) + tail);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        {
+            throw new InvalidOperationException("The Linux startup entry is inaccessible, invalid or belongs to another installation.", ex);
+        }
+    }
+
+    internal static string ConfigDirectory(string? configHome, string home)
+    {
+        var config = !string.IsNullOrEmpty(configHome) && Path.IsPathFullyQualified(configHome) ? configHome :
+            Path.IsPathFullyQualified(home) ? Path.Combine(home, ".config") : null;
+        if (config is null) throw new InvalidOperationException("The user's configuration directory is unavailable.");
+        return Path.Combine(config, "autostart");
+    }
+
+    internal static string QuoteExec(string path)
+    {
+        // Exec excludes '=' and control/non-ASCII characters. GIO checks the executable before expanding
+        // field codes, so a literal '%' encoded as '%%' still fails its executable lookup.
+        if (path.Any(c => c is < ' ' or > '~' or '=' or '%'))
+            throw new PlatformNotSupportedException("The Linux startup executable path cannot be represented in a desktop entry.");
+
+        var token = new StringBuilder(path.Length + 2).Append('"');
+        foreach (var character in path)
+        {
+            if (character is '"' or '`' or '$' or '\\') token.Append('\\');
+            token.Append(character);
+        }
+        return EscapeValue(token.Append('"').ToString());
+    }
+
+    private static string EscapeValue(string value)
+    {
+        var encoded = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            encoded.Append(c switch
+            {
+                '\\' => "\\\\", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", ' ' => "\\s",
+                _ when char.IsControl(c) => "\\s", _ => c.ToString()
+            });
+        }
+        return encoded.ToString();
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static string LaunchTarget(string? executable)
+    {
+        if (string.IsNullOrEmpty(executable) || !Path.IsPathFullyQualified(executable))
+            throw new PlatformNotSupportedException("Startup requires an installed Linux apphost or AppImage.");
+        var target = Path.GetFullPath(executable);
+        var name = Path.GetFileName(target);
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        if (name.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith("/tmp/", StringComparison.Ordinal) || target.StartsWith("/var/tmp/", StringComparison.Ordinal) ||
+            target.StartsWith("/run/", StringComparison.Ordinal) || target.StartsWith("/dev/shm/", StringComparison.Ordinal) ||
+            (temp != "/" && target.StartsWith(temp + '/', StringComparison.Ordinal)) ||
+            !LinuxFiles.TryRead(target, out var file) || !file.IsRegular ||
+            (file.Permissions & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+            throw new PlatformNotSupportedException("Startup requires a stable executable Linux apphost or AppImage.");
+        return target;
+    }
+
+    private static bool EntryExists(string path)
+    {
+        try { File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static bool OwnsEntry(string path, string tail, out LinuxFileStatus status)
+    {
+        status = default;
+        if (!EntryExists(path)) return false;
+        if (!LinuxFiles.TryRead(path, out status) || !status.IsRegular || status.Owner != LinuxFiles.EffectiveUser() ||
+            (status.Permissions & OtherWriters) != 0)
+            throw new IOException("The startup entry must be a private user-owned regular file.");
+
+        using var handle = Open(path);
+        if (!LinuxFiles.TryRead(handle, out var actual) || !actual.SameContents(status))
+            throw new IOException("The startup entry changed during access.");
+        using var stream = new FileStream(handle, FileAccess.Read);
+        if (stream.Length is <= 0 or > MaxEntrySize) throw new IOException("Invalid startup entry size.");
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        var entry = Utf8.GetString(bytes);
+        var nameEnd = entry.IndexOf('\n', Math.Min(Header.Length, entry.Length));
+        if (!entry.StartsWith(Header, StringComparison.Ordinal) || nameEnd <= Header.Length ||
+            entry.AsSpan(Header.Length, nameEnd - Header.Length).ContainsAny('\r', '\0') ||
+            !entry.AsSpan(nameEnd).SequenceEqual(tail))
+            throw new IOException("The startup entry does not match this installation.");
+        return true;
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static void Publish(string path, string entry)
+    {
+        var bytes = Utf8.GetBytes(entry);
+        if (bytes.Length > MaxEntrySize) throw new IOException("The startup entry is too large.");
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        using (var stream = new FileStream(temporary, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        }))
+        {
+            try
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+                File.Move(temporary, path);
+            }
+            finally { File.Delete(temporary); }
+        }
+    }
+
+    private static SafeFileHandle Open(string path)
+    {
+        const int flags = 0x80000 | 0x800; // O_RDONLY | O_CLOEXEC | O_NONBLOCK
+        var descriptor = OpenNative(path, flags);
+        if (descriptor < 0) throw new IOException("Cannot open the startup file or directory.", new Win32Exception(Marshal.GetLastPInvokeError()));
+        return new((nint)descriptor, ownsHandle: true);
+    }
+
+    private static void Lock(SafeFileHandle directory)
+    {
+        const int exclusiveNonblocking = 2 | 4; // LOCK_EX | LOCK_NB
+        var deadline = Environment.TickCount64 + 250;
+        do
+        {
+            if (Flock(directory, exclusiveNonblocking) == 0) return;
+            var error = Marshal.GetLastPInvokeError();
+            if (error is not (4 or 11)) // EINTR or EWOULDBLOCK
+                throw new IOException("Cannot lock the startup directory.", new Win32Exception(error));
+            Thread.Sleep(10);
+        } while (Environment.TickCount64 < deadline);
+        throw new IOException("The startup directory is busy. Retry the operation.");
+    }
+
+    [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int OpenNative(string path, int flags);
+
+    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static partial int Flock(SafeFileHandle handle, int operation);
+}
