@@ -14,6 +14,7 @@ public abstract class SharpiteViewController : UIViewController
     private IosWebView? webView;
     private IosBiometrics? biometrics;
     private IosGeolocation? geolocation;
+    private IosHaptics? haptics;
     private Task startup = Task.CompletedTask;
     private Task? shutdown;
 
@@ -29,6 +30,18 @@ public abstract class SharpiteViewController : UIViewController
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddSingleton<IMobileClipboard>(new IosClipboard(this, access));
+    }
+
+    /// <summary>Registers native haptic feedback for the foreground scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="access">The haptic operations available to the registered service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IHaptics&gt;()</c> to expose this service to the local frontend.</remarks>
+    protected void AddHaptics(SharpiteBuilder builder, HapticAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (haptics is not null) throw new InvalidOperationException("Haptics are already registered for this scene.");
+        haptics = new IosHaptics(RunHapticsAsync, access);
+        builder.Services.AddSingleton<IHaptics>(haptics);
     }
 
     /// <summary>Registers native operating system details for this scene.</summary>
@@ -162,10 +175,14 @@ public abstract class SharpiteViewController : UIViewController
     internal Task<T> RunBiometricsAsync<T>(Func<UIWindowScene?, T> work) => OnMainThread(() =>
         Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View.Window?.WindowScene)));
 
+    private Task<bool> RunHapticsAsync(Func<UIView?, bool> work) => OnMainThread(() =>
+        Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View)));
+
     private void ReplaceWebView(UIView replacement)
     {
         biometrics?.Stop();
         geolocation?.Stop();
+        haptics?.Stop();
         var browser = webView;
         webView = null;
         browser?.Close();

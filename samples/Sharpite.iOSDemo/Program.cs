@@ -63,6 +63,8 @@ namespace Sharpite.iOSDemo
         protected override void ConfigureSharpite(SharpiteBuilder builder)
         {
             builder.Expose<IGreeter, Greeter>();
+            AddHaptics(builder, HapticAccess.All);
+            builder.Expose<IHaptics>();
             AddClipboard(builder, MobileClipboardAccess.All);
             builder.Expose<IMobileClipboard>();
             AddGeolocation(builder, GeolocationAccess.All);

@@ -49,7 +49,7 @@ public enum HapticNotification
 /// <summary>The local frontend's haptic grant excludes this operation.</summary>
 public sealed class HapticsDeniedException() : JsException("haptics_denied", "This haptic operation is not enabled.");
 
-/// <summary>Haptic feedback from a foreground mobile activity.</summary>
+/// <summary>Haptic feedback from a foreground mobile host.</summary>
 /// <remarks>Each method returns whether the platform accepted the effect. Device settings determine what the user feels.</remarks>
 public interface IHaptics
 {
