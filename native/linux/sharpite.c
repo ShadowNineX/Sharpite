@@ -78,6 +78,7 @@ static int emit(int id, int kind, const char *v, const char *s) {
   return events ? events(id, kind, v, s) : 0;
 }
 #include "wayland.h"
+#include "x11_hotkeys.h"
 static gboolean wake_cb(gpointer p) {
   (void)p;
   emit(0, SP_WAKE, NULL, NULL);
@@ -757,6 +758,7 @@ SP void sp_send(int id, const char *message) {
 SP void sp_run(void) { gtk_main(); }
 static gboolean quit_cb(gpointer unused) {
   (void)unused;
+  clear_hotkeys();
   if (windows) {
     GList *vals = g_hash_table_get_values(windows);
     for (GList *p = vals; p; p = p->next)
@@ -1669,10 +1671,7 @@ static void drop_received(GtkWidget *widget, GdkDragContext *drag, gint x,
   gtk_drag_finish(drag, accepted, FALSE, time);
 }
 SP int sp_hotkey(int index, int modifiers, const char *key) {
-  (void)index;
-  (void)modifiers;
-  (void)key;
-  return 0;
+  return set_hotkey(index, modifiers, key);
 }
 SP int sp_extra(int id, int kind, int a, const char *text) {
   (void)text;

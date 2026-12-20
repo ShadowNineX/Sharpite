@@ -18,6 +18,8 @@ on:
       - eng/test-asset-middleware.ps1
       - eng/test-resource-schemes.ps1
       - eng/test-opener-linux.sh
+      - eng/test-linux-x11-hotkeys.sh
+      - eng/test-wayland.sh
       - tests/native/file-manager.c
       - src/Sharpite/DesktopOpener.cs
       - src/Sharpite/DesktopLogging.cs
@@ -35,8 +37,10 @@ on:
       - src/Sharpite/SharpiteApp.NativeCallbacks.cs
       - native/include/sharpite_file.h
       - src/Sharpite/Window.Opener.cs
+      - src/Sharpite/Shortcuts.cs
+      - native/macos/build.sh
       - native/macos/sharpite.m
-      - native/linux/sharpite.c
+      - native/linux/**
       - src/Sharpite/WindowAnchor.cs
       - src/Sharpite.Cli/RpmBundle.cs
       - src/Sharpite.Cli/AppImageBundle.cs

@@ -26,8 +26,10 @@ if [[ ${1:-} != --existing-display ]]; then
   fi
 fi
 
+x11=
+if pkg-config --exists gdk-x11-3.0; then x11=x11; fi
 cc -std=c11 -O2 -Wno-deprecated-declarations tests/native/wayland.c \
-  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -ldl -o "$out/gtk"
+  $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 $x11) -ldl -o "$out/gtk"
 timeout 20s "$out/gtk"
 SHARPITE_TEST_BROWSER="$PWD/artifacts/chromium-tests/Sharpite.Demo/chromium/sharpite_browser" \
   dotnet test --project tests/Wayland/Sharpite.Wayland.Tests.csproj
