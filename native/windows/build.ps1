@@ -1,7 +1,8 @@
 param(
     [string] $OutputDirectory,
     [ValidateSet('x64', 'arm64')]
-    [string] $Architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+    [string] $Architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant(),
+    [switch] $BuildTests
 )
 $ErrorActionPreference = 'Stop'
 $hostArchitecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
@@ -46,4 +47,12 @@ $msiWebView2 = 'call "{0}" -arch={1} -host_arch={2} >nul && cl /nologo /std:c++1
 if ($LASTEXITCODE -ne 0) { throw "MSI WebView2 version checker build failed ($LASTEXITCODE)." }
 foreach ($file in 'LICENSE.txt', 'NOTICE.txt') {
     Copy-Item -LiteralPath (Join-Path $package "../../$file") -Destination $OutputDirectory -Force
+}
+if ($BuildTests) {
+    $tests = [IO.Path]::GetFullPath("$PSScriptRoot/../../artifacts/native-tests/win-$Architecture")
+    $fixture = [IO.Path]::GetFullPath("$PSScriptRoot/../../tests/native/tray-shell.cpp")
+    New-Item -ItemType Directory -Force $tests | Out-Null
+    $probe = 'call "{0}" -arch={1} -host_arch={2} >nul && cl /nologo /std:c++17 /EHsc /MT /W4 "{3}" /Fo"{4}\tray-shell.obj" /link /MACHINE:{5} /OUT:"{4}\tray-shell.exe" user32.lib shell32.lib' -f $devcmd, $Architecture, $hostArchitecture, $fixture, $tests, $Architecture.ToUpperInvariant()
+    & cmd.exe /d /s /c $probe
+    if ($LASTEXITCODE -ne 0) { throw "Windows shell availability probe build failed ($LASTEXITCODE)." }
 }

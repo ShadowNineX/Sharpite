@@ -65,9 +65,8 @@ public sealed class WindowsFrameTests
             else
             {
                 Assert.Equal(0, tray);
-                Assert.True(PInvoke.FindWindow("Shell_TrayWnd", null).IsNull,
-                    "Tray registration failed despite an available taskbar.");
-                Console.WriteLine("No shell taskbar: verified tray fallback, continuing native frame checks.");
+                WindowsTrayTests.AssertShellUnavailable();
+                Console.WriteLine("Native shell unavailable: verified tray fallback, continuing native frame checks.");
             }
             Assert.Equal(1, WindowsHost.SetMenu(1, "First"));
             Assert.Equal(1, WindowsHost.SetMenu(1, "Second"));

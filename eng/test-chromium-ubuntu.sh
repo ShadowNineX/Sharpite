@@ -19,6 +19,14 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
                   samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0; do
       printf '"%s/%s/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$folder"
     done
+    # The integration probes create isolated directories with Guid.ToString("N").
+    # Match exactly 32 hexadecimal characters and only the browser executable in
+    # each probe's known build location, not arbitrary binaries under artifacts.
+    guid=$(printf '[0-9a-f]%.0s' {1..32})
+    printf '"%s/artifacts/restart-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$guid"
+    for probe in http websocket opener logging filesystem activation positioner; do
+      printf '"%s/artifacts/%s-%s/bin/Release/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$probe" "$guid"
+    done
   } > "$policy"
   sudo apparmor_parser -a "$policy"
   trap 'sudo apparmor_parser -R "$policy"' EXIT

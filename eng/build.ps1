@@ -25,7 +25,7 @@ try {
     bun install --cwd $razorInterop --frozen-lockfile
     dotnet restore Sharpite.slnx -m:1
     switch ($rid) {
-        { $_ -in 'win-x64', 'win-arm64' } { & ./native/windows/build.ps1 -Architecture $rid.Substring(4) }
+        { $_ -in 'win-x64', 'win-arm64' } { & ./native/windows/build.ps1 -Architecture $rid.Substring(4) -BuildTests:$Test }
         { $_ -in 'linux-x64', 'linux-arm64' } { sh native/linux/build.sh "artifacts/native/$rid" }
         { $_ -in 'osx-x64', 'osx-arm64' } { sh native/macos/build.sh "artifacts/native/$rid" }
         default { throw "Unsupported desktop architecture $rid." }
