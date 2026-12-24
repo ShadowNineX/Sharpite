@@ -14,7 +14,7 @@ internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe
 
     internal static ClipboardImage? ReadImage()
     {
-        if (!PInvoke.OpenClipboard(default)) throw new InvalidOperationException("The clipboard is unavailable.");
+        Open(default);
         try
         {
             if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000))

@@ -16,7 +16,7 @@ internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe
 
     internal static string? Read()
     {
-        if (!PInvoke.OpenClipboard(default)) throw new InvalidOperationException("The clipboard is unavailable.");
+        Open(default);
         try
         {
             var handle = PInvoke.GetClipboardData(UnicodeText);
@@ -36,6 +36,16 @@ internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe
             finally { PInvoke.GlobalUnlock(memory); }
         }
         finally { PInvoke.CloseClipboard(); }
+    }
+
+    // Only acquiring the handle is retried. Never repeat EmptyClipboard or a data transfer:
+    // another application may have published new content after an unsuccessful operation.
+    private static void Open(HWND owner)
+    {
+        var error = ClipboardOpenRetry.TryOpen(() => PInvoke.OpenClipboard(owner)
+            ? null : Marshal.GetLastPInvokeError(), static () => Thread.Sleep(10));
+        if (error is int code)
+            throw new InvalidOperationException($"Could not open the clipboard (Win32 error {code}).");
     }
 
     internal static void Write(string? text)
@@ -113,8 +123,8 @@ internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe
                 try { bytes.CopyTo(new Span<byte>(data, bytes.Length)); }
                 finally { PInvoke.GlobalUnlock(memory); }
             }
-            open = PInvoke.OpenClipboard((HWND)owner);
-            if (!open) throw new InvalidOperationException("The clipboard is unavailable.");
+            Open((HWND)owner);
+            open = true;
             if (!PInvoke.EmptyClipboard()) throw new InvalidOperationException("The clipboard is unavailable.");
             replaced = true;
             for (int i = 0; i < entries.Length; i++)

@@ -6,6 +6,33 @@ namespace Sharpite.Tests;
 /// <summary>Exercises clipboard format encoding and permissions without opening the system clipboard.</summary>
 public sealed class ClipboardTests
 {
+    /// <summary>A transient busy clipboard is retried until the exclusive handle is acquired.</summary>
+    [Fact]
+    public void ClipboardOpenRecoversFromTransientContention()
+    {
+        int attempts = 0, waits = 0;
+        Assert.Null(ClipboardOpenRetry.TryOpen(() => ++attempts switch
+        {
+            1 => 5, 2 => 170, _ => null
+        }, () => waits++));
+        Assert.Equal(3, attempts);
+        Assert.Equal(2, waits);
+    }
+
+    /// <summary>A permanently unavailable clipboard does not hang the UI or retry invalid handles.</summary>
+    [Theory]
+    [InlineData(5, 11)]
+    [InlineData(170, 11)]
+    [InlineData(1400, 1)]
+    [InlineData(0, 1)]
+    public void ClipboardOpenHasBoundedRetries(int error, int expectedAttempts)
+    {
+        int attempts = 0, waits = 0;
+        Assert.Equal(error, ClipboardOpenRetry.TryOpen(() => { attempts++; return error; }, () => waits++));
+        Assert.Equal(expectedAttempts, attempts);
+        Assert.Equal(expectedAttempts - 1, waits);
+    }
+
     /// <summary>Image permissions are independent of text and apply only to local pages with a bridge.</summary>
     [Fact]
     public async Task ImageClipboardRequiresItsOwnGrants()

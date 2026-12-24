@@ -119,22 +119,28 @@ import { desktop, finish, hasFormat } from './sharpite/bindings.js';
 const clipboard = desktop.clipboard;
 function check(condition, message) { if (!condition) throw new Error(message); }
 const markup = '<b>Δ🌱</b>';
+let stage = 'HTML with explicit fallback';
 try {
     await clipboard.writeHtml(markup, 'Δ🌱');
     check(await clipboard.readText() === 'Δ🌱', 'HTML plain-text fallback did not round-trip.');
     check(await hasFormat(false), 'The native rich clipboard format is missing.');
+    stage = 'HTML with implicit fallback';
     await clipboard.writeHtml(markup);
     check(await clipboard.readText() === markup, 'The omitted fallback did not use the fragment source.');
+    stage = 'sensitive text';
     await clipboard.writeSensitiveText('Disposable sample Δ🌱');
     check(await clipboard.readText() === 'Disposable sample Δ🌱', 'Sensitive text could not be pasted.');
     check(await hasFormat(true), 'The sensitive content marker is missing.');
     check(!await hasFormat(false), 'Sensitive text retained an old HTML representation.');
+    stage = 'plain text';
     await clipboard.writeText('ordinary text');
     check(await clipboard.readText() === 'ordinary text', 'Plain text did not round-trip.');
     check(!await hasFormat(true), 'An ordinary write retained the sensitive marker.');
+    stage = 'empty clipboard';
     await clipboard.clear();
     check(await clipboard.readText() === null, 'Plain text is still available after clear.');
     check(await clipboard.readImage() === null, 'An empty clipboard returned an image.');
+    stage = 'small RGBA image';
     await verifyImage(3, 2, new Uint8Array([
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255,
         255, 255, 0, 255, 9, 128, 80, 255, 55, 55, 55, 255,
@@ -146,11 +152,13 @@ try {
         large[i + 2] = 65;
         large[i + 3] = 255;
     }
+    stage = '4K RGBA image';
     await verifyImage(3840, 2160, large);
+    stage = 'image clear';
     await clipboard.clear();
     check(await clipboard.readImage() === null, 'An image was still available after clear.');
     await finish(null);
-} catch (error) { await finish(String(error)); }
+} catch (error) { await finish(`${stage}: ${String(error)}`); }
 
 async function verifyImage(width, height, rgba) {
     await clipboard.writeImage(width, height, rgba);

@@ -33,6 +33,7 @@
     <!-- A source-checkout restart already has this runner open. Rebuilding it can lock its own DLL on Windows. -->
     <ProjectReference Update="../Sharpite.Cli/Sharpite.Cli.csproj" BuildReference="false" Condition="'$(SharpiteDevBuild)' == 'true'" />
     <InternalsVisibleTo Include="Sharpite.Tests" />
+    <InternalsVisibleTo Include="Sharpite.Wayland.Tests" />
     <InternalsVisibleTo Include="Sharpite.Android" />
     <InternalsVisibleTo Include="Sharpite.iOS" />
     <InternalsVisibleTo Include="Sharpite.Razor" />
