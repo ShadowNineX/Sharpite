@@ -22,10 +22,12 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
     # The integration probes create isolated directories with Guid.ToString("N").
     # Match exactly 32 hexadecimal characters and only the browser executable in
     # each probe's known build location, not arbitrary binaries under artifacts.
+    # Give each glob a short profile name, separate from its attachment path:
+    # the long GUID pattern otherwise exceeds the kernel profile-name limit.
     guid=$(printf '[0-9a-f]%.0s' {1..32})
-    printf '"%s/artifacts/restart-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$guid"
+    printf 'profile sharpite-ci-restart "%s/artifacts/restart-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$guid"
     for probe in http websocket opener logging filesystem activation positioner; do
-      printf '"%s/artifacts/%s-%s/bin/Release/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$probe" "$guid"
+      printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/bin/Release/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
     done
   } > "$policy"
   sudo apparmor_parser -a "$policy"

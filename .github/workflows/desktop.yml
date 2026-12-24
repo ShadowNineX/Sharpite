@@ -135,7 +135,12 @@ jobs:
         shell: pwsh
         run: |
           . ./eng/smoke.ps1
-          Invoke-SharpiteSmoke dotnet @('run', '--project', 'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--no-tray', '--test-clipboard', '--test-notification')
+          $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+          $shell = Start-Process -FilePath "$PWD/artifacts/native-tests/$rid/tray-shell.exe" -NoNewWindow -Wait -PassThru
+          $options = @('run', '--project', 'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--no-tray', '--test-clipboard', '--test-notification')
+          if ($shell.ExitCode -eq 2) { $options += '--native-notification-unavailable' }
+          elseif ($shell.ExitCode -ne 0) { throw "Native shell availability probe failed ($($shell.ExitCode))." }
+          Invoke-SharpiteSmoke dotnet $options
           $probe = ./eng/test-clipboard.ps1 -PublishAot | Select-Object -Last 1
           Invoke-SharpiteSmoke $probe @('--disposable-clipboard')
       - name: Exercise taskbar and Jump List actions under Native AOT
