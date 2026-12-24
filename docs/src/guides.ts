@@ -18,6 +18,7 @@ const groups = {
   'Build desktop apps': {
     bindings: 'C# and JavaScript',
     'desktop-api': 'Desktop APIs',
+    'desktop-plugins': 'Desktop plugins',
     activation: 'Activation and deep links',
     razor: 'Interactive Razor',
     'razor-interop': 'Razor Interop',

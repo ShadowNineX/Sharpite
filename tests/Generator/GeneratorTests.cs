@@ -410,7 +410,7 @@ public sealed partial class GeneratorTests
         throw new InvalidOperationException("Repository root not found.");
     }
 
-    private static async Task<(string Path, (int ExitCode, string Output) Result)> Generate(string source)
+    private static async Task<(string Path, (int ExitCode, string Output) Result)> Generate(string source, params string[] additionalReferences)
     {
         var path = Path.Combine(Root, "tests", "Generator", "obj", "fixture-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
@@ -420,7 +420,7 @@ public sealed partial class GeneratorTests
         await File.WriteAllLinesAsync(Path.Combine(path, "sources.txt"), [sourcePath]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Microsoft.Extensions.DependencyInjection.ServiceCollection).Assembly.Location)
-            .Append(typeof(JsFunctionAttribute).Assembly.Location).Distinct(StringComparer.OrdinalIgnoreCase);
+            .Append(typeof(JsFunctionAttribute).Assembly.Location).Concat(additionalReferences).Distinct(StringComparer.OrdinalIgnoreCase);
         await File.WriteAllLinesAsync(Path.Combine(path, "references.txt"), references);
         var configuration = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)).Parent!.Name;
         var generator = Path.Combine(Root, "src", "Sharpite.Generator", "bin", configuration, "net11.0", "Sharpite.Generator.dll");
