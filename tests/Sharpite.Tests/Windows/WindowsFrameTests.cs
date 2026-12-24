@@ -54,11 +54,21 @@ public sealed class WindowsFrameTests
             Assert.NotNull(second);
             Assert.False(first.ApplyTheme((TitleBarTheme)3));
 
-            Assert.Equal(1, WindowsHost.SetTray("Frame recovery", "", "Open\nQuit"));
-            uint restart = PInvoke.RegisterWindowMessage("TaskbarCreated");
-            Assert.NotEqual(0u, restart);
-            PInvoke.SendMessage((HWND)WindowsHost.Dispatcher, restart, default, default);
-            Assert.Equal(1, WindowsHost.SetTray("Updated", "", "Quit"));
+            int tray = WindowsHost.SetTray("Frame recovery", "", "Open\nQuit");
+            if (tray == 1)
+            {
+                uint restart = PInvoke.RegisterWindowMessage("TaskbarCreated");
+                Assert.NotEqual(0u, restart);
+                PInvoke.SendMessage((HWND)WindowsHost.Dispatcher, restart, default, default);
+                Assert.Equal(1, WindowsHost.SetTray("Updated", "", "Quit"));
+            }
+            else
+            {
+                Assert.Equal(0, tray);
+                Assert.True(PInvoke.FindWindow("Shell_TrayWnd", null).IsNull,
+                    "Tray registration failed despite an available taskbar.");
+                Console.WriteLine("No shell taskbar: verified tray fallback, continuing native frame checks.");
+            }
             Assert.Equal(1, WindowsHost.SetMenu(1, "First"));
             Assert.Equal(1, WindowsHost.SetMenu(1, "Second"));
             Assert.True(first.Control(WindowControl.Resizable, 0, 0));

@@ -20,7 +20,8 @@ internal static partial class MacUpdateNative
     private static partial int Rename(string original, string replacement, uint flags);
 
     [LibraryImport(CoreFoundation)]
-    private static unsafe partial nint CFURLCreateFromFileSystemRepresentation(nint allocator, byte* path, nint length, byte isDirectory);
+    // Native CoreFoundation ABI accepts a pinned UTF-8 byte buffer and explicit length.
+    private static unsafe partial nint CFURLCreateFromFileSystemRepresentation(nint allocator, byte* path, nint length, byte isDirectory); // sonda-ignore: cs/unsafe-code
 
     [LibraryImport(CoreFoundation)]
     private static partial void CFRelease(nint value);
@@ -58,7 +59,8 @@ internal static partial class MacUpdateNative
         RequireSuccess(CheckCode(code, Validation, requirement), "verify the bundle against the installed app's signing requirement");
     }
 
-    private static unsafe CfHandle OpenCode(string bundle)
+    // The UTF-8 buffer is pinned until the native URL constructor returns.
+    private static unsafe CfHandle OpenCode(string bundle) // sonda-ignore: cs/unsafe-code
     {
         var path = Encoding.UTF8.GetBytes(bundle);
         fixed (byte* bytes = path)

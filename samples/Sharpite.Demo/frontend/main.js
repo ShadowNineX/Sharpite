@@ -69,10 +69,11 @@ async function checkRoundTrip() {
   const chunks = [];
   for await (const chunk of demoService.readChunks()) chunks.push(chunk);
   if (chunks.join(",") !== "chunk,complete") throw new Error("Stream chunks were missing or out of order");
-  for await (const chunk of demoService.readChunks(null)) {
-    if (chunk !== null) throw new Error("Stream did not preserve the null argument");
-    break;
-  }
+  const nullStream = demoService.readChunks(null);
+  try {
+    const first = await nullStream.next();
+    if (first.done || first.value !== null) throw new Error("Stream did not preserve the null argument");
+  } finally { await nullStream.return(); }
   const failingStream = demoService.readChunks("fail");
   if ((await failingStream.next()).value !== "fail") throw new Error("Missing initial stream chunk");
   try {

@@ -23,11 +23,13 @@ internal static class UpdateReadiness
         if (OperatingSystem.IsWindows())
             return Guid.TryParseExact(handoff, "N", out _) ? "sharpite-win-" + handoff : null;
         if (OperatingSystem.IsMacOS())
-            return Guid.TryParseExact(handoff, "N", out _) ? "/tmp/sharpite-up-" + handoff : null;
+            // Random GUID socket name; server/client enforce CurrentUserOnly, not an ordinary temporary file.
+            return Guid.TryParseExact(handoff, "N", out _) ? "/tmp/sharpite-up-" + handoff : null; // sonda-ignore: cs/public-tmp
         if (handoff.StartsWith(ShortAppImageHandoff, StringComparison.Ordinal))
         {
             var id = handoff[ShortAppImageHandoff.Length..];
-            return Guid.TryParseExact(id, "N", out _) ? "/tmp/sharpite-image-" + id : null;
+            // Random GUID socket name; server/client enforce CurrentUserOnly, not an ordinary temporary file.
+            return Guid.TryParseExact(id, "N", out _) ? "/tmp/sharpite-image-" + id : null; // sonda-ignore: cs/public-tmp
         }
         return Guid.TryParseExact(handoff, "N", out _) ? AppImagePipePrefix + handoff : null;
     }

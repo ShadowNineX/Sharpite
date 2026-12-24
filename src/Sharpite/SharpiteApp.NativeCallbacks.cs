@@ -5,7 +5,8 @@ using System.Text;
 namespace Sharpite;
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct NativeAssetStream
+// Sequential native ABI record for bounded asset stream function pointers.
+internal unsafe struct NativeAssetStream // sonda-ignore: cs/unsafe-code
 {
     internal nint Context;
     internal long Length;

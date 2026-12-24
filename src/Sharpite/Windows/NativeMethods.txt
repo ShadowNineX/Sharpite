@@ -51,6 +51,7 @@ FOLDERID_Downloads
 FileOpenDialog
 FileSaveDialog
 FillRect
+FindWindow
 FlashWindowEx
 GetAncestor
 GetAsyncKeyState

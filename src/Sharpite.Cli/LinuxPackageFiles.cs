@@ -13,7 +13,7 @@ internal sealed record LinuxApplicationFiles(string Package, string Name, string
     internal void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Executable);
-        if (!Regex.IsMatch(Executable, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+        if (!Regex.IsMatch(Executable, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use the published apphost filename for executable.");
         LinuxPackageFiles.ValidateLine(Name, "name");
         if (Schemes?.Any(scheme => scheme is null || !Uri.CheckSchemeName(scheme)) == true)
@@ -27,8 +27,10 @@ internal sealed record LinuxApplicationFiles(string Package, string Name, string
 internal static class LinuxPackageFiles
 {
     private const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite |
-        UnixFileMode.GroupRead | UnixFileMode.OtherRead;
-    private const UnixFileMode ExecuteMode = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        // Installed public package assets use 0644; only the owner can write.
+        UnixFileMode.GroupRead | UnixFileMode.OtherRead; // sonda-ignore: cs/world-permissions
+    // Installed executable bits are intentional for public package binaries.
+    private const UnixFileMode ExecuteMode = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute; // sonda-ignore: cs/world-permissions
 
     internal static void ValidateLine(string value, string field)
     {
@@ -98,7 +100,8 @@ internal static class LinuxPackageFiles
         WriteMetadata(Path.Combine(applications, application.Package + ".desktop"), desktop);
         if (application.FileAssociations is { Length: > 0 } fileTypes)
         {
-            XNamespace mime = "http://www.freedesktop.org/standards/shared-mime-info";
+            // XML namespace identifier, not a network request.
+            XNamespace mime = "http://www.freedesktop.org/standards/shared-mime-info"; // sonda-ignore: cs/cleartext-url
             var types = new XDocument(new XElement(mime + "mime-info", fileTypes.Select(item =>
                 new XElement(mime + "mime-type", new XAttribute("type", item.MimeType),
                     new XElement(mime + "comment", item.Name),

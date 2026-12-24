@@ -129,7 +129,8 @@ export async function spawnCommand(name: string, options: ShellOptions | undefin
       finally { --pending; }
     },
     closeInput() {
-      return close ??= queue('desktop:shell.closeInput').catch(error => { close = undefined; throw error; });
+      close ??= queue('desktop:shell.closeInput').catch(error => { close = undefined; throw error; });
+      return close;
     },
     kill: () => call('desktop:shell.kill')
   });

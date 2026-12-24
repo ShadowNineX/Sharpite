@@ -127,16 +127,17 @@ internal sealed class PacmanBundle(ProcessRunner processes)
             throw new InvalidDataException($"Expected a regular package metadata file at '{source}'.");
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         File.Copy(source, output);
-        File.SetUnixFileMode(output, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        // Public distributable archive uses 0644; only the owner can write.
+        File.SetUnixFileMode(output, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead); // sonda-ignore: cs/world-permissions
     }
 
     private static void Validate(Manifest manifest, string packageName)
     {
         const string namePattern = @"\A[a-z0-9][a-z0-9@._+-]*\z";
-        if (!Regex.IsMatch(manifest.Package, namePattern) || !Regex.IsMatch(packageName, namePattern))
+        if (!Regex.IsMatch(manifest.Package, namePattern, RegexOptions.NonBacktracking) || !Regex.IsMatch(packageName, namePattern, RegexOptions.NonBacktracking))
             throw new ArgumentException("Use lowercase Arch package names without spaces or path separators.");
-        if (!Regex.IsMatch(manifest.Version, @"\A[0-9A-Za-z][0-9A-Za-z.+_]*\z") ||
-            !Regex.IsMatch(manifest.Release, @"\A[1-9][0-9]*(?:\.[0-9]+)?\z"))
+        if (!Regex.IsMatch(manifest.Version, @"\A[0-9A-Za-z][0-9A-Za-z.+_]*\z", RegexOptions.NonBacktracking) ||
+            !Regex.IsMatch(manifest.Release, @"\A[1-9][0-9]*(?:\.[0-9]+)?\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use an Arch version without hyphens and a positive release number.");
         if (manifest.Epoch is < 0) throw new ArgumentOutOfRangeException(nameof(manifest.Epoch));
         LinuxPackageFiles.ValidateLine(manifest.License, "license");

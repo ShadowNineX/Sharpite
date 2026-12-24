@@ -19,7 +19,7 @@ internal sealed record FileAssociation(string Name, string MimeType, string[] Ex
                 extension is null || !AssociationExtension.IsValid(extension) || !extensions.Add(extension)))
                 throw new ArgumentException("Use one or more unique file extensions without a leading dot or wildcard.");
             if (association.TypeIdentifier is { } identifier &&
-                !Regex.IsMatch(identifier, @"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"))
+                !Regex.IsMatch(identifier, @"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z", RegexOptions.NonBacktracking))
                 throw new ArgumentException("Use a reverse-DNS file association typeIdentifier.");
             if (association.Role is not ("Viewer" or "Editor"))
                 throw new ArgumentException("Use Viewer or Editor for the file association role.");
@@ -27,7 +27,7 @@ internal sealed record FileAssociation(string Name, string MimeType, string[] Ex
     }
 
     internal static bool IsMimeType(string value) =>
-        Regex.IsMatch(value, @"\A[a-zA-Z0-9][a-zA-Z0-9.+_-]*/[a-zA-Z0-9][a-zA-Z0-9.+_-]*\z");
+        Regex.IsMatch(value, @"\A[a-zA-Z0-9][a-zA-Z0-9.+_-]*/[a-zA-Z0-9][a-zA-Z0-9.+_-]*\z", RegexOptions.NonBacktracking);
 
     internal string GetTypeIdentifier(string bundleIdentifier) =>
         TypeIdentifier ?? $"{bundleIdentifier}.{Extensions[0].ToLowerInvariant()}";

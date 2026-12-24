@@ -6,7 +6,8 @@ using Windows.Win32.System.Ole;
 
 namespace Sharpite;
 
-internal static unsafe partial class WindowsClipboard
+// Win32 clipboard memory is size checked, locked and unlocked around bounded reads.
+internal static unsafe partial class WindowsClipboard // sonda-ignore: cs/unsafe-code
 {
     private const uint Dib = (uint)CLIPBOARD_FORMAT.CF_DIB;
     private const uint DibV5 = (uint)CLIPBOARD_FORMAT.CF_DIBV5;

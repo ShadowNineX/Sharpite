@@ -1,4 +1,5 @@
-public interface IGreeter
+// Template uses global types to avoid unsanitized project names becoming namespaces.
+public interface IGreeter // sonda-ignore: cs/type-outside-namespace
 {
     string Greet(string name);
 }

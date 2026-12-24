@@ -13,7 +13,8 @@ internal sealed class AppImageBundle(ProcessRunner processes)
     private const string WebKit = "webkit2gtk-4.1";
     private const string WebKitLibrary = "libwebkit2gtk-4.1.so.0";
     private const UnixFileMode Executable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-        UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        // Public executable package output is 0755, not writable by other users.
+        UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute; // sonda-ignore: cs/world-permissions
 
     private sealed record Manifest(string Package, string Version, string Name, string Executable, string Icon,
         string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null,
@@ -25,9 +26,9 @@ internal sealed class AppImageBundle(ProcessRunner processes)
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("AppImage packaging requires Linux.");
         var manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(manifestPath), BundleFiles.ManifestJson)
             ?? throw new InvalidDataException("Expected an AppImage manifest object.");
-        if (!Regex.IsMatch(manifest.Package, @"\A[a-z0-9][a-z0-9._-]*\z"))
+        if (!Regex.IsMatch(manifest.Package, @"\A[a-z0-9][a-z0-9._-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a package ID with lowercase letters, digits, dots, underscores or hyphens.");
-        if (!Regex.IsMatch(manifest.Version, @"\A[0-9][A-Za-z0-9.+~-]*\z"))
+        if (!Regex.IsMatch(manifest.Version, @"\A[0-9][A-Za-z0-9.+~-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a version beginning with a digit without spaces or path separators.");
         ArgumentException.ThrowIfNullOrWhiteSpace(manifest.Icon);
         var application = new LinuxApplicationFiles(manifest.Package, manifest.Name, manifest.Executable,

@@ -15,6 +15,8 @@ pwsh ./eng/test-chromium.ps1
 
 For fast checks after the first build, run `dotnet test --solution Sharpite.slnx --no-build`, `bun run --cwd web check` and `bun run --cwd web test`. A generated project should also pass a clean [package installation](../src/content/getting-started/nuget.md) outside the checkout.
 
+The managed desktop tests copy the already-built, matching host native adapter from `artifacts/native/<rid>/`. Build the adapter first; filesystem tests require its native file operations even without a graphical session. Windows tray tests verify successful registration and recovery when the shell accepts an icon. If registration fails and the Windows taskbar is absent, they assert the unavailable fallback and continue the other frame checks. This is not qualification of interactive tray recovery; retain that check on a desktop with a taskbar.
+
 Run `bun run --cwd docs build` to check links, search entries, README images and package pins against `Directory.Build.props`. The package tests compile the [Razor counter](../src/content/frontend/razor.md) and [round trip](../src/content/frontend/bindings.md) directly from their Markdown code blocks. If a section moves, update [the snippet checks](../../eng/test-doc-examples.ps1) too.
 
 ## Desktop package qualification

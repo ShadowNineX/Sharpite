@@ -177,7 +177,8 @@ internal sealed class ChromiumHost : IDisposable
         }
         // The helper distinguishes a buffered response (-1) from a stream
         // whose length is unknown (-2).
-        long length = asset.Body is null ? -1 : asset.Body.Length < 0 ? -2 : asset.Body.Length;
+        // AssetBody.Length is signed and negative means unknown stream length.
+        long length = asset.Body is null ? -1 : asset.Body.Length < 0 ? -2 : asset.Body.Length; // sonda-ignore: cs/collection-size-sign
         Send(command, id, ticket,
             FormattableString.Invariant($"{asset.Status}\n{asset.Mime}\n{length}\n{asset.Headers}"), asset.Bytes);
     }
@@ -192,7 +193,8 @@ internal sealed class ChromiumHost : IDisposable
             !int.TryParse(metadata[(separator + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int size) ||
             size is <= 0 or > AssetBody.MaxChunk ||
             !assetBodies.TryGetValue(key, out var asset) || asset.Reading ||
-            asset.Body.Length >= 0 && (offset >= asset.Body.Length || size > asset.Body.Length - offset))
+            // AssetBody.Length is signed; only validate offsets against known nonnegative length.
+            asset.Body.Length >= 0 && (offset >= asset.Body.Length || size > asset.Body.Length - offset)) // sonda-ignore: cs/collection-size-sign
         {
             Send(BrowserCommand.AssetBodyRead, id, ticket, "error");
             return;

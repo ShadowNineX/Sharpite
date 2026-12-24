@@ -77,7 +77,8 @@ internal static class WindowsShortcuts
         }
     }
 
-    private static unsafe bool StartTimer() => PInvoke.SetTimer((HWND)dispatcher, ReleaseTimer, 16, null) != 0;
+    // Win32 timer ABI takes a null callback pointer for message-based dispatch.
+    private static unsafe bool StartTimer() => PInvoke.SetTimer((HWND)dispatcher, ReleaseTimer, 16, null) != 0; // sonda-ignore: cs/unsafe-code
 
     internal static int KeyCode(string key)
     {

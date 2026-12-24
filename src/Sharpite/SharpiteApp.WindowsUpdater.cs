@@ -81,7 +81,8 @@ public sealed partial class SharpiteApp
         Assembly.GetEntryAssembly()?.GetManifestResourceInfo(WindowsInstallerUpdate.ResourceName) is not null;
 
     [SupportedOSPlatform("windows10.0")]
-    private static unsafe bool IsUnpackaged()
+    // Win32 package identity query uses a stack-local uint length pointer.
+    private static unsafe bool IsUnpackaged() // sonda-ignore: cs/unsafe-code
     {
         uint length = 0;
         return (uint)PInvoke.GetCurrentPackageFullName(&length, default) == 15700; // APPMODEL_ERROR_NO_PACKAGE

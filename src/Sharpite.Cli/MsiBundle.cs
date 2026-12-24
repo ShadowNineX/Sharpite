@@ -8,7 +8,8 @@ namespace Sharpite.Cli;
 /// <summary>Builds a Windows Installer package from a staged application using WiX.</summary>
 internal sealed class MsiBundle(ProcessRunner processes)
 {
-    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs";
+    // WiX schema namespace identifier, not network access.
+    private static readonly XNamespace Wix = "http://wixtoolset.org/schemas/v4/wxs"; // sonda-ignore: cs/cleartext-url
     private const string InstallFolder = "INSTALLFOLDER";
     private const string ExecutableFile = "ApplicationExecutable";
     private const string ProductIcon = "ProductIcon.ico";

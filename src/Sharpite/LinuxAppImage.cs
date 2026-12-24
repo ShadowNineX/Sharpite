@@ -9,7 +9,8 @@ namespace Sharpite;
 [SupportedOSPlatform("linux")]
 internal sealed record LinuxAppImage(string Path, string Directory, string Target, LinuxFileStatus File, LinuxFileStatus Parent)
 {
-    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+    // Mask rejects group/other writable paths, not a permission grant.
+    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite; // sonda-ignore: cs/world-permissions
     private const UnixFileMode Privileged = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
 
     internal static LinuxAppImage? Capture(string path, string directory)

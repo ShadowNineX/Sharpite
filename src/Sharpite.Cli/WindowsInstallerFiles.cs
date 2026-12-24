@@ -215,11 +215,11 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
 
     private static void Validate(WindowsInstallManifest application)
     {
-        if (!Regex.IsMatch(application.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]{1,79}\z") || !IsWindowsLeaf(application.Id))
+        if (!Regex.IsMatch(application.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]{1,79}\z", RegexOptions.NonBacktracking) || !IsWindowsLeaf(application.Id))
             throw new ArgumentException("Use a stable Windows installer ID with 2 to 80 letters, digits, dots, underscores or hyphens.");
         ValidateDisplay(application.Name, "name");
         ValidateDisplay(application.Publisher, "publisher");
-        if (!Regex.IsMatch(application.Version, @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z") ||
+        if (!Regex.IsMatch(application.Version, @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z", RegexOptions.NonBacktracking) ||
             !Version.TryParse(application.Version, out var version) ||
             version.Major > 255 || version.Minor > 255 || version.Build > 65535)
             throw new ArgumentException("Use a three-part Windows package version from 0.0.0 through 255.255.65535.");

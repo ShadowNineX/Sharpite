@@ -62,9 +62,9 @@ internal sealed class DebianBundle(ProcessRunner processes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(manifest.Package);
         ArgumentException.ThrowIfNullOrWhiteSpace(manifest.Version);
-        if (!Regex.IsMatch(manifest.Package, @"\A[a-z0-9][a-z0-9+.-]+\z"))
+        if (!Regex.IsMatch(manifest.Package, @"\A[a-z0-9][a-z0-9+.-]+\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a Debian package name with at least two lowercase letters, digits, plus signs, dots or hyphens.");
-        if (!Regex.IsMatch(manifest.Version, @"\A(?:[0-9]+:)?[0-9][a-zA-Z0-9.+~-]*\z"))
+        if (!Regex.IsMatch(manifest.Version, @"\A(?:[0-9]+:)?[0-9][a-zA-Z0-9.+~-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a Debian version starting with a digit, with an optional numeric epoch.");
         LinuxPackageFiles.ValidateLine(manifest.Maintainer, "maintainer");
         if (manifest.Description is not null) LinuxPackageFiles.ValidateLine(manifest.Description, "description");

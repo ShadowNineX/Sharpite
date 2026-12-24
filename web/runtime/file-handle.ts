@@ -46,11 +46,12 @@ export async function openFileHandle(stream: AsyncIterableIterator<unknown, void
         await enqueue('handleTruncate', [length]);
       },
       close() {
-        return closing ??= tail.then(async () => {
+        closing ??= tail.then(async () => {
           try {
             if (!(await stream.next()).done) throw new Error('invalid_file_handle');
           } finally { await stream.return?.(); }
         });
+        return closing;
       },
     });
   } catch (error) {

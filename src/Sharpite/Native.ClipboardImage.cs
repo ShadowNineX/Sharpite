@@ -2,7 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace Sharpite;
 
-internal static unsafe partial class Native
+// Native clipboard ABI uses unmanaged callbacks and validates dimensions/length before copying.
+internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     [LibraryImport(Library)]
     private static partial void sp_clipboard_read_image(nint context, delegate* unmanaged<nint, int, int, int, byte*, int, void> reply);

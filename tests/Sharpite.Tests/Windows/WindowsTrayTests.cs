@@ -25,7 +25,16 @@ public sealed class WindowsTrayTests
             using var tray = new WindowsTray((nint)window, 0);
             Assert.False(tray.Set("Test tray", missing));
             Assert.Null(tray.Restore());
-            Assert.True(tray.Set("Test tray", icon));
+            if (!tray.Set("Test tray", icon))
+            {
+                // Hosted Windows sessions need not run an Explorer taskbar. Exercise the
+                // unavailable path without skipping the assertions on interactive desktops.
+                Assert.True(PInvoke.FindWindow("Shell_TrayWnd", null).IsNull,
+                    "Tray registration failed despite an available taskbar.");
+                Assert.Null(tray.Restore());
+                Console.WriteLine("No shell taskbar: tray fallback verified; interactive recovery still requires a desktop.");
+                return;
+            }
             Assert.True(tray.Restore());
             Assert.False(tray.Set("Test tray", missing));
             Assert.True(tray.Restore());

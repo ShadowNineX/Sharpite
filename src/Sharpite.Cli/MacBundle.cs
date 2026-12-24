@@ -10,7 +10,8 @@ namespace Sharpite.Cli;
 /// <summary>Assembles macOS application bundles and wraps completed bundles in a disk image.</summary>
 internal sealed class MacBundle(ProcessRunner processes)
 {
-    private const UnixFileMode Executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+    // Executable permission mask for installed application binaries.
+    private const UnixFileMode Executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute; // sonda-ignore: cs/world-permissions
     private const UnixFileMode SpecialModes = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit;
     private sealed record Manifest(string Identifier, string Name, string Executable, string Version,
         string? BuildVersion = null, string? MinimumSystemVersion = null, string? Icon = null,
@@ -155,7 +156,8 @@ internal sealed class MacBundle(ProcessRunner processes)
         }
         if (manifest.InfoPlist is { } extra) AddProperties(properties, Path.GetFullPath(extra, config));
         return new(new XDeclaration("1.0", "UTF-8", null),
-            new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null),
+            // Required Apple plist DOCTYPE identifier; emitting XML does not retrieve the DTD.
+            new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null), // sonda-ignore: cs/cleartext-url
             new XElement("plist", new XAttribute("version", "1.0"), properties));
     }
 
@@ -189,16 +191,16 @@ internal sealed class MacBundle(ProcessRunner processes)
     private static void Validate(Manifest manifest)
     {
         ValidateName(manifest.Name, "app name");
-        if (!Regex.IsMatch(manifest.Identifier, @"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"))
+        if (!Regex.IsMatch(manifest.Identifier, @"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a reverse-DNS bundle identifier such as org.example.app.");
         FileAssociation.ValidateAll(manifest.FileAssociations);
         if (manifest.FileAssociations is { } fileTypes &&
             fileTypes.Select(item => item.GetTypeIdentifier(manifest.Identifier)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fileTypes.Length)
             throw new ArgumentException("Use a unique macOS type identifier for each file association.");
-        if (!Regex.IsMatch(manifest.Executable, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+        if (!Regex.IsMatch(manifest.Executable, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use the published apphost filename for executable.");
-        if (!Regex.IsMatch(manifest.Version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z") ||
-            manifest.BuildVersion is { } build && !Regex.IsMatch(build, @"\A[0-9]+(?:\.[0-9]+){0,2}\z"))
+        if (!Regex.IsMatch(manifest.Version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z", RegexOptions.NonBacktracking) ||
+            manifest.BuildVersion is { } build && !Regex.IsMatch(build, @"\A[0-9]+(?:\.[0-9]+){0,2}\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a three-part numeric version and an optional numeric buildVersion of up to three parts.");
         if (manifest.MinimumSystemVersion is { } minimum &&
             (!Version.TryParse(minimum, out var version) || version.Revision >= 0))

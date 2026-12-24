@@ -76,10 +76,10 @@ internal sealed class RpmBundle(ProcessRunner processes)
 
     private static void Validate(Manifest manifest)
     {
-        if (!Regex.IsMatch(manifest.Package, @"\A[A-Za-z0-9][A-Za-z0-9+._-]*\z"))
+        if (!Regex.IsMatch(manifest.Package, @"\A[A-Za-z0-9][A-Za-z0-9+._-]*\z", RegexOptions.NonBacktracking))
             throw new ArgumentException("Use an RPM package name with letters, digits, plus signs, dots, underscores or hyphens.");
         const string versionField = @"\A[0-9][a-zA-Z0-9.+_~^]*\z";
-        if (!Regex.IsMatch(manifest.Version, versionField) || !Regex.IsMatch(manifest.Release, versionField))
+        if (!Regex.IsMatch(manifest.Version, versionField, RegexOptions.NonBacktracking) || !Regex.IsMatch(manifest.Release, versionField, RegexOptions.NonBacktracking))
             throw new ArgumentException("Use a separate RPM version and release starting with a digit. Use epoch for a version epoch.");
         if (manifest.Epoch is < 0) throw new ArgumentOutOfRangeException(nameof(manifest.Epoch));
         LinuxPackageFiles.ValidateLine(manifest.License, "license");

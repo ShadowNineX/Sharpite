@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <_TestNativeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_TestNativeRid>
+    <_TestNativeRid Condition="'$(_TestNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TestNativeRid>
+    <_TestNativeDirectory>$(MSBuildThisFileDirectory)../../artifacts/native/$(_TestNativeRid)</_TestNativeDirectory>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
@@ -10,5 +13,8 @@
     <Compile Include="../../samples/Sharpite.RazorDemo/backend/CounterSmoke.cs" Link="RazorDemo/CounterSmoke.cs" />
     <ProjectReference Include="../../src/Sharpite/Sharpite.csproj" />
     <ProjectReference Include="../../src/Sharpite.Razor/Sharpite.Razor.csproj" />
+    <!-- Managed filesystem tests call the same native adapter as the desktop samples. -->
+    <None Include="$(_TestNativeDirectory)/*sharpite_native.dll;$(_TestNativeDirectory)/*sharpite_native.so;$(_TestNativeDirectory)/*sharpite_native.dylib"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

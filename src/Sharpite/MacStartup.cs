@@ -13,7 +13,8 @@ internal static partial class MacStartup
     private const int MaxEntrySize = 64 * 1024;
     private const int MaxBundleInfoSize = 1024 * 1024;
     private const FileAttributes SpecialFile = FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint;
-    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+    // Mask rejects group/other writable paths.
+    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite; // sonda-ignore: cs/world-permissions
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     [SupportedOSPlatform("macos")]
@@ -109,7 +110,8 @@ internal static partial class MacStartup
                 !IsRegularFile(target))
                 throw new PlatformNotSupportedException(message);
             if (installed && OperatingSystem.IsMacOS() &&
-                (File.GetUnixFileMode(target) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+                // Checks existing executable bits, grants none.
+                (File.GetUnixFileMode(target) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) // sonda-ignore: cs/world-permissions
                 throw new PlatformNotSupportedException(message);
             var manifest = Path.Combine(contents.FullName, "Info.plist");
             if (!IsRegularFile(manifest)) throw new PlatformNotSupportedException(message);
@@ -142,7 +144,8 @@ internal static partial class MacStartup
 
     private static bool IsTransient(string target)
     {
-        string[] prefixes = ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/var/folders/",
+        // Rejects transient application locations, does not create files.
+        string[] prefixes = ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/var/folders/", // sonda-ignore: cs/public-tmp
             "/private/var/folders/", "/Volumes/"];
         var temporary = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
         return prefixes.Any(prefix => target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
@@ -187,7 +190,8 @@ internal static partial class MacStartup
         // The comment is ignored by launchd. It detects edits before Sharpite updates an older argument list.
         var digest = Convert.ToHexString(SHA256.HashData(fingerprint.ToArray()));
         var document = new XDocument(new XDeclaration("1.0", "UTF-8", null),
-            new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null),
+            // Required Apple plist DOCTYPE identifier; emitting XML does not retrieve the DTD.
+            new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null), // sonda-ignore: cs/cleartext-url
             new XComment(" Sharpite startup arguments " + digest + " "),
             new XElement("plist", new XAttribute("version", "1.0"),
                 new XElement("dict", new XElement("key", "Label"), new XElement("string", label),

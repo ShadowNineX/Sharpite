@@ -107,9 +107,10 @@ export async function connectThroughHost(url: string | URL, options: WebSocketOp
         if (finished) return Promise.resolve();
         if (!Number.isInteger(code) || (code !== 1000 && (code < 3000 || code > 4999)) ||
           new TextEncoder().encode(reason).byteLength > 123) return Promise.reject(new TypeError('Invalid WebSocket close code or reason.'));
-        return closing ??= write('close', [code, reason]).then(() => {
+        closing ??= write('close', [code, reason]).then(() => {
           if (!finished) closeTimer = setTimeout(finish, 5500);
         }, error => { finish(); throw error; });
+        return closing;
       },
       abort: finish,
     });

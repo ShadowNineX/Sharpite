@@ -9,7 +9,8 @@ internal static class MacUpdateArchive
     private const int MaximumEntries = 100_000;
     private const long MaximumExpandedBytes = 16L * 1024 * 1024 * 1024;
     private const UnixFileMode UnsafeModes = UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit |
-        UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+        // Unsafe mode mask removes writable bits from extracted files.
+        UnixFileMode.GroupWrite | UnixFileMode.OtherWrite; // sonda-ignore: cs/world-permissions
 
     internal static async Task<string> ExtractAsync(Stream input, string staging, CancellationToken token)
     {
@@ -33,7 +34,8 @@ internal static class MacUpdateArchive
                 throw new InvalidDataException("The update archive contains more than one .app bundle.");
             if (!entries.Add(name.Normalize(NormalizationForm.FormC)) || entries.Count > MaximumEntries)
                 throw new InvalidDataException("The update archive has duplicate entries or too many paths.");
-            if (entry.Length < 0 || entry.Length > MaximumExpandedBytes - expanded)
+            // TarEntry.Length is a signed long, defensively reject a negative archive size.
+            if (entry.Length < 0 || entry.Length > MaximumExpandedBytes - expanded) // sonda-ignore: cs/collection-size-sign
                 throw new InvalidDataException("The expanded update archive exceeds 16 GiB.");
             expanded += entry.Length;
 

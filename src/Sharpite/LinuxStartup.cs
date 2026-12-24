@@ -12,7 +12,8 @@ internal static partial class LinuxStartup
     private const string Header = "[Desktop Entry]\nType=Application\nName=";
     private const string DigestKey = "X-Sharpite-EntryDigest-v1=";
     private const int MaxEntrySize = 64 * 1024;
-    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
+    // Mask rejects group/other writable startup entries.
+    private const UnixFileMode OtherWriters = UnixFileMode.GroupWrite | UnixFileMode.OtherWrite; // sonda-ignore: cs/world-permissions
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     [SupportedOSPlatform("linux")]
@@ -54,23 +55,30 @@ internal static partial class LinuxStartup
             // Hold the directory lock across ownership checks and mutations. An open directory handle
             // keeps all relative paths bound to that directory if it is renamed during an operation.
             Lock(directoryHandle);
-            var path = $"/proc/self/fd/{directoryHandle.DangerousGetHandle().ToInt64()}/Sharpite-{key}.desktop";
-            var previous = ReadOwnedExec(path, target, suffix, out var status);
-            if (mode == 0 && previous is not null)
+            bool retained = false;
+            try
             {
-                EnsureUnchanged(path, status);
-                File.Delete(path);
-                return false;
+                directoryHandle.DangerousAddRef(ref retained);
+                // The explicit reference remains held until every relative-path operation completes.
+                var path = $"/proc/self/fd/{directoryHandle.DangerousGetHandle().ToInt64()}/Sharpite-{key}.desktop"; // sonda-ignore: cs/dangerous-get-handle
+                var previous = ReadOwnedExec(path, target, suffix, out var status);
+                if (mode == 0 && previous is not null)
+                {
+                    EnsureUnchanged(path, status);
+                    File.Delete(path);
+                    return false;
+                }
+                if (command is null) return previous is not null;
+
+                if (string.Equals(previous, command, StringComparison.Ordinal)) return true;
+
+                var display = string.IsNullOrWhiteSpace(name) ? appId : name;
+                var entry = $"{Header}{EscapeValue(display)}\nExec={command}{suffix}";
+                if (arguments.Count != 0) entry += $"{DigestKey}{Digest(entry)}\n";
+                Publish(path, entry, previous is null ? null : status);
+                return true;
             }
-            if (command is null) return previous is not null;
-
-            if (string.Equals(previous, command, StringComparison.Ordinal)) return true;
-
-            var display = string.IsNullOrWhiteSpace(name) ? appId : name;
-            var entry = $"{Header}{EscapeValue(display)}\nExec={command}{suffix}";
-            if (arguments.Count != 0) entry += $"{DigestKey}{Digest(entry)}\n";
-            Publish(path, entry, previous is null ? null : status);
-            return true;
+            finally { if (retained) directoryHandle.DangerousRelease(); }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
@@ -149,11 +157,14 @@ internal static partial class LinuxStartup
         var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
         if (name.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
             name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-            target.StartsWith("/tmp/", StringComparison.Ordinal) || target.StartsWith("/var/tmp/", StringComparison.Ordinal) ||
-            target.StartsWith("/run/", StringComparison.Ordinal) || target.StartsWith("/dev/shm/", StringComparison.Ordinal) ||
+            // Rejects transient executable paths; creates no temporary file.
+            target.StartsWith("/tmp/", StringComparison.Ordinal) || target.StartsWith("/var/tmp/", StringComparison.Ordinal) || // sonda-ignore: cs/public-tmp
+            // Rejects transient executable paths; creates no temporary file.
+            target.StartsWith("/run/", StringComparison.Ordinal) || target.StartsWith("/dev/shm/", StringComparison.Ordinal) || // sonda-ignore: cs/public-tmp
             (temp != "/" && target.StartsWith(temp + '/', StringComparison.Ordinal)) ||
             !LinuxFiles.TryRead(target, out var file) || !file.IsRegular ||
-            (file.Permissions & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+            // Tests execute bits of an existing file without changing permissions.
+            (file.Permissions & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) // sonda-ignore: cs/world-permissions
             throw new PlatformNotSupportedException("Startup requires a stable executable Linux apphost or AppImage.");
         return target;
     }
