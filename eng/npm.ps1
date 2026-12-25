@@ -35,7 +35,7 @@ function Assert-NpmArchives($Directory, $Version, $Commit) {
         }
         $entries = @(tar -tf $file)
         $required = @('LICENSE', 'README.md', 'dist/index.js', 'dist/index.d.ts')
-        if ($plugin -eq 'vite') { $required += 'dist/dev.js' }
+        if ($plugin -eq 'vite') { $required += 'dist/dev.js', 'dist/testing.js', 'dist/testing.d.ts' }
         else { $required += 'dist/vite.js', 'dist/interop.js', 'adapters/react.ts', 'adapters/vue.ts', 'adapters/svelte.ts' }
         foreach ($path in $required) {
             if ("package/$path" -cnotin $entries) { throw "Missing $path in $file." }

@@ -175,6 +175,39 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
         try {
             $localVersion = (bun sharpite --version | Select-Object -Last 1) -split '\+' | Select-Object -First 1
             if ($localVersion -cne $Version) { throw "Expected Sharpite.Cli $Version, got $localVersion." }
+            if ($frontend -eq 'vite') {
+                bun sharpite bindings -o "$project/frontend/test/generated"
+                Set-Content "$project/frontend/test/mock.mjs" @'
+import assert from 'node:assert/strict';
+import { mockSharpite } from '@sharpite/vite/testing';
+import { greet, desktop } from './generated/bindings.js';
+
+const host = mockSharpite({
+  invoke({ name, args }) {
+    if (name === 'greet') return 'Hello, ' + args[0];
+    if (name === 'desktop:windows.list') return ['main', 'preview'];
+    if (name === 'desktop:fs.assetUrl' && args[0] === 'photos' && args[1] === 'cat.png')
+      return 'sharpite-asset://localhost/' + 'a'.repeat(32);
+    throw new Error('forbidden');
+  }
+});
+try {
+  assert.equal(await greet('Ada'), 'Hello, Ada');
+  assert.deepEqual(await desktop.windows.list(), ['main', 'preview']);
+  assert.equal(await desktop.fs.assetUrl('photos', 'cat.png'), 'sharpite-asset://localhost/' + 'a'.repeat(32));
+  await assert.rejects(desktop.fs.assetUrl('private', 'cat.png'), /forbidden/);
+  const themes = [];
+  const off = desktop.theme.onChanged(theme => themes.push(theme));
+  host.emit('desktop:theme.changed', 'dark');
+  off();
+  host.emit('desktop:theme.changed', 'light');
+  assert.deepEqual(themes, ['dark']);
+} finally { host.dispose(); }
+assert.equal('__sharpite' in globalThis, false);
+console.log('PASS: installed frontend mock and generated service, window, file and event bindings');
+'@
+                node ../test/mock.mjs
+            }
             if ($frontend -eq 'vue') {
                 $checks = bun sharpite doctor | Out-String
                 if ($checks -notmatch 'Examplevue.csproj frontend: Vite') { throw "Local CLI missed the Vue project. $checks" }
@@ -219,7 +252,8 @@ foreach ($frontend in @('html', 'razor') + $viteFrontends) {
     }
     if ($frontend -eq 'html') {
         # Set the property before the package targets import, just as an app would.
-        Copy-Item "$root/src/Sharpite.Build/sharpite.ico" "$project/custom.ico"
+        & $cli icons "$root/src/Sharpite.Build/sharpite.png" --output "$test/generated-icons"
+        Copy-Item "$test/generated-icons/icon.ico" "$project/custom.ico"
         Set-Content "$project/Directory.Build.props" '<Project><PropertyGroup><ApplicationIcon>custom.ico</ApplicationIcon></PropertyGroup></Project>'
         $override = dotnet msbuild $project -getProperty:ApplicationIcon -nologo
         if ($override -ne 'custom.ico') {

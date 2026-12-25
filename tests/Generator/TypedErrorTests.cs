@@ -114,6 +114,9 @@ public sealed partial class GeneratorTests
             await assert.rejects(() => client.inspect(input), error => error === failure);
             failure = unknownError;
             await assert.rejects(() => client.inspect(input), error => error === unknownError);
+            const pending = client.inspect(input);
+            delete globalThis.__sharpite;
+            await assert.rejects(pending, error => error === unknownError);
             """, token);
         foreach (var client in new[] { "./bindings.js", "./typed client/bindings.ts" })
         {

@@ -23,4 +23,26 @@ export default defineConfig({ plugins: [sharpite()] });
 
 Start the app with `dotnet run` from the project directory so Sharpite can generate the bindings and start Vite.
 
+For frontend tests, run `bun sharpite bindings -o ./test/generated` from `frontend/`. Import your exported client and install a test host in a Node test or a browser without a native bridge.
+
+```js
+import assert from 'node:assert/strict';
+import { mockSharpite } from '@sharpite/vite/testing';
+import { greet } from './generated/bindings.js';
+
+const host = mockSharpite({
+  invoke({ name, args }) {
+    if (name === 'greet') return 'Hello, ' + args[0];
+    throw new Error('Unexpected call ' + name);
+  },
+});
+try {
+  assert.equal(await greet('Ada'), 'Hello, Ada');
+} finally {
+  host.dispose();
+}
+```
+
+Keep the testing import in tests. See [testing generated bindings](https://shadowninex.github.io/Sharpite/tooling/#test-generated-bindings-without-a-window) for events, desktop fixtures and streams.
+
 [Getting started](https://shadowninex.github.io/Sharpite/development/) · [Sharpite on GitHub](https://github.com/ShadowNineX/Sharpite)

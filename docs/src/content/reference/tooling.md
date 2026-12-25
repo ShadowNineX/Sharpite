@@ -279,6 +279,50 @@ To refresh on every build, set the directory relative to the project file. Choos
 
 Use a separate directory for each format. Sharpite refuses to overwrite a hand-written client. The usual `@sharpite/bindings` and `/sharpite/bindings.js` imports still work.
 
+## Test generated bindings without a window
+
+Use the `@sharpite/vite/testing` entry point from your frontend tests. The mock installs one in-memory host in the current JavaScript environment. It refuses to replace an existing bridge. Keep it out of your application entry point.
+
+For a Vite starter, run `bun sharpite bindings -o ./test/generated` in `frontend/`. Create `frontend/test/client.test.mjs` and run `node --test test/client.test.mjs` from `frontend/`. Regenerate the client after editing your backend.
+
+```js
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mockSharpite } from '@sharpite/vite/testing';
+import { greet, desktop } from './generated/bindings.js';
+
+test('greets a visitor and updates the preview', async () => {
+  const host = mockSharpite({
+    invoke({ name, args }) {
+      if (name === 'greet') return 'Hello, ' + args[0];
+      if (name === 'desktop:windows.list') return ['main', 'preview'];
+      if (name === 'desktop:fs.assetUrl' && args[0] === 'photos' && args[1] === 'cat.png')
+        return 'sharpite-asset://localhost/' + 'a'.repeat(32);
+      throw new Error('forbidden');
+    },
+  });
+  try {
+    assert.equal(await greet('Ada'), 'Hello, Ada');
+    assert.deepEqual(await desktop.windows.list(), ['main', 'preview']);
+    assert.match(await desktop.fs.assetUrl('photos', 'cat.png'), /^sharpite-asset:/);
+    await assert.rejects(desktop.fs.assetUrl('private', 'cat.png'), /forbidden/);
+    const themes = [];
+    const off = desktop.theme.onChanged(theme => themes.push(theme));
+    host.emit('desktop:theme.changed', 'dark');
+    off();
+    assert.deepEqual(themes, ['dark']);
+  } finally {
+    host.dispose();
+  }
+});
+```
+
+Look up operation names in the exported client. The handler supplies the window list, permissions, file URLs and results. A fixture URL grants no file access. Test real grants, schemes and native behavior in a running app too.
+
+Use `stream(call)` alongside `invoke(call)` to return an iterable or async iterable. A call includes its positional `args`, an optional `binaryIndex` and an abort `signal`. Check the signal in long-running handlers. Throw `bindingError(name, code, message, details)` from the testing entry point for a declared backend error. Use `await host.request(name, value)` to exercise a handler registered by the page.
+
+Dispose the host after each test to remove listeners, cancel outstanding calls and detach the mock. Run tests sharing one global environment sequentially.
+
 ## Recover from a failed build
 
 - **SHARPITE002** reports a binding generator failure. For a duplicate export, follow the two source locations and rename or exclude one method. A rejected contract keeps the last successful editor declarations. Save a correction to retry in watch mode.
@@ -292,7 +336,7 @@ If you already have a successful Debug build, `sharpite dev --no-build` starts t
 
 ## Set a build-time icon
 
-Set `SharpiteIcon` in the project inside a `PropertyGroup`.
+Use [the icons command](icons.md) to create an ICO file from a square PNG. Set `SharpiteIcon` in the project inside a `PropertyGroup`.
 
 ```xml
 <PropertyGroup>

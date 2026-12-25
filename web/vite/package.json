@@ -11,7 +11,10 @@
   },
   "publishConfig": { "access": "public" },
   "type": "module",
-  "exports": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./testing": "./dist/testing.js"
+  },
   "files": [
     "dist"
   ],

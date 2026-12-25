@@ -313,7 +313,7 @@ internal sealed class ClientEmitter
         }
         return $$"""
             {{invoke}}{{handler}}{{catchParameter}} => {
-            {{indent}}  if (globalThis.__sharpite.isBindingError({{reason}})) {
+            {{indent}}  if (globalThis.__sharpite?.isBindingError({{reason}})) {
             {{indent}}    switch ({{reason}}.name) {
             {{cases}}{{indent}}    }
             {{indent}}  }
