@@ -292,6 +292,29 @@ For private repositories, supply a runtime `AccessToken` callback with contents 
 
 Use an ordered list in `UseUpdateSources` or `AppUpdater.FromSources` to fall back to another source after a missing release or a network failure. `UpdateSource.Https` wraps a static manifest URL. `UpdateSource.Resolve` receives the app ID, target and installed version, and can return a signed manifest URL from your own release service. The check stops at the first verified newer release or reports a signature or metadata error. All configured sources use the same pinned publisher key.
 
+## Discover updates from an AppCast
+
+`AppCastUpdateSource` discovers releases from an HTTPS Sparkle RSS feed. Add a Sharpite target and a link to the signed manifest on each enclosure. The enclosure URL must match the artifact URL inside that manifest.
+
+```xml
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+     xmlns:sharpite="https://sharpite.dev/xml-namespaces/update">
+  <channel><item>
+    <enclosure url="https://updates.example.org/notes/notes.AppImage"
+      sparkle:version="1.4.0" sparkle:os="linux"
+      sharpite:target="linux-x64-appimage"
+      sharpite:manifest="https://updates.example.org/notes/1.4.0.json" />
+  </item></channel>
+</rss>
+```
+
+```csharp
+builder.UseUpdateSources(publisherPublicKeyPem,
+    [new AppCastUpdateSource(new Uri("https://updates.example.org/notes/appcast.xml"))]);
+```
+
+The source selects the newest stable semantic version for the exact target. Set `IncludePrereleases = true` to include previews. The `sparkle:shortVersionString` field takes precedence over `sparkle:version`. An optional `sparkle:os` must match `windows`, `macos`, or `linux`. The manifest must match the selected version, app ID, target and enclosure URL. Sign it using the [signed feed workflow](#publish-a-signed-update-feed). A Sparkle signature alone cannot authenticate a Sharpite update.
+
 ## Distribute updates through Keygen
 
 Use `KeygenUpdateSource` to check for releases the installed app is eligible to download. Set the same semantic version in Sharpite and the Keygen release. The source checks the installed version using Keygen's upgrade endpoint and uses the returned release to retrieve the signed manifest for the current package. [Keygen release upgrades](https://keygen.sh/docs/api/releases/#releases-upgrade).

@@ -242,6 +242,45 @@ public sealed class UpdateSourceTests
         await Assert.ThrowsAsync<ArgumentException>(() => insecure.CheckAsync(TestContext.Current.CancellationToken));
     }
 
+    /// <summary>AppCast selects the newest matching target and verifies its signed artifact metadata.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AppCastRequiresMatchingSignedArtifact(bool mismatch)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var feed = new Uri("https://updates.example/appcast.xml");
+        var xml = """
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:s="https://sharpite.dev/xml-namespaces/update"><channel>
+              <item>
+                <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+                <enclosure sparkle:version="8" s:target="osx-arm64" />
+                <enclosure sparkle:version="8" sparkle:os="linux" s:target="linux-x64-appimage" s:manifest="https://updates.example/manifest" url="https://downloads.example/packaged-release" />
+              </item>
+              <item><enclosure sparkle:version="2.0.0-beta.1" s:target="linux-x64-appimage" s:manifest="https://updates.example/preview" url="https://downloads.example/preview" /></item>
+              <item><enclosure sparkle:version="2.0.0" sparkle:os="windows" s:target="linux-x64-appimage" s:manifest="https://updates.example/wrong" url="https://downloads.example/wrong" /></item>
+              <item><enclosure sparkle:version="1.1.0" s:target="linux-x64-appimage" s:manifest="https://updates.example/old" url="https://downloads.example/old" /></item>
+            </channel></rss>
+            """;
+        using var client = Client(request => request.RequestUri == feed ? Json(xml) :
+            Bytes(Sign(key, "1.2.0", mismatch ? new Uri("https://downloads.example/other") : Artifact)));
+        var updater = Create(key, client, new AppCastUpdateSource(feed));
+        if (mismatch)
+            await Assert.ThrowsAsync<InvalidDataException>(() => updater.CheckAsync(TestContext.Current.CancellationToken));
+        else
+            Assert.Equal("1.2.0", Assert.IsType<AppUpdate>(await updater.CheckAsync(TestContext.Current.CancellationToken)).Version);
+    }
+
+    /// <summary>AppCast rejects DTDs before it can discover a release.</summary>
+    [Fact]
+    public async Task AppCastRejectsDtd()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var client = Client(_ => Json("<!DOCTYPE rss [<!ENTITY x 'test'>]><rss><channel>&x;</channel></rss>"));
+        var updater = Create(key, client, new AppCastUpdateSource(Feed));
+        await Assert.ThrowsAsync<InvalidDataException>(() => updater.CheckAsync(TestContext.Current.CancellationToken));
+    }
+
     private static AppUpdater Create(ECDsa key, HttpClient client, params UpdateSource[] sources) =>
         new(AppId, Target, "1.0.0", sources, key.ExportSubjectPublicKeyInfoPem(), client);
 

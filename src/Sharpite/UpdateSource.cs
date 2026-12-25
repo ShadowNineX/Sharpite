@@ -62,4 +62,4 @@ public abstract class UpdateSource
 }
 
 internal sealed record UpdateManifestLocation(Uri Uri, ConfigureUpdateRequest? Configure = null, string? ReleaseVersion = null,
-    bool AllowMissing = false);
+    bool AllowMissing = false, Uri? ArtifactUri = null);
