@@ -244,6 +244,21 @@ sp_tray(const char *tooltip, const char *icon_path,
                            // based including separators. No auto items.
 SP int sp_menu(int id, const char *menu); // same labels, attach window menu
 #endif
+#if defined(__APPLE__)
+// Configure one panel before creating its native window. Cancel any unused configuration.
+SP int sp_notch_prepare(int windowId, int width, int height, uint32_t display, int animated, double duration);
+SP void sp_notch_cancel(int windowId);
+SP int sp_notch_show(int windowId);
+SP int sp_notch_hide(int windowId);
+// LocalAuthentication. The status and prompt entry points run on the UI thread.
+// Status returns 0 ready, 1 unavailable, 2 not enrolled, 3 locked out or 4 no passcode.
+SP int sp_mac_auth_status(int credentials, int *touch_id);
+// A successful start returns an owned request. Poll and release may run on any
+// thread. Releasing invalidates the context even if the request is still pending.
+SP void *sp_mac_auth_start(int credentials, const char *reason, const char *cancel_title);
+SP int sp_mac_auth_result(void *request); // 0 pending, 1 success, 2 canceled, 3 failed, 4 unavailable
+SP void sp_mac_auth_release(void *request);
+#endif
 // Submission status only. The desktop controls banner visibility.
 enum sp_notification_result {
   SP_NOTIFICATION_UNAVAILABLE = 0,

@@ -95,7 +95,7 @@ public sealed class BiometricFailedException() : JsException("biometrics_failed"
 /// <summary>The host already has an outstanding local authentication prompt.</summary>
 public sealed class BiometricBusyException() : JsException("biometrics_busy", "Local authentication is already in progress.");
 
-/// <summary>Checks and requests system-owned authentication for a foreground mobile host.</summary>
+/// <summary>Checks and requests system-owned authentication for a supported foreground host.</summary>
 /// <remarks>The app tells the user why it needs confirmation. The operating system handles the credentials.</remarks>
 public interface IBiometrics
 {

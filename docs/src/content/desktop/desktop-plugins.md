@@ -59,6 +59,30 @@ Register an `IHostedService` for background initialization and cleanup, using th
 
 The managed plugin registration and lifecycle are tested independently of a graphical session. Native desktop integration and Native AOT qualification of a particular plugin remain the plugin author's responsibility.
 
+## Confirm an action with Touch ID on macOS
+
+Register [Apple LocalAuthentication](https://developer.apple.com/documentation/localauthentication/lacontext) before building the app. Give the service just the operations it needs.
+
+```csharp
+builder.UseMacBiometrics(BiometricAccess.Check | BiometricAccess.Authenticate);
+```
+
+Inject `IBiometrics` into the backend service that performs the protected operation. Check readiness without a prompt, bring the app to the foreground and authenticate immediately before performing the action. Supply a localized reason.
+
+```csharp
+var status = await biometrics.CheckStatusAsync(cancellationToken: token);
+if (!status.IsAvailable) throw new BiometricUnavailableException();
+await biometrics.AuthenticateAsync("Unlock the local notebook",
+    new BiometricOptions { CancelTitle = "Cancel" }, token);
+// Open the notebook here, only after authentication succeeds.
+```
+
+The default policy requires biometrics. To allow the system to use a device credential as well, grant `BiometricAccess.DeviceCredential`, check with `allowDeviceCredential: true` and set `AllowDeviceCredential = true` on the prompt. A credential fallback can succeed without a fingerprint. macOS owns the prompt and the credentials. Other desktop hosts report unavailable.
+
+The service accepts one prompt at a time. Cancellation and shutdown dismiss the prompt. Handle denied access, cancellation, unavailable hardware, a busy prompt and failed authentication separately. Start a fresh check for each protected operation.
+
+For a trusted page that needs direct access, also call `builder.Expose<IBiometrics>()` and limit the binding to that page. The generated `biometrics.checkStatus(false)` and `biometrics.authenticate('Confirm this action')` use the same grants. Keep the decision to release sensitive data in the backend. A page can change its own display state.
+
 ## Password-protected secret snapshots
 
 `SecretVault` is a backend-only, password-protected store of named byte values. Create a snapshot once, or open an existing snapshot with the same password. Choose a private, application-controlled directory and a strong password supplied through an appropriate trusted UI or operating-system credential facility. The password bytes remain the caller's responsibility and should be cleared after use.

@@ -61,7 +61,7 @@ jobs:
             lib="artifacts/native/$rid/libsharpite_native.dylib"
             clang -arch "$arch" -fobjc-arc -dynamiclib -fvisibility=hidden native/macos/sharpite.m \
               -framework Carbon -framework Cocoa -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers \
-              -framework CoreGraphics -framework ImageIO -o "$lib"
+              -framework CoreGraphics -framework ImageIO -framework LocalAuthentication -o "$lib"
             nm -gU "$lib" | grep ' _sp_abi_version$'
           done
       - uses: actions/upload-artifact@v7
@@ -90,7 +90,7 @@ jobs:
             rid: linux-arm64
             arch: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
@@ -329,7 +329,7 @@ jobs:
             rid: osx-x64
             arch: x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
         with:

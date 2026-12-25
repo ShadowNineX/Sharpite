@@ -97,6 +97,12 @@ The available work-area anchors are `topLeft`, `topCenter`, `topRight`, `leftCen
 
 The call returns `false` if the window is minimized, maximized or fullscreen, if the tray icon's bounds are unavailable, or if the desktop cannot place windows by coordinates. For example, native Wayland leaves absolute placement to the compositor, and X11 needs a tray host that embeds the icon to provide its bounds. A `true` result reports that the desktop accepted the request. Use the window state event to observe the resulting position.
 
+## macOS notch notification windows
+
+Configure a window with `window.MacNotch(new MacNotchOptions { Width = 660, Height = 92, Animated = true })` to create a macOS notification panel attached to the camera housing. It starts hidden; call `Show()` and `Hide()` to reuse its webview, and `Close()` to destroy it. Width and height describe the web content in points. The panel owns its frame, position and resize policy. `AnimationDuration` defaults to 420 milliseconds; hiding takes two thirds of that time.
+
+`DisplayId` accepts a Core Graphics display ID. When omitted, or if the selected display is disconnected, the panel uses the primary display. On displays without a camera housing it appears at the top center of the visible work area. Each panel is independent and the most recently shown or hovered panel appears in front. Hovering focuses its webview without activating the app. A transparent canvas exposes the native black shape, but WebKit may draw an opaque page background because Sharpite uses public macOS APIs. Notch windows require macOS and the system webview.
+
 ## Choose a macOS backdrop material
 
 Configure a translucent native backdrop with `window.Backdrop(WindowBackdrop.Blur).MacTranslucentMaterial(MacBackdropMaterial.Sidebar)` in your window options. `Default` and `Auto` retain AppKit's default material. Semantic materials such as `Sidebar` and `WindowBackground` follow the system appearance. The material setting is ignored for other backdrop types and on other platforms. Use transparent page backgrounds to reveal the effect. WebKit may still draw an opaque page background. Change or remove the backdrop later with `SetBackdropAsync`.

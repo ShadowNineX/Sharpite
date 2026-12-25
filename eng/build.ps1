@@ -48,7 +48,7 @@ try {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         pwsh -NoProfile -File ./eng/test-icons.ps1
         if ($IsMacOS) {
-            clang -fobjc-arc tests/native/macos-window.m -framework Carbon -framework Cocoa -framework CoreGraphics -framework ImageIO -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers -o artifacts/macos-window
+            clang -fobjc-arc tests/native/macos-window.m -framework Carbon -framework Cocoa -framework CoreGraphics -framework ImageIO -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers -framework LocalAuthentication -o artifacts/macos-window
             ./artifacts/macos-window
         }
         if ($IsLinux -and $env:DISPLAY) {
@@ -59,6 +59,8 @@ try {
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         bun run --cwd $razorInterop check
         dotnet test --solution Sharpite.slnx --no-build
+        Invoke-DesktopCheck 'desktop-app-arguments' { pwsh -NoProfile -File ./eng/test-desktop-app-arguments.ps1 -Desktop }
+        Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         foreach ($probe in 'activation', 'restart', 'exit', 'shell', 'http', 'websocket', 'opener',
             'logging', 'filesystem', 'asset-middleware', 'resource-schemes', 'positioner') {
             Invoke-DesktopCheck $probe { pwsh -NoProfile -File "./eng/test-$probe.ps1" }

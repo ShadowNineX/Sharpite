@@ -5,6 +5,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <UserNotifications/UserNotifications.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
@@ -188,6 +189,11 @@ static SPURLHandler *urlHandler;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<WKURLSchemeTask>> *assetRequests;
 - (void)applyDecorations;
 @end
+
+static BOOL SPNotchPrepared(int windowId);
+static BOOL SPNotchIsWindow(SPWindow *owner);
+static NSWindow *SPNotchCreate(int windowId, NSRect contentRect);
+static void SPNotchAttach(SPWindow *owner);
 
 // Each task has at most one scheduled read. WebKit callbacks and task
 // removal are serialized on the main queue.
@@ -660,6 +666,71 @@ SP int sp_context_menu(int windowId, const char *text) {
   return 1;
 }
 SP int sp_supports_upload(void) { return 0; }
+@interface SPAuthentication : NSObject
+@property(nonatomic, strong) LAContext *context;
+@property(atomic) int result;
+@end
+@implementation SPAuthentication
+@end
+
+static LAPolicy authenticationPolicy(int credentials) {
+  return credentials ? LAPolicyDeviceOwnerAuthentication : LAPolicyDeviceOwnerAuthenticationWithBiometrics;
+}
+
+SP int sp_mac_auth_status(int credentials, int *touch_id) {
+  LAContext *context = [LAContext new];
+  NSError *error = nil;
+  BOOL available = [context canEvaluatePolicy:authenticationPolicy(credentials) error:&error];
+  *touch_id = context.biometryType == LABiometryTypeTouchID;
+  if (available) return 0;
+  if (![error.domain isEqualToString:LAErrorDomain]) return 1;
+  switch (error.code) {
+  case LAErrorBiometryNotEnrolled: return 2;
+  case LAErrorBiometryLockout: return 3;
+  case LAErrorPasscodeNotSet: return 4;
+  default: return 1;
+  }
+}
+
+SP void *sp_mac_auth_start(int credentials, const char *reason, const char *cancel_title) {
+  if (!NSApp.active || !reason || !*reason) return NULL;
+  LAContext *context = [LAContext new];
+  LAPolicy policy = authenticationPolicy(credentials);
+  if (![context canEvaluatePolicy:policy error:NULL]) return NULL;
+  if (cancel_title && *cancel_title) context.localizedCancelTitle = str(cancel_title);
+  if (!credentials) context.localizedFallbackTitle = @"";
+  SPAuthentication *request = [SPAuthentication new];
+  request.context = context;
+  __weak SPAuthentication *weakRequest = request;
+  [context evaluatePolicy:policy localizedReason:str(reason) reply:^(BOOL success, NSError *error) {
+    int result = 4;
+    if (success) result = 1;
+    else if ([error.domain isEqualToString:LAErrorDomain]) {
+      switch (error.code) {
+      case LAErrorUserCancel:
+      case LAErrorUserFallback:
+      case LAErrorSystemCancel:
+      case LAErrorAppCancel: result = 2; break;
+      case LAErrorAuthenticationFailed: result = 3; break;
+      default: break;
+      }
+    }
+    weakRequest.result = result;
+  }];
+  return (__bridge_retained void *)request;
+}
+
+SP int sp_mac_auth_result(void *request) {
+  return [(__bridge SPAuthentication *)request result];
+}
+
+SP void sp_mac_auth_release(void *request) {
+  @autoreleasepool {
+    SPAuthentication *owned = (__bridge_transfer SPAuthentication *)request;
+    [owned.context invalidate];
+  }
+}
+
 SP int sp_init(sp_event_fn e, sp_asset_fn a, sp_upload_fn upload) {
   (void)upload;
   if (!e || !a || !NSThread.isMainThread)
@@ -798,13 +869,20 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
     if (@available(macOS 12.0, *))
       w.view.underPageBackgroundColor = NSColor.clearColor;
   }
-  w.window = [[SPNativeWindow alloc]
+  BOOL isNotch = SPNotchPrepared(windowId);
+  w.window = isNotch ? SPNotchCreate(windowId, NSMakeRect(0, 0, width, height)) : [[SPNativeWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, width, height)
                 styleMask:(borderless ? (NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable) :
                            (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                             NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable))
                   backing:NSBackingStoreBuffered
                     defer:NO];
+  if (!w.window) {
+    for (NSString *key in @[ @"canGoBack", @"canGoForward", @"pageZoom" ])
+      [w.view removeObserver:w forKeyPath:key];
+    [config.userContentController removeScriptMessageHandlerForName:@"sharpite"];
+    return 0;
+  }
   w.window.releasedWhenClosed = NO;
   if (transparent) {
     w.window.opaque = NO;
@@ -817,8 +895,11 @@ SP int sp_create_window(int windowId, const char *title, int width, int height,
   w.window.contentView = w.view;
   w.window.delegate = w;
   windows[@(windowId)] = w;
-  [w.window center];
-  [w.window makeKeyAndOrderFront:nil];
+  if (isNotch) SPNotchAttach(w);
+  else {
+    [w.window center];
+    [w.window makeKeyAndOrderFront:nil];
+  }
   [w.view loadRequest:[NSURLRequest requestWithURL:u]];
   return 1;
 }
@@ -889,12 +970,20 @@ SP void sp_quit(void) {
 }
 SP void sp_show(int windowId) {
   SPWindow *w = windows[@(windowId)];
+  if (SPNotchIsWindow(w)) {
+    if (sp_notch_show(windowId)) emit(windowId, SP_WINDOW_CHANGED, nil, nil);
+    return;
+  }
   [w.window makeKeyAndOrderFront:nil];
   emit(windowId, SP_WINDOW_CHANGED, nil, nil);
   [NSApp activateIgnoringOtherApps:YES];
 }
 SP void sp_hide(int windowId) {
   SPWindow *w = windows[@(windowId)];
+  if (SPNotchIsWindow(w)) {
+    if (sp_notch_hide(windowId)) emit(windowId, SP_WINDOW_CHANGED, nil, nil);
+    return;
+  }
   [w.window orderOut:nil];
   if (w)
     emit(windowId, SP_WINDOW_CHANGED, nil, nil);
@@ -906,7 +995,7 @@ SP void sp_close(int windowId) {
 }
 SP void sp_window_action(int windowId, int action) {
   SPWindow *w = windows[@(windowId)];
-  if (!w || quitting) return;
+  if (!w || quitting || SPNotchIsWindow(w)) return;
   NSWindow *window = w.window;
   switch (action) {
   case SP_DRAG:
@@ -999,7 +1088,7 @@ static NSSize constrainedContentSize(NSWindow *window, NSSize requested) {
 SP int sp_set_size_constraints(int windowId, int min_width, int min_height,
                               int max_width, int max_height) {
   SPWindow *w = windows[@(windowId)];
-  if (!w || quitting)
+  if (!w || quitting || SPNotchIsWindow(w))
     return 0;
   NSWindow *win = w.window;
   const NSSize minimum = NSMakeSize(min_width, min_height);
@@ -1021,6 +1110,20 @@ SP int sp_control(int windowId, int command, int a, int b, const char *text) {
   if (!w || quitting)
     return 0;
   NSWindow *win = w.window;
+  if (SPNotchIsWindow(w)) {
+    switch (command) {
+    case SP_SIZE: case SP_POSITION: case SP_CENTER: case SP_TOPMOST:
+    case SP_RESIZABLE: case SP_DECORATIONS: case SP_FULLSCREEN:
+    case SP_MIN_SIZE: case SP_MAX_SIZE:
+      return 0;
+    case SP_FOCUS:
+      if (!win.visible) return 0;
+      [win makeKeyWindow];
+      [win makeFirstResponder:w.view];
+      return 1;
+    default: break;
+    }
+  }
   switch (command) {
   case SP_TITLE:
     win.title = str(text);
@@ -1100,7 +1203,7 @@ SP int sp_control(int windowId, int command, int a, int b, const char *text) {
 SP int sp_placement_geometry(int windowId, int relative_to_tray, sp_placement_info *out) {
   SPWindow *w = windows[@(windowId)];
   NSArray<NSScreen *> *screens = NSScreen.screens;
-  if (!w || !out || quitting || !screens.count)
+  if (!w || !out || quitting || !screens.count || SPNotchIsWindow(w))
     return 0;
 
   NSRect icon = NSZeroRect;
@@ -1626,6 +1729,7 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
   SPWindow *w = windows[@(windowId)];
   if (!w)
     return 0;
+  if (kind == SP_BACKDROP && SPNotchIsWindow(w)) return 0;
   switch (kind) {
   case SP_PROGRESS:
   case SP_PROGRESS_PAUSED:
@@ -1742,3 +1846,5 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
     return 0;
   }
 }
+
+#include "notch.inc"

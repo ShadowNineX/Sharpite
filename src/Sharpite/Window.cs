@@ -79,16 +79,20 @@ public sealed partial class Window
 
     internal Action? CreateShell()
     {
-        if (app.Chromium is not null && Options.Transparent)
+        if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
-        var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
-        var (script, origins) = BuildBridge();
-        if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
-            Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme) == 0)
-            throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
-        // A failed menu or window option can still tear down the native parent.
-        // Defer creating the cross-process child until shell setup has succeeded.
-        return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
+        PrepareMacNotch();
+        try
+        {
+            var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
+            var (script, origins) = BuildBridge();
+            if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
+                Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme) == 0)
+                throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
+            // Defer creating the cross-process child until shell setup has succeeded.
+            return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
+        }
+        finally { CancelMacNotch(); }
     }
 
     internal bool CanNavigate(string url) =>

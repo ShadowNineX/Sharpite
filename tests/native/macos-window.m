@@ -2,10 +2,20 @@
 // private view hierarchy without exporting a production diagnostics API.
 #import "../../native/macos/sharpite.m"
 #include <assert.h>
+#include "macos-notch.inc"
 
 int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
+    testNotch();
+    for (int credential = 0; credential <= 1; credential++) {
+      int hardware = -1;
+      int result = sp_mac_auth_status(credential, &hardware);
+      assert(result >= 0 && result <= 4);
+      assert(hardware == 0 || hardware == 1);
+    }
+    assert(sp_mac_auth_start(0, "", NULL) == NULL);
+    puts("PASS: LocalAuthentication readiness without a prompt");
     SPWindow *host = [SPWindow new];
     host.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 300)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
