@@ -59,8 +59,9 @@ public sealed class SecretVault : IDisposable
         try
         {
             using var file = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (file.Length < HeaderSize + TagSize || file.Length > MaxSnapshot) throw new InvalidDataException("Invalid vault snapshot length.");
-            var snapshot = new byte[(int)file.Length]; file.ReadExactly(snapshot);
+            long size = file.Length;
+            if (size < HeaderSize + TagSize || size > MaxSnapshot) throw new InvalidDataException("Invalid vault snapshot length.");
+            var snapshot = new byte[(int)size]; file.ReadExactly(snapshot);
             if (!snapshot.AsSpan(0, 8).SequenceEqual(Magic)) throw new InvalidDataException("Unsupported vault snapshot format.");
             var salt = snapshot.AsSpan(8, 16).ToArray();
             key = Derive(password, salt);

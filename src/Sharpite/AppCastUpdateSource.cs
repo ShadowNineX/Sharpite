@@ -38,7 +38,8 @@ public sealed class AppCastUpdateSource : UpdateSource
         var channel = document.Element("rss")?.Element("channel");
         if (channel is null) throw new InvalidDataException("Invalid AppCast channel.");
         var best = UpdateVersion.Parse(check.CurrentVersion);
-        UpdateManifestLocation? found = null;
+        XElement? selected = null;
+        string? selectedVersion = null;
         var expectedOs = check.Target.StartsWith("win-", StringComparison.Ordinal) ? "windows" :
             check.Target.StartsWith("osx-", StringComparison.Ordinal) ? "macos" :
             check.Target.StartsWith("linux-", StringComparison.Ordinal) ? "linux" : null;
@@ -53,12 +54,14 @@ public sealed class AppCastUpdateSource : UpdateSource
                 (string?)enclosure.Attribute(Sparkle + "version") ?? (string?)item.Element(Sparkle + "version");
             if (UpdateVersion.TryParse(version) is not { } parsed || parsed.IsPrerelease && !IncludePrereleases ||
                 parsed.CompareTo(best) <= 0) continue;
-            if (!Uri.TryCreate((string?)enclosure.Attribute("url"), UriKind.Absolute, out var artifact) || !UpdateManifest.IsHttps(artifact) ||
-                !Uri.TryCreate((string?)enclosure.Attribute(Sharpite + "manifest"), UriKind.Absolute, out var manifest) || !UpdateManifest.IsHttps(manifest))
-                throw new InvalidDataException("The AppCast release needs HTTPS artifact and signed manifest URLs.");
-            found = new(manifest, ReleaseVersion: version, ArtifactUri: artifact);
+            selected = enclosure;
+            selectedVersion = version;
             best = parsed;
         }
-        return found;
+        if (selected is null) return null;
+        if (!Uri.TryCreate((string?)selected.Attribute("url"), UriKind.Absolute, out var artifact) || !UpdateManifest.IsHttps(artifact) ||
+            !Uri.TryCreate((string?)selected.Attribute(Sharpite + "manifest"), UriKind.Absolute, out var manifest) || !UpdateManifest.IsHttps(manifest))
+            throw new InvalidDataException("The AppCast release needs HTTPS artifact and signed manifest URLs.");
+        return new(manifest, ReleaseVersion: selectedVersion, ArtifactUri: artifact);
     }
 }

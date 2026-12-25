@@ -252,6 +252,7 @@ public sealed class UpdateSourceTests
         var feed = new Uri("https://updates.example/appcast.xml");
         var xml = """
             <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:s="https://sharpite.dev/xml-namespaces/update"><channel>
+              <item><enclosure sparkle:version="1.1.5" s:target="linux-x64-appimage" /></item>
               <item>
                 <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
                 <enclosure sparkle:version="8" s:target="osx-arm64" />
@@ -269,6 +270,22 @@ public sealed class UpdateSourceTests
             await Assert.ThrowsAsync<InvalidDataException>(() => updater.CheckAsync(TestContext.Current.CancellationToken));
         else
             Assert.Equal("1.2.0", Assert.IsType<AppUpdate>(await updater.CheckAsync(TestContext.Current.CancellationToken)).Version);
+    }
+
+    /// <summary>Metadata for a broken latest release cannot cause a downgrade to a different enclosure.</summary>
+    [Fact]
+    public async Task AppCastRejectsMissingManifestOnNewestRelease()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var xml = """
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:s="https://sharpite.dev/xml-namespaces/update"><channel>
+              <item><enclosure sparkle:version="1.2.0" s:target="linux-x64-appimage" s:manifest="https://updates.example/manifest" url="https://downloads.example/packaged-release" /></item>
+              <item><enclosure sparkle:version="1.3.0" s:target="linux-x64-appimage" url="https://downloads.example/new" /></item>
+            </channel></rss>
+            """;
+        using var client = Client(request => request.RequestUri == Feed ? Json(xml) : Bytes(Sign(key, "1.2.0", Artifact)));
+        var updater = Create(key, client, new AppCastUpdateSource(Feed));
+        await Assert.ThrowsAsync<InvalidDataException>(() => updater.CheckAsync(TestContext.Current.CancellationToken));
     }
 
     /// <summary>AppCast rejects DTDs before it can discover a release.</summary>
