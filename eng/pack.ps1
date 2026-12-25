@@ -23,7 +23,7 @@ try {
     $expected = @{
         Sharpite = @('lib/net11.0/Sharpite.dll', 'lib/net11.0/Sharpite.xml', 'build/Sharpite.targets',
             'tools/generator/Sharpite.Generator.dll', 'tools/runner/Sharpite.Cli.dll', 'tools/runner/System.CommandLine.dll',
-            'build/sharpite.ico', 'build/sharpite.png', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
+            'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
         'Sharpite.Razor' = @('lib/net11.0/Sharpite.Razor.dll', 'lib/net11.0/Sharpite.Razor.xml',
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
         'Sharpite.Cli' = @('tools/net11.0/any/DotnetToolSettings.xml', 'tools/net11.0/any/Sharpite.Cli.dll',

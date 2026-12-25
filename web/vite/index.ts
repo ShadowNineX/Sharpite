@@ -8,10 +8,16 @@ const virtualId = '\0sharpite:bindings';
 
 type Obfuscator = (code: string, file: string) => string | Promise<string>;
 
-export default function sharpite(): Plugin {
+export interface SharpiteOptions {
+  /** Root-relative Vite module for app tests. Only loaded by a Debug automation build. */
+  automationEntry?: string;
+}
+
+export default function sharpite(options: SharpiteOptions = {}): Plugin {
   let bindings: string;
   let root: string;
   let obfuscator: Obfuscator | undefined;
+  let automation: string | undefined;
   return {
     name: 'sharpite-bindings',
     enforce: 'post',
@@ -21,6 +27,13 @@ export default function sharpite(): Plugin {
         throw new Error('SHARPITE_BINDINGS must name the absolute generated bindings directory.');
       }
       bindings = path.resolve(process.env.SHARPITE_BINDINGS, 'bindings.js');
+      if (config.command === 'build' && process.env.SHARPITE_AUTOMATION_BUILD?.toLowerCase() === 'true') {
+        automation = options.automationEntry;
+        if (automation !== undefined && (!/^\/[\w./-]+\.[cm]?[jt]s$/.test(automation) ||
+            automation.includes('//') || automation.split('/').includes('..'))) {
+          throw new Error('Use a root-relative automation module such as /test/automation.js.');
+        }
+      } else automation = undefined;
       if (config.command === 'build' && process.env.SHARPITE_OBFUSCATE === 'true') {
         const provider = process.env.SHARPITE_OBFUSCATOR_MODULE;
         if (!provider || !path.isAbsolute(provider)) throw new Error('SHARPITE_OBFUSCATOR_MODULE must name an installed provider by absolute path.');
@@ -30,6 +43,12 @@ export default function sharpite(): Plugin {
       }
     },
     resolveId(id) { if (id === publicId) return virtualId; },
+    transformIndexHtml: {
+      order: 'pre',
+      handler() {
+        if (automation) return [{ tag: 'script', attrs: { type: 'module', src: automation }, injectTo: 'body' }];
+      },
+    },
     async load(id) {
       if (id !== virtualId) return;
       this.addWatchFile(bindings);

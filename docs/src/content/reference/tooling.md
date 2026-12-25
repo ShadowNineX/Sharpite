@@ -323,6 +323,8 @@ Use `stream(call)` alongside `invoke(call)` to return an iterable or async itera
 
 Dispose the host after each test to remove listeners, cancel outstanding calls and detach the mock. Run tests sharing one global environment sequentially.
 
+To exercise native windows and service calls together, [run a desktop app test](automation.md).
+
 ## Recover from a failed build
 
 - **SHARPITE002** reports a binding generator failure. For a duplicate export, follow the two source locations and rename or exclude one method. A rejected contract keeps the last successful editor declarations. Save a correction to retry in watch mode.

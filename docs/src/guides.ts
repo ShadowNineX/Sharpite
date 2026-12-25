@@ -13,7 +13,8 @@ const groups = {
     security: 'Security',
     development: 'Your first app',
     nuget: 'NuGet packages',
-    tooling: 'Development tools'
+    tooling: 'Development tools',
+    automation: 'Desktop app tests'
   },
   'Build desktop apps': {
     bindings: 'C# and JavaScript',

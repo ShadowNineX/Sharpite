@@ -1,0 +1,110 @@
+# Test a desktop app
+
+Use the [frontend mock](tooling.md#test-generated-bindings-without-a-window) for fast unit tests. Use the driver below to run your app in a native window and exercise generated bindings, the page and the native host together. These examples use the desktop Vite starter, Node.js 24 and matching Sharpite NuGet and npm packages.
+
+## Enable a test build
+
+In `backend/Program.cs`, add the conditional call between `Build()` and `app.Run()`.
+
+```csharp
+#if SHARPITE_AUTOMATION
+app.EnableAutomation();
+#endif
+app.Run();
+```
+
+In `frontend/vite.config.ts`, pass the test entry point to the Sharpite plugin. Keep any framework plugins in place.
+
+```ts
+import { defineConfig } from 'vite';
+import sharpite from '@sharpite/vite';
+
+export default defineConfig({
+  plugins: [sharpite({ automationEntry: '/test/automation.js' })],
+});
+```
+
+Create `frontend/test/automation.js`. This module registers a request handler in each local page under test. The optional command map lets tests call specific service methods. Omit it if you only need DOM interactions.
+
+```js
+import { greet, requests } from '@sharpite/bindings';
+import { createAutomationHandler } from '@sharpite/vite/automation';
+
+requests.sharpiteAutomation.handle(createAutomationHandler({
+  commands: { greet: name => greet(String(name)) },
+}));
+```
+
+The MSBuild switch includes the driver source, request contract and Vite test entry in a desktop Debug build. An ordinary build omits them. The driver communicates through the child process's redirected standard input and output. It does not listen on a network port. Reserve standard input for the driver. Use a disposable app profile with test data and avoid signing in to real services.
+
+## Run a native window test
+
+Create `frontend/test/window.test.mjs`.
+
+```js
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { launchApp } from '@sharpite/vite/driver';
+
+test('submits the greeting form', async () => {
+  const app = await launchApp('bin/Debug/net11.0/MyApp');
+  try {
+    const info = await app.call('app_info');
+    assert.ok(info.windows.includes('main'));
+    await app.call('keyboard_type', { selector: '#name', text: 'Ada', clear: true });
+    await app.call('mouse_click', { selector: '#greet' });
+    await app.call('wait_for', { selector: '#result', text: 'Hello, Ada!' });
+    const [result] = await app.call('dom_query', { selector: '#result' });
+    assert.equal(result.text, 'Hello, Ada!');
+    const greeting = await app.call('call_bound_method', { method: 'greet', args: ['Mila'] });
+    assert.equal(greeting, 'Hello, Mila!');
+  } finally {
+    await app.close();
+  }
+});
+```
+
+Change `MyApp` to the name of your app executable. The driver adds `.exe` automatically on Windows. Run these commands from the app directory. The driver uses the built assets, so you can leave the Vite dev server stopped.
+
+```sh
+bun install --cwd frontend
+dotnet build -c Debug -p:SharpiteAutomation=true
+node --test frontend/test/window.test.mjs
+```
+
+Use the same commands in CI on an interactive Windows or macOS runner. On a Linux runner with WebKitGTK, D-Bus and Xvfb, run the final command inside a display session.
+
+```sh
+dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' node --test frontend/test/window.test.mjs
+```
+
+Use `launchApp(path, args, timeoutMs)` to pass app arguments or change the 35-second timeout. The driver closes the app on timeout. A test failure should still run `close()` in a `finally` block. To return to normal development, run `dotnet build` without the switch. Release, Native AOT and publish operations reject automation with `SHARPITE014`. Rebuild a clean Debug output before using `publish --no-build`.
+
+## Select tools and windows
+
+| Tool | Example arguments |
+| --- | --- |
+| `app_info`, `windows_list` | `{}` returns the runtime and window names, or a list of native window states |
+| `window_control` | `{ window: 'preview', action: 'resize', width: 640, height: 480 }` |
+| `dom_query`, `dom_html`, `screenshot_dom` | `{ selector: '#result' }` returns matches, markup or a structural snapshot |
+| `mouse_move`, `mouse_click`, `mouse_drag`, `mouse_scroll` | Use a CSS `selector`, a destination selector `to` for drag, or deltas `x` and `y` for scrolling |
+| `keyboard_type`, `keyboard_press` | Supply `text` or `key` and the target `selector` |
+| `wait_for` | `{ selector: '#result', text: 'Ready', timeoutMs: 3000 }` |
+| `call_bound_method` | `{ method: 'greet', args: ['Ada'] }` invokes a registered test callback |
+
+Window-specific calls default to `main`. Pass `window` to target another local window. The page handler uses synthetic DOM events. Native dialogs, trusted keyboard input and pixel rendering need separate checks. A structural snapshot contains DOM data. Treat that data as private and untrusted.
+
+## Connect an MCP client
+
+For a local test session, create `frontend/test/mcp.mjs`. Select the smallest set of tools you need. This example allows inspection and waiting.
+
+```js
+import { launchApp, serveMcp } from '@sharpite/vite/driver';
+
+const app = await launchApp('bin/Debug/net11.0/MyApp');
+await serveMcp(app, ['windows_list', 'dom_query', 'wait_for']);
+```
+
+Build the automation configuration first. Configure your MCP client to launch `node frontend/test/mcp.mjs` with the app directory as its working directory and stdio transport. The server implements the [2025-11-25 MCP tools protocol](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). Disconnecting closes the app. Each session launches its own process.
+
+Tools can expose visible data and change application state. Only use a trusted client. Review which windows and callbacks can act on test data before enabling control tools. `window_control` includes the ability to close windows and open developer tools. `call_bound_method` exposes every callback you put in the command map. There is no general script evaluation tool.

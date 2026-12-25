@@ -1,0 +1,113 @@
+// Compiled into an app only for desktop Debug builds with SharpiteAutomation=true.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Sharpite;
+
+/// <summary>Requests a test operation from a local page that registered the automation handler.</summary>
+public sealed record SharpiteAutomation(string Command, string ArgumentsJson) : IRequest<string>;
+
+internal static class SharpiteAutomationSession
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static void EnableAutomation(this SharpiteApp app)
+    {
+        if (Environment.GetEnvironmentVariable("SHARPITE_AUTOMATION_TRANSPORT") != "stdio" ||
+            !Console.IsInputRedirected || !Console.IsOutputRedirected) return;
+        app.WindowReady += Start;
+        void Start(Window window)
+        {
+            if (window.Name != "main" || !app.ListWindowNames().Contains(window.Name)) return;
+            app.WindowReady -= Start;
+            _ = Task.Run(() => ServeAsync(app, app.Stopping));
+        }
+    }
+
+    private static async Task ServeAsync(SharpiteApp app, CancellationToken token)
+    {
+        try
+        {
+            using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true));
+            void Reply(object value) => Console.WriteLine("SHARPITE_AUTOMATION " + JsonSerializer.Serialize(value, Json));
+            Reply(new { ready = true });
+            while (await input.ReadLineAsync(token) is { } line)
+            {
+                if (line.Length > 256 * 1024) break;
+                using var message = JsonDocument.Parse(line);
+                var call = message.RootElement;
+                int id = call.GetProperty("id").GetInt32();
+                try
+                {
+                    var command = call.GetProperty("command").GetString() ?? throw new InvalidDataException();
+                    var arguments = call.GetProperty("arguments");
+                    var result = await ExecuteAsync(app, command, arguments, token);
+                    Reply(new { id, result });
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Reply(new { id, error = ex.Message });
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { Console.Error.WriteLine("Automation session ended: " + ex.GetType().Name); }
+        finally { if (!token.IsCancellationRequested) app.Quit(); }
+    }
+
+    private static async Task<object> ExecuteAsync(SharpiteApp app, string command, JsonElement args, CancellationToken token)
+    {
+        var names = app.ListWindowNames();
+        if (command == "app_info")
+            return new { runtime = RuntimeInformation.RuntimeIdentifier, windows = names };
+        if (command == "windows_list")
+            return await Task.WhenAll(names.Select(name => app.GetWindow(name).GetStateAsync()));
+
+        var target = args.TryGetProperty("window", out var value) ? value.GetString() : "main";
+        if (target is null || !names.Contains(target)) throw new InvalidOperationException("Unknown local window.");
+        var window = app.GetWindow(target);
+        if (command != "window_control")
+        {
+            var parameters = args.Deserialize<Dictionary<string, JsonElement>>() ?? throw new InvalidDataException();
+            parameters.Remove("window");
+            var result = await window.RequestAsync(new SharpiteAutomation(command, JsonSerializer.Serialize(parameters)), token);
+            return JsonSerializer.Deserialize<JsonElement>(result);
+        }
+
+        int Number(string key) => args.GetProperty(key).GetInt32();
+        bool Enabled() => args.GetProperty("enabled").GetBoolean();
+        switch (args.GetProperty("action").GetString())
+        {
+            case "show": window.Show(); break;
+            case "hide": window.Hide(); break;
+            case "focus": window.Focus(); break;
+            case "minimize": window.Minimize(); break;
+            case "maximize": window.Maximize(); break;
+            case "restore": window.Restore(); break;
+            case "resize": window.SetSize(Number("width"), Number("height")); break;
+            case "move": window.SetPosition(Number("x"), Number("y")); break;
+            case "center": window.Center(); break;
+            case "fullscreen": window.SetFullscreen(Enabled()); break;
+            case "resizable": window.SetResizable(Enabled()); break;
+            case "alwaysOnTop": window.SetAlwaysOnTop(Enabled()); break;
+            case "decorations": window.SetDecorations(Enabled()); break;
+            case "title": window.SetTitle(args.GetProperty("title").GetString() ?? ""); break;
+            case "zoom": window.SetZoom(Number("percent")); break;
+            case "back": window.GoBack(); break;
+            case "forward": window.GoForward(); break;
+            case "devtools": await window.OpenDevToolsAsync(); break;
+            case "reload": window.Reload(); break;
+            case "close": window.Close(); break;
+            default: throw new InvalidOperationException("Unknown window action.");
+        }
+        return true;
+    }
+}

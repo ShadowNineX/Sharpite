@@ -141,6 +141,31 @@
           SkipUnchangedFiles="true" />
   </Target>
 
+  <PropertyGroup Condition="'$(SharpiteAutomation)' == 'true'">
+    <DefineConstants>$(DefineConstants);SHARPITE_AUTOMATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SharpiteAutomation)' == 'true' and '$(_SpMobile)' != 'true' and '$(Configuration)' == 'Debug'">
+    <Compile Include="$(MSBuildThisFileDirectory)SharpiteAutomation.cs" Link="Sharpite/SharpiteAutomation.cs" />
+  </ItemGroup>
+  <Target Name="ValidateSharpiteAutomation" BeforeTargets="SharpiteBindings;PrepareForPublish;ComputeFilesToPublish;Publish"
+          Condition="'$(SharpiteAutomation)' == 'true'">
+    <Error Code="SHARPITE014" Condition="'$(Configuration)' != 'Debug' or '$(_SpMobile)' == 'true' or '$(_IsPublishing)' == 'true' or '$(PublishAot)' == 'true'"
+           Text="SharpiteAutomation requires a desktop Debug build without publishing or Native AOT." />
+  </Target>
+  <!-- Publishing without a build can omit the opt-in flag and reuse the previous Debug output. -->
+  <Target Name="TrackSharpiteAutomation" AfterTargets="CoreCompile"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_SpMobile)' != 'true' and '$(Configuration)' == 'Debug'">
+    <PropertyGroup>
+      <_SpAutomationMarker>$(IntermediateOutputPath)sharpite/automation.enabled</_SpAutomationMarker>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_SpAutomationMarker)" Lines="true" Overwrite="true" Condition="'$(SharpiteAutomation)' == 'true'" />
+    <Delete Files="$(_SpAutomationMarker)" Condition="'$(SharpiteAutomation)' != 'true' and Exists('$(_SpAutomationMarker)')" />
+  </Target>
+  <Target Name="RejectSharpiteAutomationPublish" BeforeTargets="PrepareForPublish;ComputeFilesToPublish">
+    <Error Code="SHARPITE014" Condition="'$(SharpiteAutomation)' == 'true' or Exists('$(IntermediateOutputPath)sharpite/automation.enabled')"
+           Text="Rebuild without SharpiteAutomation before publishing." />
+  </Target>
+
   <Target Name="SharpiteBindings"
           DependsOnTargets="ResolveReferences;GenerateGlobalUsings"
           Condition="'$(DesignTimeBuild)' != 'true'">
@@ -189,7 +214,7 @@
       <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
     </PropertyGroup>
     <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;"
-          EnvironmentVariables="SHARPITE_FRONTEND_DIRECTORY=$([MSBuild]::Escape($(SharpiteFrontendDirectory)))"
+          EnvironmentVariables="SHARPITE_FRONTEND_DIRECTORY=$([MSBuild]::Escape($(SharpiteFrontendDirectory)));SHARPITE_AUTOMATION_BUILD=$(SharpiteAutomation)"
           IgnoreExitCode="true" StandardErrorImportance="High">
       <Output TaskParameter="ExitCode" PropertyName="_SpAssetsExitCode" />
     </Exec>

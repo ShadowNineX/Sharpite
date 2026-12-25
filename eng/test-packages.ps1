@@ -337,6 +337,7 @@ await packageSmoke.finish(info.platform, info.architecture, denied);
 '@
     . "$root/eng/smoke.ps1"
     Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-restore', '--', $rid)
+    & "$root/eng/test-automation.ps1" -Project "$test/Examplevite"
 }
 if (!$RequireChromium) { return }
 

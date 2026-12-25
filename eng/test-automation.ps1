@@ -1,0 +1,86 @@
+# The package suite creates this disposable Vite starter and installs the candidate package.
+param([Parameter(Mandatory)][string] $Project)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$starter = (Resolve-Path -LiteralPath $Project).Path
+if ((Split-Path -Leaf $starter) -cne 'Examplevite' -or
+    !(Test-Path -LiteralPath "$starter/../NuGet.Config") -or
+    !(Test-Path -LiteralPath "$starter/frontend/test/mock.mjs")) {
+    throw 'Expected a disposable installed-package test fixture.'
+}
+$program = Get-Content -Raw -LiteralPath "$starter/backend/Program.cs"
+Set-Content -LiteralPath "$starter/backend/Program.cs" -Value ($program.Replace('app.Run();', @'
+#if SHARPITE_AUTOMATION
+app.EnableAutomation();
+#endif
+app.Run();
+'@))
+$config = Get-Content -LiteralPath "$starter/frontend/vite.config.ts" -Raw
+Set-Content -LiteralPath "$starter/frontend/vite.config.ts" -Value ($config.Replace('sharpite()', "sharpite({ automationEntry: '/test/automation.js' })"))
+Set-Content -LiteralPath "$starter/frontend/test/automation.js" -Value @'
+import { greet, requests } from '@sharpite/bindings';
+import { createAutomationHandler } from '@sharpite/vite/automation';
+requests.sharpiteAutomation.handle(createAutomationHandler({
+  commands: { greet: name => greet(String(name)) },
+}));
+'@
+Set-Content -LiteralPath "$starter/frontend/test/drive.mjs" -Value @'
+import assert from 'node:assert/strict';
+import { Readable, PassThrough } from 'node:stream';
+import { launchApp, serveMcp } from '@sharpite/vite/driver';
+
+const app = await launchApp(process.argv[2]);
+try {
+  const info = await app.call('app_info');
+  assert.deepEqual(info.windows, ['main']);
+  await app.call('window_control', { action: 'title', title: 'Driven' });
+  assert.equal((await app.call('windows_list'))[0].title, 'Driven');
+  await assert.rejects(app.call('dom_query', { selector: 'h1', window: 'unknown' }), /Unknown local window/);
+  await app.call('keyboard_type', { window: 'main', selector: '#name', text: 'Ada', clear: true });
+  await app.call('mouse_click', { selector: '#greet' });
+  await app.call('wait_for', { selector: '#result', text: 'Hello, Ada!' });
+  const elements = await app.call('dom_query', { selector: '#result' });
+  assert.equal(elements[0].text, 'Hello, Ada!');
+  assert.equal(await app.call('call_bound_method', { method: 'greet', args: ['Mila'] }), 'Hello, Mila!');
+  await assert.rejects(app.call('call_bound_method', { method: 'unlisted', args: [] }));
+  const messages = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'probe', version: '1' } } },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/list' },
+    { id: 3, method: 'tools/call', params: { name: 'dom_query', arguments: { selector: '#result' } } },
+    { id: 4, method: 'tools/call', params: { name: 'window_control', arguments: { action: 'close' } } },
+  ];
+  const input = Readable.from(messages.map(msg => JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n'));
+  const output = new PassThrough();
+  let transcript = '';
+  output.on('data', data => transcript += data);
+  await serveMcp(app, ['dom_query'], input, output);
+  const results = transcript.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(results.map(r => r.id), [1, 2, 3, 4]);
+  assert.deepEqual(results[1].result.tools.map(t => t.name), ['dom_query']);
+  assert.match(results[2].result.content[0].text, /Hello, Ada!/);
+  assert.equal(results[3].error.code, -32602);
+  await assert.rejects(app.call('windows_list'), /closed/);
+} finally {
+  await app.close();
+}
+console.log('PASS: installed Debug app, native window, DOM interaction, generated service and MCP allowlist');
+'@
+dotnet build $starter --no-restore -p:SharpiteAutomation=true -warnaserror
+node "$starter/frontend/test/drive.mjs" "$starter/bin/Debug/net11.0/Examplevite"
+foreach ($options in @(@('build', '-c', 'Release', '-p:SharpiteAutomation=true'),
+                       @('publish', '-c', 'Debug', '-p:SharpiteAutomation=true'),
+                       @('publish', '-c', 'Debug', '--no-build', '-p:PublishSingleFile=false'))) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $log = dotnet @options $starter --no-restore 2>&1 | Out-String
+    if (!$LASTEXITCODE -or $log -notmatch 'SHARPITE014') { throw "Expected automation rejection for $options." }
+    $PSNativeCommandUseErrorActionPreference = $true
+}
+dotnet build $starter --no-restore -warnaserror
+if (Select-String -Quiet 'sharpiteAutomation' "$starter/obj/Debug/net11.0/sharpite/bindings.js") {
+    throw 'Automation remained in the default client.'
+}
+if (Get-ChildItem "$starter/obj/Debug/net11.0/sharpite/vite/assets/*.js" | Select-String 'screenshot_dom') {
+    throw 'An ordinary build included the automation entry.'
+}
+Write-Host 'PASS: Release and publish refused the driver and a normal Debug rebuild excluded it.'

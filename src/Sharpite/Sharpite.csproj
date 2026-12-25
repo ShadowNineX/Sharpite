@@ -24,6 +24,7 @@
     <EmbeddedResource Include="Updater/*" LogicalName="Sharpite.Updater.%(Filename)%(Extension)" />
     <_WebInput Include="$(_Web)/runtime/*.ts;$(_Web)/obfuscate/*.ts;$(_Web)/vite/*.ts;$(_Web)/razor-interop/*.ts;$(_Web)/stage.ts;$(_Web)/tsconfig*.json;$(_Web)/runtime/tsconfig.json;$(_Web)/bun.lock" Exclude="$(_Web)/razor-interop/*.test.ts;$(_Web)/runtime/*.test.ts;$(_Web)/obfuscate/test.ts" />
     <None Include="../Sharpite.Build/Sharpite.targets" Pack="true" PackagePath="build/Sharpite.targets" />
+    <None Include="../Sharpite.Build/SharpiteAutomation.cs" Pack="true" PackagePath="build/SharpiteAutomation.cs" />
     <None Include="../Sharpite.Build/Sharpite.manifest" Pack="true" PackagePath="build/Sharpite.manifest" />
     <None Include="../Sharpite.Build/sharpite.ico" Pack="true" PackagePath="build/" />
     <None Update="$(MSBuildThisFileDirectory)../Sharpite.Build/sharpite.png" PackagePath="/;build/" />

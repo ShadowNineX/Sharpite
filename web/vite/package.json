@@ -13,7 +13,9 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
-    "./testing": "./dist/testing.js"
+    "./testing": "./dist/testing.js",
+    "./automation": "./dist/automation.js",
+    "./driver": "./dist/driver.js"
   },
   "files": [
     "dist"
