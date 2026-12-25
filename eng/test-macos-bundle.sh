@@ -14,13 +14,16 @@ cat > "$work/extra.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>NSHumanReadableCopyright</key><string>Sharpite contributors</string></dict></plist>
 EOF
-sed 's/"schemes":/"infoPlist": "extra.plist", "resources": ["help.txt"], "schemes":/' "$sample" > "$work/app.json"
+"$@" icons src/Sharpite.Build/sharpite.png -o "$work/icons"
+sed 's|"schemes":|"icon": "icons/icon.icns", "infoPlist": "extra.plist", "resources": ["help.txt"], "schemes":|' "$sample" > "$work/app.json"
 "$@" bundle app --input "$input" --manifest "$work/app.json" --output "$app"
 test -x "$app/Contents/MacOS/$exe"
 cmp "$input/$exe" "$app/Contents/MacOS/$exe"
 test ! -f "$input/libsharpite_native.dylib" || cmp "$input/libsharpite_native.dylib" "$app/Contents/MacOS/libsharpite_native.dylib"
 test ! -f "$input/frontend/.sharpite-assets" || cmp "$input/frontend/.sharpite-assets" "$app/Contents/MacOS/frontend/.sharpite-assets"
 cmp "$work/help.txt" "$app/Contents/Resources/help.txt"
+cmp "$work/icons/icon.icns" "$app/Contents/Resources/AppIcon.icns"
+grep -q '<string>AppIcon.icns</string>' "$app/Contents/Info.plist"
 grep -q '<string>org.sharpite.demo</string>' "$app/Contents/Info.plist"
 grep -q '<string>sharpite-demo</string>' "$app/Contents/Info.plist"
 grep -q '<key>NSHumanReadableCopyright</key>' "$app/Contents/Info.plist"
@@ -52,6 +55,8 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 0
 fi
 
+iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$work/decoded.iconset"
+test -s "$work/decoded.iconset/icon_512x512@2x.png"
 mount="$work/mounted"
 mkdir "$mount"
 mounted=0

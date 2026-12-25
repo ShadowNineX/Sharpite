@@ -37,7 +37,7 @@ internal sealed class RpmBundle(ProcessRunner processes)
             LinuxPackageFiles.Stage(payload, source, Path.GetDirectoryName(Path.GetFullPath(manifestPath))!, application, token);
             LinuxPackageFiles.NormalizeDirectoryModes(payload);
             var spec = Path.Combine(staging.FullName, "app.spec");
-            LinuxPackageFiles.WriteMetadata(spec, Spec(manifest));
+            LinuxPackageFiles.WriteMetadata(spec, Spec(manifest, payload));
             Directory.CreateDirectory(Path.Combine(staging.FullName, "tmp"));
 
             var build = new ProcessStartInfo(rpmbuild,
@@ -106,7 +106,7 @@ internal sealed class RpmBundle(ProcessRunner processes)
         yield return ("Obsoletes", manifest.Obsoletes ?? []);
     }
 
-    private static IEnumerable<string> Spec(Manifest manifest)
+    private static IEnumerable<string> Spec(Manifest manifest, string payload)
     {
         // RPM expands macros in spec fields and descriptions as well as scripts.
         // Treat manifest text as literal data.
@@ -138,5 +138,8 @@ internal sealed class RpmBundle(ProcessRunner processes)
         yield return $"/usr/share/applications/{manifest.Package}.desktop";
         if (manifest.FileAssociations is { Length: > 0 }) yield return $"/usr/share/mime/packages/{manifest.Package}.xml";
         if (manifest.Icon is not null) yield return $"/usr/share/pixmaps/{manifest.Package}.png";
+        foreach (var size in LinuxPackageFiles.IconSizes)
+            if (File.Exists(Path.Combine(payload, "usr/share/icons/hicolor", $"{size}x{size}", "apps", manifest.Package + ".png")))
+                yield return $"/usr/share/icons/hicolor/{size}x{size}/apps/{manifest.Package}.png";
     }
 }

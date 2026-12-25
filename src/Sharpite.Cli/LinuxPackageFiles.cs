@@ -26,6 +26,7 @@ internal sealed record LinuxApplicationFiles(string Package, string Name, string
 
 internal static class LinuxPackageFiles
 {
+    internal static readonly int[] IconSizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
     private const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite |
         // Installed public package assets use 0644; only the owner can write.
         UnixFileMode.GroupRead | UnixFileMode.OtherRead; // sonda-ignore: cs/world-permissions
@@ -87,12 +88,45 @@ internal static class LinuxPackageFiles
         if (associations.Length > 0) desktop.Add($"MimeType={string.Join(';', associations)};");
         if (application.Icon is not null)
         {
-            var icon = Path.GetFullPath(application.Icon, manifestDirectory);
-            if (Path.GetExtension(icon) != ".png") throw new ArgumentException("Use a PNG file for icon.");
+            var icon = Path.TrimEndingDirectorySeparator(Path.GetFullPath(application.Icon, manifestDirectory));
             RefuseLink(icon);
             var icons = Directory.CreateDirectory(Path.Combine(root, "usr/share/pixmaps")).FullName;
             var target = Path.Combine(icons, application.Package + ".png");
-            File.Copy(icon, target);
+            if (Directory.Exists(icon))
+            {
+                if (Path.GetFileName(icon) != "hicolor")
+                    throw new ArgumentException("Use a generated hicolor directory or a PNG file for icon.");
+                RefusePathLinks(icon);
+                string? preferred = null, largest = null;
+                var entries = Directory.EnumerateFileSystemEntries(icon).ToHashSet(StringComparer.Ordinal);
+                foreach (var size in IconSizes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var directory = Path.Combine(icon, $"{size}x{size}");
+                    if (!entries.Contains(directory)) continue;
+                    RefuseLink(directory);
+                    var apps = Path.Combine(directory, "apps");
+                    RefuseLink(apps);
+                    var sourceIcon = Path.Combine(apps, application.Package + ".png");
+                    RefuseLink(sourceIcon);
+                    if (Directory.Exists(sourceIcon)) throw new InvalidDataException("Expected a PNG icon file.");
+                    var destination = Path.Combine(root, "usr/share/icons/hicolor", $"{size}x{size}", "apps");
+                    Directory.CreateDirectory(destination);
+                    var staged = Path.Combine(destination, application.Package + ".png");
+                    File.Copy(sourceIcon, staged);
+                    File.SetUnixFileMode(staged, FileMode);
+                    // Prefer 256px for pixmaps and AppImage's root icon; otherwise use the largest available.
+                    if (size == 256) preferred = staged;
+                    largest = staged;
+                }
+                if (largest is null) throw new InvalidDataException("No matching generated hicolor icons found for the package name.");
+                File.Copy(preferred ?? largest, target);
+            }
+            else
+            {
+                if (Path.GetExtension(icon) != ".png") throw new ArgumentException("Use a generated hicolor directory or a PNG file for icon.");
+                File.Copy(icon, target);
+            }
             File.SetUnixFileMode(target, FileMode);
             desktop.Add($"Icon={application.Package}");
         }
@@ -145,6 +179,12 @@ internal static class LinuxPackageFiles
         var attributes = File.GetAttributes(path);
         if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException($"Refusing package input link '{path}'.");
         return attributes;
+    }
+
+    private static void RefusePathLinks(string path)
+    {
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+            RefuseLink(current);
     }
 
     [SupportedOSPlatform("linux")]

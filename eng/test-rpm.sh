@@ -29,6 +29,15 @@ grep -Fx 'webkit2gtk4.1' "$fixture/requires.txt"
 grep -Fx 'gtk3' "$fixture/requires.txt"
 rpm --checksig "$first"
 
+"$@" icons "$fixture/icon.png" --output "$fixture/generated" --name sharpite-demo
+sed 's|"icon": "icon.png"|"icon": "generated/hicolor"|' "$fixture/rpm.json" > "$fixture/hicolor.json"
+"$@" bundle rpm --input "$fixture/publish input" --manifest "$fixture/hicolor.json" --output "$fixture/hicolor.rpm"
+rpm -qpl "$fixture/hicolor.rpm" > "$fixture/hicolor-files.txt"
+for size in 16 24 32 48 64 128 256 512 1024; do
+  grep -Fx "/usr/share/icons/hicolor/${size}x${size}/apps/sharpite-demo.png" "$fixture/hicolor-files.txt"
+done
+grep -Fx '/usr/share/pixmaps/sharpite-demo.png' "$fixture/hicolor-files.txt"
+
 if "$@" bundle rpm --input "$fixture/publish input" --manifest "$fixture/upgrade.json" --output "$first" > "$fixture/overwrite.log" 2>&1; then
   echo 'Expected the existing RPM to be preserved.' >&2
   exit 1

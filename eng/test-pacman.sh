@@ -19,6 +19,14 @@ sed -e 's|../../../../src/Sharpite.Build/sharpite.png|icon.png|' -e 's|../../../
     -e '/"homepage"/a\  "changelog": "changes.txt",\n  "installScript": "probe.install",\n  "maintainer": "Test Maintainer <test@example.invalid>",' \
     "$manifest" > "$fixture/package.json"
 sed 's/"version": "1.0.0"/"version": "1.0.1"/' "$fixture/package.json" > "$fixture/upgrade.json"
+"$@" icons "$fixture/icon.png" --output "$fixture/generated" --name sharpite-demo
+sed 's|"icon": "icon.png"|"icon": "generated/hicolor"|' "$fixture/package.json" > "$fixture/hicolor.json"
+"$@" bundle pacman --recipe-only --input "$fixture/publish input" --manifest "$fixture/hicolor.json" --output "$fixture/hicolor-recipe"
+bsdtar -tf "$fixture/hicolor-recipe/sharpite-demo-bin-1.0.0-1-$(uname -m).tar.gz" > "$fixture/hicolor-files.txt"
+for size in 16 24 32 48 64 128 256 512 1024; do
+    grep -Fx "payload/usr/share/icons/hicolor/${size}x${size}/apps/sharpite-demo.png" "$fixture/hicolor-files.txt"
+done
+grep -Fx 'payload/usr/share/pixmaps/sharpite-demo.png' "$fixture/hicolor-files.txt"
 printf 'Only in the original package\n' > "$fixture/publish input/obsolete.txt"
 
 first="$fixture/initial release"

@@ -8,7 +8,9 @@ test "$#" -gt 0
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sharpite-appimage-test.XXXXXX")
 image="$fixture/Sharpite Demo.AppImage"
-manifest="$repo/samples/Sharpite.Demo/packaging/linux/appimage.json"
+"$@" icons "$repo/src/Sharpite.Build/sharpite.png" --output "$fixture/generated" --name sharpite-demo
+sed 's|../../../../src/Sharpite.Build/sharpite.png|generated/hicolor|' "$repo/samples/Sharpite.Demo/packaging/linux/appimage.json" > "$fixture/appimage.json"
+manifest="$fixture/appimage.json"
 "$@" bundle appimage --input "$published" --manifest "$manifest" --runtime "$runtime" --output "$image"
 test -x "$image"
 
@@ -26,6 +28,10 @@ test -f "$appdir/usr/lib/libwebkit2gtk-4.1.so.0"
 test -x "$appdir/usr/libexec/webkit/WebKitWebProcess"
 test -x "$appdir/usr/libexec/webkit/WebKitNetworkProcess"
 test -f "$appdir/.DirIcon"
+cmp "$fixture/generated/hicolor/256x256/apps/sharpite-demo.png" "$appdir/.DirIcon"
+for size in 16 24 32 48 64 128 256 512 1024; do
+    cmp "$fixture/generated/hicolor/${size}x${size}/apps/sharpite-demo.png" "$appdir/usr/share/icons/hicolor/${size}x${size}/apps/sharpite-demo.png"
+done
 grep -Fx 'Exec=sharpite-demo %U' "$appdir/sharpite-demo.desktop"
 grep -Fx 'MimeType=application/vnd.sharpite.demo;x-scheme-handler/sharpite-demo;' "$appdir/sharpite-demo.desktop"
 grep -F '<glob pattern="*.spdoc"' "$appdir/usr/share/mime/packages/sharpite-demo.xml"

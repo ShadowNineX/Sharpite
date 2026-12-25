@@ -18,7 +18,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             Run dev, doctor or bindings from the app folder or any subfolder.
             """)
         {
-            Dev(args), Bindings(), Doctor(), Bundle(), UpdateCommands.Create(), ShellCompletion.Create(), Assets(), Session()
+            Dev(args), Bindings(), Doctor(), Bundle(), Icons(), UpdateCommands.Create(), ShellCompletion.Create(), Assets(), Session()
         };
 
         if (args is [ShellCompletion.Request, var prefix, .. var previous] && prefix.StartsWith('x'))
@@ -93,6 +93,16 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         var project = ProjectOption();
         var command = new Command("doctor", "Check the SDK, system webview and project frontend prerequisites.") { project };
         command.SetAction((result, token) => projects.DoctorAsync(result.GetValue(project), token));
+        return command;
+    }
+
+    private static Command Icons()
+    {
+        var input = new Argument<string>("input") { Description = "Square 8-bit RGB or RGBA PNG source." };
+        var output = new Option<string>("--output", "-o") { Required = true, Description = "New output directory." };
+        var name = new Option<string>("--name") { Description = "Linux icon name (default: app)." };
+        var command = new Command("icons", "Generate Windows, macOS and Linux icons from a PNG.") { input, output, name };
+        command.SetAction(result => IconGenerator.Generate(result.GetRequiredValue(input), result.GetRequiredValue(output), result.GetValue(name) ?? "app"));
         return command;
     }
 

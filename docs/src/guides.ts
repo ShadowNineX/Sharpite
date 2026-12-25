@@ -28,6 +28,7 @@ const groups = {
     'native-mobile-plugins': 'Native plugins'
   },
   'Ship your app': {
+    icons: 'Application icons',
     implementation: 'Platform support',
     publishing: 'Publish an app'
   }

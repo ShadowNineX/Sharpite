@@ -27,6 +27,23 @@ test "$(dpkg-deb --field "$first" Architecture)" = "$(dpkg --print-architecture)
 test "$(dpkg-deb --field "$first" Version)" = '1.0.0'
 dpkg-deb --field "$first" Depends | grep -q 'libwebkit2gtk-4.1-0'
 
+"$@" icons "$fixture/icon.png" --output "$fixture/generated" --name sharpite-demo
+sed 's|"icon": "icon.png"|"icon": "generated/hicolor"|' "$fixture/deb.json" > "$fixture/hicolor.json"
+"$@" bundle deb --input "$fixture/publish input" --manifest "$fixture/hicolor.json" --output "$fixture/hicolor.deb"
+dpkg-deb -x "$fixture/hicolor.deb" "$fixture/hicolor-root"
+for size in 16 24 32 48 64 128 256 512 1024; do
+  cmp "$fixture/generated/hicolor/${size}x${size}/apps/sharpite-demo.png" "$fixture/hicolor-root/usr/share/icons/hicolor/${size}x${size}/apps/sharpite-demo.png"
+done
+cmp "$fixture/generated/hicolor/256x256/apps/sharpite-demo.png" "$fixture/hicolor-root/usr/share/pixmaps/sharpite-demo.png"
+mv "$fixture/generated/hicolor/32x32/apps/sharpite-demo.png" "$fixture/original.png"
+ln -s "$fixture/original.png" "$fixture/generated/hicolor/32x32/apps/sharpite-demo.png"
+if "$@" bundle deb --input "$fixture/publish input" --manifest "$fixture/hicolor.json" --output "$fixture/link-icon.deb" > "$fixture/icon-link.log" 2>&1; then
+  echo 'Expected the hicolor icon link to be rejected.' >&2
+  exit 1
+fi
+grep -q 'Refusing package input link' "$fixture/icon-link.log"
+test ! -e "$fixture/link-icon.deb"
+
 if "$@" bundle deb --input "$fixture/publish input" --manifest "$fixture/upgrade.json" --output "$first" > "$fixture/overwrite.log" 2>&1; then
   echo 'Expected the existing package to be preserved.' >&2
   exit 1

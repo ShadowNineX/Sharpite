@@ -1,0 +1,19 @@
+# Application icons
+
+Generate desktop icons from one square PNG with the Sharpite CLI.
+
+```sh
+sharpite icons app-icon.png --output generated-icons --name myapp
+```
+
+Choose a new output directory. The command accepts a non-interlaced, 8-bit RGB or RGBA PNG up to 4096 × 4096 pixels and 96 MiB. Export SVG, indexed, grayscale, 16-bit or interlaced images as 8-bit RGBA first. A 1024 × 1024 source gives the largest macOS icon full resolution. The command preserves transparency and runs on Windows, macOS and Linux without extra image tools.
+
+| Output | Sizes in pixels |
+| --- | --- |
+| `icon.ico` | 16, 24, 32, 48, 64, 128, 256 |
+| `icon.icns` | 16 through 1024, including high-resolution variants |
+| `hicolor/<size>x<size>/apps/myapp.png` | 16, 24, 32, 48, 64, 128, 256, 512, 1024 |
+
+`--name` defaults to `app` and accepts ASCII letters, numbers, periods, underscores and hyphens.
+
+Point the Windows application project icon and Windows installer manifest at `icon.ico`, and the macOS bundle manifest's `icon` at `icon.icns`. For Debian, RPM, Arch and AppImage manifests, set `icon` to the generated `hicolor` directory and use the package name as `--name`. Packaging installs the matching sizes under `usr/share/icons/hicolor` and uses the 256-pixel image as a pixmaps fallback. A path to a single PNG remains supported. Paths in manifests are relative to the manifest. See [publishing](publishing.md) for the corresponding package settings. Generating icons does not change the project or install files by itself.
