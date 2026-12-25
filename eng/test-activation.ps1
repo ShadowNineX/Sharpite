@@ -1,6 +1,6 @@
 #Requires -Version 7.3
 # Exercise real apphost activation and delayed JS subscriptions using an isolated profile.
-param([switch] $Chromium)
+param([switch] $Chromium, [switch] $WebView2SingleSignOn)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 . "$PSScriptRoot/smoke.ps1"
@@ -16,6 +16,7 @@ var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe." + a
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(w => w.Profile("probe").AllowDesktop(DesktopAccess.Activation | DesktopAccess.Taskbar |
         DesktopAccess.AppInfo | DesktopAccess.WebViewData | DesktopAccess.WindowState | DesktopAccess.Theme | DesktopAccess.HostName));
+if (args.Contains("--webview2-sso")) builder.UseWebView2SingleSignOn();
 using var app = builder.Build();
 if (args.Contains("--forward"))
 {
@@ -167,4 +168,5 @@ $document = Join-Path (Resolve-Path $probe).Path 'Cold open #1.spdoc'
 Set-Content -LiteralPath $document 'Fixture document'
 $options = @([Guid]::NewGuid().ToString('N'), $document)
 if ($Chromium) { $options += '--chromium' }
+if ($WebView2SingleSignOn) { $options += '--webview2-sso' }
 Invoke-SharpiteSmoke "$probe/bin/Release/net11.0/ActivationProbe$suffix" $options

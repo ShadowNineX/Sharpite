@@ -30,6 +30,7 @@ using Sharpite;
 
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.fixedwebview2.PROBE_ID", "Fixed WebView2 probe");
 if (args.Contains("--fixed")) builder.UseFixedWebView2Runtime();
+if (args.Contains("--sso")) builder.UseWebView2SingleSignOn();
 if (args.Contains("--missing")) builder.UseFixedWebView2Runtime("missing runtime");
 builder.MainWindow(w => w.Profile("fixed-webview2-probe"));
 using var app = builder.Build();
@@ -91,7 +92,9 @@ function Invoke-BrowserProbe([string] $Mode) {
     $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $probe "profile-$Mode"
     $start.Environment['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = Join-Path $probe 'native-extraction'
     [void] $start.Environment.Remove('WEBVIEW2_BROWSER_EXECUTABLE_FOLDER')
-    if ($Mode -ne 'evergreen') { $start.ArgumentList.Add("--$Mode") }
+    if ($Mode.StartsWith('fixed')) { $start.ArgumentList.Add('--fixed') }
+    if ($Mode.EndsWith('-sso')) { $start.ArgumentList.Add('--sso') }
+    if ($Mode -eq 'missing') { $start.ArgumentList.Add('--missing') }
     $app = [Diagnostics.Process]::Start($start)
     $stderr = $app.StandardError.ReadToEndAsync()
     try {
@@ -117,7 +120,7 @@ function Invoke-BrowserProbe([string] $Mode) {
             Where-Object ExecutablePath | Select-Object -First 1
         if (!$browser) { throw "$Mode WebView2 did not expose a child browser executable." }
         $usesFixed = [string]::Equals($browser.ExecutablePath, $expectedExe, [StringComparison]::OrdinalIgnoreCase)
-        if ($usesFixed -ne ($Mode -eq 'fixed')) {
+        if ($usesFixed -ne $Mode.StartsWith('fixed')) {
             throw "$Mode WebView2 used unexpected browser path '$($browser.ExecutablePath)'."
         }
         $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($browser.ExecutablePath).FileVersion
@@ -131,3 +134,5 @@ function Invoke-BrowserProbe([string] $Mode) {
 Invoke-BrowserProbe 'missing'
 Invoke-BrowserProbe 'fixed'
 Invoke-BrowserProbe 'evergreen'
+Invoke-BrowserProbe 'fixed-sso'
+Invoke-BrowserProbe 'evergreen-sso'

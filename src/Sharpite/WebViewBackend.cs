@@ -13,6 +13,7 @@ public sealed partial class SharpiteBuilder
 {
     internal WebViewBackend Backend;
     internal string? FixedWebView2Runtime { get; private set; }
+    internal bool WebView2SingleSignOn { get; private set; }
 
     /// <summary>Selects the browser engine. Chromium requires the matching bundled runtime for the target platform.</summary>
     /// <param name="backend">The engine to use. The default is <see cref="WebViewBackend.System"/>.</param>
@@ -21,6 +22,18 @@ public sealed partial class SharpiteBuilder
     {
         if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
         Backend = backend;
+        return this;
+    }
+
+    /// <summary>Allows WebView2 to use the primary Windows account for single sign-on.</summary>
+    /// <param name="enabled">Whether to enable single sign-on for all WebView2 windows. Off by default.</param>
+    /// <returns>This builder.</returns>
+    /// <remarks>Requires the Windows system backend. Enable only if all content, including remote
+    /// viewers, is trusted to use the signed-in account. Sharpite selects separate browser profiles
+    /// for this mode. This option does not grant access to the Sharpite bridge.</remarks>
+    public SharpiteBuilder UseWebView2SingleSignOn(bool enabled = true)
+    {
+        WebView2SingleSignOn = enabled;
         return this;
     }
 

@@ -35,6 +35,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private FileSystemWatcher? watcher;
     private Timer? reload;
     private bool trayActive;
+    private readonly bool webView2SingleSignOn;
     private volatile bool quitting;
     private volatile bool running;
     private int nextWindow;
@@ -55,6 +56,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     {
         this.builder = builder;
         Backend = builder.Backend;
+        webView2SingleSignOn = builder.WebView2SingleSignOn;
+        if (webView2SingleSignOn && (!Native.Windows || Backend != WebViewBackend.System))
+            throw new InvalidOperationException("Windows account single sign-on requires the Windows system webview backend.");
         Info = GetInfo(builder);
         Updater = CreateDesktopUpdater(builder.UpdateFeed);
         AssetHandler = builder.BuildAssetHandler();
@@ -181,7 +185,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load(InterceptAssets);
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
-            if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime) == 0)
+            if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime, webView2SingleSignOn) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
             usesHotkeyPortal = Native.UseHotkeyPortal(Info.Id);
             SupportsBinaryUploads = browser is not null || Native.sp_supports_upload() == 1;

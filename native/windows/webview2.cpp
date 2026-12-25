@@ -1,6 +1,7 @@
 #include "sharpite.hpp"
 #include <windows.h>
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include <algorithm>
 #include <cwchar>
 #include <map>
@@ -369,12 +370,8 @@ void sp_webview_bounds(int id, int moved, int width, int height) {
     w->controller->put_Bounds(w->bounds);
 }
 
-// wingdi.h also defines SP_ERROR. Use Sharpite's event code for Fixed Version
-// startup diagnostics without changing the existing Win32 event paths.
-#pragma push_macro("SP_ERROR")
+// wingdi.h also defines SP_ERROR. Report failures through Sharpite's event code.
 #undef SP_ERROR
-static constexpr int fixedRuntimeStartupError = SP_ERROR;
-#pragma pop_macro("SP_ERROR")
 
 static void emitWebViewInitializationError(int id, bool fixedRuntime,
                                            const wchar_t *failure, HRESULT result) {
@@ -389,15 +386,21 @@ static void emitWebViewInitializationError(int id, bool fixedRuntime,
   message += code;
   message += L"). Check the runtime files, architecture and permissions, "
              L"and the writable WebView2 profile.";
-  emit(id, fixedRuntimeStartupError, message);
+  emit(id, SP_ERROR, message);
 }
 
 static int attachWebView(int id, uintptr_t parent, const wchar_t *url,
                          const wchar_t *script, int transparent, int borderless,
                          const wchar_t *folder, int width, int height,
-                         const wchar_t *runtime) {
+                         const wchar_t *runtime, bool singleSignOn = false) {
   if (id <= 0 || !parent || !url || !script || !folder || !*folder || windows.count(id))
     return 0;
+  ComPtr<CoreWebView2EnvironmentOptions> options;
+  if (singleSignOn) {
+    options = Make<CoreWebView2EnvironmentOptions>();
+    if (!options || FAILED(options->put_AllowSingleSignOnUsingOSPrimaryAccount(TRUE)))
+      return 0;
+  }
   auto w = std::make_shared<Window>();
   w->id = id;
   w->transparent = transparent != 0;
@@ -409,7 +412,7 @@ static int attachWebView(int id, uintptr_t parent, const wchar_t *url,
   windows[id] = w;
   const bool fixedRuntime = runtime != nullptr;
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      runtime, folder, nullptr,
+      runtime, folder, options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [w, fixedRuntime](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             if (!windows.count(w->id) || windows[w->id].get() != w.get())
@@ -747,6 +750,16 @@ extern "C" SP int sp_webview_attach_with_runtime(
     return 0;
   return attachWebView(id, parent, url, script, transparent, borderless, folder,
                        width, height, runtime);
+}
+
+extern "C" SP int sp_webview_attach_with_sso(
+    int id, uintptr_t parent, const wchar_t *url, const wchar_t *script,
+    int transparent, int borderless, const wchar_t *folder, int width, int height,
+    const wchar_t *runtime) {
+  if (runtime && !*runtime)
+    return 0;
+  return attachWebView(id, parent, url, script, transparent, borderless, folder,
+                       width, height, runtime, true);
 }
 
 int sp_inspect(int id, sp_window_info *out) {

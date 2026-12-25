@@ -20,6 +20,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     private static volatile nint dispatcher;
     private static bool initialized, quitting, pumping;
     private static string? fixedWebView2Runtime;
+    private static bool webView2SingleSignOn;
     private static int theme;
     private static uint taskbarCreated, taskbarButtonCreated;
 
@@ -29,12 +30,13 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     internal static WindowsFrame? Find(HWND hwnd) => handles.GetValueOrDefault(hwnd);
     internal static int Emit(int id, int kind, string value = "") => SharpiteApp.WindowsEvent(id, kind, value);
 
-    internal static int Initialize(bool chromium, string? runtime = null)
+    internal static int Initialize(bool chromium, string? runtime = null, bool singleSignOn = false)
     {
         if (initialized || PInvoke.OleInitialize().Failed) return 0;
         initialized = true;
         Chromium = chromium;
         fixedWebView2Runtime = runtime;
+        webView2SingleSignOn = singleSignOn;
         quitting = false;
         try
         {
@@ -75,7 +77,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             if (!Chromium)
             {
                 if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
-                    url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime) == 0) return 0;
+                    url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime, webView2SingleSignOn) == 0) return 0;
             }
             created = true;
             return 1;
@@ -157,6 +159,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         if ((nint)previousDpi != 0) PInvoke.SetThreadDpiAwarenessContext(previousDpi);
         PInvoke.OleUninitialize();
         fixedWebView2Runtime = null;
+        webView2SingleSignOn = false;
         initialized = false;
     }
 

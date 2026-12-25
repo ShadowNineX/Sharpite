@@ -32,12 +32,12 @@ public sealed partial class SharpiteApp
     // The native ABI needs unmanaged function pointers. Callbacks copy data before returning.
     private static unsafe class NativeCallbacks // sonda-ignore: cs/unsafe-code
     {
-        internal static int Initialize(bool chromium, string? fixedWebView2Runtime)
+        internal static int Initialize(bool chromium, string? fixedWebView2Runtime, bool singleSignOn)
         {
             if (!OperatingSystem.IsWindows()) return Native.sp_init(&OnEvent, &OnAsset, &OnUpload);
             if (!Native.Windows) throw new PlatformNotSupportedException("Windows 10 version 1607 or later is required.");
             if (!chromium && Native.sp_init(&OnEvent, &OnAsset, &OnUpload) == 0) return 0;
-            return WindowsHost.Initialize(chromium, fixedWebView2Runtime);
+            return WindowsHost.Initialize(chromium, fixedWebView2Runtime, singleSignOn);
         }
 
         internal static void InitializeAssetMiddleware(bool middleware, IEnumerable<string> names)

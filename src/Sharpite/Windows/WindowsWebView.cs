@@ -43,30 +43,34 @@ internal static class WindowsWebView
     }
 
     internal static int Attach(int id, nint parent, string url, string initJs, int transparent, int borderless,
-        string profile, int width, int height, string? runtime)
+        string profile, int width, int height, string? runtime, bool singleSignOn)
     {
-        var folder = ProfileDirectory(profile);
-        if (runtime is null)
-            return Native.sp_webview_attach(id, parent, url, initJs, transparent, borderless, folder, width, height);
+        var folder = ProfileDirectory(profile, singleSignOn);
         try
         {
+            if (singleSignOn)
+                return Native.sp_webview_attach_with_sso(id, parent, url, initJs, transparent, borderless, folder, width, height, runtime);
+            if (runtime is null)
+                return Native.sp_webview_attach(id, parent, url, initJs, transparent, borderless, folder, width, height);
             return Native.sp_webview_attach_with_runtime(id, parent, url, initJs, transparent, borderless, folder, width, height, runtime);
         }
         catch (EntryPointNotFoundException ex)
         {
-            throw new InvalidOperationException("The loaded Sharpite native adapter does not support fixed WebView2 runtimes. " +
+            throw new InvalidOperationException("The loaded Sharpite native adapter does not support the requested WebView2 configuration. " +
                 "Rebuild or deploy the adapter that matches the Sharpite package.", ex);
         }
     }
 
-    internal static string ProfileDirectory(string profile)
+    internal static string ProfileDirectory(string profile, bool singleSignOn)
     {
         if (profile.Any(c => !char.IsAsciiLetterOrDigit(c))) throw new ArgumentException("Invalid profile key.", nameof(profile));
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
         if (root.Length == 0) throw new DirectoryNotFoundException("The local application data directory is unavailable.");
-        var name = profile.Length == 0 ? DefaultProfile() : "profile-" + profile;
-        return Directory.CreateDirectory(Path.Combine(root, "Sharpite", name)).FullName;
+        return Directory.CreateDirectory(Path.Combine(root, "Sharpite", ProfileName(profile, singleSignOn))).FullName;
     }
+
+    internal static string ProfileName(string profile, bool singleSignOn) =>
+        (singleSignOn ? "sso-" : "") + (profile.Length == 0 ? DefaultProfile() : "profile-" + profile);
 
     // Preserve the adapter-path hash used by existing apps, even when hosted by dotnet.exe.
     private static unsafe string DefaultProfile() // sonda-ignore: cs/unsafe-code -- The loaded adapter lends its module handle for this call.

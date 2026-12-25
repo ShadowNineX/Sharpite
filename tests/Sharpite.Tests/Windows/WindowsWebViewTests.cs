@@ -9,6 +9,18 @@ namespace Sharpite.Tests;
 /// <summary>Qualifies Windows WebView2 runtime configuration.</summary>
 public sealed class WindowsWebViewTests
 {
+    /// <summary>Returning to the default mode cannot reuse a profile from account-enabled browsing.</summary>
+    [Fact]
+    public void SingleSignOnSeparatesBrowserProfilesAndPreservesLegacyNames()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+        Assert.Equal("profile-demo", WindowsWebView.ProfileName("demo", false));
+        Assert.Equal("sso-profile-demo", WindowsWebView.ProfileName("demo", true));
+        var original = WindowsWebView.ProfileName("", false);
+        Assert.NotEmpty(original);
+        Assert.Equal("sso-" + original, WindowsWebView.ProfileName("", true));
+    }
+
     /// <summary>A selected runtime must contain a browser executable for the app's architecture.</summary>
     [Fact]
     [SupportedOSPlatform("windows10.0.14393")]

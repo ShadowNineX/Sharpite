@@ -15,6 +15,9 @@ internal static partial class Native
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int sp_webview_attach_with_runtime(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string runtime);
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int sp_webview_attach_with_sso(int id, nint parent, string url, string initJs,
+        int transparent, int borderless, string folder, int width, int height, string? runtime);
     [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
     [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
 
