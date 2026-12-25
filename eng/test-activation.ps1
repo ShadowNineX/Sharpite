@@ -129,7 +129,9 @@ try {
   const hostName = await desktop.os.getHostName();
   if (hostName !== null && (typeof hostName !== "string" || hostName.length === 0)) throw new Error("Invalid host name response");
   await stage("host name permission exercised");
-  if ((await desktop.app.getInfo()).platform === "windows") {
+  const platform = (await desktop.app.getInfo()).platform;
+  await stage("app info received");
+  if (platform === "windows") {
     try {
       await desktop.taskbar.setProgress(50);
       await desktop.taskbar.setProgress(-1);
@@ -140,9 +142,22 @@ try {
       if (error.message !== "desktop_unavailable") throw error;
     }
   }
-  await finish(initialFiles.length === 1 && initialFiles[0] === values[1] && forwarded[1] === "file with spaces" &&
-    deepLink === "probe://open/12" && file.split(/[/\\]/).pop() === 'Warm open #2.spdoc');
-} catch (error) { console.error(error); await finish(false); }
+  const checks = {
+    initialCount: initialFiles.length === 1,
+    initialPath: initialFiles[0] === values[1],
+    argument: forwarded[1] === "file with spaces",
+    deepLink: deepLink === "probe://open/12",
+    warmPath: file.split(/[/\\]/).pop() === 'Warm open #2.spdoc',
+  };
+  const failures = Object.keys(checks).filter(key => !checks[key]);
+  if (failures.length) await stage("unexpected activation fields: " + failures.join(", ") + " (initial files: " + initialFiles.length + ")");
+  await finish(failures.length === 0);
+} catch (error) {
+  const reason = ['forbidden', 'desktop_unavailable', 'timeout', 'invalid_arguments'].includes(error?.message)
+    ? error.message : error?.name ?? 'unknown';
+  await stage('frontend exception: ' + reason);
+  await finish(false);
+}
 </script></body></html>
 '@
 $properties = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })

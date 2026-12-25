@@ -82,7 +82,7 @@ jobs:
   system-webview:
     name: ${{ matrix.rid }} system webview
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -133,7 +133,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: |
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -CollectSmokeFailures
           probe=$(pwsh -NoProfile -File ./eng/test-clipboard.ps1 | tail -n 1)
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' timeout -k 5s 90s "$probe" --disposable-clipboard
       - name: Verify the ARM64 Debian and RPM packages
@@ -165,7 +165,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: pwsh
         run: |
-          ./eng/build.ps1 -Test -Pack
+          ./eng/build.ps1 -Test -Pack -CollectSmokeFailures
           . ./eng/smoke.ps1
           $probe = ./eng/test-clipboard.ps1 | Select-Object -Last 1
           Invoke-SharpiteSmoke $probe @('--disposable-clipboard')

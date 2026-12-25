@@ -1,6 +1,6 @@
 #Requires -Version 7.3
 [CmdletBinding()]
-param([switch] $Test, [switch] $Pack, [switch] $PublishTests)
+param([switch] $Test, [switch] $Pack, [switch] $PublishTests, [switch] $CollectSmokeFailures)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -9,6 +9,18 @@ $env:DOTNET_NOLOGO = '1'
 $rid = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
 
 . "$PSScriptRoot/smoke.ps1"
+
+# On additional platform runners, report independent failures together. Build
+# errors and unit test failures still stop the run before the first probe.
+$smokeFailures = [Collections.Generic.List[string]]::new()
+function Invoke-DesktopCheck([string] $Name, [scriptblock] $Run) {
+    try { & $Run }
+    catch {
+        if (!$CollectSmokeFailures) { throw }
+        $smokeFailures.Add($Name)
+        Write-Warning "$Name failed. $($_.Exception.Message)"
+    }
+}
 
 Push-Location "$PSScriptRoot/.."
 try {
@@ -42,26 +54,23 @@ try {
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         bun run --cwd $razorInterop check
         dotnet test --solution Sharpite.slnx --no-build
-        pwsh -NoProfile -File ./eng/test-activation.ps1
-        pwsh -NoProfile -File ./eng/test-restart.ps1
-        pwsh -NoProfile -File ./eng/test-exit.ps1
-        pwsh -NoProfile -File ./eng/test-shell.ps1
-        pwsh -NoProfile -File ./eng/test-http.ps1
-        pwsh -NoProfile -File ./eng/test-websocket.ps1
-        pwsh -NoProfile -File ./eng/test-opener.ps1
-        pwsh -NoProfile -File ./eng/test-logging.ps1
-        pwsh -NoProfile -File ./eng/test-filesystem.ps1
-        pwsh -NoProfile -File ./eng/test-asset-middleware.ps1
-        if ($IsWindows -or $IsLinux) { pwsh -NoProfile -File ./eng/test-asset-middleware.ps1 -ViteDevelopment }
-        pwsh -NoProfile -File ./eng/test-resource-schemes.ps1
-        pwsh -NoProfile -File ./eng/test-positioner.ps1
+        foreach ($probe in 'activation', 'restart', 'exit', 'shell', 'http', 'websocket', 'opener',
+            'logging', 'filesystem', 'asset-middleware', 'resource-schemes', 'positioner') {
+            Invoke-DesktopCheck $probe { pwsh -NoProfile -File "./eng/test-$probe.ps1" }
+            if ($probe -eq 'asset-middleware' -and ($IsWindows -or $IsLinux)) {
+                Invoke-DesktopCheck 'asset-middleware-vite' { pwsh -NoProfile -File ./eng/test-asset-middleware.ps1 -ViteDevelopment }
+            }
+        }
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorInteropDemo', 'Sharpite.RazorDemo') {
             $options = @('run', '--project', "samples/$app", '--no-build', '--', '--smoke')
             if ($app -eq 'Sharpite.Demo') { $options += '--test-size-constraints' }
-            Invoke-SharpiteSmoke dotnet $options
+            Invoke-DesktopCheck $app { Invoke-SharpiteSmoke dotnet $options }
         }
-        Invoke-SharpiteSmoke dotnet @('src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll', 'dev', '--project',
-            'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--test-dev-host', '--no-tray', '--two-windows', '--transparent', '--borderless')
+        Invoke-DesktopCheck 'dev' {
+            Invoke-SharpiteSmoke dotnet @('src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll', 'dev', '--project',
+                'samples/Sharpite.Demo', '--no-build', '--', '--smoke', '--test-dev-host', '--no-tray', '--two-windows', '--transparent', '--borderless')
+        }
+        if ($smokeFailures.Count) { throw "Desktop checks failed: $($smokeFailures -join ', ')" }
     }
 
     if ($Pack) {
