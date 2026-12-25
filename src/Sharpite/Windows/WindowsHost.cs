@@ -214,6 +214,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (quitting || Emit(id, 5) == 0) PInvoke.DestroyWindow(frame.Handle);
                 return (LRESULT)0;
             case PInvoke.WM_DESTROY:
+                frame.SetIcon(null);
                 handles.Remove(frame.Handle);
                 frames.Remove(id);
                 if (drops.Remove(id)) WindowsDropTarget.Set(id, frame.Handle, false);

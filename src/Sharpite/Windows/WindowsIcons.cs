@@ -27,14 +27,24 @@ internal static class WindowsIcons
 
     internal static int UseFile(string path)
     {
-        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) ||
-            !string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase)) return 0;
-        var big = LoadFile(path, SYSTEM_METRICS_INDEX.SM_CXICON, SYSTEM_METRICS_INDEX.SM_CYICON);
-        if ((nint)big == 0) return 0;
-        var little = LoadFile(path, SYSTEM_METRICS_INDEX.SM_CXSMICON, SYSTEM_METRICS_INDEX.SM_CYSMICON);
-        if ((nint)little == 0) { PInvoke.DestroyIcon(big); return 0; }
+        if (!TryLoadFile(path, out var big, out var little)) return 0;
         Replace(big, little);
         return 1;
+    }
+
+    // On success the caller owns both handles.
+    internal static bool TryLoadFile(string path, out HICON big, out HICON little)
+    {
+        big = little = default;
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) ||
+            !string.Equals(Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase)) return false;
+        big = LoadFile(path, SYSTEM_METRICS_INDEX.SM_CXICON, SYSTEM_METRICS_INDEX.SM_CYICON);
+        if ((nint)big == 0) return false;
+        little = LoadFile(path, SYSTEM_METRICS_INDEX.SM_CXSMICON, SYSTEM_METRICS_INDEX.SM_CYSMICON);
+        if ((nint)little != 0) return true;
+        PInvoke.DestroyIcon(big);
+        big = default;
+        return false;
     }
 
     internal static void Release() => Replace(default, default);

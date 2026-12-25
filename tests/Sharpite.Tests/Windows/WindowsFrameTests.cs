@@ -52,6 +52,26 @@ public sealed class WindowsFrameTests
             var second = WindowsHost.Find(2);
             Assert.NotNull(first);
             Assert.NotNull(second);
+            var root = new DirectoryInfo(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "Sharpite.Build", "sharpite.ico"))) root = root.Parent;
+            Assert.NotNull(root);
+            var iconPath = Path.Combine(root.FullName, "src", "Sharpite.Build", "sharpite.ico");
+            nint originalBig = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)1, default);
+            nint originalSmall = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)0, default);
+            Assert.True(first.SetIcon(iconPath));
+            nint big = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)1, default);
+            nint small = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)0, default);
+            Assert.NotEqual(0, big);
+            Assert.NotEqual(0, small);
+            Assert.Equal(originalBig, (nint)PInvoke.SendMessage(second.Handle, 0x007F, (WPARAM)(nuint)1, default));
+            Assert.False(first.SetIcon(Path.Combine(root.FullName, "missing.ico")));
+            Assert.Equal(big, (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)1, default));
+            Assert.Equal(small, (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)0, default));
+            Assert.True(first.SetIcon(iconPath));
+            Assert.True(first.SetIcon(null));
+            Assert.Equal(originalBig, (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)1, default));
+            Assert.Equal(originalSmall, (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)0, default));
+            Assert.True(first.SetIcon(iconPath)); // Closing the frame also releases a custom icon.
             Assert.False(first.ApplyTheme((TitleBarTheme)3));
 
             int tray = WindowsHost.SetTray("Frame recovery", "", "Open\nQuit");
@@ -103,6 +123,11 @@ public sealed class WindowsFrameTests
             PInvoke.SendMessage(second.Handle, 0x031A, default, default);
             Check(first.Handle, expected);
             Check(second.Handle, 0);
+            big = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)1, default);
+            small = (nint)PInvoke.SendMessage(first.Handle, 0x007F, (WPARAM)(nuint)0, default);
+            Assert.True(PInvoke.DestroyWindow(first.Handle));
+            Assert.False(PInvoke.DestroyIcon((HICON)big));
+            Assert.False(PInvoke.DestroyIcon((HICON)small));
         }
         finally { WindowsHost.Quit(); WindowsHost.Run(); }
     }

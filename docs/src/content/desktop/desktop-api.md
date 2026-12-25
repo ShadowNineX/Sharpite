@@ -97,6 +97,10 @@ The available work-area anchors are `topLeft`, `topCenter`, `topRight`, `leftCen
 
 The call returns `false` if the window is minimized, maximized or fullscreen, if the tray icon's bounds are unavailable, or if the desktop cannot place windows by coordinates. For example, native Wayland leaves absolute placement to the compositor, and X11 needs a tray host that embeds the icon to provide its bounds. A `true` result reports that the desktop accepted the request. Use the window state event to observe the resulting position.
 
+## Change a window icon
+
+On Windows, `await window.SetIconAsync("assets/status.ico")` changes that window's large and small icons. Ship the [ICO file](../reference/icons.md) with the app. Relative paths resolve from the application base directory. Call `await window.SetIconAsync()` to restore the application icon. The result is `false` if the file cannot be loaded, the window is unavailable, or the platform does not support this operation. A failed change leaves the previous icon in place. The tray and executable icons stay unchanged.
+
 ## API reference
 
 Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
