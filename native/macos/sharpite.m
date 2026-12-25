@@ -987,6 +987,14 @@ SP void sp_alert(int windowId, const char *title, const char *body) {
 SP void sp_pick_file(int windowId, void *ctx, sp_reply_fn reply) {
   sp_dialog_ex(windowId, SP_OPEN_FILE, "Open", NULL, NULL, NULL, ctx, reply);
 }
+// AppKit enforces interactive limits but setContentSize: can bypass them.
+static NSSize constrainedContentSize(NSWindow *window, NSSize requested) {
+  const NSSize minimum = window.contentMinSize;
+  const NSSize maximum = window.contentMaxSize;
+  return NSMakeSize(MIN(MAX(requested.width, minimum.width), maximum.width),
+                    MIN(MAX(requested.height, minimum.height), maximum.height));
+}
+
 SP int sp_set_size_constraints(int windowId, int min_width, int min_height,
                               int max_width, int max_height) {
   SPWindow *w = windows[@(windowId)];
@@ -1001,8 +1009,7 @@ SP int sp_set_size_constraints(int windowId, int min_width, int min_height,
   win.contentMinSize = minimum;
   if (!(win.styleMask & NSWindowStyleMaskFullScreen) && !win.isZoomed && !win.isMiniaturized) {
     NSSize size = [win contentRectForFrameRect:win.frame].size;
-    const NSSize clamped = NSMakeSize(MIN(MAX(size.width, minimum.width), maximum.width),
-                                      MIN(MAX(size.height, minimum.height), maximum.height));
+    const NSSize clamped = constrainedContentSize(win, size);
     if (!NSEqualSizes(size, clamped))
       [win setContentSize:clamped];
   }
@@ -1018,7 +1025,7 @@ SP int sp_control(int windowId, int command, int a, int b, const char *text) {
     win.title = str(text);
     break;
   case SP_SIZE:
-    [win setContentSize:NSMakeSize(a, b)];
+    [win setContentSize:constrainedContentSize(win, NSMakeSize(a, b))];
     break;
   case SP_POSITION:
     [win

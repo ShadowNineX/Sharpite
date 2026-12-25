@@ -47,6 +47,8 @@ Local windows granted `DesktopAccess.Activation` can read `desktop.activation.ge
 
 Register each supported extension with `HandleFileExtension`. Read `GetInitialFiles()` when the main window is ready and subscribe to `FileOpened` for later opens. Use `UseSingleInstance()` to receive later Windows and Linux opens in the running process. macOS also delivers file opens from Finder to the running app through AppKit.
 
+The initial list preserves the order and repetitions in the launch arguments. If AppKit also reports a file during startup, Sharpite adds its path only when the exact path is new. Later opens still raise events, including when you reopen the same document.
+
 ```csharp
 using Sharpite;
 

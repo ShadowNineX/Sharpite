@@ -23,6 +23,19 @@ public sealed class FileActivationTests
         Assert.Throws<ArgumentException>(() => SharpiteApp.CreateBuilder().HandleFileExtension("*.spdoc"));
     }
 
+    /// <summary>Native startup notifications do not duplicate documents already supplied in argv.</summary>
+    [Fact]
+    public void RepeatedNativeOpensDoNotDuplicateStartupArguments()
+    {
+        var first = Path.GetFullPath("Cold open #1.spdoc");
+        var second = Path.GetFullPath("Native #2.spdoc");
+        using var app = SharpiteApp.CreateBuilder([first, first]).HandleFileExtension("spdoc").Build();
+        foreach (var path in new[] { first, second, first, second })
+            Assert.Equal(1, app.HandleEvent(0, 21, new Uri(path).AbsoluteUri, ""));
+        Assert.Equal([first, first, second], app.GetInitialFiles());
+        Assert.Equal([first, first], app.GetInitialArguments());
+    }
+
     /// <summary>Recognized native file opens received before readiness are available to the first window.</summary>
     [Fact]
     public void NativeFileOpensEnterTheInitialSnapshot()

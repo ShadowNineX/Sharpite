@@ -58,7 +58,20 @@ public sealed partial class SharpiteApp
     /// <summary>Returns recognized deep links from the initial launch.</summary>
     public string[] GetInitialDeepLinks() { lock (activationGate) return FindDeepLinks(builder.Arguments).Concat(initialOpenUrls).ToArray(); }
     /// <summary>Returns recognized file paths from launch arguments and native opens received before main window readiness.</summary>
-    public string[] GetInitialFiles() { lock (activationGate) return FindFiles(builder.Arguments).Concat(initialOpenFiles).ToArray(); }
+    /// <remarks>Preserves launch argument order and repetitions. Native startup notifications add only new paths.</remarks>
+    public string[] GetInitialFiles()
+    {
+        lock (activationGate)
+        {
+            var files = FindFiles(builder.Arguments).ToList();
+            if (initialOpenFiles.Count == 0) return files.ToArray();
+            // AppKit can also deliver a command-line document through application:openFiles:.
+            var seen = new HashSet<string>(files, StringComparer.Ordinal);
+            foreach (var path in initialOpenFiles)
+                if (seen.Add(path)) files.Add(path);
+            return files.ToArray();
+        }
+    }
     private string[] FindDeepLinks(IEnumerable<string> args) => args.Where(value =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) && builder.DeepLinkSchemes.Contains(uri.Scheme)).ToArray();
     private IEnumerable<string> FindFiles(IEnumerable<string> args)
