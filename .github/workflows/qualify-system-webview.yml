@@ -1,6 +1,22 @@
 name: Qualify additional system webview targets
 on:
   workflow_dispatch:
+  # This workflow isn't available for manual dispatch until it lands on the default branch.
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-system-webview.yml
+      - eng/**
+      - native/linux/**
+      - native/macos/**
+      - samples/Sharpite.*Demo/**
+      - src/Sharpite/**
+      - src/Sharpite.Build/**
+      - src/Sharpite.Cli/**
+      - src/Sharpite.Generator/**
+      - src/Sharpite.Razor/**
+      - tests/**
+      - web/**
   pull_request:
     paths:
       - .github/workflows/qualify-system-webview.yml
