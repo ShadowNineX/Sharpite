@@ -47,6 +47,10 @@ try {
     if ($Test) {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         pwsh -NoProfile -File ./eng/test-icons.ps1
+        if ($IsMacOS) {
+            clang -fobjc-arc tests/native/macos-window.m -framework Carbon -framework Cocoa -framework CoreGraphics -framework ImageIO -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers -o artifacts/macos-window
+            ./artifacts/macos-window
+        }
         if ($IsLinux -and $env:DISPLAY) {
             $gtk = (pkg-config --cflags --libs gtk+-3.0).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
             cc -std=c11 tests/native/title-bar-x11.c "-Lartifacts/native/$rid" -lsharpite_native "-Wl,-rpath,$PWD/artifacts/native/$rid" @gtk -o artifacts/title-bar-x11

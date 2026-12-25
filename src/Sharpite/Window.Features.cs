@@ -188,6 +188,8 @@ public sealed partial class Window
 
     private bool ApplyFeature(Feature kind, int value, string text)
     {
+        if (OperatingSystem.IsMacOS() && kind == Feature.Backdrop)
+            text = ((int)Options.MacMaterial).ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (OperatingSystem.IsWindows() && kind is Feature.Progress or Feature.ProgressPaused or Feature.ProgressError or Feature.Badge or Feature.Flash or Feature.Backdrop)
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) return false;

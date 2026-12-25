@@ -182,6 +182,7 @@ static SPURLHandler *urlHandler;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) WKWebView *view;
+@property(nonatomic, strong) NSVisualEffectView *backdrop;
 @property(nonatomic, weak) NSWindow *dialog;
 @property(nonatomic, strong) NSMapTable<id<WKURLSchemeTask>, SPAssetPump *> *assetPumps;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<WKURLSchemeTask>> *assetRequests;
@@ -1667,6 +1668,45 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
     if (!setTitleBarTheme(w.window, a)) return 0;
     w.titleBarTheme = a;
     return 1;
+  case SP_BACKDROP: {
+    if (a == 0) {
+      if (!w.backdrop) return 1;
+      BOOL focused = w.window.firstResponder == w.view;
+      [w.backdrop removeFromSuperview];
+      w.backdrop = nil;
+      [w.view removeFromSuperview];
+      w.window.contentView = w.view;
+      if (focused) [w.window makeFirstResponder:w.view];
+      return 1;
+    }
+    if (a != 1) return 0;
+    char *end = NULL;
+    long material = text && *text ? strtol(text, &end, 10) : 0;
+    if ((end && *end) || !(material == -1 || material == 0 || material == 1 || material == 2 || material == 3 || material == 4 ||
+        material == 5 || material == 6 || material == 7 || material == 10 ||
+        material == 11 || material == 12 || material == 13 || material == 15 ||
+        material == 17 || material == 18 || material == 21 || material == 22)) return 0;
+    if (!w.backdrop) {
+      BOOL focused = w.window.firstResponder == w.view;
+      NSView *container = [[NSView alloc] initWithFrame:w.view.bounds];
+      w.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      w.window.contentView = container;
+      w.backdrop = [[NSVisualEffectView alloc] initWithFrame:container.bounds];
+      w.backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      w.backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      w.backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
+      [container addSubview:w.backdrop];
+      w.view.frame = container.bounds;
+      [container addSubview:w.view];
+      if (focused) [w.window makeFirstResponder:w.view];
+    }
+    if (material > 0) w.backdrop.material = (NSVisualEffectMaterial)material;
+    else {
+      NSVisualEffectView *fresh = [NSVisualEffectView new];
+      w.backdrop.material = fresh.material;
+    }
+    return 1;
+  }
   case SP_DROPS:
     ((SPWebView *)w.view).acceptsFiles = a != 0;
     if (a)
