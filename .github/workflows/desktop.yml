@@ -86,6 +86,9 @@ jobs:
           - os: ubuntu-24.04
             rid: linux-x64
             arch: x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -123,6 +126,10 @@ jobs:
               throw "Expected $env:SHARPITE_EXPECTED_RID host and .NET SDK, got $hostRid and $sdkRid."
           }
           ./eng/build.ps1 -Test -Pack -PublishTests
+      - name: Exercise WebView2 account opt-in with a local page
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/test-activation.ps1 -WebView2SingleSignOn
       - name: Build, test WebKitGTK, pack and publish Linux apps
         if: runner.os == 'Linux'
         env:
@@ -186,7 +193,7 @@ jobs:
             sh eng/test-appimage.sh artifacts/demo-aot "$tools/runtime-$(uname -m)" \
               dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
           probe=$(pwsh -NoProfile -File eng/test-restart.ps1 -Configuration Release -BuildOnly | tail -n 1)
-          dotnet publish "$probe/RestartProbe.csproj" -c Release -r linux-x64 --self-contained true -o artifacts/appimage-restart-publish
+          dotnet publish "$probe/RestartProbe.csproj" -c Release -r "${{ matrix.rid }}" --self-contained true -o artifacts/appimage-restart-publish
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
             sh eng/test-appimage-restart.sh artifacts/appimage-restart-publish "$tools/runtime-$(uname -m)" \
               dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
@@ -209,8 +216,11 @@ jobs:
           . ./eng/smoke.ps1
           $probe = ./eng/test-clipboard.ps1 -PublishAot -Chromium | Select-Object -Last 1
           Invoke-SharpiteSmoke $probe @('--disposable-clipboard', '--chromium')
+      - name: Verify WebKitGTK on native Wayland
+        if: matrix.rid == 'linux-arm64'
+        run: dbus-run-session -- bash ./eng/test-wayland.sh --system-only
       - name: Verify Chromium on X11 and both backends on native Wayland
-        if: runner.os == 'Linux'
+        if: matrix.rid == 'linux-x64'
         env:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -218,10 +228,10 @@ jobs:
           sh eng/build-chromium.sh
           bash eng/test-chromium-ubuntu.sh
       - name: Pack the tested Chromium runtime
-        if: matrix.rid != 'win-arm64'
+        if: matrix.arch == 'x64'
         run: dotnet pack src/Sharpite.Chromium/Sharpite.Chromium.csproj -c Release -o artifacts/browser-packages
       - uses: actions/upload-artifact@v7
-        if: matrix.rid != 'win-arm64'
+        if: matrix.arch == 'x64'
         with:
           name: browser-${{ runner.os }}
           path: artifacts/browser-packages/*.nupkg
@@ -309,6 +319,9 @@ jobs:
           - os: ubuntu-24.04
             rid: linux-x64
             arch: x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -326,11 +339,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - name: Install WebKitGTK for doctor
+      - name: Install WebKitGTK and a virtual display for package consumers
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
       - uses: actions/download-artifact@v8
         with:
           name: sharpite-packages
@@ -348,7 +361,13 @@ jobs:
           }
           bun install --cwd web --frozen-lockfile
           dotnet restore Sharpite.slnx -m:1
-          $options = @()
-          if ($IsWindows) { $options += '-SmokeWindowsSystem' }
-          if ($env:SHARPITE_EXPECTED_RID -ne 'win-arm64') { $options += '-RequireChromium' }
-          pwsh -NoProfile -File ./eng/test-packages.ps1 @options
+          $options = @('-SmokeSystem')
+          if ($env:SHARPITE_EXPECTED_RID -in 'win-x64', 'linux-x64') { $options += '-RequireChromium' }
+          if ($IsLinux) {
+            $env:GDK_BACKEND = 'x11'
+            $env:LIBGL_ALWAYS_SOFTWARE = '1'
+            $env:WEBKIT_DISABLE_DMABUF_RENDERER = '1'
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' pwsh -NoProfile -File ./eng/test-packages.ps1 @options
+          } else {
+            pwsh -NoProfile -File ./eng/test-packages.ps1 @options
+          }

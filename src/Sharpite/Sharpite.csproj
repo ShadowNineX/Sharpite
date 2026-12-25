@@ -66,9 +66,9 @@
     <Error Condition="'@(_NativeFiles)' == ''" Text="Build a native adapter under artifacts/native before packing Sharpite." />
     <Error Condition="'$(SharpiteRequireAllRuntimes)' == 'true' and
         (!Exists('$(_Native)/win-x64/sharpite_native.dll') or !Exists('$(_Native)/linux-x64/libsharpite_native.so')
-        or !Exists('$(_Native)/win-arm64/sharpite_native.dll')
+        or !Exists('$(_Native)/win-arm64/sharpite_native.dll') or !Exists('$(_Native)/linux-arm64/libsharpite_native.so')
         or !Exists('$(_Native)/osx-arm64/libsharpite_native.dylib') or !Exists('$(_Native)/osx-x64/libsharpite_native.dylib'))"
-        Text="A release package needs Windows x64 and ARM64, Linux x64 and both macOS native adapters." />
+        Text="A release package needs x64 and ARM64 adapters for Windows, Linux and macOS." />
     <Error Condition="'$(SharpiteRequireAllRuntimes)' == 'true' and
       (!Exists('$(_Native)/win-x64/sharpite_update.exe') or !Exists('$(_Native)/win-arm64/sharpite_update.exe'))"
       Text="A release package needs Windows x64 and ARM64 update helpers." />

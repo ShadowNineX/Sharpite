@@ -6,6 +6,23 @@ namespace Sharpite.Tests;
 /// <summary>Desktop feature contracts and lifecycle checks without changing desktop settings.</summary>
 public sealed class FeatureTests
 {
+    /// <summary>Account access is opt-in and rejected when WebView2 isn't selected.</summary>
+    [Fact]
+    public void WindowsSingleSignOnRequiresExplicitSystemWebViewOptIn()
+    {
+        var builder = SharpiteApp.CreateBuilder();
+        Assert.False(builder.WebView2SingleSignOn);
+        Assert.Same(builder, builder.UseWebView2SingleSignOn());
+        Assert.True(builder.WebView2SingleSignOn);
+        if (!Native.Windows)
+            Assert.Throws<InvalidOperationException>(() => builder.Build());
+        builder.UseBackend(WebViewBackend.Chromium);
+        Assert.Throws<InvalidOperationException>(() => builder.Build());
+        using var app = builder.UseWebView2SingleSignOn(false).Build();
+        Assert.False(builder.WebView2SingleSignOn);
+        Assert.Equal(WebViewBackend.Chromium, app.Backend);
+    }
+
     /// <summary>Fixed Version directories resolve beneath the app output on either build host.</summary>
     [Fact]
     public void FixedWebView2DirectoryIsAnExplicitPublishRelativeOption()

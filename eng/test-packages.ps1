@@ -3,7 +3,7 @@ param(
     [string] $Packages = "$PSScriptRoot/../artifacts/packages",
     [string] $Version,
     [switch] $RequireChromium,
-    [switch] $SmokeWindowsSystem
+    [Alias('SmokeWindowsSystem')][switch] $SmokeSystem
 )
 
 $ErrorActionPreference = 'Stop'
@@ -266,8 +266,7 @@ foreach ($kind in 'html', 'razor') {
 if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.chromium.*') {
     throw 'System starters must not download Chromium.'
 }
-if ($SmokeWindowsSystem) {
-    if (!$IsWindows) { throw 'The packaged WebView2 smoke test requires Windows.' }
+if ($SmokeSystem) {
     $app = "$test/Examplehtml"
     Set-Content "$app/backend/Program.cs" @'
 using System.Runtime.InteropServices;
@@ -285,9 +284,10 @@ public sealed class PackageSmoke(SharpiteApp app)
     {
         var rid = RuntimeInformation.RuntimeIdentifier;
         var expected = Environment.GetCommandLineArgs()[^1];
-        bool passed = rid == expected && platform == "windows" && $"win-{architecture}" == expected && denied;
+        var os = platform switch { "windows" => "win", "macos" => "osx", "linux" => "linux", _ => "" };
+        bool passed = rid == expected && $"{os}-{architecture}" == expected && denied;
         Environment.ExitCode = passed ? 0 : 1;
-        Console.WriteLine(passed ? $"PASS: installed Sharpite WebView2 package on {rid}"
+        Console.WriteLine(passed ? $"PASS: installed Sharpite system webview package on {rid}"
             : $"FAIL: expected {expected}, observed {rid}, browser received {platform}/{architecture}, grant denied: {denied}.");
         app.Quit();
     }

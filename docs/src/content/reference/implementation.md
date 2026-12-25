@@ -7,11 +7,28 @@ Sharpite is in **development preview**. The Windows and Linux test suites exerci
 | Platform | Default system webview | Bundled Chromium |
 | --- | --- | --- |
 | Windows x64 | WebView2 Evergreen | Supported |
-| Windows ARM64 | WebView2 Evergreen. Source build and release checks are available. Runtime qualification is pending. | Unavailable |
+| Windows ARM64 | WebView2 Evergreen. Native ARM64 CI covers source builds, Native AOT and MSIX packaging. | Unavailable |
 | Linux x64 | GTK 3 and WebKitGTK 4.1 on Wayland or X11 | [Native Wayland](../desktop/chromium.md#native-wayland) or X11. Requires a working Chromium sandbox. |
-| macOS Intel and Apple Silicon | WKWebView. The adapters compile, but interactive behavior is unverified. | Unavailable |
+| Linux ARM64 | GTK 3 and WebKitGTK 4.1. Ubuntu 24.04 CI covers X11, Debian, RPM and AppImage builds. | Unavailable |
+| macOS Intel and Apple Silicon | WKWebView. Interactive qualification is in progress. | Unavailable |
 
 See [desktop requirements](../getting-started/development.md#desktop-requirements) for the runtime dependencies. The [Chromium guide](../desktop/chromium.md) covers browser selection, download size and deployment.
+
+## Windows account single sign-on
+
+WebView2 starts with Windows account single sign-on disabled. If every window in your app can be trusted with account-backed browsing, opt in before `Build()`.
+
+```csharp
+var builder = SharpiteApp.CreateBuilder(args);
+if (OperatingSystem.IsWindows())
+    builder.UseWebView2SingleSignOn();
+using var app = builder.Build();
+app.Run();
+```
+
+This setting applies to **all windows**, including remote viewers, with either Evergreen or a [Fixed Version runtime](publishing.md). WebView2 can use the primary Windows account for eligible Microsoft Entra ID and Microsoft account sites. System policy, account availability and site configuration still apply. The setting grants no Sharpite bridge permissions. See [Microsoft's WebView2 environment options](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environmentoptions#put_allowsinglesignonusingosprimaryaccount).
+
+Sharpite uses separate browser data directories for account-enabled profiles. Calling `UseWebView2SingleSignOn(false)` before building restores the usual profile selection. Neither mode deletes stored browser data. Avoid overriding `WEBVIEW2_USER_DATA_FOLDER` with a shared directory across modes. Selecting this option with bundled Chromium or on another OS causes `Build()` to fail.
 
 ## Choose a frontend
 

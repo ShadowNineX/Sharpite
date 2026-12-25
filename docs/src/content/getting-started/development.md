@@ -19,9 +19,11 @@ The NuGet package includes the native adapter for each desktop. The default Syst
 
 | Desktop | What you need |
 | --- | --- |
-| Windows x64 | [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), usually already installed. |
-| Linux x64 | GTK 3, WebKitGTK 4.1 and a graphical session. On Ubuntu 24.04 the runtime packages are `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. |
-| macOS Intel or Apple Silicon | The built-in WKWebView. The adapters are compile-tested. Interactive testing is pending. |
+| Windows x64 or ARM64 | [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), usually already installed. |
+| Linux x64 or ARM64 | GTK 3, WebKitGTK 4.1 and a graphical session. On Ubuntu 24.04 the runtime packages are `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. |
+| macOS Intel or Apple Silicon | The built-in WKWebView. Interactive testing is in progress. |
+
+For ARM64, build from source or use a package containing the matching native adapter. See [platform support](../reference/implementation.md#what-runs-today) for the available backends.
 
 ## Choose a frontend
 

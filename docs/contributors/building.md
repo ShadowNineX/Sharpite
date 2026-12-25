@@ -9,11 +9,13 @@ Install the .NET 11 SDK selected by [global.json](../../global.json), PowerShell
 | Platform | Requirements |
 | --- | --- |
 | Windows x64 | Visual Studio C++ x64 build tools with a Windows SDK and WebView2 Evergreen |
-| Windows ARM64 | ARM64 .NET and PowerShell, Visual Studio C++ ARM64 build tools, the Windows 11 SDK, and WebView2 Evergreen. System backend qualification is pending. |
-| Ubuntu x64 and ARM64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session. ARM64 source builds are available for qualification. |
+| Windows ARM64 | ARM64 .NET and PowerShell, Visual Studio C++ ARM64 build tools, the Windows 11 SDK, and WebView2 Evergreen. |
+| Ubuntu x64 and ARM64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session. |
 | macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. See the [runtime qualification workflow](testing.md#platform-qualification) for interactive tests. |
 
 For the optional browser build, see [Compile the Chromium helper](#compile-the-chromium-helper). A managed System app built from the HTML or Razor template doesn't need the frontend tools once the packages are built.
+
+Release packing requires x64 and ARM64 adapters for all three desktop operating systems. `eng/pack.ps1 -RequireAllRuntimes` checks the Windows PE and Linux ELF architectures inside the package. Run `pwsh ./eng/test-packages.ps1 -SmokeSystem` in a graphical session to launch a starter from the local candidate feed and verify the host architecture and both permission outcomes. The earlier `-SmokeWindowsSystem` spelling remains available. On Linux, run `dbus-run-session -- bash eng/test-wayland.sh --system-only` after `eng/build.ps1 -PublishTests` to exercise WebKitGTK under headless Weston without downloading Chromium.
 
 The Windows native build also needs C++/WinRT headers from the Windows SDK. Restore the locked Windows App SDK packages before compiling the Windows 11 tray integration. At runtime the modern tray menu requires Windows App Runtime 2. Sharpite falls back to the classic menu when that runtime is unavailable and uses the classic menu on Windows 10.
 

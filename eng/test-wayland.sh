@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run after eng/test-chromium.ps1. Use --existing-display for a live Wayland session.
+# Run after eng/test-chromium.ps1, or use --system-only after eng/build.ps1 -PublishTests.
+# Use --existing-display for a live Wayland session with both backends.
 set -euo pipefail
 unset DISPLAY WAYLAND_SOCKET GDK_BACKEND
 export XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
@@ -31,8 +32,6 @@ if pkg-config --exists gdk-x11-3.0; then x11=x11; fi
 cc -std=c11 -O2 -Wno-deprecated-declarations tests/native/wayland.c \
   $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 $x11) -ldl -o "$out/gtk"
 timeout 20s "$out/gtk"
-SHARPITE_TEST_BROWSER="$PWD/artifacts/chromium-tests/Sharpite.Demo/chromium/sharpite_browser" \
-  dotnet test --project tests/Wayland/Sharpite.Wayland.Tests.csproj
 
 smoke() {
   local name=$1 backend=$2 app=$3
@@ -55,6 +54,15 @@ smoke() {
   fi
 }
 
+if [[ ${1:-} == --system-only ]]; then
+  smoke managed system samples/Sharpite.Demo/bin/Debug/net11.0/Sharpite.Demo --no-tray --two-windows --test-size-constraints
+  smoke aot system artifacts/demo-aot/Sharpite.Demo --no-tray --two-windows --borderless --test-size-constraints
+  smoke interop system samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0/Sharpite.RazorInteropDemo
+  exit 0
+fi
+
+SHARPITE_TEST_BROWSER="$PWD/artifacts/chromium-tests/Sharpite.Demo/chromium/sharpite_browser" \
+  dotnet test --project tests/Wayland/Sharpite.Wayland.Tests.csproj
 apps=artifacts/chromium-tests
 for backend in system chromium; do
   smoke managed "$backend" "$apps/Sharpite.Demo/Sharpite.Demo" --no-tray --two-windows --test-size-constraints

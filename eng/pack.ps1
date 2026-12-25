@@ -34,7 +34,7 @@ try {
     }
     if ($RequireAllRuntimes) {
         $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/win-arm64/native/sharpite_native.dll',
-            'runtimes/linux-x64/native/libsharpite_native.so',
+            'runtimes/linux-x64/native/libsharpite_native.so', 'runtimes/linux-arm64/native/libsharpite_native.so',
             'runtimes/osx-x64/native/libsharpite_native.dylib', 'runtimes/osx-arm64/native/libsharpite_native.dylib',
             'tools/update/win-x64/sharpite_update.exe', 'tools/update/win-arm64/sharpite_update.exe',
             'notices/webview2/NOTICE.txt', 'notices/webview2/LICENSE.txt')
@@ -52,6 +52,18 @@ try {
             }
             if ($id -eq 'Sharpite') {
                 foreach ($architecture in 'x64', 'arm64') {
+                    $linux = $zip.GetEntry("runtimes/linux-$architecture/native/libsharpite_native.so")
+                    if ($linux) {
+                        $header = [byte[]]::new(20)
+                        $content = $linux.Open()
+                        try { $content.ReadExactly($header, 0, $header.Length) } finally { $content.Dispose() }
+                        # ELF64, little-endian, shared object, EM_X86_64 or EM_AARCH64.
+                        $machine = if ($architecture -eq 'arm64') { 183 } else { 62 }
+                        if ([Convert]::ToHexString($header, 0, 6) -ne '7F454C460201' -or
+                            $header[16] -ne 3 -or $header[17] -ne 0 -or $header[18] -ne $machine -or $header[19] -ne 0) {
+                            throw "$($linux.FullName) is not a linux-$architecture shared object."
+                        }
+                    }
                     $adapter = $zip.GetEntry("runtimes/win-$architecture/native/sharpite_native.dll")
                     if ($adapter) {
                         foreach ($notice in 'LICENSE.txt', 'NOTICE.txt') {
