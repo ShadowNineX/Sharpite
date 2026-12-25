@@ -91,8 +91,40 @@ Use `launchApp(path, args, timeoutMs)` to pass app arguments or change the 35-se
 | `keyboard_type`, `keyboard_press` | Supply `text` or `key` and the target `selector` |
 | `wait_for` | `{ selector: '#result', text: 'Ready', timeoutMs: 3000 }` |
 | `call_bound_method` | `{ method: 'greet', args: ['Ada'] }` invokes a registered test callback |
+| `emit_event`, `wait_for_event` | Supply an explicitly registered event `name` and an optional `payload` for emission or `timeoutMs` for waiting |
 
 Window-specific calls default to `main`. Pass `window` to target another local window. The page handler uses synthetic DOM events. Native dialogs, trusted keyboard input and pixel rendering need separate checks. A structural snapshot contains DOM data. Treat that data as private and untrusted.
+
+`mouse_drag` sends HTML drag events with a shared `DataTransfer` in compatible webviews. A target must call `preventDefault()` on `dragover` to accept a drop. Check the returned `started` and `dropped` flags. A canceled `beforeinput` prevents `keyboard_type` from changing the value.
+
+## Wait for an application event
+
+Expose only specific callbacks in the page handler. For example, to observe your page's `changed` event and simulate it during a test, add this property to the options passed to `createAutomationHandler`.
+
+```js
+events: {
+  changed: {
+    emit: payload => window.dispatchEvent(new CustomEvent('changed', { detail: payload })),
+    subscribe(receive) {
+      const onChange = event => receive(event.detail);
+      window.addEventListener('changed', onChange);
+      return () => window.removeEventListener('changed', onChange);
+    },
+  },
+},
+```
+
+Omit `emit` for observation only. The handler unsubscribes after the first event, timeout or cancellation through the optional handler `signal`. Start the wait before issuing the action in your Node test.
+
+```js
+const [change] = await Promise.all([
+  app.call('wait_for_event', { name: 'changed', timeoutMs: 3000 }),
+  app.call('emit_event', { name: 'changed', payload: { count: 42 } }),
+]);
+assert.deepEqual(change, { count: 42 });
+```
+
+The session permits up to 16 simultaneous waits. Both wait tools respect the handler's `maxWaitMs` limit, which defaults to 10 seconds and can be raised to 25 seconds. The native page request times out after 30 seconds. Keep the driver timeout longer than the page request.
 
 ## Connect an MCP client
 

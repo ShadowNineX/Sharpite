@@ -6,11 +6,21 @@ export interface AutomationOptions {
   maxWaitMs?: number;
   /** Explicitly exposed application callbacks; no bridge methods are discovered automatically. */
   commands?: Readonly<Record<string, (...args: unknown[]) => unknown | Promise<unknown>>>;
+  /** Events explicitly exposed for emission and/or subscription. */
+  events?: Readonly<Record<string, AutomationEvent>>;
+  /** Cancels pending event waits when the handler's owning session ends. */
+  signal?: AbortSignal;
+}
+
+/** App-supplied event operations. Subscribe returns a synchronous unsubscribe function. */
+export interface AutomationEvent {
+  emit?: (payload: unknown) => unknown | Promise<unknown>;
+  subscribe?: (receive: (payload: unknown) => void) => () => void;
 }
 
 interface AutomationRequest { command: string; argumentsJson: string }
 type Args = Record<string, unknown>;
-type Property = { type: 'string' | 'number' | 'boolean' | 'array'; description: string; items?: object };
+type Property = { type?: 'string' | 'number' | 'boolean' | 'array'; description: string; items?: object };
 const selector: Property = { type: 'string', description: 'CSS selector. Open shadow roots are searched as well.' };
 const text: Property = { type: 'string', description: 'Text to enter or find.' };
 const number = (description: string): Property => ({ type: 'number', description });
@@ -34,20 +44,38 @@ export const automationTools = [
     method: { type: 'string', description: 'Name of an explicitly registered callback.' },
     args: { type: 'array', description: 'Positional JSON arguments.', items: {} },
   }, ['method', 'args']),
+  tool('emit_event', 'Emit an explicitly registered event.', {
+    name: { type: 'string', description: 'Name of an explicitly registered event.' },
+    payload: { description: 'JSON event payload.' },
+  }, ['name']),
+  tool('wait_for_event', 'Wait for one explicitly registered event.', {
+    name: { type: 'string', description: 'Name of an explicitly registered event.' },
+    timeoutMs: number('Timeout in milliseconds.'),
+  }, ['name']),
 ] as const;
 
 /** Create a handler without registering it or accessing browser globals until called. */
 export function createAutomationHandler(options: AutomationOptions = {}): (request: AutomationRequest) => Promise<string> {
   const maxResults = bounded(options.maxResults, 50, 1, 200, 'maxResults');
   const maxOutputLength = bounded(options.maxOutputLength, 100000, 256, 1000000, 'maxOutputLength');
-  const maxWaitMs = bounded(options.maxWaitMs, 10000, 1, 60000, 'maxWaitMs');
+  const maxWaitMs = bounded(options.maxWaitMs, 10000, 1, 25000, 'maxWaitMs');
   const commands = Object.create(null) as Record<string, (...args: unknown[]) => unknown | Promise<unknown>>;
   for (const [name, callback] of Object.entries(options.commands ?? {})) {
     if (!/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name) || typeof callback !== 'function') throw new Error('Invalid automation callback.');
     commands[name] = callback;
   }
+  const events = Object.create(null) as Record<string, AutomationEvent>;
+  for (const [name, event] of Object.entries(options.events ?? {})) {
+    if (!validName(name) || !event || typeof event !== 'object' ||
+        event.emit !== undefined && typeof event.emit !== 'function' ||
+        event.subscribe !== undefined && typeof event.subscribe !== 'function' || !event.emit && !event.subscribe)
+      throw new Error('Invalid automation event.');
+    events[name] = { emit: event.emit, subscribe: event.subscribe };
+  }
+  let pendingEvents = 0;
 
   return async request => {
+    options.signal?.throwIfAborted();
     if (!request || typeof request.command !== 'string' || typeof request.argumentsJson !== 'string' ||
         request.command.length > 128 || request.argumentsJson.length > 1000000) throw new Error('Invalid automation request.');
     const descriptor = automationTools.find(item => item.name === request.command);
@@ -58,17 +86,39 @@ export function createAutomationHandler(options: AutomationOptions = {}): (reque
     const values = args as Args;
     const properties: Record<string, Property> = descriptor.inputSchema.properties;
     for (const [key, value] of Object.entries(values)) {
-      if (!properties[key] || (properties[key].type === 'array' ? !Array.isArray(value) : typeof value !== properties[key].type) ||
+      if (!Object.hasOwn(properties, key) || (properties[key].type &&
+          (properties[key].type === 'array' ? !Array.isArray(value) : typeof value !== properties[key].type)) ||
           typeof value === 'number' && !Number.isFinite(value))
         throw new Error(`Invalid automation argument: ${key}.`);
     }
     for (const key of descriptor.inputSchema.required) if (!(key in values)) throw new Error(`Missing automation argument: ${key}.`);
     if (request.command === 'call_bound_method') {
       const { method, args: parameters } = values;
-      if (typeof method !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(method) ||
+      if (typeof method !== 'string' || !validName(method) ||
           !Object.hasOwn(commands, method) || !Array.isArray(parameters) || parameters.length > 100)
         throw new Error('Unknown or invalid automation callback.');
       const json = JSON.stringify(await commands[method](...parameters) ?? null);
+      if (json.length > maxOutputLength) throw new Error('Automation response exceeds the output limit.');
+      return json;
+    }
+    if (request.command === 'emit_event' || request.command === 'wait_for_event') {
+      const { name } = values;
+      if (typeof name !== 'string' || !validName(name) || !Object.hasOwn(events, name))
+        throw new Error('Unknown or denied automation event.');
+      const event = events[name];
+      let value: unknown;
+      if (request.command === 'emit_event') {
+        if (!event.emit) throw new Error('Event emission is not enabled.');
+        value = await event.emit(values.payload);
+      } else {
+        if (!event.subscribe) throw new Error('Event subscription is not enabled.');
+        const timeout = bounded(values.timeoutMs, Math.min(5000, maxWaitMs), 0, maxWaitMs, 'timeoutMs');
+        if (pendingEvents >= 32) throw new Error('Too many pending event waits.');
+        pendingEvents++;
+        try { value = await waitForEvent(event.subscribe, timeout, options.signal); }
+        finally { pendingEvents--; }
+      }
+      const json = JSON.stringify(value ?? null);
       if (json.length > maxOutputLength) throw new Error('Automation response exceeds the output limit.');
       return json;
     }
@@ -98,12 +148,12 @@ export function createAutomationHandler(options: AutomationOptions = {}): (reque
     };
     const mouse = (el: Element, type: string, buttons = 0) => {
       const rect = el.getBoundingClientRect();
-      el.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, composed: true,
+      return el.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, composed: true,
         clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, button: 0, buttons }));
     };
     let result: unknown;
     switch (request.command) {
-      case 'dom_html': result = element().outerHTML.slice(0, maxOutputLength); break;
+      case 'dom_html': result = fitJsonString(element().outerHTML, maxOutputLength); break;
       case 'dom_query': result = query(choose()).map(describe); break;
       case 'screenshot_dom': {
         let count = 0;
@@ -123,16 +173,39 @@ export function createAutomationHandler(options: AutomationOptions = {}): (reque
       case 'mouse_move': { const el = one(); mouse(el, 'mousemove'); result = describe(el); break; }
       case 'mouse_click': {
         const el = one();
-        mouse(el, 'mousemove'); mouse(el, 'mousedown', 1);
-        if (el instanceof view.HTMLElement) el.focus();
+        mouse(el, 'mousemove');
+        const pressed = mouse(el, 'mousedown', 1);
+        if (pressed && el instanceof view.HTMLElement) el.focus();
         mouse(el, 'mouseup');
         if (el instanceof view.HTMLElement) el.click(); else mouse(el, 'click');
         result = describe(el); break;
       }
       case 'mouse_drag': {
         const from = one(), to = one('to');
-        mouse(from, 'mousemove'); mouse(from, 'mousedown', 1); mouse(to, 'mousemove', 1); mouse(to, 'mouseup');
-        result = { from: describe(from), to: describe(to) }; break;
+        if (typeof view.DataTransfer !== 'function' || typeof view.DragEvent !== 'function')
+          throw new Error('HTML drag and drop is unavailable in this webview.');
+        const transfer = new view.DataTransfer();
+        const drag = (el: Element, type: string) => {
+          const rect = el.getBoundingClientRect();
+          return el.dispatchEvent(new view.DragEvent(type, { bubbles: true, cancelable: true, composed: true,
+            dataTransfer: transfer, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+        };
+        mouse(from, 'mousemove');
+        const pressed = mouse(from, 'mousedown', 1);
+        let started = false, dropped = false;
+        try {
+          if (pressed && drag(from, 'dragstart')) {
+            started = true;
+            mouse(to, 'mousemove', 1);
+            drag(to, 'dragenter');
+            if (!drag(to, 'dragover')) { drag(to, 'drop'); dropped = true; }
+            else drag(to, 'dragleave');
+          }
+        } finally {
+          mouse(to, 'mouseup');
+          if (started) drag(from, 'dragend');
+        }
+        result = { from: describe(from), to: describe(to), started, dropped }; break;
       }
       case 'mouse_scroll': {
         const x = delta(values.x), y = delta(values.y);
@@ -143,10 +216,16 @@ export function createAutomationHandler(options: AutomationOptions = {}): (reque
         const el = one();
         if (typeof values.text !== 'string' || values.text.length > 10000) throw new Error('Invalid text.');
         if (!(el instanceof view.HTMLElement)) throw new Error('Element is not editable.');
+        const textInput = el instanceof view.HTMLInputElement || el instanceof view.HTMLTextAreaElement;
+        if (textInput && (el.disabled || el.readOnly || el instanceof view.HTMLInputElement &&
+            !['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(el.type)) || !textInput && !el.isContentEditable)
+          throw new Error('Element is not editable.');
         el.focus();
+        const beforeInput = typeof view.InputEvent === 'function'
+          ? new view.InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, inputType: 'insertText', data: values.text })
+          : new view.Event('beforeinput', { bubbles: true, cancelable: true, composed: true });
+        if (!el.dispatchEvent(beforeInput)) { result = { ...describe(el), cancelled: true }; break; }
         if (el instanceof view.HTMLInputElement || el instanceof view.HTMLTextAreaElement) {
-          if (el.disabled || el.readOnly || el instanceof view.HTMLInputElement && !['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(el.type))
-            throw new Error('Element is not a writable text input.');
           const value = (values.clear ? '' : el.value) + values.text;
           const prototype = el instanceof view.HTMLInputElement ? view.HTMLInputElement.prototype : view.HTMLTextAreaElement.prototype;
           Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(el, value);
@@ -190,6 +269,43 @@ function bounded(value: unknown, fallback: number, min: number, max: number, nam
   if (value === undefined) return fallback;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error(`Invalid ${name}.`);
   return value;
+}
+
+function validName(name: string): boolean { return /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name); }
+
+function fitJsonString(value: string, limit: number): string {
+  let low = 0, high = Math.min(value.length, limit);
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (JSON.stringify(value.slice(0, middle)).length <= limit) low = middle;
+    else high = middle - 1;
+  }
+  if (low > 0 && low < value.length && value.charCodeAt(low - 1) >= 0xd800 && value.charCodeAt(low - 1) <= 0xdbff &&
+      value.charCodeAt(low) >= 0xdc00 && value.charCodeAt(low) <= 0xdfff) low--;
+  return value.slice(0, low);
+}
+
+async function waitForEvent(subscribe: NonNullable<AutomationEvent['subscribe']>, timeout: number, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
+  let unsubscribe: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    return await new Promise<unknown>((resolve, reject) => {
+      abort = () => reject(signal?.reason ?? new Error('Automation event wait aborted.'));
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => reject(new Error('Timed out waiting for event.')), timeout);
+      try {
+        unsubscribe = subscribe(resolve);
+        if (typeof unsubscribe !== 'function') throw new Error('Event subscribe must return an unsubscribe function.');
+        if (signal?.aborted) abort();
+      } catch (error) { reject(error); }
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (abort) signal?.removeEventListener('abort', abort);
+    unsubscribe?.();
+  }
 }
 
 function delta(value: unknown): number {

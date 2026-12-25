@@ -44,7 +44,11 @@ export async function launchApp(executable: string, args: string[] = [], timeout
   let closed = false;
   let sequence = 0;
   const waiting = new Map<number, (error?: Error, value?: unknown) => void>();
-  const exited = new Promise<void>(done => child.once('close', () => done()));
+  let closing: Promise<void> | undefined;
+  const exited = new Promise<void>(done => {
+    child.once('exit', () => done());
+    child.once('error', () => { if (!child.pid) done(); });
+  });
   function finish(error: Error) {
     closed = true;
     for (const complete of waiting.values()) complete(error);
@@ -67,7 +71,7 @@ export async function launchApp(executable: string, args: string[] = [], timeout
     return new Promise<unknown>((accept, reject) => {
       const timer = setTimeout(() => {
         finish(new Error('Desktop automation timed out.'));
-        child.kill();
+        void close().catch(() => {});
       }, timeoutMs);
       waiting.set(id, (error, value) => {
         clearTimeout(timer);
@@ -77,12 +81,30 @@ export async function launchApp(executable: string, args: string[] = [], timeout
       });
     });
   }
-  async function close() {
+  async function waitForExit(ms: number) {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<false>(done => { timer = setTimeout(() => done(false), ms); });
+    try { return await Promise.race([exited.then(() => true), deadline]); }
+    finally { clearTimeout(timer); }
+  }
+  async function stop() {
     finish(new Error('Desktop automation closed.'));
     child.stdin.end();
-    const timer = setTimeout(() => child.kill(), 5000);
-    try { await exited; }
-    finally { clearTimeout(timer); lines.close(); }
+    try {
+      if (await waitForExit(3000)) return;
+      child.kill();
+      if (await waitForExit(1000)) return;
+      child.kill('SIGKILL');
+      if (!await waitForExit(2000)) throw new Error('Desktop app did not exit.');
+    } finally {
+      lines.close();
+      child.stdout.destroy();
+      child.stdin.destroy();
+    }
+  }
+  function close() {
+    closing ??= stop();
+    return closing;
   }
   try { await receive(0); }
   catch (error) { await close(); throw error; }
@@ -107,6 +129,7 @@ export async function serveMcp(app: AppDriver, allowedTools: readonly string[],
   input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
   const allowed = tools.filter(tool => allowedTools.includes(tool.name));
   const lines = createInterface({ input });
+  const waits = new Set<Promise<void>>();
   let state: 'starting' | 'initializing' | 'ready' = 'starting';
   const send = (payload: object) => output.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n');
   try {
@@ -143,14 +166,28 @@ export async function serveMcp(app: AppDriver, allowedTools: readonly string[],
           fail(-32602, 'Invalid tool or arguments');
           continue;
         }
-        try {
-          const value = await app.call(params.name, args);
-          send({ id, result: { content: [{ type: 'text', text: JSON.stringify(value ?? null) }] } });
-        } catch (error) {
-          const text = error instanceof Error ? error.message : 'Desktop tool failed';
-          send({ id, result: { isError: true, content: [{ type: 'text', text }] } });
+        const respond = async () => {
+          try {
+            const value = await app.call(params.name, args);
+            send({ id, result: { content: [{ type: 'text', text: JSON.stringify(value ?? null) }] } });
+          } catch (error) {
+            const text = error instanceof Error ? error.message : 'Desktop tool failed';
+            send({ id, result: { isError: true, content: [{ type: 'text', text }] } });
+          }
+        };
+        if (params.name === 'wait_for_event' || params.name === 'wait_for') {
+          if (waits.size >= 16) { fail(-32000, 'Too many pending waits'); continue; }
+          const wait = respond();
+          waits.add(wait);
+          void wait.then(() => waits.delete(wait), () => waits.delete(wait));
+        } else {
+          await respond();
         }
       } else fail(-32601, 'Method not found');
     }
-  } finally { lines.close(); await app.close(); }
+  } finally {
+    lines.close();
+    await app.close();
+    await Promise.allSettled(waits);
+  }
 }

@@ -20,8 +20,22 @@ Set-Content -LiteralPath "$starter/frontend/vite.config.ts" -Value ($config.Repl
 Set-Content -LiteralPath "$starter/frontend/test/automation.js" -Value @'
 import { greet, requests } from '@sharpite/bindings';
 import { createAutomationHandler } from '@sharpite/vite/automation';
+const changes = new EventTarget();
+document.querySelector('#name').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'moved'));
+document.querySelector('#result').addEventListener('dragover', e => e.preventDefault());
+document.querySelector('#result').addEventListener('drop', e => e.target.dataset.drop = e.dataTransfer.getData('text/plain'));
 requests.sharpiteAutomation.handle(createAutomationHandler({
   commands: { greet: name => greet(String(name)) },
+  events: {
+    changed: {
+      emit: payload => changes.dispatchEvent(new CustomEvent('changed', { detail: payload })),
+      subscribe(receive) {
+        const onChange = event => receive(event.detail);
+        changes.addEventListener('changed', onChange);
+        return () => changes.removeEventListener('changed', onChange);
+      },
+    },
+  },
 }));
 '@
 Set-Content -LiteralPath "$starter/frontend/test/drive.mjs" -Value @'
@@ -33,6 +47,7 @@ const app = await launchApp(process.argv[2]);
 try {
   const info = await app.call('app_info');
   assert.deepEqual(info.windows, ['main']);
+  await assert.rejects(app.call('window_control', { action: 'zoom', percent: -1 }));
   await app.call('window_control', { action: 'title', title: 'Driven' });
   assert.equal((await app.call('windows_list'))[0].title, 'Driven');
   await assert.rejects(app.call('dom_query', { selector: 'h1', window: 'unknown' }), /Unknown local window/);
@@ -41,6 +56,15 @@ try {
   await app.call('wait_for', { selector: '#result', text: 'Hello, Ada!' });
   const elements = await app.call('dom_query', { selector: '#result' });
   assert.equal(elements[0].text, 'Hello, Ada!');
+  const drag = await app.call('mouse_drag', { selector: '#name', to: '#result' });
+  assert.equal(drag.dropped, true);
+  assert.match(await app.call('dom_html', { selector: '#result' }), /data-drop="moved"/);
+  const [event] = await Promise.all([
+    app.call('wait_for_event', { name: 'changed', timeoutMs: 3000 }),
+    app.call('emit_event', { name: 'changed', payload: { count: 42 } }),
+  ]);
+  assert.deepEqual(event, { count: 42 });
+  await assert.rejects(app.call('emit_event', { name: 'unknown' }));
   assert.equal(await app.call('call_bound_method', { method: 'greet', args: ['Mila'] }), 'Hello, Mila!');
   await assert.rejects(app.call('call_bound_method', { method: 'unlisted', args: [] }));
   const messages = [
@@ -64,7 +88,7 @@ try {
 } finally {
   await app.close();
 }
-console.log('PASS: installed Debug app, native window, DOM interaction, generated service and MCP allowlist');
+console.log('PASS: installed Debug app, native window, DOM interaction, drag, events, generated service and MCP allowlist');
 '@
 dotnet build $starter --no-restore -p:SharpiteAutomation=true -warnaserror
 node "$starter/frontend/test/drive.mjs" "$starter/bin/Debug/net11.0/Examplevite"

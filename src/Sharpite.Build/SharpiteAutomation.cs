@@ -38,6 +38,20 @@ internal static class SharpiteAutomationSession
         {
             using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true));
             void Reply(object value) => Console.WriteLine("SHARPITE_AUTOMATION " + JsonSerializer.Serialize(value, Json));
+            async Task RespondAsync(int id, string command, JsonElement arguments)
+            {
+                object response;
+                try
+                {
+                    var result = await ExecuteAsync(app, command, arguments, token);
+                    response = new { id, result };
+                }
+                catch (Exception ex) { response = new { id, error = ex.Message }; }
+                if (token.IsCancellationRequested) return;
+                try { Reply(response); }
+                catch (IOException) { app.Quit(); }
+            }
+            var waits = new List<Task>();
             Reply(new { ready = true });
             while (await input.ReadLineAsync(token) is { } line)
             {
@@ -45,17 +59,16 @@ internal static class SharpiteAutomationSession
                 using var message = JsonDocument.Parse(line);
                 var call = message.RootElement;
                 int id = call.GetProperty("id").GetInt32();
-                try
+                var command = call.GetProperty("command").GetString() ?? throw new InvalidDataException();
+                var arguments = call.GetProperty("arguments");
+                if (command is "wait_for_event" or "wait_for")
                 {
-                    var command = call.GetProperty("command").GetString() ?? throw new InvalidDataException();
-                    var arguments = call.GetProperty("arguments");
-                    var result = await ExecuteAsync(app, command, arguments, token);
-                    Reply(new { id, result });
+                    // A later input or event call may be what resolves this wait.
+                    waits.RemoveAll(task => task.IsCompleted);
+                    if (waits.Count >= 16) Reply(new { id, error = "Too many pending waits." });
+                    else waits.Add(RespondAsync(id, command, arguments.Clone()));
                 }
-                catch (Exception ex) when (!token.IsCancellationRequested)
-                {
-                    Reply(new { id, error = ex.Message });
-                }
+                else await RespondAsync(id, command, arguments);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -82,6 +95,28 @@ internal static class SharpiteAutomationSession
             return JsonSerializer.Deserialize<JsonElement>(result);
         }
 
+        if (args.GetProperty("action").GetString() == "devtools")
+        {
+            await window.OpenDevToolsAsync();
+            return true;
+        }
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Dispatch(() =>
+        {
+            try
+            {
+                if (!ReferenceEquals(app.GetWindow(target), window)) throw new InvalidOperationException("Window was replaced.");
+                Control(window, args);
+                completion.TrySetResult();
+            }
+            catch (Exception ex) { completion.TrySetException(ex); }
+        });
+        await completion.Task.WaitAsync(token);
+        return true;
+    }
+
+    private static void Control(Window window, JsonElement args)
+    {
         int Number(string key) => args.GetProperty(key).GetInt32();
         bool Enabled() => args.GetProperty("enabled").GetBoolean();
         switch (args.GetProperty("action").GetString())
@@ -103,11 +138,9 @@ internal static class SharpiteAutomationSession
             case "zoom": window.SetZoom(Number("percent")); break;
             case "back": window.GoBack(); break;
             case "forward": window.GoForward(); break;
-            case "devtools": await window.OpenDevToolsAsync(); break;
             case "reload": window.Reload(); break;
             case "close": window.Close(); break;
             default: throw new InvalidOperationException("Unknown window action.");
         }
-        return true;
     }
 }

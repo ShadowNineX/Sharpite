@@ -1,6 +1,6 @@
 import { Readable, PassThrough } from 'node:stream';
 import { expect, it, vi } from 'vitest';
-import { serveMcp } from './driver.ts';
+import { launchApp, serveMcp } from './driver.ts';
 
 function session(messages: unknown[], allowed = ['dom_query']) {
   const app = { call: vi.fn(async () => ['result']), close: vi.fn(async () => {}) };
@@ -17,6 +17,21 @@ function session(messages: unknown[], allowed = ['dom_query']) {
 const initialize = { jsonrpc: '2.0', method: 'initialize', id: 1, params: { protocolVersion: '2025-11-25' } };
 const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' };
 const call = { jsonrpc: '2.0', method: 'tools/call', params: { name: 'dom_query', arguments: { selector: 'button' } } };
+
+it('propagates a missing apphost without waiting for the launch timeout', async () => {
+  await expect(launchApp('./missing-test-apphost')).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('closes the child exactly once and rejects outstanding commands', async () => {
+  const app = await launchApp(process.execPath, ['-e',
+    'console.log(\'SHARPITE_AUTOMATION {"ready":true}\'); process.stdin.resume();']);
+  const pending = app.call('app_info');
+  const first = app.close();
+  expect(app.close()).toBe(first);
+  await expect(pending).rejects.toThrow('closed');
+  await first;
+  await expect(app.call('app_info')).rejects.toThrow('closed');
+});
 
 it('allows only selected tools after initialization and ignores call notifications', async () => {
   const { app, done, replies } = session([
@@ -35,6 +50,21 @@ it('allows only selected tools after initialization and ignores call notificatio
 it('fails closed on a misspelled tool and closes the app', async () => {
   const { app, done } = session([], ['dom_query', 'unknown']);
   await expect(done).rejects.toThrow('known MCP tools');
+  expect(app.close).toHaveBeenCalledOnce();
+});
+
+it('allows a later MCP emission to resolve an earlier event wait', async () => {
+  const { app, done, replies } = session([
+    initialize, initialized,
+    { ...call, id: 2, params: { name: 'wait_for_event', arguments: { name: 'changed' } } },
+    { ...call, id: 3, params: { name: 'emit_event', arguments: { name: 'changed' } } },
+  ], ['wait_for_event', 'emit_event']);
+  let release!: () => void;
+  app.call.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(['event']); }));
+  app.call.mockImplementationOnce(async () => { release(); return ['sent']; });
+  await done;
+  expect(replies().find(item => item.id === 2).result.content[0].text).toBe('["event"]');
+  expect(replies().find(item => item.id === 3).result.content[0].text).toBe('["sent"]');
   expect(app.close).toHaveBeenCalledOnce();
 });
 
