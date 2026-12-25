@@ -301,43 +301,71 @@ if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.
     throw 'System starters must not download Chromium.'
 }
 if ($SmokeSystem) {
+    pwsh -NoProfile -File "$root/eng/test-cli-upgrades.ps1" -Package "$packages/Sharpite.Cli.$Version.nupkg" -Artifacts "$test/cli-upgrades"
     $app = "$test/Examplehtml"
     Set-Content "$app/backend/Program.cs" @'
 using System.Runtime.InteropServices;
 using Sharpite;
 
+var access = args.Contains("--hostname") ? DesktopAccess.OsInfo | DesktopAccess.HostName : DesktopAccess.OsInfo;
 using var app = SharpiteApp.CreateBuilder(args)
-    .MainWindow(window => window.AllowDesktop(DesktopAccess.OsInfo))
+    .MainWindow(window => window.AllowDesktop(access))
+    .UseMacBiometrics(BiometricAccess.Check)
+    .Expose<IBiometrics>()
     .Expose<PackageSmoke, PackageSmoke>()
     .Build();
 app.Run();
 
 public sealed class PackageSmoke(SharpiteApp app)
 {
-    public void Finish(string platform, string architecture, bool denied)
+    public void Finish(string platform, string architecture, string family, string version, string? locale,
+        string newLine, string extension, bool hostDenied, string? hostName, bool denied, bool biometrics)
     {
         var rid = RuntimeInformation.RuntimeIdentifier;
         var expected = Environment.GetCommandLineArgs()[^1];
         var os = platform switch { "windows" => "win", "macos" => "osx", "linux" => "linux", _ => "" };
-        bool passed = rid == expected && $"{os}-{architecture}" == expected && denied;
+        var hostAllowed = Environment.GetCommandLineArgs().Contains("--hostname");
+        var hostOk = hostAllowed ? !hostDenied && hostName == OsInfo.GetHostName() : hostDenied && hostName is null;
+        var details = family == (OperatingSystem.IsWindows() ? "windows" : "unix") &&
+            version == Environment.OSVersion.Version.ToString() && (locale ?? "") == System.Globalization.CultureInfo.CurrentCulture.Name &&
+            newLine == Environment.NewLine && extension == (OperatingSystem.IsWindows() ? "exe" : "");
+        bool passed = rid == expected && $"{os}-{architecture}" == expected && denied && biometrics && hostOk && details;
         Environment.ExitCode = passed ? 0 : 1;
-        Console.WriteLine(passed ? $"PASS: installed Sharpite system webview package on {rid}"
-            : $"FAIL: expected {expected}, observed {rid}, browser received {platform}/{architecture}, grant denied: {denied}.");
+        Console.WriteLine(passed ? $"PASS: installed Sharpite system webview package on {rid}, OS fields and hostname grant {hostAllowed}"
+            : $"FAIL: expected {expected}, observed {rid}, browser received {platform}/{architecture}, grant denied: {denied}, biometric checks: {biometrics}, OS: {details}, hostname grant: {hostOk}.");
         app.Quit();
     }
 }
 '@
     Set-Content "$app/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Package smoke</title><script type="module" src="./verify.js"></script>'
     Set-Content "$app/frontend/verify.js" @'
-import { desktop, packageSmoke } from './sharpite/bindings.js';
+import { biometrics, desktop, packageSmoke } from './sharpite/bindings.js';
 
 const info = await desktop.os.getInfo();
 const denied = await desktop.app.getInfo().then(() => false, error => error.message === 'forbidden');
-await packageSmoke.finish(info.platform, info.architecture, denied);
+const unavailable = { isAvailable: false, code: 'unavailable', kind: 'none' };
+const status = await biometrics.checkStatus(false);
+const valid = info.platform === 'macos'
+  ? status.isAvailable === (status.code === 'ready') && ['none', 'fingerprint'].includes(status.kind) &&
+      ['ready', 'unavailable', 'notEnrolled', 'lockedOut', 'passcodeNotSet'].includes(status.code)
+  : Object.entries(unavailable).every(([key, value]) => status[key] === value);
+const rejected = error => error.code === 'biometrics_denied';
+const deniedFallback = await biometrics.checkStatus(true).then(() => false, rejected);
+const deniedPrompt = await biometrics.authenticate('Test a denied request.').then(() => false, rejected);
+let hostDenied = false;
+const host = await desktop.os.getHostName().catch(error => {
+  if (error.message !== 'forbidden') throw error;
+  hostDenied = true;
+  return null;
+});
+await packageSmoke.finish(info.platform, info.architecture, info.family, info.version, info.locale ?? null,
+  info.newLine, info.executableExtension, hostDenied, host, denied, valid && deniedFallback && deniedPrompt);
 '@
     . "$root/eng/smoke.ps1"
     Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-restore', '--', $rid)
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-build', '--', '--hostname', $rid)
     & "$root/eng/test-automation.ps1" -Project "$test/Examplevite"
+    pwsh -NoProfile -File "$root/eng/test-installed-plugin.ps1" -Project "$app" -Version $Version
 }
 if (!$RequireChromium) { return }
 

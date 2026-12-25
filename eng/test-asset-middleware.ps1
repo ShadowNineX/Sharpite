@@ -19,6 +19,7 @@ Probe.Vite = args.Contains("--vite-development");
 var builder = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.middleware." + Guid.NewGuid().ToString("N"), "Asset middleware probe")
     .Window("retire", window => window.Navigate("/retire.html"))
+    .Window("csp", window => window.Navigate("/csp.html"))
     .UseAssetMiddleware(next => async (window, request, token) =>
     {
         var result = await next(window, request, token);
@@ -64,6 +65,10 @@ var builder = SharpiteApp.CreateBuilder(args)
                 request.RequestUri = new("https://example.invalid/message.txt");
                 response = await next(window, request, token);
                 break;
+            case "/csp.html":
+                response = await next(window, request, token);
+                response.Headers.TryAddWithoutValidation("Content-Security-Policy", "script-src 'self'");
+                break;
             default:
                 response = await next(window, request, token);
                 break;
@@ -103,6 +108,7 @@ public static class Probe
     internal static readonly TaskCompletionSource[] StreamWaiting = MakeGates();
     internal static readonly TaskCompletionSource[] StreamContinue = MakeGates();
     internal static readonly TaskCompletionSource[] StreamDisposed = MakeGates();
+    private static readonly TaskCompletionSource<string?> cspResult = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource startPeerStream = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static TaskCompletionSource[] MakeGates() =>
         Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
@@ -136,6 +142,10 @@ public static class Probe
     [JsFunction] public static Task WaitPeerStream() => startPeerStream.Task;
     /// <summary>Records a completed browser check.</summary>
     [JsFunction] public static void Checkpoint(string message) => Console.WriteLine(message);
+    /// <summary>Records the CSP test result from the separately rendered document.</summary>
+    [JsFunction] public static void CspDone(string? error) => cspResult.TrySetResult(error);
+    /// <summary>Waits for the CSP document to verify its script policy.</summary>
+    [JsFunction] public static Task<string?> WaitCsp() => cspResult.Task.WaitAsync(TimeSpan.FromSeconds(15));
     /// <summary>Closes the secondary window.</summary>
     [JsFunction] public static void ClosePeer() => App.GetWindow("retire").Close();
     /// <summary>Records the check result.</summary>
@@ -182,6 +192,31 @@ internal sealed class GeneratedContent(int index, bool trackDisposal, Cancellati
 }
 '@
 Set-Content -LiteralPath "$probe/frontend/message.txt" -Value 'Sharpite assets' -NoNewline
+# This separate top-level document gets a real middleware response header. The
+# framework's default policy forbids frames, so an iframe would never test CSP.
+# Its external local scripts must run; its inline script must be denied.
+Set-Content "$probe/frontend/csp.html" @'
+<!DOCTYPE html><html><body>CSP response header probe
+<script src="/csp-setup.js"></script>
+<script>globalThis.cspInlineExecuted = true;</script>
+<script type="module" src="/csp-check.js"></script>
+</body></html>
+'@
+Set-Content "$probe/frontend/csp-setup.js" @'
+globalThis.cspViolation = new Promise(resolve => addEventListener('securitypolicyviolation', event => {
+  if (event.blockedURI === 'inline' && event.disposition === 'enforce' && event.effectiveDirective.startsWith('script-src'))
+    resolve();
+}));
+'@
+Set-Content "$probe/frontend/csp-check.js" @'
+import {cspDone} from './sharpite/bindings.js';
+try {
+  await Promise.race([globalThis.cspViolation, new Promise((_, reject) =>
+    setTimeout(() => reject(new Error('No enforced inline script CSP violation was observed.')), 8000))]);
+  if (globalThis.cspInlineExecuted) throw new Error('The CSP-blocked inline script executed.');
+  await cspDone(null);
+} catch (error) { await cspDone(String(error)); }
+'@
 Set-Content "$probe/frontend/retire.html" @'
 <!DOCTYPE html><html><body>Asset window<script type="module">
 import {waitPeerStream} from './sharpite/bindings.js';
@@ -196,7 +231,7 @@ fetch('/api/hold').catch(() => {});
 Set-Content "$probe/frontend/index.html" @'
 <!DOCTYPE html><html><body>Asset middleware probe<script type="module">
 import {browserCanCancel, checkpoint, closePeer, finish, isViteDevelopment, resumeStream, startPeerStream, streamsIncrementally,
-  waitCancelled, waitStarted, waitStreamDisposed, waitStreamWaiting} from './sharpite/bindings.js';
+  waitCancelled, waitCsp, waitStarted, waitStreamDisposed, waitStreamWaiting} from './sharpite/bindings.js';
 function verify(ok, message) { if (!ok) throw new Error(message); }
 async function checkStream(index, incremental) {
   const size = 64 * 1024 * 1024 + 9;
@@ -228,6 +263,11 @@ async function checkStream(index, incremental) {
   await waitStreamDisposed(index);
 }
 try {
+  const cspPage = await fetch('/csp.html');
+  verify(cspPage.headers.get('content-security-policy')?.includes("script-src 'self'"), 'The CSP response header was lost.');
+  const cspError = await waitCsp();
+  verify(cspError === null, 'The rendered CSP document failed: ' + cspError);
+  await checkpoint('CSP header blocked inline script and allowed local external scripts.');
   const file = await fetch('/message.txt');
   verify(file.ok && (await file.text()) === 'Sharpite assets', 'Packaged file fallback failed.');
   verify(file.headers.get('x-outer') === 'outer after inner', 'Middleware ran out of order.');
@@ -360,6 +400,8 @@ await checkpoint('Vite HTTP fallback, redirect and hot update passed.');
     Set-Content "$probe/frontend/index.html" $page
     $secondary = (Get-Content "$probe/frontend/retire.html" -Raw).Replace('./sharpite/bindings.js', '@sharpite/bindings')
     Set-Content "$probe/frontend/retire.html" $secondary
+    $csp = (Get-Content "$probe/frontend/csp-check.js" -Raw).Replace('./sharpite/bindings.js', '@sharpite/bindings')
+    Set-Content "$probe/frontend/csp-check.js" $csp
 }
 $options = @(
     if ($Chromium) { '-p:SharpiteBundleChromium=true' }

@@ -71,7 +71,16 @@ dotnet new install Sharpite.Templates@SHARPITE_VERSION
 dotnet new sharpite --help
 ```
 
-Check for `--backend-dir` and `--frontend-dir`. If you installed the global command, also run `dotnet tool update --global Sharpite.Cli --version SHARPITE_VERSION`. The template update applies to new projects. It leaves existing files untouched.
+Check for `--backend-dir` and `--frontend-dir`. The template update applies to new projects. It leaves existing files untouched.
+
+If you installed the global CLI, update it to a specific release with:
+
+```sh
+dotnet tool update --global Sharpite.Cli --version SHARPITE_VERSION
+sharpite --version
+```
+
+Omit `--version` to update to the latest stable version from your configured package sources. To select a preview, provide its full version with `--version`. `dotnet tool list --global` shows the installed package version. An unavailable version reports an error; check your package sources and version before trying again. The tool update command does not downgrade an installed version.
 
 ## Upgrade an existing app
 

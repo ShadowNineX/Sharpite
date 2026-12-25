@@ -1,0 +1,85 @@
+# Run in a separate process: all tool state and NuGet caches belong to this disposable fixture.
+param(
+    [Parameter(Mandatory)][string] $Package,
+    [string] $Artifacts = "$PSScriptRoot/../artifacts/cli-upgrades"
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$packagePath = (Resolve-Path -LiteralPath $Package).Path
+if (!(Test-Path -LiteralPath $packagePath -PathType Leaf)) { throw 'Supply a Sharpite.Cli nupkg file.' }
+$root = [IO.Path]::GetFullPath($Artifacts)
+$test = Join-Path $root ([Guid]::NewGuid().ToString('N'))
+$feed = Join-Path $test 'feed'
+$tools = Join-Path $test 'tools'
+New-Item -ItemType Directory -Path $feed -Force | Out-Null
+$env:DOTNET_CLI_HOME = Join-Path $test 'home'
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
+$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+$env:NUGET_PACKAGES = Join-Path $test 'packages'
+$env:NUGET_HTTP_CACHE_PATH = Join-Path $test 'http-cache'
+$env:NUGET_PLUGINS_CACHE_PATH = Join-Path $test 'plugins-cache'
+$env:NUGET_SCRATCH = Join-Path $test 'scratch'
+$escapedFeed = [Security.SecurityElement]::Escape($feed)
+$config = Join-Path $test 'NuGet.Config'
+Set-Content -LiteralPath $config -Encoding utf8 -Value @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration><packageSources><clear /><add key="fixture" value="$escapedFeed" /></packageSources></configuration>
+"@
+Set-Content -LiteralPath (Join-Path $test 'Directory.Build.props') -Value '<Project />'
+
+# Only the package metadata changes. The executable remains the supplied fixture build,
+# so installed versions must be checked via dotnet tool list rather than --version.
+foreach ($version in @('41.0.0', '41.1.0', '41.2.0', '42.0.0-preview.1')) {
+    $destination = Join-Path $feed "Sharpite.Cli.$version.nupkg"
+    Copy-Item -LiteralPath $packagePath -Destination $destination
+    $archive = [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        if ($archive.GetEntry('.signature.p7s')) { throw 'The test fixture must be an unsigned nupkg.' }
+        $entries = @($archive.Entries | Where-Object { $_.FullName -eq 'Sharpite.Cli.nuspec' })
+        if ($entries.Count -ne 1) { throw 'The fixture must contain one Sharpite.Cli.nuspec.' }
+        $reader = [IO.StreamReader]::new($entries[0].Open())
+        try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $xml = [xml]$xmlText
+        if ($xml.package.metadata.id -cne 'Sharpite.Cli') { throw 'The fixture package ID must be Sharpite.Cli.' }
+        $xml.package.metadata.version = $version
+        $entries[0].Delete()
+        $entry = $archive.CreateEntry('Sharpite.Cli.nuspec')
+        $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+        try { $xml.Save($writer) } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+}
+
+function Assert-ToolVersion([string] $expected) {
+    $list = @(dotnet tool list --tool-path $tools)
+    $entry = @($list | Where-Object { $_ -match '^sharpite\.cli\s+' })
+    if ($entry.Count -ne 1 -or $entry[0] -notmatch "^sharpite\.cli\s+$([regex]::Escape($expected))\s+") {
+        throw "Expected installed Sharpite.Cli package $expected. Got: $($list -join ' | ')"
+    }
+}
+
+Push-Location $test
+try {
+    dotnet tool install Sharpite.Cli --version 41.0.0 --tool-path $tools --configfile $config
+    Assert-ToolVersion '41.0.0'
+    $cli = if ($IsWindows) { Join-Path $tools 'sharpite.exe' } else { Join-Path $tools 'sharpite' }
+    & $cli --help | Out-Null
+
+    dotnet tool update Sharpite.Cli --version 41.1.0 --tool-path $tools --configfile $config
+    Assert-ToolVersion '41.1.0'
+    # The unpinned update must select the highest stable, not the higher preview.
+    dotnet tool update Sharpite.Cli --tool-path $tools --configfile $config
+    Assert-ToolVersion '41.2.0'
+    dotnet tool update Sharpite.Cli --version 42.0.0-preview.1 --tool-path $tools --configfile $config
+    Assert-ToolVersion '42.0.0-preview.1'
+
+    $PSNativeCommandUseErrorActionPreference = $false
+    try { dotnet tool update Sharpite.Cli --version 99.0.0 --tool-path $tools --configfile $config 2>&1 | Out-Host; $failure = $LASTEXITCODE }
+    finally { $PSNativeCommandUseErrorActionPreference = $true }
+    if ($failure -eq 0) { throw 'An unavailable version unexpectedly installed.' }
+    Assert-ToolVersion '42.0.0-preview.1'
+    & $cli --help | Out-Null
+    Write-Host "CLI upgrade checks passed; fixture artifacts: $test"
+} finally { Pop-Location }
