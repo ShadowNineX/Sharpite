@@ -191,6 +191,8 @@ sharpite bundle dmg --input '../My App.app' --output '../My App.dmg' --volume-na
 
 For distribution outside the Mac App Store, follow Apple's signing, notarization and stapling workflow for your app and its distribution image. Verify the final image and test install, Finder launch, upgrade and removal on your supported macOS architectures. Test cold and warm URL activation if you register a scheme. [Apple distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) · [Tauri DMG guide](https://v2.tauri.app/distribute/dmg/).
 
+For confined Linux applications, see the [Flatpak manifest](flatpak.md) and [Snapcraft project](snapcraft.md) workflows. Both stage a self-contained publish. Test the final package under its own sandbox before distributing it.
+
 ## Package for Debian and Ubuntu
 
 Use the Sharpite CLI and `dpkg-deb` on a Debian or Ubuntu build host. Publish to a fresh directory on a Linux filesystem so sidecars and bundled browser helpers retain their executable permissions. For a self-contained x64 System app, run these commands from your project directory.

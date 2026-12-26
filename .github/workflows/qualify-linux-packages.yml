@@ -1,0 +1,101 @@
+name: Qualify confined Linux packages
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-linux-packages.yml
+      - eng/flatpak/**
+      - eng/snapcraft/**
+      - native/linux/**
+      - native/include/**
+      - src/Sharpite/**
+      - src/Sharpite.Build/**
+      - samples/Sharpite.Demo/**
+      - web/runtime/**
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish Linux ${{ matrix.arch }} test application
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.arch }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build a native self-contained demo and verify the staging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          sh native/linux/build.sh artifacts/native/linux-${{ matrix.arch }}
+          dotnet publish samples/Sharpite.Demo -c Release -r linux-${{ matrix.arch }} --self-contained true -p:PublishSingleFile=false -o artifacts/demo-linux
+          pwsh -NoProfile -File eng/flatpak/test-stage.ps1
+          pwsh -NoProfile -File eng/snapcraft/Test-SnapcraftProject.ps1
+          tar -C artifacts -czf artifacts/demo.tar.gz demo-linux
+      - uses: actions/upload-artifact@v7
+        with:
+          name: confined-demo-${{ matrix.arch }}
+          path: artifacts/demo.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  installed:
+    needs: publish
+    name: ${{ matrix.format }} on ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [flatpak, snapcraft]
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: confined-demo-${{ matrix.arch }}
+          path: artifacts
+      - name: Prepare disposable desktop
+        run: |
+          tar -C artifacts -xzf artifacts/demo.tar.gz
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 desktop-file-utils
+      - name: Install Flatpak tooling
+        if: matrix.format == 'flatpak'
+        run: sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream
+      - name: Install Snap tooling
+        if: matrix.format == 'snapcraft'
+        run: sudo apt-get install -y --no-install-recommends snapd
+      - name: Build, install and exercise the webview
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
+            sh eng/${{ matrix.format }}/verify-ci.sh artifacts/demo-linux

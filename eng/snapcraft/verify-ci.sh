@@ -1,0 +1,75 @@
+#!/bin/sh
+# This changes the host: use only on an ephemeral GitHub-hosted Ubuntu runner.
+set -eu
+if [ "$#" -ne 1 ]; then
+  echo "Usage: $0 PUBLISHED_DEMO_DIRECTORY" >&2
+  exit 2
+fi
+if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${SHARPITE_CI_RUNNER:-}" != github-hosted ] ||
+   [ "${RUNNER_OS:-}" != Linux ]; then
+  echo 'Refusing to install or build outside a disposable GitHub-hosted Linux runner.' >&2
+  exit 1
+fi
+if [ ! -r /etc/os-release ]; then echo 'Missing host OS information.' >&2; exit 1; fi
+. /etc/os-release
+if [ "$ID" != ubuntu ] || [ "$VERSION_ID" != 24.04 ]; then
+  echo 'The core24 host build requires Ubuntu 24.04.' >&2
+  exit 1
+fi
+if systemd-detect-virt --container >/dev/null 2>&1; then
+  echo 'Snap confinement requires a VM, not a container job.' >&2
+  exit 1
+fi
+case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo 'Unsupported runner architecture.' >&2; exit 1;; esac
+if [ -z "${DISPLAY:-}" ] || [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  echo 'Run under dbus-run-session -- xvfb-run -a with a graphical session.' >&2
+  exit 1
+fi
+for tool in snap pwsh sudo timeout awk df; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
+done
+sudo -n true
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+publish=$(CDPATH= cd -- "$1" && pwd)
+[ -f "$publish/Sharpite.Demo" ] || { echo 'Missing published Sharpite.Demo.' >&2; exit 1; }
+free_kb=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
+[ "$free_kb" -ge 8388608 ] || { echo 'At least 8 GiB of workspace disk space is required.' >&2; exit 1; }
+name=sharpite-ci-probe
+timeout 300 snap wait system seed.loaded
+if snap list "$name" >/dev/null 2>&1; then
+  echo "Refusing to replace installed snap $name." >&2
+  exit 1
+fi
+project=$(pwsh -NoProfile -File "$root/eng/snapcraft/New-SnapcraftProject.ps1" \
+  -Publish "$publish" -Executable Sharpite.Demo -Name "$name" -Version 0.0.1 \
+  -Title 'Sharpite CI Probe' -Icon "$root/src/Sharpite.Build/sharpite.png")
+[ -f "$project/snapcraft.yaml" ] || { echo 'Snapcraft project generation failed.' >&2; exit 1; }
+grep -Fx "  $arch:" "$project/snapcraft.yaml" >/dev/null || { echo 'Publish and runner architectures do not match.' >&2; exit 1; }
+grep -Fx 'confinement: strict' "$project/snapcraft.yaml" >/dev/null || { echo 'Expected strict confinement.' >&2; exit 1; }
+
+# Snapcraft uses classic confinement; the application remains strictly confined.
+if ! snap list snapcraft >/dev/null 2>&1; then
+  timeout 600 sudo -n snap install snapcraft --classic
+fi
+cd "$project"
+# Snapcraft installs build prerequisites into this disposable Ubuntu runner.
+timeout 1800 sudo -n env DEBIAN_FRONTEND=noninteractive /snap/bin/snapcraft pack --destructive-mode
+set -- ./*.snap
+[ "$#" -eq 1 ] && [ -f "$1" ] || { echo 'Expected exactly one newly built snap.' >&2; exit 1; }
+timeout 600 sudo -n snap install --dangerous "$1"
+snap info --verbose "$name"
+snap connections "$name"
+set +e
+timeout --signal=TERM --kill-after=5 90 snap run "$name" --smoke --no-tray > launch.log 2>&1
+status=$?
+set -e
+cat launch.log
+if [ "$status" -ne 0 ]; then
+  echo "Confined snap launch failed with status $status." >&2
+  exit 1
+fi
+grep -Fx 'PASS: native webview, generated C# call, broadcast and typed frontend request' launch.log >/dev/null || {
+  echo 'The installed app did not complete its native webview smoke test.' >&2
+  exit 1
+}
+echo "PASS: built, installed and launched strict Snapcraft package on $arch"

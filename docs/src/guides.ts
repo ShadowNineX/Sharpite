@@ -20,6 +20,9 @@ const groups = {
     bindings: 'C# and JavaScript',
     'desktop-api': 'Desktop APIs',
     'desktop-plugins': 'Desktop plugins',
+    'binding-policy': 'Binding authorization',
+    localhost: 'Localhost assets',
+    server: 'Headless server',
     activation: 'Activation and deep links',
     razor: 'Interactive Razor',
     'razor-interop': 'Razor Interop',
@@ -31,7 +34,9 @@ const groups = {
   'Ship your app': {
     icons: 'Application icons',
     implementation: 'Platform support',
-    publishing: 'Publish an app'
+    publishing: 'Publish an app',
+    flatpak: 'Flatpak',
+    snapcraft: 'Snapcraft'
   }
 };
 
