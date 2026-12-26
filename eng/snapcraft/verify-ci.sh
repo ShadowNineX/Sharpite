@@ -25,7 +25,7 @@ if [ -z "${DISPLAY:-}" ] || [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   echo 'Run under dbus-run-session -- xvfb-run -a with a graphical session.' >&2
   exit 1
 fi
-for tool in snap pwsh sudo timeout awk df; do
+for tool in snap pwsh sudo timeout awk df systemctl systemd-run; do
   command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 sudo -n true
@@ -61,8 +61,19 @@ set -- ./*.snap
 timeout 600 sudo -n snap install --dangerous "$1"
 snap info --verbose "$name"
 snap connections "$name"
+# Snapd needs the user's systemd manager to create the confined process scope.
+# The temporary D-Bus session used by the build has no user manager of its own.
+uid=$(id -u)
+sudo -n systemctl start "user@$uid.service"
+export XDG_RUNTIME_DIR="/run/user/$uid"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+systemctl --user start dbus.socket
+test -S "$XDG_RUNTIME_DIR/bus"
 set +e
-timeout --signal=TERM --kill-after=5 90 snap run "$name" --smoke --no-tray > launch.log 2>&1
+timeout --signal=TERM --kill-after=5 120 systemd-run --user --wait --pipe --collect \
+  --property=RuntimeMaxSec=90 --setenv=DISPLAY --setenv=XAUTHORITY --setenv=XDG_RUNTIME_DIR \
+  --setenv=DBUS_SESSION_BUS_ADDRESS --setenv=GDK_BACKEND --setenv=LIBGL_ALWAYS_SOFTWARE \
+  --setenv=WEBKIT_DISABLE_DMABUF_RENDERER /usr/bin/snap run "$name" --smoke --no-tray > launch.log 2>&1
 status=$?
 set -e
 cat launch.log

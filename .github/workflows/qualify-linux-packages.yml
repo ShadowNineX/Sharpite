@@ -89,7 +89,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream
       - name: Install Snap tooling
         if: matrix.format == 'snapcraft'
-        run: sudo apt-get install -y --no-install-recommends snapd
+        run: sudo apt-get install -y --no-install-recommends snapd dbus-user-session
       - name: Build, install and exercise the webview
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
