@@ -100,6 +100,36 @@ function Initialize-ShellProbe {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+public sealed class SharpiteInstallerRegistration {
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiEnumRelatedProducts(string upgradeCode, uint reserved, uint index, StringBuilder productCode);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiGetProductInfoEx(string code, string sid, uint context, string property, StringBuilder value, ref uint length);
+    private static string Property(string code, string key) {
+        var buffer = new StringBuilder(512);
+        uint length = (uint)buffer.Capacity;
+        // MSIINSTALLCONTEXT_USERUNMANAGED, restricted to the current user.
+        uint result = MsiGetProductInfoEx(code, null, 2, key, buffer, ref length);
+        if (result != 0) throw new InvalidOperationException("MSI " + key + " lookup failed with " + result);
+        return buffer.ToString();
+    }
+    public string Publisher { get; private set; }
+    public string DisplayVersion { get; private set; }
+    public static SharpiteInstallerRegistration Find(string upgrade, string name) {
+        var product = new StringBuilder(39);
+        var guid = Guid.Parse(upgrade).ToString("B").ToUpperInvariant();
+        uint result = MsiEnumRelatedProducts(guid, 0, 0, product);
+        if (result == 259) return null;
+        if (result != 0) throw new InvalidOperationException("MSI enumeration failed with " + result);
+        var code = product.ToString();
+        if (MsiEnumRelatedProducts(guid, 0, 1, product) != 259)
+            throw new InvalidOperationException("Expected exactly one installed MSI version.");
+        if (Property(code, "InstalledProductName") != name)
+            throw new InvalidOperationException("Unexpected registered MSI name.");
+        return new SharpiteInstallerRegistration { Publisher = Property(code, "Publisher"), DisplayVersion = Property(code, "VersionString") };
+    }
+}
 public static class SharpiteInstallerShellProbe {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShellExecuteInfo {
@@ -177,7 +207,12 @@ function Find-Association([Microsoft.Win32.RegistryKey] $Root, [string] $Classes
     }
 }
 
-function Find-UninstallEntry([Microsoft.Win32.RegistryKey] $Root, [string] $Path, [string] $Name) {
+function Find-UninstallEntry([Microsoft.Win32.RegistryKey] $Root, [string] $Path, $Case) {
+    # Windows Installer owns per-user product registration. A separate
+    # HKCU uninstall key is not guaranteed for these products.
+    if ($Case.format -eq 'msi' -and $Case.scope -eq 'currentUser') {
+        return [SharpiteInstallerRegistration]::Find($Case.upgradeCode, $Case.name)
+    }
     $entries = $Root.OpenSubKey($Path)
     if (!$entries) { return $null }
     try {
@@ -185,7 +220,7 @@ function Find-UninstallEntry([Microsoft.Win32.RegistryKey] $Root, [string] $Path
             $entry = $entries.OpenSubKey($subkey)
             if (!$entry) { continue }
             try {
-                if ($entry.GetValue('DisplayName') -eq $Name) {
+                if ($entry.GetValue('DisplayName') -eq $Case.name) {
                     return [pscustomobject]@{ Publisher = $entry.GetValue('Publisher'); DisplayVersion = $entry.GetValue('DisplayVersion')
                         InstallLocation = $entry.GetValue('InstallLocation') }
                 }
@@ -208,7 +243,7 @@ function Test-Installer($Case) {
     Write-Phase "Starting $($Case.format) first install."
     Install-Package $Case 'first'
     Write-Phase "Finished $($Case.format) first install; checking registration."
-    $entry = Find-UninstallEntry $root $uninstall $Case.name
+    $entry = Find-UninstallEntry $root $uninstall $Case
     if (!$entry) { throw "$($Case.format) uninstall entry was not found in $hive $view." }
     if ($entry.Publisher -ne $Case.publisher -or $entry.DisplayVersion -ne '1.0.0') {
         throw "$($Case.format) registration has publisher '$($entry.Publisher)' and version '$($entry.DisplayVersion)'."
@@ -247,7 +282,7 @@ function Test-Installer($Case) {
     Write-Phase "Starting $($Case.format) upgrade."
     Install-Package $Case 'second'
     Write-Phase "Finished $($Case.format) upgrade; checking payload."
-    $entry = Find-UninstallEntry $root $uninstall $Case.name
+    $entry = Find-UninstallEntry $root $uninstall $Case
     if ($entry.DisplayVersion -ne '1.1.0' -or !(Test-Path -LiteralPath "$appDirectory/only-second-version.txt") -or
         (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep)) {
         throw "$($Case.format) did not replace obsolete files and preserve app data at the installed location."
@@ -279,7 +314,7 @@ function Test-Installer($Case) {
         Start-Sleep -Milliseconds 250
     }
     if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $link.FullName) -or
-        (Find-UninstallEntry $root $uninstall $Case.name) -or (Open-Command $root $protocol) -or
+        (Find-UninstallEntry $root $uninstall $Case) -or (Open-Command $root $protocol) -or
         (Find-Association $root $classes $extension $command) -or !(Test-Path -LiteralPath $keep)) {
         throw "$($Case.format) did not remove the package registration and files while preserving app data."
     }

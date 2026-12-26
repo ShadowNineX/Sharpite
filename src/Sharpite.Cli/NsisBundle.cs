@@ -116,6 +116,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             !define BUILD "{{Guid.NewGuid():N}}"
             Var OldBuild
             Var Pruning
+            Var FailureStage
             VIProductVersion "{{app.Version}}.0"
             VIAddVersionKey /LANG=1033 "ProductName" "{{VersionText(app.Name)}}"
             VIAddVersionKey /LANG=1033 "FileDescription" "{{VersionText(app.Name)}} Setup"
@@ -466,6 +467,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
             nsi.AppendLine("    Call EnsureWebView2Runtime");
         nsi.AppendLine($$"""
+                StrCpy $FailureStage 40
                 ClearErrors
                 WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"
                 WriteRegStr ${ROOT} "${OWNER}" "PendingBuild" "${BUILD}"
@@ -479,16 +481,20 @@ internal sealed class NsisBundle(ProcessRunner processes)
             string directory = lastSeparator >= 0 ? Destination("$INSTDIR", path[..lastSeparator]) : Quote("$INSTDIR");
             string name = path[(lastSeparator + 1)..];
             nsi.AppendLine($$"""
+                    StrCpy $FailureStage 41
                     ClearErrors
                     SetOutPath {{directory}}
                     IfErrors failed
+                    StrCpy $FailureStage 42
                     File "/oname={{RuntimeText(name)}}" "payload{{Path.DirectorySeparatorChar}}{{SourceName(i)}}"
                     IfErrors failed
+                    StrCpy $FailureStage 43
                     WriteRegStr ${ROOT} "${OWNER}\Files" "{{FileId(path)}}" "${BUILD}"
                     IfErrors failed
                 """);
         }
         nsi.AppendLine($$"""
+                StrCpy $FailureStage 44
                 ClearErrors
                 SetOutPath "$INSTDIR"
                 CreateDirectory "{{startMenu}}"
@@ -497,19 +503,25 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 WriteRegStr ${ROOT} "${OWNER}\Shortcuts" "{{shortcutId}}" "${BUILD}"
                 IfErrors failed
             """);
+        nsi.AppendLine("    StrCpy $FailureStage 45");
         AppendAssociations(nsi, files, uninstall: false);
         nsi.AppendLine($$"""
                 ${If} $OldBuild != ""
                 ${AndIf} $OldBuild != "${BUILD}"
                 ${AndIf} ${FileExists} "$INSTDIR\{{Uninstaller}}"
+                    StrCpy $FailureStage 46
                     ClearErrors
                     ExecWait '"$INSTDIR\{{Uninstaller}}" /S /SHARPITE_PRUNE _?=$INSTDIR' $0
                     IfErrors failed
                     StrCmp $0 0 +2
                     Goto prune_failed
                 ${EndIf}
+                StrCpy $FailureStage 47
                 ClearErrors
                 WriteUninstaller "$INSTDIR\{{Uninstaller}}"
+                IfErrors failed
+                StrCpy $FailureStage 48
+                ClearErrors
                 WriteRegStr ${ROOT} "${ARP}" "DisplayName" "{{RuntimeText(app.Name)}}"
                 WriteRegStr ${ROOT} "${ARP}" "Publisher" "{{RuntimeText(app.Publisher)}}"
                 WriteRegStr ${ROOT} "${ARP}" "DisplayVersion" "{{app.Version}}"
@@ -520,9 +532,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 WriteRegDWORD ${ROOT} "${ARP}" "NoModify" 1
                 WriteRegDWORD ${ROOT} "${ARP}" "NoRepair" 1
                 IfErrors failed
+                StrCpy $FailureStage 49
                 WriteRegStr ${ROOT} "${OWNER}" "Build" "${BUILD}"
                 IfErrors failed
+                StrCpy $FailureStage 50
                 DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                IfErrors failed
                 Goto done
             unowned:
                 MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
@@ -533,7 +548,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Abort
             failed:
                 MessageBox MB_OK|MB_ICONSTOP "Setup could not write or update the installed files. Close the app and run setup again." /SD IDOK
-                SetErrorLevel 12
+                SetErrorLevel $FailureStage
                 Abort
             done:
             SectionEnd
