@@ -47,7 +47,13 @@ public sealed class WindowsFrameTests
             Assert.Equal(0, WindowsIcons.UseFile("relative.ico"));
             Assert.Equal(0, WindowsIcons.UseFile(Path.Combine(AppContext.BaseDirectory, "missing.ico")));
             Assert.Equal(1, WindowsHost.Create(1, "Sharpite frame test", 400, 200, "about:blank", "", 0, 0, "", TitleBarTheme.System));
-            Assert.Equal(1, WindowsHost.Create(2, "Sharpite frame test dark", 400, 200, "about:blank", "", 0, 0, "", TitleBarTheme.Dark));
+            Assert.Equal(0, WindowsHost.Create(2, "Missing owner", 400, 200, "about:blank", "", 0, 0, "", TitleBarTheme.Dark, 99));
+            Assert.Equal(1, WindowsHost.Create(2, "Sharpite frame test dark", 400, 200, "about:blank", "", 0, 0, "", TitleBarTheme.Dark, 1));
+            Assert.Equal(1, Native.sp_extra(2, Feature.Owner, 1, ""));
+            Assert.Equal(0, Native.sp_extra(1, Feature.Owner, 2, ""));
+            Assert.Equal(0, Native.sp_extra(2, Feature.Owner, 2, ""));
+            Assert.Equal(1, Native.sp_extra(2, Feature.Owner, 0, ""));
+            Assert.Equal(0, Native.sp_extra(2, Feature.Owner, 1, ""));
             var first = WindowsHost.Find(1);
             var second = WindowsHost.Find(2);
             Assert.NotNull(first);

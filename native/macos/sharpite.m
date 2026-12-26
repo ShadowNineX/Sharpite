@@ -15,6 +15,7 @@
 #include <string.h>
 static sp_event_fn events;
 static sp_asset_fn assets;
+static sp_upload_fn uploads;
 static sp_asset_request_fn asset_request;
 static sp_asset_cancel_fn asset_cancel;
 static BOOL asset_middleware;
@@ -337,6 +338,34 @@ static NSData *asset_body(NSURLRequest *request) {
   return count == 0 ? buffer : nil;
 }
 
+// The managed callback validates and consumes the document's single-use ticket
+// before invoking this reader with the reserved exact byte count.
+static int read_upload(void *context, void *bytes, int length) {
+  if (!context || length < 0 || length > SP_ASSET_REQUEST_BODY_LIMIT || (length && !bytes)) return 0;
+  NSURLRequest *request = (__bridge NSURLRequest *)context;
+  NSData *data = request.HTTPBody;
+  if (data) {
+    if (data.length != (NSUInteger)length) return 0;
+    if (length) memcpy(bytes, data.bytes, (size_t)length);
+    return 1;
+  }
+  NSInputStream *stream = request.HTTPBodyStream;
+  if (!stream) return length == 0;
+  [stream open];
+  uint8_t *destination = bytes;
+  int remaining = length;
+  while (remaining > 0) {
+    NSInteger count = [stream read:destination maxLength:(NSUInteger)remaining];
+    if (count <= 0 || count > remaining) { [stream close]; return 0; }
+    destination += count;
+    remaining -= (int)count;
+  }
+  uint8_t extra;
+  NSInteger tail = [stream read:&extra maxLength:1];
+  [stream close];
+  return tail == 0;
+}
+
 static void begin_asset_request(SPWindow *owner, id<WKURLSchemeTask> task) {
   NSURLRequest *request = task.request;
   NSDictionary<NSString *, NSString *> *fields = request.allHTTPHeaderFields;
@@ -377,7 +406,11 @@ static void begin_asset_request(SPWindow *owner, id<WKURLSchemeTask> task) {
   (void)webView;
   NSURLRequest *request = task.request;
   SPAssetReply reply = { self, task };
-  if (assets && [request.URL.scheme.lowercaseString isEqualToString:@"sharpite-asset"])
+  if ([request.URL.absoluteString hasPrefix:@"sharpite://localhost/_sharpite/upload/"]) {
+    BOOL accepted = uploads && [request.HTTPMethod isEqualToString:@"POST"] &&
+        uploads(self.ident, request.URL.absoluteString.UTF8String, (__bridge void *)request, read_upload);
+    reply_asset(&reply, accepted ? 200 : 404, "text/plain", "Content-Length: 0\r\n", NULL, 0, NULL);
+  } else if (assets && [request.URL.scheme.lowercaseString isEqualToString:@"sharpite-asset"])
     assets(self.ident, request.URL.absoluteString.UTF8String, request.HTTPMethod.UTF8String,
            [request valueForHTTPHeaderField:@"Range"].UTF8String, [request valueForHTTPHeaderField:@"Origin"].UTF8String,
            &reply, reply_asset);
@@ -665,7 +698,7 @@ SP int sp_context_menu(int windowId, const char *text) {
                           inView:w.view];
   return 1;
 }
-SP int sp_supports_upload(void) { return 0; }
+SP int sp_supports_upload(void) { return 1; }
 @interface SPAuthentication : NSObject
 @property(nonatomic, strong) LAContext *context;
 @property(atomic) int result;
@@ -732,11 +765,11 @@ SP void sp_mac_auth_release(void *request) {
 }
 
 SP int sp_init(sp_event_fn e, sp_asset_fn a, sp_upload_fn upload) {
-  (void)upload;
-  if (!e || !a || !NSThread.isMainThread)
+  if (!e || !a || !upload || !NSThread.isMainThread)
     return 0;
   events = e;
   assets = a;
+  uploads = upload;
   windows = [NSMutableDictionary new];
   [NSApplication sharedApplication];
   dockDelegate = [SPDockDelegate new];
@@ -953,6 +986,7 @@ SP void sp_quit(void) {
   }
   events = NULL;
   assets = NULL;
+  uploads = NULL;
   asset_request = NULL;
   asset_cancel = NULL;
   resource_schemes = nil;
@@ -1731,6 +1765,17 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
     return 0;
   if (kind == SP_BACKDROP && SPNotchIsWindow(w)) return 0;
   switch (kind) {
+  case SP_OWNER: {
+    SPWindow *parent = windows[@(a)];
+    NSWindow *owner = parent.window;
+    if (a && (!owner || owner == w.window)) return 0;
+    NSWindow *previous = w.window.parentWindow;
+    if (previous != owner) {
+      if (previous) [previous removeChildWindow:w.window];
+      if (owner) [owner addChildWindow:w.window ordered:NSWindowAbove];
+    }
+    return w.window.parentWindow == owner;
+  }
   case SP_PROGRESS:
   case SP_PROGRESS_PAUSED:
   case SP_PROGRESS_ERROR:

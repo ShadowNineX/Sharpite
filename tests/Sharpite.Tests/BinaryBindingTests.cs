@@ -113,6 +113,7 @@ public sealed partial class ManagedRuntimeTests
             var ticket = Assert.IsType<string>(reply.Data?.GetString());
             Assert.Equal(404, other.ReadBinaryAsset(ticket).Status);
             var asset = doc.ReadBinaryAsset(ticket);
+            Assert.Equal("Cache-Control: no-store\r\n", asset.Headers);
             Assert.Equal((200, "application/octet-stream"), (asset.Status, asset.Mime));
             Assert.Equal(BinarySample, asset.Bytes);
             Assert.Equal(404, doc.ReadBinaryAsset(ticket).Status);

@@ -101,17 +101,20 @@ public sealed partial class SharpiteApp
                     window.Hide();
                     return 1;
                 }
+                if (!ReleaseOwnedWindows(window)) return 1;
                 if (Chromium?.BeginClose(id) == true) return 1;
                 break;
             case 6:
                 CancelAssetRequests(id);
                 Chromium?.Close(id);
                 windows.TryRemove(id, out _);
+                var wasDetached = window.Owner is null && window.Options.OwnerName is not null;
+                window.Owner = null;
                 window.EndDocument();
                 try { window.RaiseClosed(); }
                 finally
                 {
-                    if (restarting.Remove(id)) Post(() => Recreate(window.Options));
+                    if (restarting.Remove(id)) Post(() => Recreate(wasDetached ? window.Options.WithoutOwner() : window.Options));
                     else if (windows.IsEmpty && !quitting)
                     {
                         if (window.LoadFailed) Environment.ExitCode = 1;

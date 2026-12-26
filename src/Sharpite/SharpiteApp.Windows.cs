@@ -47,7 +47,13 @@ public sealed partial class SharpiteApp
     {
         if (LocalhostOrigin is not null && (options.Remote is not null || options.ResourceSchemeName is not null))
             throw new InvalidOperationException("Localhost windows require a packaged local page.");
-        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, LocalhostOrigin ?? assets?.DevServer);
+        var owner = options.OwnerName is { } name ? GetWindow(name) : null;
+        if (owner is { ReleasingChildren: true })
+            throw new InvalidOperationException("The owner window is closing.");
+        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, LocalhostOrigin ?? assets?.DevServer)
+        {
+            Owner = owner
+        };
         // Creation can call back into the host synchronously.
         windows[window.Id] = window;
         var opened = false;
@@ -55,6 +61,8 @@ public sealed partial class SharpiteApp
         {
             var attachBrowser = createShell(window);
             opened = true;
+            if (owner is not null && Native.sp_extra(window.Id, Feature.Owner, owner.Id, "") == 0)
+                throw new InvalidOperationException("Could not establish native window ownership.");
             if (options.Items is { } menu && attachMenu(window.Id, menu.Labels) == 0)
                 throw new InvalidOperationException("Could not attach the window menu.");
             window.ApplyOptions();

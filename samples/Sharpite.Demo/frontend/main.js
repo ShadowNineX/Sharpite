@@ -86,7 +86,7 @@ async function checkRoundTrip() {
   if (!displays.some(d => d.bounds.width > 0 && d.scalePercent > 0)) throw new Error("Missing display");
   const info = await desktop.app.getInfo();
   if (!info.platform || info.id !== "org.sharpite.demo") throw new Error("Missing application identity");
-  const rawLength = info.platform === "macos" || location.hostname === "127.0.0.1" ? 1024 : 600 * 1024;
+  const rawLength = location.hostname === "127.0.0.1" ? 1024 : 600 * 1024;
   const raw = await demoService.readBytes(rawLength);
   if (!(raw instanceof ArrayBuffer) || raw.byteLength !== rawLength || new Uint8Array(raw).some((value, i) => value !== i % 251))
     throw new Error("Binary reply did not preserve the payload");

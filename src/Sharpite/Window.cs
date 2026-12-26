@@ -60,7 +60,7 @@ public sealed partial class Window
         // A browser can preload framework scripts before Committed creates the document's renderer.
         if (this.components is not null) componentAssets = Services.GetService<IComponentAssets>();
         hasBinaryAssetOrigin = developmentServer is null && options.Remote is null &&
-            options.ResourceSchemeName is null && !OperatingSystem.IsMacOS();
+            options.ResourceSchemeName is null && (!OperatingSystem.IsMacOS() || options.MacBinaryAssets);
         Uri? directDevelopmentServer = app.InterceptAssets && AcceptsAssetMiddleware ? null : developmentServer;
         BaseUri = options.ResourceSchemeName is { } scheme ? app.GetResourceOrigin(scheme) :
             directDevelopmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
@@ -89,7 +89,7 @@ public sealed partial class Window
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
-                Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme) == 0)
+                Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;

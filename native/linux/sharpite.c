@@ -1698,6 +1698,13 @@ SP int sp_extra(int id, int kind, int a, const char *text) {
   if (!w)
     return 0;
   switch (kind) {
+  case SP_OWNER: {
+    SharpiteWindow *owner = a ? lookup(a) : NULL;
+    if (a && (!owner || owner == w)) return 0;
+    GtkWindow *parent = owner ? GTK_WINDOW(owner->window) : NULL;
+    gtk_window_set_transient_for(GTK_WINDOW(w->window), parent);
+    return gtk_window_get_transient_for(GTK_WINDOW(w->window)) == parent;
+  }
   case SP_TITLE_BAR_THEME:
     return set_title_bar_theme(w, a);
   case SP_DROPS:

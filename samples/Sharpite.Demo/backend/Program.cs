@@ -19,7 +19,7 @@ var builder = SharpiteApp.CreateBuilder(args)
 if (installerProbe is not null)
     builder.DeepLink(installerProbe.Scheme).HandleFileExtension(installerProbe.Extension);
 if (args.Contains("--smoke"))
-    builder.MainWindow(window => window.Profile("smoke")
+    builder.MainWindow(window => window.Profile("smoke").UseMacBinaryAssets()
         .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle
             | DesktopAccess.WindowManagement | DesktopAccess.Paths | DesktopAccess.OsInfo)
         .Menu(menu => menu.Submenu("Test", commands => commands.Item("Refresh", "Ctrl+Shift+R", () => { })

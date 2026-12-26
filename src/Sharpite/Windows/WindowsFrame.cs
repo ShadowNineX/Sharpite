@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Windows.Win32;
@@ -14,6 +15,15 @@ namespace Sharpite;
 [SupportedOSPlatform("windows10.0.14393")]
 internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-code -- Win32 message payloads and APIs use native pointers.
 {
+    [LibraryImport("user32.dll", EntryPoint = "GetWindow")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    private static partial nint GetOwnedWindow(nint hwnd, uint command);
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    private static partial nint SetWindowOwner64(nint hwnd, int index, nint value);
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    private static partial int SetWindowOwner32(nint hwnd, int index, int value);
     private const SET_WINDOW_POS_FLAGS Reframe = SET_WINDOW_POS_FLAGS.SWP_NOZORDER |
         SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED;
     private const SET_WINDOW_POS_FLAGS RefreshFrame = Reframe | SET_WINDOW_POS_FLAGS.SWP_NOMOVE |
@@ -64,7 +74,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         return true;
     }
 
-    internal bool Create(string title, int width, int height, bool chromium)
+    internal bool Create(string title, int width, int height, bool chromium, HWND owner = default)
     {
         int dpi = (int)PInvoke.GetDpiForSystem();
         width = PInvoke.MulDiv(width, dpi, 96);
@@ -72,7 +82,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         var style = (WINDOW_STYLE)DecorationStyle((int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW, Decorated);
         if (chromium) style |= WINDOW_STYLE.WS_CLIPCHILDREN;
         fixed (char* cls = "SharpiteWindow", caption = title)
-            Handle = PInvoke.CreateWindowEx(0, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, default, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
+            Handle = PInvoke.CreateWindowEx(0, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, owner, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
         if ((nint)Handle == 0) return false;
         if (WindowsIcons.Large != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)1, (LPARAM)WindowsIcons.Large);
         if (WindowsIcons.Small != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)0, (LPARAM)WindowsIcons.Small);
@@ -95,6 +105,17 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if (Decorated) ApplyTheme(theme);
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_SHOW);
         return true;
+    }
+
+    internal bool HasOwner(HWND owner) => !Handle.IsNull && GetOwnedWindow((nint)Handle, 4) == (nint)owner;
+
+    internal bool DetachOwner()
+    {
+        if (Handle.IsNull) return false;
+        if (GetOwnedWindow((nint)Handle, 4) == 0) return true;
+        Marshal.SetLastPInvokeError(0);
+        var previous = IntPtr.Size == 8 ? SetWindowOwner64((nint)Handle, -8, 0) : SetWindowOwner32((nint)Handle, -8, 0);
+        return (previous != 0 || Marshal.GetLastPInvokeError() == 0) && GetOwnedWindow((nint)Handle, 4) == 0;
     }
 
     internal bool Control(WindowControl command, int a, int b)

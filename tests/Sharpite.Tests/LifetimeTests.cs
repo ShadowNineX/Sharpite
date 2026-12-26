@@ -9,6 +9,25 @@ namespace Sharpite.Tests;
 /// <summary>Checks host ownership when navigation or startup is interrupted.</summary>
 public sealed class LifetimeTests
 {
+    /// <summary>A missing or closing owner is rejected before creating a native shell.</summary>
+    [Fact]
+    public async Task OwnedWindowsNeedAnExistingOwner()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("child");
+        Assert.Throws<ArgumentException>(() => options.OwnedBy("child"));
+        Assert.Throws<ArgumentException>(() => options.OwnedBy("  "));
+        options.OwnedBy("parent");
+        Window Create(WindowOptions config) => app.Create(config, _ => null, (_, _) => 1, _ => { });
+        Assert.Throws<InvalidOperationException>(() => Create(options));
+        var parent = Create(new("parent"));
+        parent.ReleasingChildren = true;
+        Assert.Throws<InvalidOperationException>(() => Create(options));
+        Assert.False(app.TryGetWindow("child", out _));
+        Assert.Null(Create(options.WithoutOwner()).Owner);
+        Assert.Equal("parent", options.OwnerName);
+    }
+
     /// <summary>Transparency and a custom title bar are independent per-window choices.</summary>
     [Fact]
     public void WindowChromeIsOptIn()

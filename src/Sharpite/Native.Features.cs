@@ -6,7 +6,7 @@ namespace Sharpite;
 internal enum Feature
 {
     Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData, TitleBarTheme,
-    ProgressPaused, ProgressError, AppActions
+    ProgressPaused, ProgressError, AppActions, Owner
 }
 
 internal static partial class Native

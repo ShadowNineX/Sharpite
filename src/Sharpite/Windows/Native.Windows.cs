@@ -32,8 +32,8 @@ internal static partial class Native
     internal static nint sp_win32_window(int id) => Windows && WindowsHost.Find(id) is { } frame ? (nint)frame.Handle : 0;
 
     internal static int sp_create_window(int id, string title, int width, int height, string url,
-        string initJs, int transparent, int borderless, string profile, TitleBarTheme theme) => Windows
-        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme)
+        string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0) => Windows
+        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId)
         : sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
 
     internal static void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle)
@@ -56,6 +56,7 @@ internal static partial class Native
     {
         if (Windows)
         {
+            if (feature == Feature.Owner) return WindowsHost.SetOwner(id, value) ? 1 : 0;
             if (feature == Feature.TitleBarTheme)
                 return WindowsHost.Find(id)?.ApplyTheme((TitleBarTheme)value) == true ? 1 : 0;
             if (feature == Feature.Drops) return WindowsHost.SetDrops(id, value != 0) ? 1 : 0;

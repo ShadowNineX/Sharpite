@@ -44,6 +44,18 @@ public enum MacBackdropMaterial
 public sealed partial class WindowOptions
 {
     internal MacBackdropMaterial MacMaterial;
+    internal bool MacBinaryAssets;
+
+    /// <summary>Opts this packaged WKWebView window into raw binary IPC uploads and replies.</summary>
+    /// <param name="enabled">Use the private asset origin for binary transfers on macOS.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Allow same-origin fetches in your content security policy. The default on macOS is
+    /// inline delivery. Remote pages and development servers always use inline delivery.</remarks>
+    public WindowOptions UseMacBinaryAssets(bool enabled = true)
+    {
+        MacBinaryAssets = enabled;
+        return this;
+    }
 
     /// <summary>Selects the material used by a macOS blur backdrop.</summary>
     /// <param name="material">An AppKit material, or Default to retain AppKit's default.</param>

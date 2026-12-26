@@ -36,7 +36,10 @@ internal sealed class BinaryAssets(TimeProvider clock) : IDisposable
         lock (entries)
         {
             var entry = Remove(token);
-            return entry is null ? Asset.Missing : new(200, "application/octet-stream", entry.Bytes);
+            return entry is null ? Asset.Missing : new(200, "application/octet-stream", entry.Bytes)
+            {
+                Headers = "Cache-Control: no-store\r\n"
+            };
         }
     }
 

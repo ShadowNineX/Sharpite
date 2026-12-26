@@ -65,15 +65,18 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     }
 
     internal static int Create(int id, string title, int width, int height, string url, string initJs,
-        int transparent, int borderless, string profile, TitleBarTheme titleBarTheme)
+        int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0)
     {
         if (id <= 0 || !initialized || quitting) return 0;
+        if (ownerId < 0 || ownerId == id) return 0;
+        var owner = ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
+        if (ownerId != 0 && owner.IsNull) return 0;
         var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme);
         if (!frames.TryAdd(id, frame)) return 0;
         bool created = false;
         try
         {
-            if (!frame.Create(title, width, height, Chromium) || !frames.ContainsKey(id)) return 0;
+            if (!frame.Create(title, width, height, Chromium, owner) || !frames.ContainsKey(id)) return 0;
             if (!Chromium)
             {
                 if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
@@ -86,6 +89,13 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         {
             if (!created && frames.Remove(id) && !frame.Handle.IsNull) PInvoke.DestroyWindow(frame.Handle);
         }
+    }
+
+    internal static bool SetOwner(int id, int ownerId)
+    {
+        if (ownerId < 0 || ownerId == id || Find(id) is not { } frame) return false;
+        if (ownerId == 0) return frame.DetachOwner();
+        return Find(ownerId) is { } owner && !owner.Handle.IsNull && frame.HasOwner(owner.Handle);
     }
 
     internal static nuint Parent(int id, out int width, out int height)
