@@ -26,8 +26,11 @@ internal sealed class DesktopWebSocket : IDisposable
         MaxResponseHeadersLength = 32
     });
     private readonly ClientWebSocket socket = new();
+    private readonly HttpMessageInvoker transport;
     private readonly SemaphoreSlim writer = new(1);
     private readonly CancellationTokenSource closeDeadline = new();
+
+    internal DesktopWebSocket(HttpMessageInvoker? transport = null) => this.transport = transport ?? Transport;
 
     internal async Task<DesktopWebSocketOpened> Connect(string id, DesktopWebSocketRequest request,
         DesktopHttpRule[] rules, int windowLimit, CancellationToken token)
@@ -56,7 +59,7 @@ internal sealed class DesktopWebSocket : IDisposable
 
         using var connect = CancellationTokenSource.CreateLinkedTokenSource(token);
         connect.CancelAfter(TimeSpan.FromSeconds(10));
-        await socket.ConnectAsync(uri, Transport, connect.Token).ConfigureAwait(false);
+        await socket.ConnectAsync(uri, transport, connect.Token).ConfigureAwait(false);
         return new(id, socket.SubProtocol ?? "");
     }
 
