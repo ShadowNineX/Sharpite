@@ -57,12 +57,36 @@ pub fn main_linux() -> i32 {
     run(args.as_main_args(), std::ptr::null_mut())
 }
 
+// cef_api_hash selects the process-wide ABI on the first call. The generated
+// bindings include trailing fields absent from a CEF_API_VERSION=15600 build.
+const _: () = {
+    assert!(sys::CEF_API_VERSION == 999999);
+    assert!(sys::CEF_VERSION_MAJOR == 156);
+    assert!(sys::CEF_VERSION_MINOR == 0);
+    assert!(sys::CEF_VERSION_PATCH == 31);
+};
+
+fn matching_runtime() -> bool {
+    for (entry, expected) in [(0, env!("CEF_API_HASH")), (2, env!("CEF_COMMIT"))] {
+        // Call the library directly so --as-needed retains it in the Linux
+        // test executable even when no other CEF symbols are referenced.
+        let value = unsafe { sys::cef_api_hash(sys::CEF_API_VERSION, entry) };
+        if value.is_null()
+            || unsafe { std::ffi::CStr::from_ptr(value) }.to_bytes() != expected.as_bytes()
+        {
+            return false;
+        }
+    }
+    unsafe { sys::cef_api_version() == sys::CEF_API_VERSION }
+}
+
+#[test]
+fn loaded_cef_matches_generated_bindings() {
+    assert!(matching_runtime());
+}
+
 fn run(args: &MainArgs, sandbox: *mut u8) -> i32 {
-    // Check the stable C API before invoking any callback or creating objects.
-    let hash = api_hash(15600, 0);
-    if hash.is_null()
-        || unsafe { std::ffi::CStr::from_ptr(hash) }.to_bytes() != env!("CEF_API_HASH").as_bytes()
-    {
+    if !matching_runtime() {
         return 1;
     }
     let mut app = renderer::app();
