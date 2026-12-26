@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/qualify-windows-packages.yml
       - eng/*windows*.ps1
+      - tests/Fixtures/UpdateHelperProbe/**
       - rust/**
       - src/Sharpite.Cli/**
       - src/Sharpite/**
@@ -59,6 +60,9 @@ jobs:
           dotnet restore samples/Sharpite.Demo -r "win-$env:TARGET" -p:SelfContained=true
           ./rust/build.ps1 -Architecture $env:TARGET
           dotnet publish samples/Sharpite.Demo -r "win-$env:TARGET" -c Release --self-contained true -o artifacts/demo-install
+      - name: Check portable update replacement, integrity rejection and rollback
+        shell: pwsh
+        run: ./eng/test-windows-update-helper.ps1 -Architecture ${{ matrix.target }}
       - name: Set up the x64 packaging toolchain
         uses: actions/setup-dotnet@v5
         env:
