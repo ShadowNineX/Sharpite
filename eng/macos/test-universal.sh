@@ -10,7 +10,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 exe=$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")
 test -x "$app/Contents/MacOS/$exe"
 find "$app/Contents" -type f -print | while IFS= read -r candidate; do
-  if file -b "$candidate" | grep -q 'Mach-O'; then lipo -verify_arch arm64 x86_64 "$candidate"; fi
+  if file -b "$candidate" | grep -q 'Mach-O'; then lipo "$candidate" -verify_arch arm64 x86_64; fi
 done
 if sh "$root/eng/macos/assemble-universal.sh" "$1" "$2" "$app" > "$work/rejected.log" 2>&1; then
   echo 'Assembler overwrote an existing app.' >&2; exit 1

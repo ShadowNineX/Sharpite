@@ -24,7 +24,7 @@ case "$exe" in ''|*[!A-Za-z0-9._-]*|.*) echo 'Invalid executable name.' >&2; exi
 for arch in arm64 x86_64; do
   if [ "$arch" = arm64 ]; then app=$arm; else app=$x64; fi
   test -f "$app/Contents/MacOS/$exe" || { echo 'Missing app executable.' >&2; exit 1; }
-  lipo -verify_arch "$arch" "$app/Contents/MacOS/$exe"
+  lipo "$app/Contents/MacOS/$exe" -verify_arch "$arch"
   if strings "$app/Contents/MacOS/$exe" | grep -Eq 'libhostfxr\.dylib|DOTNET_BUNDLE'; then echo 'Managed apphosts are not supported; publish Native AOT.' >&2; exit 1; fi
 done
 # Require matching paths and matching non-Mach-O content in both directions.
@@ -45,8 +45,8 @@ mkdir "$dest"
 ditto "$arm/Contents" "$dest/Contents"
 (cd "$arm" && find Contents -type f -print) | while IFS= read -r path; do
   if file -b "$arm/$path" | grep -q 'Mach-O'; then
-    lipo -verify_arch arm64 "$arm/$path"
-    lipo -verify_arch x86_64 "$x64/$path"
+    lipo "$arm/$path" -verify_arch arm64
+    lipo "$x64/$path" -verify_arch x86_64
     lipo -create "$arm/$path" "$x64/$path" -output "$dest/$path"
     codesign --force --sign - "$dest/$path"
   fi
@@ -54,5 +54,5 @@ done
 chmod +x "$dest/Contents/MacOS/$exe"
 codesign --force --sign - "$dest"
 codesign --verify --deep --strict --verbose=2 "$dest"
-lipo -verify_arch arm64 x86_64 "$dest/Contents/MacOS/$exe"
+lipo "$dest/Contents/MacOS/$exe" -verify_arch arm64 x86_64
 echo "Ad-hoc signed universal app: $dest"
