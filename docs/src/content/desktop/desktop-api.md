@@ -111,6 +111,14 @@ Configure a translucent native backdrop with `window.Backdrop(WindowBackdrop.Blu
 
 On Windows, `await window.SetIconAsync("assets/status.ico")` changes that window's large and small icons. Ship the [ICO file](../reference/icons.md) with the app. Relative paths resolve from the application base directory. Call `await window.SetIconAsync()` to restore the application icon. The result is `false` if the file cannot be loaded, the window is unavailable, or the platform does not support this operation. A failed change leaves the previous icon in place. The tray and executable icons stay unchanged.
 
+## Navigate an open window
+
+Use the C# host to direct an existing window to a new page. For example, inside a menu callback, call `app.MainWindow.Navigate("/orders.html?filter=ready")`. This asks the native browser to navigate and leaves the window's configuration in effect. Wait for `app.WindowReady` before sending events to the new document. A committed replacement cancels requests from the retired document.
+
+Local windows accept root-relative paths on their existing asset origin. Private upload and binary response paths are reserved. A remote window accepts an absolute HTTPS destination subject to the existing navigation checks. The destination gets only the bindings already granted to its exact origin. The host method does not grant navigation access to a page.
+
+Use `await window.GetStateAsync()` to inspect `CanGoBack` and `CanGoForward` before calling `window.GoBack()` or `window.GoForward()`. These values describe native browser history. [Chromium may skip entries](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/docs/history_manipulation_intervention.md) created by scripts without user interaction. A page's `history.length` alone cannot tell you whether the browser's Back command is available.
+
 ## API reference
 
 Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.

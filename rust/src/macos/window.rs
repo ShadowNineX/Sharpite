@@ -248,6 +248,19 @@ pub unsafe extern "C" fn sp_control(
         SP_ZOOM => {
             let _: () = msg_send![view, setPageZoom: a as f64 / 100.0];
         }
+        SP_NAVIGATE => {
+            if text.is_null() || *text == 0 {
+                return 0;
+            }
+            let address: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: text];
+            let url: *mut AnyObject = msg_send![class!(NSURL), URLWithString: address];
+            if url.is_null() {
+                return 0;
+            }
+            let request: *mut AnyObject = msg_send![class!(NSURLRequest), requestWithURL: url];
+            let navigation: *mut AnyObject = msg_send![view, loadRequest: request];
+            return (!navigation.is_null()) as i32;
+        }
         SP_BACK => {
             let can: Bool = msg_send![view, canGoBack];
             if !can.as_bool() {

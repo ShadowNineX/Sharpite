@@ -1129,6 +1129,12 @@ pub unsafe extern "C" fn sp_control(
             }
             webkit_web_view_set_zoom_level((*w).view, a as f64 / 100.0);
         }
+        SP_NAVIGATE => {
+            if (*w).view.is_null() || text.is_null() || *text == 0 {
+                return 0;
+            }
+            webkit_web_view_load_uri((*w).view, text);
+        }
         SP_BACK => {
             if (*w).view.is_null() || webkit_web_view_can_go_back((*w).view) == 0 {
                 return 0;

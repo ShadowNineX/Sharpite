@@ -28,7 +28,7 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
     for probe in restart exit saved-selections; do
       printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
     done
-    for probe in http websocket opener logging filesystem activation positioner overlay owner; do
+    for probe in http websocket opener logging filesystem activation positioner overlay owner navigation; do
       printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/bin/Release/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
     done
     for probe in clipboard shell; do

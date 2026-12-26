@@ -35,6 +35,7 @@ pub const ASSET_BODY_READ: i32 = 120;
 pub const ASSET_BODY_RELEASE: i32 = 121;
 pub const ASSET_MIDDLEWARE: i32 = 122;
 pub const ASSET_MIDDLEWARE_CANCEL: i32 = 123;
+pub const NAVIGATE: i32 = 124;
 
 const MAX_TEXT: usize = 4 * 1024 * 1024;
 const MAX_DATA: usize = 64 * 1024 * 1024;

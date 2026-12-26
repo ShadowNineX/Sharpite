@@ -9,6 +9,23 @@ namespace Sharpite.Tests;
 /// <summary>Checks host ownership when navigation or startup is interrupted.</summary>
 public sealed class LifetimeTests
 {
+    /// <summary>Host navigation preserves local and remote window boundaries and private transfer paths.</summary>
+    [Fact]
+    public async Task HostNavigationPreservesTheWindowOriginPolicy()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var local = new Window(app, 1, new WindowOptions("main"), null, null);
+        Assert.Equal(new Uri(local.BaseUri, "/next?q=1#title").AbsoluteUri, local.NavigationTarget("/next?q=1#title"));
+        foreach (var target in new[] { "//other", "/\\other", "relative", "/bad\n", "https://example.org/",
+                     "/nested/.." + BinaryAssets.Prefix + "ticket", Document.UploadPrefix + "ticket" })
+            Assert.Throws<ArgumentException>(() => local.Navigate(target));
+        var remote = new Window(app, 2, new WindowOptions("docs").Navigate("https://example.org/"), null, null);
+        Assert.Equal("https://example.net/docs", remote.NavigationTarget("https://example.net/docs"));
+        foreach (var target in new[] { "/", "file:///test", "http://example.org/", "https://sharpite.localhost/",
+                     "https://user@example.org/", "javascript:void(0)" })
+            Assert.Throws<ArgumentException>(() => remote.Navigate(target));
+    }
+
     /// <summary>A missing or closing owner is rejected before creating a native shell.</summary>
     [Fact]
     public async Task OwnedWindowsNeedAnExistingOwner()

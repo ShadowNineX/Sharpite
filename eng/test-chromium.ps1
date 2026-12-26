@@ -64,6 +64,7 @@ try {
     & "$PSScriptRoot/test-restart.ps1" -Chromium
     & "$PSScriptRoot/test-exit.ps1" -Chromium
     & "$PSScriptRoot/test-owned-windows.ps1" -Chromium
+    & "$PSScriptRoot/test-webview-navigation.ps1" -Chromium
     if (!$IsLinux -or $env:GDK_BACKEND -eq 'x11') { & "$PSScriptRoot/test-window-input.ps1" -Chromium }
     if ($IsWindows) { & "$PSScriptRoot/test-window-state.ps1" -Chromium }
     & "$PSScriptRoot/test-desktop-sql.ps1" -Chromium

@@ -229,6 +229,7 @@ pub const SP_FORWARD: i32 = 13;
 pub const SP_PRINT: i32 = 14;
 pub const SP_DECORATIONS: i32 = 15;
 pub const SP_DECORATIONS_QUERY: i32 = 16;
+pub const SP_NAVIGATE: i32 = 17;
 
 // sp_dialog_kind
 pub const SP_OPEN_FILES: i32 = 1;

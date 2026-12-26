@@ -390,6 +390,11 @@ fn execute(frame: Packet) {
             }
         }
         wire::RELOAD => browser.reload_ignore_cache(),
+        wire::NAVIGATE => {
+            if let Some(main) = browser.main_frame() {
+                main.load_url(Some(&CefString::from(frame.text.as_str())));
+            }
+        }
         wire::ZOOM if frame.number > 0 => {
             host.set_zoom_level((frame.number as f64 / 100.0).ln() / 1.2f64.ln())
         }

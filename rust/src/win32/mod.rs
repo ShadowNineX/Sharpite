@@ -209,7 +209,7 @@ pub unsafe extern "C" fn sp_control(
     command: i32,
     a: i32,
     _: i32,
-    _: *const c_char,
+    text: *const c_char,
 ) -> i32 {
     let Some(w) = window(id) else { return 0 };
     if command == SP_ZOOM {
@@ -219,6 +219,7 @@ pub unsafe extern "C" fn sp_control(
     }
     let Some(web) = w.web() else { return 0 };
     let result = match command {
+        SP_NAVIGATE if !utf8(text).is_empty() => web.Navigate(&HSTRING::from(utf8(text))),
         SP_BACK => web.GoBack(),
         SP_FORWARD => web.GoForward(),
         SP_PRINT => web

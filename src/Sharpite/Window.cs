@@ -304,6 +304,34 @@ public sealed partial class Window
     public void ToggleMaximize() => app.Dispatch(() => Native.sp_window_action(Id, WindowAction.ToggleMaximize));
     /// <summary>Requests that the window close. Main-window tray behavior may hide it instead.</summary>
     public void Close() => app.Post(() => Native.sp_close(Id));
+    /// <summary>Asks the browser to navigate without changing the window's trust boundary or grants.</summary>
+    /// <param name="page">A root-relative app path for local windows or an absolute HTTPS URL for remote windows.</param>
+    /// <exception cref="ArgumentException">The destination violates the window's navigation policy.</exception>
+    public void Navigate(string page)
+    {
+        var target = NavigationTarget(page);
+        app.Dispatch(() =>
+        {
+            if (app.Chromium is { } browser) browser.Send(BrowserCommand.Navigate, Id, text: target);
+            else Control(WindowControl.Navigate, text: target);
+        });
+    }
+
+    internal string NavigationTarget(string page)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(page);
+        if (page.Length > 65536 || page.Any(char.IsControl) || page.Contains('\\'))
+            throw new ArgumentException("Invalid navigation target.", nameof(page));
+        Uri target;
+        if (Options.Remote is not null) target = WebOrigin.Parse(page);
+        else if (page[0] == '/' && !page.StartsWith("//", StringComparison.Ordinal) &&
+            Uri.TryCreate(BaseUri, page, out var local)) target = local;
+        else throw new ArgumentException("Use a root-relative app path.", nameof(page));
+        if (!CanNavigate(target.AbsoluteUri))
+            throw new ArgumentException("The window cannot navigate to this address.", nameof(page));
+        return target.AbsoluteUri;
+    }
+
     /// <summary>Reloads the current document.</summary>
     public void Reload() => app.Dispatch(() =>
     {
