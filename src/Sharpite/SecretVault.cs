@@ -6,7 +6,7 @@ namespace Sharpite;
 
 /// <summary>A password-protected, explicitly saved store of named byte values.</summary>
 /// <remarks>Each unlocked instance holds an exclusive cooperative lock on its snapshot. Dispose or lock it when finished.</remarks>
-public sealed class SecretVault : IDisposable
+public sealed partial class SecretVault : IDisposable
 {
     private const int Iterations = 600_000;
     private const int HeaderSize = 8 + 16 + 12;
@@ -14,14 +14,18 @@ public sealed class SecretVault : IDisposable
     private const int MaxSnapshot = 16 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static ReadOnlySpan<byte> Magic => "SPVAULT1"u8;
+    private static ReadOnlySpan<byte> MagicV2 => "SPVAULT2"u8;
     private readonly object gate = new();
     private readonly string path;
     private readonly FileStream ownership;
     private readonly byte[] key;
     private readonly byte[] salt;
     private readonly Dictionary<string, byte[]> values;
+    private Dictionary<string, byte[]> protectedValues = new(StringComparer.Ordinal);
     private int encodedLength;
+    private int protectedLength = sizeof(int);
     private bool locked;
+    private bool version2;
 
     private SecretVault(string path, FileStream ownership, byte[] key, byte[] salt, Dictionary<string, byte[]> values)
     {
@@ -62,15 +66,32 @@ public sealed class SecretVault : IDisposable
             long size = file.Length;
             if (size < HeaderSize + TagSize || size > MaxSnapshot) throw new InvalidDataException("Invalid vault snapshot length.");
             var snapshot = new byte[(int)size]; file.ReadExactly(snapshot);
-            if (!snapshot.AsSpan(0, 8).SequenceEqual(Magic)) throw new InvalidDataException("Unsupported vault snapshot format.");
+            var modern = snapshot.AsSpan(0, 8).SequenceEqual(MagicV2);
+            if (!modern && !snapshot.AsSpan(0, 8).SequenceEqual(Magic)) throw new InvalidDataException("Unsupported vault snapshot format.");
             var salt = snapshot.AsSpan(8, 16).ToArray();
             key = Derive(password, salt);
             int length = snapshot.Length - HeaderSize - TagSize;
             plaintext = new byte[length];
             using (var cipher = new AesGcm(key, TagSize))
                 cipher.Decrypt(snapshot.AsSpan(24, 12), snapshot.AsSpan(HeaderSize, length), snapshot.AsSpan(HeaderSize + length, TagSize), plaintext, snapshot.AsSpan(0, HeaderSize));
-            var entries = Decode(plaintext);
+            ReadOnlySpan<byte> remaining = plaintext;
+            var entries = Decode(ref remaining);
+            Dictionary<string, byte[]>? protectedEntries = null;
+            try
+            {
+                protectedEntries = modern ? Decode(ref remaining) : new(StringComparer.Ordinal);
+                if (!remaining.IsEmpty) throw new InvalidDataException("Unexpected vault data.");
+            }
+            catch
+            {
+                foreach (var value in entries.Values) CryptographicOperations.ZeroMemory(value);
+                if (protectedEntries is not null) foreach (var value in protectedEntries.Values) CryptographicOperations.ZeroMemory(value);
+                throw;
+            }
             var result = new SecretVault(fullPath, ownership, key, salt, entries);
+            result.version2 = modern;
+            result.protectedValues = protectedEntries;
+            result.protectedLength = sizeof(int) + protectedEntries.Sum(entry => 8 + Utf8.GetByteCount(entry.Key) + entry.Value.Length);
             key = null;
             return result;
         }
@@ -95,13 +116,7 @@ public sealed class SecretVault : IDisposable
         lock (gate)
         {
             CheckUnlocked();
-            values.TryGetValue(name, out var previous);
-            if (values.Count >= 100_000 && previous is null) throw new InvalidOperationException("Vault has too many entries.");
-            int length = encodedLength + value.Length + (previous is null ? 8 + nameLength : -previous.Length);
-            if (length > MaxSnapshot - HeaderSize - TagSize) throw new InvalidOperationException("Vault snapshot is too large.");
-            values[name] = value.ToArray();
-            if (previous is not null) CryptographicOperations.ZeroMemory(previous);
-            encodedLength = length;
+            SetCore(name, value, nameLength);
         }
     }
 
@@ -137,6 +152,8 @@ public sealed class SecretVault : IDisposable
             if (locked) return;
             locked = true;
             foreach (var value in values.Values) CryptographicOperations.ZeroMemory(value);
+            foreach (var value in protectedValues.Values) CryptographicOperations.ZeroMemory(value);
+            protectedValues.Clear();
             values.Clear(); CryptographicOperations.ZeroMemory(key); ownership.Dispose();
         }
     }
@@ -154,12 +171,13 @@ public sealed class SecretVault : IDisposable
 
     private void WriteSnapshot(bool overwrite)
     {
-        var plaintext = new byte[encodedLength];
+        var plaintext = new byte[encodedLength + (version2 ? protectedLength : 0)];
         try
         {
-            Encode(plaintext);
+            Encode(values, plaintext.AsSpan(0, encodedLength));
+            if (version2) Encode(protectedValues, plaintext.AsSpan(encodedLength));
             var snapshot = new byte[HeaderSize + plaintext.Length + TagSize];
-            Magic.CopyTo(snapshot); salt.CopyTo(snapshot, 8); RandomNumberGenerator.Fill(snapshot.AsSpan(24, 12));
+            (version2 ? MagicV2 : Magic).CopyTo(snapshot); salt.CopyTo(snapshot, 8); RandomNumberGenerator.Fill(snapshot.AsSpan(24, 12));
             using (var cipher = new AesGcm(key, TagSize))
                 cipher.Encrypt(snapshot.AsSpan(24, 12), plaintext, snapshot.AsSpan(HeaderSize, plaintext.Length), snapshot.AsSpan(HeaderSize + plaintext.Length, TagSize), snapshot.AsSpan(0, HeaderSize));
             var temp = Path.Combine(Path.GetDirectoryName(path)!, ".sharpite-vault-" + Guid.NewGuid().ToString("N"));
@@ -175,11 +193,11 @@ public sealed class SecretVault : IDisposable
         finally { CryptographicOperations.ZeroMemory(plaintext); }
     }
 
-    private void Encode(Span<byte> destination)
+    private static void Encode(Dictionary<string, byte[]> entries, Span<byte> destination)
     {
-        BinaryPrimitives.WriteInt32LittleEndian(destination, values.Count);
+        BinaryPrimitives.WriteInt32LittleEndian(destination, entries.Count);
         destination = destination[4..];
-        foreach (var (name, value) in values)
+        foreach (var (name, value) in entries)
         {
             int length = Utf8.GetBytes(name, destination[4..]);
             BinaryPrimitives.WriteInt32LittleEndian(destination, length);
@@ -190,7 +208,7 @@ public sealed class SecretVault : IDisposable
         }
     }
 
-    private static Dictionary<string, byte[]> Decode(ReadOnlySpan<byte> data)
+    private static Dictionary<string, byte[]> Decode(ref ReadOnlySpan<byte> data)
     {
         var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         try
@@ -207,7 +225,6 @@ public sealed class SecretVault : IDisposable
                 entries.Add(name, data[..length].ToArray());
                 data = data[length..];
             }
-            if (!data.IsEmpty) throw new InvalidDataException("Unexpected vault data.");
             return entries;
         }
         catch { foreach (var value in entries.Values) CryptographicOperations.ZeroMemory(value); throw; }
