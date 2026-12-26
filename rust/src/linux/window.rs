@@ -1638,7 +1638,9 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi
                 return 0;
             }
             let display = gtk_widget_get_display((*w).window);
-            if g_type_check_instance_is_a(display.cast(), gdk_x11_display_get_type()) == 0
+            // Both GDK X11 and Wayland support an empty input region.
+            // GTK's Wayland focus hooks are separate and do not support this.
+            if gdk_display_supports_input_shapes(display) == 0
                 || (a != 0 && gtk_window_get_decorated((*w).window.cast()) != 0)
             {
                 return 0;
@@ -1656,7 +1658,9 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi
                 cairo_region_destroy(region);
                 return 0;
             }
-            gdk_window_input_shape_combine_region(window, region, 0, 0);
+            gtk_widget_input_shape_combine_region((*w).window, region);
+            // A Wayland surface's input region takes effect on its next commit.
+            gtk_widget_queue_draw((*w).window);
             if !region.is_null() {
                 cairo_region_destroy(region);
             }

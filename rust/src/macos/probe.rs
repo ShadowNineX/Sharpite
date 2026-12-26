@@ -149,9 +149,16 @@ pub(super) unsafe fn run() {
     assert!(key.as_bool() && main.as_bool());
     assert_eq!(window::sp_extra(1, SP_FOCUSABLE, 0, c"".as_ptr()), 1);
     let key: Bool = msg_send![win, canBecomeKeyWindow];
-    assert!(!key.as_bool());
+    let main: Bool = msg_send![win, canBecomeMainWindow];
+    assert!(!key.as_bool() && !main.as_bool());
     assert_eq!(window::sp_extra(1, SP_FOCUSABLE, 2, c"".as_ptr()), 0);
+    let key: Bool = msg_send![win, canBecomeKeyWindow];
+    let main: Bool = msg_send![win, canBecomeMainWindow];
+    assert!(!key.as_bool() && !main.as_bool());
     assert_eq!(window::sp_extra(1, SP_FOCUSABLE, 1, c"".as_ptr()), 1);
+    let key: Bool = msg_send![win, canBecomeKeyWindow];
+    let main: Bool = msg_send![win, canBecomeMainWindow];
+    assert!(key.as_bool() && main.as_bool());
     assert_eq!(
         window::sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 1, c"".as_ptr()),
         1
@@ -162,10 +169,32 @@ pub(super) unsafe fn run() {
         window::sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 2, c"".as_ptr()),
         0
     );
+    let ignores: Bool = msg_send![win, ignoresMouseEvents];
+    assert!(ignores.as_bool());
     assert_eq!(
         window::sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 0, c"".as_ptr()),
         1
     );
+    let ignores: Bool = msg_send![win, ignoresMouseEvents];
+    assert!(!ignores.as_bool());
+
+    create(2, 240, 160, 0);
+    let child = entry(2).expect("owned window");
+    let initial: *mut AnyObject = msg_send![child.window, parentWindow];
+    assert!(initial.is_null());
+    assert_eq!(window::sp_extra(2, SP_OWNER, 1, c"".as_ptr()), 1);
+    let actual: *mut AnyObject = msg_send![child.window, parentWindow];
+    assert_eq!(actual, win);
+    assert_eq!(window::sp_extra(2, SP_OWNER, 2, c"".as_ptr()), 0);
+    assert_eq!(window::sp_extra(2, SP_OWNER, i32::MAX, c"".as_ptr()), 0);
+    let actual: *mut AnyObject = msg_send![child.window, parentWindow];
+    assert_eq!(actual, win);
+    assert_eq!(window::sp_extra(2, SP_OWNER, 0, c"".as_ptr()), 1);
+    let detached: *mut AnyObject = msg_send![child.window, parentWindow];
+    assert!(detached.is_null());
+    webview::sp_close(2);
+    assert!(entry(2).is_none());
+    drop(child);
     assert_eq!(window::sp_extra(1, SP_BACKDROP, 1, c"7".as_ptr()), 1);
     let backdrop = owner.backdrop.get();
     assert!(!backdrop.is_null());

@@ -41,7 +41,7 @@ public static class InputProbe
     private static int reports;
     private static string? lastDiagnostic;
 
-    /// <summary>Checks the top-level hit target at the center of the overlay.</summary>
+    /// <summary>Checks the top-level hit target in the windows' shared area.</summary>
     /// <param name="through">Expect the underlying window.</param>
     /// <returns>Whether the expected window is under the point.</returns>
     [JsFunction] public static bool Matches(bool through)
@@ -55,18 +55,29 @@ public static class InputProbe
         int style = GetWindowLongW(overlay, -20);
         if ((style & flags) != (through ? flags : 0) || GetWindow(overlay, 4) != owner)
             return Check(false, $"Unexpected overlay style 0x{style:X8} or owner, through={through}");
-        // A noninteractive window station has no pointer target. Still verify
-        // the actual HWND ownership and all three style changes above.
-        if (!Environment.UserInteractive)
-            return Check(true, $"Noninteractive station, verified native overlay style 0x{style:X8} and ownership");
+        // An interactive station may have a disconnected or locked desktop.
+        // Never switch desktops. Verify HWND ownership and styles in every case.
+        var desktop = GetThreadDesktop(GetCurrentThreadId());
+        if (!Environment.UserInteractive || (GetUserObjectInformationW(desktop, 6, out int input, 4, out _) && input == 0))
+            return Check(true, $"No input desktop, verified native overlay style 0x{style:X8} and ownership");
         // Use the actual intersection after DPI scaling and window-manager placement.
         int left = Math.Max(r.Left, b.Left), right = Math.Min(r.Right, b.Right);
         int top = Math.Max(r.Top, b.Top), bottom = Math.Min(r.Bottom, b.Bottom);
         if (left >= right || top >= bottom) return Check(false, $"Empty intersection {left},{top}..{right},{bottom}");
-        var point = new Point((left + right) / 2, (top + bottom) / 2);
-        var hit = GetAncestor(WindowFromPoint(point), 2);
-        return Check(hit == (through ? owner : overlay),
-            $"Hit={hit}, overlay={overlay}, owner={owner}, point={point}, style=0x{style:X8}, through={through}");
+        // The taskbar or a runner's status window can cover the center.
+        // A hit on the wrong test window always fails this sample.
+        nint hit = 0;
+        foreach (var (x, y) in new[] { (2, 2), (1, 1), (3, 1), (1, 3), (3, 3) })
+        {
+            var point = new Point(left + (right - left) * x / 4, top + (bottom - top) * y / 4);
+            hit = GetAncestor(WindowFromPoint(point), 2);
+            if (hit == overlay || hit == owner)
+                return Check(hit == (through ? owner : overlay),
+                    $"Hit={hit}, overlay={overlay}, owner={owner}, point={point}, style=0x{style:X8}, through={through}");
+        }
+        var name = new System.Text.StringBuilder(128);
+        GetClassNameW(hit, name, name.Capacity);
+        return Check(false, $"Occluded by {hit} ({name}), desktop={GetDesktopWindow()}, overlay={overlay}, owner={owner}, through={through}");
     }
     private static bool Check(bool result, string message)
     {
@@ -89,6 +100,12 @@ public static class InputProbe
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point pt);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flag);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("user32.dll")] private static extern nint GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern bool GetUserObjectInformationW(nint desktop, int index, out int input, int size, out int needed);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassNameW(nint hwnd, System.Text.StringBuilder name, int capacity);
 }
 '@
 Set-Content "$probe/frontend/index.html" @'

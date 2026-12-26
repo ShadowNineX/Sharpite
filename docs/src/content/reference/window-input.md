@@ -13,8 +13,8 @@ The opt-in grant allows only the calling local page to change these two input se
 ```ts
 import { desktop } from './sharpite/bindings.js';
 
-await desktop.window.setFocusable(false);
 await desktop.window.setIgnoreCursorEvents(true);
+// Request keyboard focus changes separately on desktops that support them.
 ```
 
 From a host action, call `overlay.SetIgnoreCursorEvents(false)` and `overlay.SetFocusable(true)` on the UI thread to restore the normal behavior. Restoring eligibility does not itself activate a window. A request can fail if the desktop cannot honor the operation. Keep the two changes independent in your error handling.
@@ -24,6 +24,6 @@ From a host action, call `overlay.SetIgnoreCursorEvents(false)` and `overlay.Set
 | Windows | Enables layered pass-through on the native window and restores its previous input style on disable. A window that already uses a conflicting layered style rejects the request. | Uses the non-activation style. Explicit activation by application code is still possible. |
 | macOS | AppKit ignores mouse events for the window. | A regular window can stop accepting key and main status. Notch panels have separate focus behavior. |
 | Linux X11 | A borderless GTK window can empty and restore its input region. Decorations owned by a window manager are outside that region. | GTK requests a policy from the window manager. Existing focus can remain until another window activates. |
-| Linux native Wayland | Unsupported by this adapter. | Unsupported by this adapter. |
+| Linux native Wayland | A borderless GTK window can empty and restore its input region. The change takes effect when the compositor commits the surface. | The compositor owns keyboard focus. GTK 3's Wayland backend does not implement these focus hints. |
 
 These controls do not grant access to input in other applications. An overlay does not need to read any events delivered to the window underneath it.

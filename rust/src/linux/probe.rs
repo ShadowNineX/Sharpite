@@ -179,6 +179,19 @@ pub(super) unsafe fn run() {
     assert_eq!(sp_extra(1, SP_TITLE_BAR_THEME, SP_THEME_DARK, null()), 0);
     check_drawing(w);
     check_input(w);
+    assert_eq!(sp_extra(1, SP_FOCUSABLE, 0, null()), 0);
+    assert_eq!(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 1, null()), 0);
+    assert_eq!(sp_control(1, SP_DECORATIONS, 0, 0, null()), 1);
+    for ignore in [0, 1, 0] {
+        assert_eq!(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, ignore, null()), 1);
+        // Allow a frame and surface commit between the two input regions.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        while std::time::Instant::now() < deadline {
+            g_main_context_iteration(null_mut(), 0);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        gdk_display_sync(gtk_widget_get_display((*w).window));
+    }
     sp_quit();
-    println!("PASS: native Wayland GTK painting, input, decorations and tray fallback");
+    println!("PASS: native Wayland GTK painting, input regions, decorations and tray fallback");
 }

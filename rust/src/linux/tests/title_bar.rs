@@ -138,6 +138,67 @@ unsafe fn check_variant(widget: *mut GtkWidget, expected: Option<&CStr>) {
     }
     g_free(data.cast());
 }
+unsafe fn check_overlay(parent: *mut GtkWidget) {
+    assert_ne!(
+        sp_create_window(
+            2,
+            c"Overlay".as_ptr(),
+            180,
+            90,
+            c"about:blank".as_ptr(),
+            c"".as_ptr(),
+            0,
+            1,
+            c"".as_ptr(),
+            SP_THEME_SYSTEM
+        ),
+        0
+    );
+    let widget = (*lookup(2)).window;
+    let window = widget.cast::<GtkWindow>();
+    let surface = gtk_widget_get_window(widget);
+    let display = gtk_widget_get_display(widget);
+    let x = gdk_x11_display_get_xdisplay(display);
+    let xid = gdk_x11_window_get_xid(surface);
+    assert_eq!(sp_extra(2, SP_OWNER, 1, null()), 1);
+    assert_eq!(gtk_window_get_transient_for(window), parent.cast());
+    assert_eq!(sp_extra(2, SP_OWNER, 2, null()), 0);
+    assert_eq!(sp_extra(2, SP_OWNER, 3, null()), 0);
+    assert_eq!(gtk_window_get_transient_for(window), parent.cast());
+    assert_eq!(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 1, null()), 0);
+    assert_eq!(sp_extra(2, SP_IGNORE_CURSOR_EVENTS, 2, null()), 0);
+    for ignore in [0, 1, 0] {
+        assert_eq!(sp_extra(2, SP_FOCUSABLE, 1 - ignore, null()), 1);
+        assert_eq!(sp_extra(2, SP_IGNORE_CURSOR_EVENTS, ignore, null()), 1);
+        gdk_display_sync(display);
+        assert_eq!(gtk_window_get_accept_focus(window), 1 - ignore);
+        assert_eq!(gtk_window_get_focus_on_map(window), 1 - ignore);
+        // Check the server's target without injecting events or moving the pointer.
+        // Only a private Xvfb with no window manager has direct root children.
+        if std::env::var_os("SHARPITE_TEST_XVFB_TARGET").is_some() {
+            let (mut px, mut py, mut child) = (0, 0, 0);
+            assert_ne!(
+                XTranslateCoordinates(
+                    x,
+                    xid,
+                    XDefaultRootWindow(x),
+                    40,
+                    40,
+                    &mut px,
+                    &mut py,
+                    &mut child
+                ),
+                0
+            );
+            assert_eq!(child == xid, ignore == 0);
+        }
+    }
+    assert_eq!(sp_extra(2, SP_OWNER, 0, null()), 1);
+    assert!(gtk_window_get_transient_for(window).is_null());
+    sp_close(2);
+    println!("PASS X11 focus, input regions and transient window ownership");
+}
+
 pub(super) unsafe fn run(_args: Vec<String>) -> i32 {
     g_setenv(c"GDK_BACKEND".as_ptr(), c"x11".as_ptr(), 1);
     assert_ne!(sp_chromium_mode(), 0);
@@ -198,6 +259,7 @@ pub(super) unsafe fn run(_args: Vec<String>) -> i32 {
     );
     check_variant(window, if sp_theme() == 1 { Some(c"dark") } else { None });
     assert_eq!(sp_extra(1, SP_TITLE_BAR_THEME, 3, c"".as_ptr()), 0);
+    check_overlay(window);
     for kind in [SP_OPEN_FILE, SP_OPEN_FILES, SP_SAVE_FILE, SP_OPEN_FOLDER] {
         check_dialog(kind);
     }
