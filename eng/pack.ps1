@@ -35,6 +35,7 @@ try {
     }
     if ($RequireAllRuntimes) {
         $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/win-arm64/native/sharpite_native.dll',
+            'runtimes/win-x86/native/sharpite_native.dll', 'tools/update/win-x86/sharpite_update.exe',
             'runtimes/linux-x64/native/libsharpite_native.so', 'runtimes/linux-arm64/native/libsharpite_native.so',
             'runtimes/osx-x64/native/libsharpite_native.dylib', 'runtimes/osx-arm64/native/libsharpite_native.dylib',
             'tools/update/win-x64/sharpite_update.exe', 'tools/update/win-arm64/sharpite_update.exe',
@@ -65,6 +66,8 @@ try {
                             throw "$($linux.FullName) is not a linux-$architecture shared object."
                         }
                     }
+                }
+                foreach ($architecture in 'x86', 'x64', 'arm64') {
                     $adapter = $zip.GetEntry("runtimes/win-$architecture/native/sharpite_native.dll")
                     if ($adapter) {
                         foreach ($notice in 'LICENSE.txt', 'NOTICE.txt') {
@@ -72,6 +75,7 @@ try {
                         }
                     }
                     $expectedMachine = if ($architecture -eq 'arm64') { [Reflection.PortableExecutable.Machine]::Arm64 }
+                        elseif ($architecture -eq 'x86') { [Reflection.PortableExecutable.Machine]::I386 }
                         else { [Reflection.PortableExecutable.Machine]::Amd64 }
                     foreach ($entry in @($adapter, $zip.GetEntry("tools/update/win-$architecture/sharpite_update.exe"))) {
                         if (!$entry) { continue }

@@ -84,12 +84,15 @@ internal sealed class NsisBundle(ProcessRunner processes)
     {
         var app = files.Manifest;
         bool machine = app.Scope == "perMachine";
-        string install = Destination(machine ? "$PROGRAMFILES64" : "$LOCALAPPDATA\\Programs", app.Id);
+        bool x86 = files.Target == "x86";
+        string install = Destination(machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs", app.Id);
         string startMenu = "$SMPROGRAMS\\" + app.Id;
         string shortcut = Destination(startMenu, files.ShortcutName + ".lnk");
         string appPath = Destination("$INSTDIR", app.Executable);
         string identity = app.UpgradeCode?.ToString("D") ?? app.Id;
         string arch = files.Target == "arm64" ? "IsNativeARM64" : "IsNativeAMD64";
+        string architectureCheck = x86 ? "" : $"    ${{OrIfNot}} ${{{arch}}}";
+        int registryView = x86 ? 32 : 64;
         var paths = files.RelativeFiles.Select(path => path.Replace(Path.DirectorySeparatorChar, '\\')).ToArray();
         var folders = paths.SelectMany(ParentFolders).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
         var nsi = new StringBuilder();
@@ -132,13 +135,13 @@ internal sealed class NsisBundle(ProcessRunner processes)
 
             Function .onInit
                 ${IfNot} ${AtLeastWin10}
-                ${OrIfNot} ${{{arch}}}
+            {{architectureCheck}}
                     MessageBox MB_OK|MB_ICONSTOP "This setup requires Windows 10 or later on {{files.Target}}." /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
                 SetShellVarContext {{(machine ? "all" : "current")}}
-                SetRegView 64
+                SetRegView {{registryView}}
                 StrCpy $INSTDIR {{install}}
                 ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
                 ${If} $0 != ""
@@ -152,7 +155,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
 
             Function un.onInit
                 SetShellVarContext {{(machine ? "all" : "current")}}
-                SetRegView 64
+                SetRegView {{registryView}}
                 StrCpy $INSTDIR {{install}}
                 ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
                 ReadRegStr $1 ${ROOT} "${OWNER}" "Build"
@@ -179,7 +182,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         AppendPathCheck(nsi, "");
         AppendPathCheck(nsi, "un.");
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
-            AppendWebView2Prerequisite(nsi, machine, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
+            AppendWebView2Prerequisite(nsi, machine, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
         AppendInstall(nsi, files, paths, folders, shortcut, startMenu, appPath, identity, token);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
         return nsi.ToString();
@@ -206,7 +209,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         FunctionEnd
         """);
 
-    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool embed, string? minimumVersion)
+    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool x86, bool embed, string? minimumVersion)
     {
         nsi.AppendLine($$"""
 
@@ -264,7 +267,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             Function HasWebView2Runtime
                 SetRegView 32
                 ReadRegStr $0 HKLM "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
-                SetRegView 64
+                SetRegView {{(x86 ? 32 : 64)}}
                 Call IsSupportedWebView2Version
             """);
         if (!machine)
@@ -311,12 +314,21 @@ internal sealed class NsisBundle(ProcessRunner processes)
             nsi.AppendLine("    StrCmp $R2 1 0 evergreen_failed");
         else
             nsi.AppendLine("    StrCmp $R2 0 evergreen_current_user\n    StrCmp $R2 1 0 evergreen_failed");
+        // Validate the native Program Files directory even when the x86 installer runs under WOW64.
+        if (x86)
+            nsi.AppendLine("    ${If} ${RunningX64}\n        SetRegView 64\n    ${EndIf}");
         nsi.AppendLine($$"""
 
                 ; Require the OS-resolved value and the machine's native Program Files registration to agree.
                 ReadRegStr $R4 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion" "ProgramFilesDir"
+            """);
+        if (x86)
+            nsi.AppendLine("    SetRegView 32\n    ${If} ${RunningX64}\n        StrCmp $R4 $PROGRAMFILES64 0 evergreen_failed\n    ${Else}\n        StrCmp $R4 $PROGRAMFILES32 0 evergreen_failed\n    ${EndIf}");
+        nsi.AppendLine($$"""
                 StrCmp $R4 "" evergreen_failed
-                StrCmp $R4 $PROGRAMFILES64 0 evergreen_failed
+            """);
+        if (!x86) nsi.AppendLine("    StrCmp $R4 $PROGRAMFILES64 0 evergreen_failed");
+        nsi.AppendLine($$"""
                 StrCpy $0 $R4 3
                 StrCmp $0 $R4 evergreen_failed
                 System::Call 'kernel32::GetDriveTypeW(w r0) i.r1'

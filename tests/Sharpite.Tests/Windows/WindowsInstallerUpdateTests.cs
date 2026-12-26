@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Reflection.PortableExecutable;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -33,7 +34,7 @@ public sealed class WindowsInstallerUpdateTests
     public void PortableExecutableMustMatchTheRunningArchitecture()
     {
         if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } executable ||
-            RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64)) return;
+            RuntimeInformation.ProcessArchitecture is not (Architecture.X86 or Architecture.X64 or Architecture.Arm64)) return;
         using var file = new TemporaryPackage();
         File.Copy(executable, file.Path, overwrite: true);
         WindowsInstallerUpdate.VerifyFormat(file.Path, WindowsInstallerKind.Portable);
@@ -44,9 +45,24 @@ public sealed class WindowsInstallerUpdateTests
             stream.Position = 0x3c;
             var peOffset = reader.ReadInt32();
             stream.Position = peOffset + sizeof(uint);
-            writer.Write(RuntimeInformation.ProcessArchitecture == Architecture.X64 ? (ushort)0xaa64 : (ushort)0x8664);
+            writer.Write(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? (ushort)0x8664 : (ushort)0xaa64);
         }
         Assert.Throws<InvalidDataException>(() => WindowsInstallerUpdate.VerifyFormat(file.Path, WindowsInstallerKind.Portable));
+    }
+
+    /// <summary>Installer target names and portable images retain the process architecture.</summary>
+    [Theory]
+    [InlineData(Architecture.X86, Machine.I386, "win-x86")]
+    [InlineData(Architecture.X64, Machine.Amd64, "win-x64")]
+    [InlineData(Architecture.Arm64, Machine.Arm64, "win-arm64")]
+    public void UpdateTargetUsesProcessArchitecture(Architecture architecture, Machine machine, string prefix)
+    {
+        Assert.Equal(machine, WindowsInstallerUpdate.PortableMachine(architecture));
+        Assert.Equal($"{prefix}-msi", WindowsInstallerUpdate.Target(WindowsInstallerKind.Msi, architecture));
+        Assert.Equal($"{prefix}-exe", WindowsInstallerUpdate.Target(WindowsInstallerKind.Exe, architecture));
+        Assert.Equal($"{prefix}-portable", WindowsInstallerUpdate.Target(WindowsInstallerKind.Portable, architecture));
+        Assert.Null(WindowsInstallerUpdate.Target(WindowsInstallerKind.Exe, Architecture.Arm));
+        Assert.Equal(Machine.Unknown, WindowsInstallerUpdate.PortableMachine(Architecture.Arm));
     }
 
     private sealed class TemporaryPackage : IDisposable

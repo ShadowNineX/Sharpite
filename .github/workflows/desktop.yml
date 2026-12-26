@@ -126,6 +126,10 @@ jobs:
               throw "Expected $env:SHARPITE_EXPECTED_RID host and .NET SDK, got $hostRid and $sdkRid."
           }
           ./eng/build.ps1 -Test -Pack -PublishTests
+      - name: Run 32-bit Windows interop tests and the WebView2 demo
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: ./eng/test-windows-x86.ps1
       - name: Exercise WebView2 account opt-in with a local page
         if: runner.os == 'Windows'
         shell: pwsh
@@ -368,6 +372,10 @@ jobs:
           bun install --cwd web --frozen-lockfile
           dotnet restore Sharpite.slnx -m:1
           $options = @('-SmokeSystem')
+          if ($env:SHARPITE_EXPECTED_RID -eq 'win-x64') {
+            dotnet restore samples/Sharpite.Demo -r win-x86 -p:SelfContained=true
+            $options += '-SmokeWindowsX86'
+          }
           if ($env:SHARPITE_EXPECTED_RID -in 'win-x64', 'linux-x64') { $options += '-RequireChromium' }
           if ($IsLinux) {
             $env:GDK_BACKEND = 'x11'

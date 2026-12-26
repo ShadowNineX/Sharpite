@@ -69,8 +69,11 @@ internal sealed class MsiBundle(ProcessRunner processes)
         var registryRoot = perUser ? "HKCU" : "HKLM";
         var markerKey = $@"Software\Sharpite\Installer\{upgradeCode:N}";
         var scopeKey = $"{manifest.Scope}/";
+        // Windows Installer treats 32-bit and 64-bit components as different resources.
+        // Keep existing 64-bit identities unchanged, while giving x86 its own identities.
+        var componentScope = files.Target == "x86" ? scopeKey + "x86/" : scopeKey;
         // A rebuild of the same version is maintenance rather than a second product at the same install location.
-        var productCode = StableGuid(upgradeCode, scopeKey + "product/" + manifest.Version);
+        var productCode = StableGuid(upgradeCode, componentScope + "product/" + manifest.Version);
         var package = Element("Package", Attribute("Name", manifest.Name), Attribute("Manufacturer", manifest.Publisher),
             Attribute("Version", manifest.Version), Attribute("ProductCode", productCode.ToString("B")),
             Attribute("UpgradeCode", upgradeCode.ToString("B")), new XAttribute("Scope", perUser ? "perUser" : "perMachine"),
@@ -97,7 +100,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
         if (execute.HasElements) package.Add(execute);
         var install = Element("Directory", new XAttribute("Id", InstallFolder), Attribute("Name", manifest.Id));
         package.Add(Element("StandardDirectory", new XAttribute("Id", "ProgramMenuFolder")), Element("StandardDirectory",
-            new XAttribute("Id", perUser ? "LocalAppDataFolder" : "ProgramFiles64Folder"), install));
+            new XAttribute("Id", perUser ? "LocalAppDataFolder" : files.Target == "x86" ? "ProgramFilesFolder" : "ProgramFiles64Folder"), install));
 
         var feature = Element("Feature", new XAttribute("Id", "Application"), Attribute("Title", manifest.Name),
             new XAttribute("Level", "1"));
@@ -112,7 +115,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
             var id = isExecutable ? ExecutableFile : "File_" + IdPart(identity);
             var file = Element("File", new XAttribute("Id", id), Attribute("Name", Path.GetFileName(relative)),
                 Attribute("Source", Path.Combine(files.PayloadDirectory, relative)), new XAttribute("KeyPath", perUser ? "no" : "yes"));
-            var component = Component("Payload_" + IdPart(identity), StableGuid(upgradeCode, scopeKey + "file/" + identity), feature);
+            var component = Component("Payload_" + IdPart(identity), StableGuid(upgradeCode, componentScope + "file/" + identity), feature);
             component.Add(file);
             if (perUser) component.Add(RegistryValue(registryRoot, markerKey, id, "1", keyPath: true, type: "integer"));
             if (isExecutable)
@@ -126,7 +129,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
 
         if (perUser)
         {
-            var folders = Component("CreatedDirectories", StableGuid(upgradeCode, scopeKey + "directories"), feature);
+            var folders = Component("CreatedDirectories", StableGuid(upgradeCode, componentScope + "directories"), feature);
             folders.Add(RegistryValue(registryRoot, markerKey, "Directories", "1", keyPath: true, type: "integer"));
             foreach (var directory in directories.Values.Reverse())
             {

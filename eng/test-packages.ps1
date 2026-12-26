@@ -3,10 +3,14 @@ param(
     [string] $Packages = "$PSScriptRoot/../artifacts/packages",
     [string] $Version,
     [switch] $RequireChromium,
+    [switch] $SmokeWindowsX86,
     [Alias('SmokeWindowsSystem')][switch] $SmokeSystem
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SmokeWindowsX86 -and (!$SmokeSystem -or !$IsWindows)) {
+    throw '-SmokeWindowsX86 requires -SmokeSystem on Windows.'
+}
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $packages = (Resolve-Path -LiteralPath $Packages).Path
@@ -330,7 +334,8 @@ public sealed class PackageSmoke(SharpiteApp app)
         var details = family == (OperatingSystem.IsWindows() ? "windows" : "unix") &&
             version == Environment.OSVersion.Version.ToString() && (locale ?? "") == System.Globalization.CultureInfo.CurrentCulture.Name &&
             newLine == Environment.NewLine && extension == (OperatingSystem.IsWindows() ? "exe" : "");
-        bool passed = rid == expected && $"{os}-{architecture}" == expected && denied && biometrics && hostOk && details;
+        bool passed = rid == expected && architecture == RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant() &&
+            rid == $"{os}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}" && denied && biometrics && hostOk && details;
         Environment.ExitCode = passed ? 0 : 1;
         Console.WriteLine(passed ? $"PASS: installed Sharpite system webview package on {rid}, OS fields and hostname grant {hostAllowed}"
             : $"FAIL: expected {expected}, observed {rid}, browser received {platform}/{architecture}, grant denied: {denied}, biometric checks: {biometrics}, OS: {details}, hostname grant: {hostOk}.");
@@ -371,6 +376,11 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
     pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version
+    if ($SmokeWindowsX86) {
+        dotnet publish "$app" -r win-x86 -c Release --self-contained true -o "$test/x86"
+        Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('win-x86')
+        Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('--hostname', 'win-x86')
+    }
 }
 if (!$RequireChromium) { return }
 

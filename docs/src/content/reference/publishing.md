@@ -39,7 +39,7 @@ For an existing System app, add this property group below your main settings. Ke
 
 ### Bundle a Fixed Version WebView2 Runtime
 
-The Windows System backend normally uses the installed WebView2 Runtime. To deploy a specific release with the app, download Microsoft's **Fixed Version** CAB for `win-x64` or `win-arm64` and extract it with `expand.exe`. Select the extracted directory that directly contains `msedgewebview2.exe`. Keep its complete directory tree. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Microsoft Fixed Version deployment guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-runtime-distribution-mode).
+The Windows System backend normally uses the installed WebView2 Runtime. To deploy a specific release with the app, download Microsoft's **Fixed Version** CAB for `win-x86`, `win-x64` or `win-arm64` and extract it with `expand.exe`. Select the extracted directory that directly contains `msedgewebview2.exe`. Keep its complete directory tree. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Microsoft Fixed Version deployment guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-runtime-distribution-mode).
 
 Set `SharpiteWebView2RuntimePath` in the `.csproj` for your Windows executable. The setting accepts an absolute path or a path relative to the project file. In a multi-platform project, set the property only for the matching Windows target.
 
@@ -62,6 +62,18 @@ Publish to a fresh directory, for example with `dotnet publish -c Release -r win
 Deploy to a local drive. For an unpackaged Windows 10 app with Fixed Version 120 or later, grant inheritable read and execute permission on the deployed runtime directory to **ALL APPLICATION PACKAGES** and **ALL RESTRICTED APPLICATION PACKAGES**. Apply Microsoft's ACL instructions in your deployment process and verify permissions after installation. [Windows 10 Fixed Version permissions](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-runtime-distribution-mode).
 
 Sharpite keeps the writable WebView2 user-data profile under `%LOCALAPPDATA%\Sharpite`. WebView2 environment variables such as `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` and `WEBVIEW2_USER_DATA_FOLDER`, and administrative policy, can override the runtime and profile locations. When testing the package, verify the browser process path and version with the target user's policy in effect. [WebView2 loader options](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions) · [WebView2 policy settings](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-webview-policies).
+
+### Publish a 32-bit Windows app
+
+Use the system webview and a Sharpite package that includes the `win-x86` adapter. Build a managed app with the 64-bit .NET SDK.
+
+```powershell
+dotnet publish -c Release -r win-x86 --self-contained true -o ../windows-x86
+```
+
+Keep all files from the publish directory together. Build sidecars and native libraries for the architecture of the process that loads them. An x86 process running under WOW64 reports `x86` in the app information and the host architecture in OS information. The x86 workflow has been exercised on x64 Windows with WebView2 Evergreen. It does not include Native AOT or bundled Chromium.
+
+To check a source build, run `pwsh ./eng/test-windows-x86.ps1` from the repository after `eng/build.ps1` on x64 Windows with the Visual Studio x86 C++ tools. The test checks the native ABI, runs the managed tests in a 32-bit process and launches the self-contained demo.
 
 ### Package for Windows with NSIS or MSI
 
@@ -99,7 +111,7 @@ Both commands accept the same installer manifest.
 }
 ```
 
-Use the published apphost filename for `executable`. The bundler reads the architecture from the apphost and accepts `win-x64` and `win-arm64` publishes. NSIS setup requires Windows 10 or later on the matching native architecture. Stock NSIS uses an emulated x86 setup launcher to install the native ARM64 app. Use three numeric `version` fields within the Windows Installer limits of 255, 255 and 65,535 respectively. Supply a unique `upgradeCode` GUID for each MSI release family. Keep the installer format, `id`, `scope` and any `upgradeCode` stable as the version increases. [Windows Installer product version](https://learn.microsoft.com/en-us/windows/win32/msi/productversion) · [MSI upgrade code](https://learn.microsoft.com/en-us/windows/win32/msi/upgradecode).
+Use the published apphost filename for `executable`. The bundler reads the architecture from the apphost and accepts `win-x86`, `win-x64` and `win-arm64` publishes. NSIS setup requires Windows 10 or later. A 64-bit setup requires the matching native architecture. A 32-bit setup uses the 32-bit registry view and the 32-bit Program Files directory for a machine-wide install. Keep a separate MSI release family for each architecture. Sharpite uses distinct [product codes](https://learn.microsoft.com/en-us/windows/win32/msi/productcode) for 32-bit and 64-bit packages. Stock NSIS uses an emulated x86 setup launcher to install the native ARM64 app. Use three numeric `version` fields within the Windows Installer limits of 255, 255 and 65,535 respectively. Supply a unique `upgradeCode` GUID for each MSI release family. Keep the installer format, `id`, `scope` and any `upgradeCode` stable as the version increases. [Windows Installer product version](https://learn.microsoft.com/en-us/windows/win32/msi/productversion) · [MSI upgrade code](https://learn.microsoft.com/en-us/windows/win32/msi/upgradecode).
 
 In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
 
@@ -114,7 +126,7 @@ For a Windows System app that uses Evergreen WebView2, add a `webView2` object t
 | `mode` | Microsoft executable to supply | Network access on the install machine |
 | --- | --- | --- |
 | `embeddedBootstrapper` | **Evergreen Bootstrapper**. Microsoft selects the runtime architecture when setup runs. | Microsoft download access when setup needs to install or update Evergreen. |
-| `offlineInstaller` | **Evergreen Standalone Installer** for your app architecture, x64 or ARM64. | The embedded installer contains the runtime for offline setup. |
+| `offlineInstaller` | **Evergreen Standalone Installer** for your app architecture, x86, x64 or ARM64. | The embedded installer contains the runtime for offline setup. |
 | `skip` | No executable. With no minimum version, omitting `webView2` or setting it to `null` has the same effect. | Provision Evergreen separately if your app uses it. |
 
 Download from Microsoft and verify the executable's Authenticode signature and publisher through your release process. Keep the prerequisite `.exe` outside the publish directory passed to `--input`. Use `(Get-FileHash -LiteralPath 'prerequisites/MicrosoftEdgeWebView2RuntimeInstallerX64.exe' -Algorithm SHA256).Hash` to get the digest of the verified file. Put the 64 hexadecimal digits in `sha256` and use an absolute `installer` path or one relative to the manifest. The bundler validates the executable format and verifies the staged bytes against the digest. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download) · [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature) · [Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash).
@@ -419,7 +431,7 @@ The replacement has 45 seconds to report its app ID and version after its first 
 
 Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the app project. The publish embeds a helper for the selected Windows architecture and still supports single-file and Native AOT output. Set the app ID and current semantic version with `builder.Identity`. Package a self-contained publish as an [MSI or NSIS installer](#package-for-windows-with-nsis-or-msi) that updates the existing install path. Keep the setup process alive until installation completes and let Sharpite relaunch the app.
 
-Sign the finished installer with `sharpite update sign`, using the corresponding target `win-x64-msi`, `win-arm64-msi`, `win-x64-exe` or `win-arm64-exe`. Use a separate signed feed for each target. Apply your normal Windows code signing before signing the feed.
+Sign the finished installer with `sharpite update sign`, using the corresponding target `win-x86-msi`, `win-x64-msi`, `win-arm64-msi`, `win-x86-exe`, `win-x64-exe` or `win-arm64-exe`. Use a separate signed feed for each target. Apply your normal Windows code signing before signing the feed.
 
 ```csharp
 var kind = WindowsInstallerKind.Exe;
@@ -446,7 +458,7 @@ The helper waits for the current process to exit successfully. It rechecks the s
 
 Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the project and publish a self-contained single-file app or a Native AOT executable. For a custom single-file project, set `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>` so the bundle includes the native adapter. Portable replacement requires Windows 10 version 1709 or later and a writable local NTFS directory. Publish companion files that are compatible with the executable versions on this update channel.
 
-Set the app identity and semantic version with `builder.Identity`. Sign the finished executable for `win-x64-portable` or `win-arm64-portable` using [the signed feed workflow](#publish-a-signed-update-feed). Select the portable package when configuring the built-in updater.
+Set the app identity and semantic version with `builder.Identity`. Sign the finished executable for `win-x86-portable`, `win-x64-portable` or `win-arm64-portable` using [the signed feed workflow](#publish-a-signed-update-feed). Select the portable package when configuring the built-in updater.
 
 ```csharp
 builder.Identity("org.example.notes", "Notes", installedVersion)

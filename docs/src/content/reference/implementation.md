@@ -7,6 +7,7 @@ Sharpite is in **development preview**. The Windows and Linux test suites exerci
 | Platform | Default system webview | Bundled Chromium |
 | --- | --- | --- |
 | Windows x64 | WebView2 Evergreen | Supported |
+| Windows x86 | 32-bit managed apps with WebView2. Test on x64 Windows with WOW64 using [the x86 workflow](publishing.md#publish-a-32-bit-windows-app). | Unavailable |
 | Windows ARM64 | WebView2 Evergreen. Native ARM64 CI covers source builds, Native AOT and MSIX packaging. | Unavailable |
 | Linux x64 | GTK 3 and WebKitGTK 4.1 on Wayland or X11 | [Native Wayland](../desktop/chromium.md#native-wayland) or X11. Requires a working Chromium sandbox. |
 | Linux ARM64 | GTK 3 and WebKitGTK 4.1. Ubuntu CI exercises X11, Wayland, Native AOT, installed NuGet packages, Debian, RPM and extracted AppImages. | Unavailable |

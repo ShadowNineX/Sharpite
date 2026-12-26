@@ -200,11 +200,16 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         var headers = image.PEHeaders;
         if (headers.PEHeader is null || headers.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) != isLibrary)
             throw new InvalidDataException($"'{Path.GetFileName(path)}' is not a Windows {(isLibrary ? "library" : "apphost executable")}.");
+        // An AnyCPU managed executable uses the x86 PE machine value but may run as 64-bit.
+        if (headers.CoffHeader.Machine == Machine.I386 && headers.CorHeader is { } clr &&
+            clr.Flags.HasFlag(CorFlags.ILOnly) && !clr.Flags.HasFlag(CorFlags.Requires32Bit))
+            throw new InvalidDataException($"'{Path.GetFileName(path)}' must be an x86-specific image, not AnyCPU.");
         return headers.CoffHeader.Machine switch
         {
+            Machine.I386 => "x86",
             Machine.Amd64 => "x64",
             Machine.Arm64 => "arm64",
-            _ => throw new InvalidDataException($"'{Path.GetFileName(path)}' must target win-x64 or win-arm64.")
+            _ => throw new InvalidDataException($"'{Path.GetFileName(path)}' must target win-x86, win-x64 or win-arm64.")
         };
     }
 

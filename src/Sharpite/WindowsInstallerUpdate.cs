@@ -33,6 +33,26 @@ internal sealed class WindowsInstallerUpdate(DirectoryInfo directory, WindowsIns
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
+    internal static string? Target(WindowsInstallerKind kind, Architecture architecture)
+    {
+        var format = Format(kind);
+        return architecture switch
+        {
+            Architecture.X86 => $"win-x86-{format}",
+            Architecture.X64 => $"win-x64-{format}",
+            Architecture.Arm64 => $"win-arm64-{format}",
+            _ => null
+        };
+    }
+
+    internal static Machine PortableMachine(Architecture architecture) => architecture switch
+    {
+        Architecture.X86 => Machine.I386,
+        Architecture.X64 => Machine.Amd64,
+        Architecture.Arm64 => Machine.Arm64,
+        _ => Machine.Unknown
+    };
+
     internal static async Task<WindowsInstallerUpdate> StageAsync(AppUpdate release, WindowsInstallerKind kind,
         IProgress<long>? progress, CancellationToken token, string? portablePath = null)
     {
@@ -74,12 +94,7 @@ internal sealed class WindowsInstallerUpdate(DirectoryInfo directory, WindowsIns
         if (headerInfo.PEHeader is null || headerInfo.CoffHeader.Characteristics.HasFlag(Characteristics.Dll) ||
             machine is not (Machine.I386 or Machine.Amd64 or Machine.Arm64))
             throw new InvalidDataException("A Windows executable update must be a supported PE executable.");
-        if (kind == WindowsInstallerKind.Portable && machine != (RuntimeInformation.ProcessArchitecture switch
-            {
-                Architecture.X64 => Machine.Amd64,
-                Architecture.Arm64 => Machine.Arm64,
-                _ => Machine.Unknown
-            }))
+        if (kind == WindowsInstallerKind.Portable && machine != PortableMachine(RuntimeInformation.ProcessArchitecture))
             throw new InvalidDataException("The portable update must match the installed application's architecture.");
     }
 

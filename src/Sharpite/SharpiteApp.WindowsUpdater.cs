@@ -16,15 +16,10 @@ public sealed partial class SharpiteApp
     /// <returns>The updater target, or null when this launch cannot apply the selected package.</returns>
     public string? GetWindowsInstallerUpdateTarget(WindowsInstallerKind kind)
     {
-        var format = WindowsInstallerUpdate.Format(kind);
+        _ = WindowsInstallerUpdate.Format(kind);
         if (!OperatingSystem.IsWindowsVersionAtLeast(10) || !HasWindowsInstallerUpdater() || !IsUnpackaged()) return null;
         if (kind == WindowsInstallerKind.Portable && portableImage is null) return null;
-        return RuntimeInformation.ProcessArchitecture switch
-        {
-            Architecture.X64 => $"win-x64-{format}",
-            Architecture.Arm64 => $"win-arm64-{format}",
-            _ => null
-        };
+        return WindowsInstallerUpdate.Target(kind, RuntimeInformation.ProcessArchitecture);
     }
 
     /// <summary>Stages a signed Windows update and hands it off after the application has shut down.</summary>
