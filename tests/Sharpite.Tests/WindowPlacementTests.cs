@@ -5,6 +5,34 @@ namespace Sharpite.Tests;
 /// <summary>Checks remembered state independently of the compositor.</summary>
 public sealed class WindowPlacementTests
 {
+    /// <summary>Manual persistence remains opt-in and batch filters are snapshotted.</summary>
+    [Fact]
+    public void ConfiguresManualStateAndSnapshotsBatchSelection()
+    {
+        var options = new WindowOptions("test").ConfigureStatePersistence(WindowStateParts.Size | WindowStateParts.Visible,
+            restoreOnStartup: false, saveOnClose: false);
+        Assert.Equal(WindowStateParts.Size | WindowStateParts.Visible, options.RememberedParts);
+        Assert.False(options.RestoreStateOnStartup);
+        Assert.False(options.SaveStateOnClose);
+        var names = new List<string> { "main", "preview" };
+        var batch = new WindowStateBatchOptions { Names = names, Parts = WindowStateParts.Visible };
+        var snapshot = batch.SnapshotNames();
+        names.Clear();
+        Assert.Equal(2, snapshot!.Count);
+        Assert.Contains("main", snapshot);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new WindowStateBatchOptions { Parts = (WindowStateParts)128 }.SnapshotNames());
+        Assert.Throws<ArgumentException>(() => new WindowStateBatchOptions { Names = [""] }.SnapshotNames());
+    }
+
+    /// <summary>Updating only selected fields preserves the previously saved remainder.</summary>
+    [Fact]
+    public void PartialSaveMergesExistingFields()
+    {
+        var previous = new Placement(10, 20, 400, 300, Visible: false);
+        var selected = new Placement(50, 60, 600, 500, Visible: true).Select(WindowStateParts.Visible);
+        Assert.Equal(new Placement(10, 20, 400, 300, Visible: true), previous.Merge(selected));
+    }
+
     /// <summary>The original overload selects the original three fields.</summary>
     [Fact]
     public void ConfiguresLegacyAndSelectedPartsIndependently()

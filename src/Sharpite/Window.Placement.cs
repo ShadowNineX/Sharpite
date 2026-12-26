@@ -92,6 +92,7 @@ public sealed partial class Window
         var parts = Options.RememberedParts;
         if (parts == WindowStateParts.None) return parts;
         if (TryInspect(out var info)) TrackPlacement(Snapshot(info));
+        if (!Options.RestoreStateOnStartup) return WindowStateParts.None;
         return RestorePlacement(parts, startup: true);
     }
 
@@ -181,17 +182,43 @@ public sealed partial class Window
         if (!restoringPlacement) placement = (placement ?? new()).Capture(state);
     }
 
-    private void SavePlacement()
+    private void SavePlacement() => SavePlacement(ManualPlacementParts);
+
+    private bool SavePlacement(WindowStateParts parts, bool preserveOtherParts = false)
     {
         TrackPlacement(Inspect());
         if (placement?.Select(ManualPlacementParts) is { Parts: not WindowStateParts.None } saved)
+        {
+            saved = saved.Select(parts);
+            if (saved.Parts == WindowStateParts.None) return false;
+            if (preserveOtherParts && Placement.Read(PlacementPath) is { } previous)
+                saved = previous.Merge(saved);
             saved.Write(PlacementPath);
+            resetPlacement = false;
+            return true;
+        }
         resetPlacement = false;
+        return false;
     }
+
+    internal bool SaveConfiguredPlacement(WindowStateParts parts)
+    {
+        parts &= Options.RememberedParts;
+        if (parts == WindowStateParts.None) return false;
+        try { return SavePlacement(parts, preserveOtherParts: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            app.Report(new("save", ex.Message, Name, ex));
+            return false;
+        }
+    }
+
+    internal bool RestoreConfiguredPlacement(WindowStateParts parts) =>
+        RestorePlacement(parts & Options.RememberedParts) != WindowStateParts.None;
 
     internal void PersistOnClose()
     {
-        if (Options.RememberedParts == WindowStateParts.None || resetPlacement) return;
+        if (Options.RememberedParts == WindowStateParts.None || !Options.SaveStateOnClose || resetPlacement) return;
         try { SavePlacement(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or PlatformNotSupportedException)
         {

@@ -3,7 +3,8 @@ param([switch] $Chromium, [switch] $NativeAot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows) { throw 'This window state probe requires Windows with WebView2.' }
+if (!$IsWindows -and !$IsLinux -and !$IsMacOS) { throw 'This window state probe requires a desktop host.' }
+if (!$IsWindows -and $Chromium) { throw 'The portable window state probe uses the system webview.' }
 
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
@@ -27,7 +28,9 @@ var builder = SharpiteApp.CreateBuilder(args).Identity(prefix, "Window state pro
         .AllowWindowDecorations()
         .AllowDesktop(DesktopAccess.Window | DesktopAccess.WindowState | DesktopAccess.Displays))
     .Window("secondary", w => w.Size(430, 310).PersistState(WindowStateParts.Size | WindowStateParts.Visible)
-        .AllowDesktop(DesktopAccess.Window));
+        .AllowDesktop(DesktopAccess.Window))
+    .Window("manual", w => w.Size(390, 300).ConfigureStatePersistence(WindowStateParts.Size | WindowStateParts.Visible,
+        restoreOnStartup: false, saveOnClose: false).AllowDesktop(DesktopAccess.Window));
 if (phase == "seed") builder.Window("unconfigured", w => w.Size(410, 290)
     .AllowDesktop(DesktopAccess.Window | DesktopAccess.WindowState));
 using var app = builder.Build();
@@ -65,6 +68,8 @@ public static class Probe
 
     /// <summary>Gets the fixture phase.</summary>
     [JsFunction] public static string GetPhase() => Phase;
+    /// <summary>Whether to use compositor-independent checks.</summary>
+    [JsFunction] public static bool IsPortable() => !OperatingSystem.IsWindows();
     /// <summary>Stores an observed normal geometry.</summary>
     [JsFunction] public static void RecordNormal(string summary) => File.WriteAllText(SummaryFile, summary);
     /// <summary>Reads the recorded normal geometry.</summary>
@@ -73,6 +78,8 @@ public static class Probe
     [JsFunction] public static string ReadSavedMain() => ReadWindow("main");
     /// <summary>Reads the fixture's secondary window data.</summary>
     [JsFunction] public static string ReadSavedSecondary() => ReadWindow("secondary");
+    /// <summary>Reads the manually managed window's saved data.</summary>
+    [JsFunction] public static string ReadSavedManual() => ReadWindow("manual");
     /// <summary>Reports that an unprivileged window was denied.</summary>
     [JsFunction] public static void ReportDenied() => Denied.TrySetResult();
     /// <summary>Reports that a granted window with no configured parts returned false.</summary>
@@ -84,16 +91,56 @@ public static class Probe
     [JsFunction] public static async Task HideSecondary()
     {
         var secondary = App.GetWindow("secondary");
+        var manual = App.GetWindow("manual");
         secondary.SetSize(540, 360);
-        await secondary.GetStateAsync();
+        await WaitWindow(secondary, state => Math.Abs(state.Width - 540) <= 3 && Math.Abs(state.Height - 360) <= 3);
         secondary.Hide();
-        await secondary.SaveStateAsync();
+        manual.SetSize(505, 330);
+        await WaitWindow(manual, state => Math.Abs(state.Width - 505) <= 3 && Math.Abs(state.Height - 330) <= 3);
+        manual.Hide();
+        await WaitWindow(secondary, state => !state.IsVisible);
+        await WaitWindow(manual, state => !state.IsVisible);
+        var results = await App.SaveWindowStatesAsync(new WindowStateBatchOptions
+            { Names = ["secondary", "manual", "unconfigured"], Parts = WindowStateParts.Size | WindowStateParts.Visible });
+        if (results.Count != 2 || !results.GetValueOrDefault("secondary") || !results.GetValueOrDefault("manual") ||
+            results.ContainsKey("unconfigured")) throw new InvalidOperationException("Batch save selection failed.");
+        var unconfiguredFile = Path.Combine(PlacementDirectory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("unconfigured")))[..32] + ".json");
+        if (File.Exists(unconfiguredFile)) throw new InvalidOperationException("Batch save wrote an unconfigured window.");
     }
     /// <summary>Reads whether the secondary window reopened hidden at its remembered size.</summary>
     [JsFunction] public static async Task<bool> IsSecondaryRestored()
     {
-        var state = await App.GetWindow("secondary").GetStateAsync();
+        var state = await WaitWindow(App.GetWindow("secondary"), state => !state.IsVisible &&
+            Math.Abs(state.Width - 540) <= 3 && Math.Abs(state.Height - 360) <= 3);
         return !state.IsVisible && Math.Abs(state.Width - 540) <= 3 && Math.Abs(state.Height - 360) <= 3;
+    }
+    /// <summary>Restores the manually configured window through the batch API.</summary>
+    [JsFunction] public static async Task<bool> RestoreManual()
+    {
+        var manual = App.GetWindow("manual");
+        var initial = await manual.GetStateAsync();
+        if (!initial.IsVisible || Math.Abs(initial.Width - 390) > 3) return false;
+        var result = await App.RestoreWindowStatesAsync(new WindowStateBatchOptions { Names = ["manual", "unconfigured"] });
+        var restored = await WaitWindow(manual, state => !state.IsVisible &&
+            Math.Abs(state.Width - 505) <= 3 && Math.Abs(state.Height - 330) <= 3);
+        bool ok = result.Count == 1 && result.GetValueOrDefault("manual") && !restored.IsVisible &&
+            Math.Abs(restored.Width - 505) <= 3 && Math.Abs(restored.Height - 330) <= 3;
+        // Change the live state after restoring. The next launch must still see
+        // the earlier saved state because automatic close-time saving is off.
+        manual.Show();
+        manual.SetSize(465, 310);
+        var changed = await WaitWindow(manual, state => state.IsVisible && Math.Abs(state.Width - 465) <= 3);
+        return ok && changed.IsVisible && Math.Abs(changed.Width - 465) <= 3;
+    }
+    private static async Task<WindowState> WaitWindow(Window window, Func<WindowState, bool> predicate)
+    {
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            var state = await window.GetStateAsync();
+            if (predicate(state)) return state;
+            await Task.Delay(25);
+        }
+        throw new TimeoutException("The desktop did not apply the requested window state.");
     }
     /// <summary>Reports a fixture outcome.</summary>
     [JsFunction] public static void Finish(string? error) { if (error is null) Smoke.Pass(); else Smoke.Fail(error); }
@@ -106,8 +153,8 @@ public static class Probe
 '@
 Set-Content "$probe/frontend/index.html" @'
 <!DOCTYPE html><html><head><title>Window state probe</title></head><body>Window state probe<script type="module">
-import {desktop, getPhase, recordNormal, readNormal, readSavedMain, readSavedSecondary, hideSecondary,
-  isSecondaryRestored, reportDenied, reportUnconfigured, waitForRestoreBoundary, finish, checkpoint} from './sharpite/bindings.js';
+import {desktop, getPhase, isPortable, recordNormal, readNormal, readSavedMain, readSavedSecondary, readSavedManual, hideSecondary,
+  isSecondaryRestored, restoreManual, reportDenied, reportUnconfigured, waitForRestoreBoundary, finish, checkpoint} from './sharpite/bindings.js';
 const win = desktop.window;
 const state = desktop.windowState;
 const near = (a,b) => Math.abs(a-b) <= 3;
@@ -129,7 +176,22 @@ const name = (await win.getState()).name;
 const phase = await getPhase();
 if (name === 'main') {
   try {
-    if (phase === 'seed') {
+    if (phase === 'manual-check') {
+      const saved = JSON.parse(await readSavedManual());
+      if (saved.Visible !== false || !near(saved.Width, 505) || !near(saved.Height, 330))
+        throw new Error(`Manual window was saved on close: ${JSON.stringify(saved)}`);
+      await checkpoint('Verified manual window changes were not saved on close.');
+    } else if (await isPortable()) {
+      if (phase === 'seed') {
+        await waitForRestoreBoundary();
+        await hideSecondary();
+        await checkpoint('Verified filtered batch save and skipped unconfigured window.');
+      } else {
+        if (!await isSecondaryRestored()) throw new Error('Secondary did not restore its saved size and visibility.');
+        if (!await restoreManual()) throw new Error('Manual batch restore failed.');
+        await checkpoint('Verified startup and manual batch restoration.');
+      }
+    } else if (phase === 'seed') {
       await waitForRestoreBoundary();
       await checkpoint('Verified restoration and decoration grants are independent of the window read grant.');
       await reach(actual => dressed(actual, true), 'initial native decorations');
@@ -166,6 +228,7 @@ if (name === 'main') {
       const normal = JSON.parse(await readNormal());
       await reach(actual => actual.isVisible && actual.isFullscreen && dressed(actual, false), 'startup guard and persisted decorations');
       if (!await isSecondaryRestored()) throw new Error('Secondary did not reopen hidden at the saved size.');
+      if (!await restoreManual()) throw new Error('Manual batch restore did not recover the selected window.');
       await win.setFullscreen(false);
       await reach(actual => !actual.isFullscreen && matches(actual, normal) && dressed(actual, false), 'startup normal geometry');
       await win.setDecorations(true);
@@ -197,11 +260,12 @@ if ($NativeAot) {
     $rid = [System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
     dotnet publish "$probe/WindowStateProbe.csproj" -c Release -m:1 -r $rid -p:PublishAot=true `
         -p:UseSharedCompilation=false -o "$probe/publish" -v:q @properties
-    $exe = "$probe/publish/WindowStateProbe.exe"
+    $exe = "$probe/publish/WindowStateProbe$(if ($IsWindows) { '.exe' })"
 } else {
     dotnet build "$probe/WindowStateProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @properties
-    $exe = "$probe/bin/Release/net11.0/WindowStateProbe.exe"
+    $exe = "$probe/bin/Release/net11.0/WindowStateProbe$(if ($IsWindows) { '.exe' })"
 }
 $backend = @(if ($Chromium) { '--chromium' })
 Invoke-SharpiteSmoke $exe (@('seed', $key) + $backend) -TimeoutSeconds 42
 Invoke-SharpiteSmoke $exe (@('verify', $key) + $backend) -TimeoutSeconds 42
+Invoke-SharpiteSmoke $exe (@('manual-check', $key) + $backend) -TimeoutSeconds 42
