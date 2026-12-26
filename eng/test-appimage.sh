@@ -51,3 +51,30 @@ grep -m 1 'calling init: .*/usr/lib/libwebkit2gtk-4.1.so.0' "$fixture/run.log"
 grep -m 1 'initialize program: .*WebKitWebProcess' "$fixture/run.log"
 grep -m 1 'initialize program: .*WebKitNetworkProcess' "$fixture/run.log"
 echo "PASS: byte-preserving AppImage packaging, bundled WebKit and document launch at $fixture"
+
+# Optional: exercise an older GStreamer pkg-config file without pluginscannerdir.
+# Requires host GStreamer development metadata, plugins and scanner; no downloads.
+if [ "${SHARPITE_APPIMAGE_TEST_MEDIA:-0}" = 1 ]; then
+    SHARPITE_REAL_PKG_CONFIG=$(command -v pkg-config)
+    export SHARPITE_REAL_PKG_CONFIG
+    mkdir "$fixture/pkg-shim" "$fixture/media-extract"
+    cat > "$fixture/pkg-shim/pkg-config" <<'EOF'
+#!/bin/sh
+if [ "$1" = '--variable=pluginscannerdir' ] && [ "$2" = 'gstreamer-1.0' ]; then exit 0; fi
+exec "$SHARPITE_REAL_PKG_CONFIG" "$@"
+EOF
+    chmod +x "$fixture/pkg-shim/pkg-config"
+    sed 's/"package":/"bundleMediaFramework": true, "package":/' "$manifest" > "$fixture/media.json"
+    PATH="$fixture/pkg-shim:$PATH" "$@" bundle appimage --input "$published" --manifest "$fixture/media.json" \
+        --runtime "$runtime" --output "$fixture/Media.AppImage"
+    (cd "$fixture/media-extract" && "$fixture/Media.AppImage" --appimage-extract > "$fixture/media-extract.log")
+    media="$fixture/media-extract/squashfs-root"
+    test -x "$media/usr/libexec/webkit/gst-plugin-scanner"
+    test -n "$(find "$media/usr/lib/gstreamer-1.0" -name '*.so' -print -quit)"
+    grep -F 'GST_PLUGIN_SCANNER_1_0=' "$media/AppRun"
+    APPIMAGE_EXTRACT_AND_RUN=1 timeout -k 5s 90s "$fixture/Media.AppImage" --smoke --no-tray > "$fixture/media-run.log" 2>&1 || {
+        cat "$fixture/media-run.log" >&2; exit 1;
+    }
+    grep '^PASS: ' "$fixture/media-run.log"
+    echo "PASS: media AppImage scanner fallback and packaged startup at $fixture"
+fi

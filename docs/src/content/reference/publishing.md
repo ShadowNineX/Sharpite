@@ -256,6 +256,8 @@ Adapt the [demo's AppImage manifest](../../../../samples/Sharpite.Demo/packaging
 
 Set `bundleMediaFramework` to `true` to include GStreamer plugins installed on the build host and their scanner. This option uses the `gstreamer-1.0` pkg-config metadata. Include the plugins your app needs and check their redistribution terms. [GStreamer packaging guidance](https://v2.tauri.app/distribute/appimage/#multimedia-support-via-gstreamer).
 
+Sharpite checks the scanner directory reported by pkg-config, then checks the system GStreamer library and libexec layouts for older packages. The build fails if no plugin or scanner is present. With the normal AppImage prerequisites, set `SHARPITE_APPIMAGE_TEST_MEDIA=1` when running `eng/test-appimage.sh` to check scanner discovery, packaged plugins and startup. Exercise the media formats your app needs separately.
+
 Use `APPIMAGE_EXTRACT_AND_RUN=1 './My App.AppImage'` on test hosts where FUSE mounting is unavailable. Test on a clean target desktop, including the bundled webview and any native sidecars or media formats you ship. The image carries its icon, launcher and optional `schemes`, `mimeTypes` and `fileAssociations` metadata for desktop integration. To update a manually distributed image, exit the app and replace the image file. To remove it, remove that file and any launcher your desktop integration registered. [AppImage runtime and extraction](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
 
 ## Publish a signed update feed

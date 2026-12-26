@@ -144,8 +144,16 @@ internal sealed class AppImageBundle(ProcessRunner processes)
         {
             var media = Directory.CreateDirectory(Path.Combine(root, "usr/lib/gstreamer-1.0")).FullName;
             var modules = await PkgDirectory("gstreamer-1.0", "pluginsdir", token);
-            foreach (var module in Directory.EnumerateFiles(modules, "*.so")) File.Copy(module, Path.Combine(media, Path.GetFileName(module)));
-            var scanner = Path.Combine(await PkgDirectory("gstreamer-1.0", "pluginscannerdir", token), "gst-plugin-scanner");
+            var plugins = Directory.EnumerateFiles(modules, "*.so").ToArray();
+            if (plugins.Length == 0) throw new InvalidDataException("No GStreamer plugins were found in the build host's plugin directory.");
+            foreach (var module in plugins) File.Copy(module, Path.Combine(media, Path.GetFileName(module)));
+            var scannerDirectory = await OptionalPkgDirectory("gstreamer-1.0", "pluginscannerdir", token);
+            var libdir = await PkgDirectory("gstreamer-1.0", "libdir", token);
+            var scanner = new[] { scannerDirectory, Path.Combine(libdir, "gstreamer1.0/gstreamer-1.0"), modules,
+                "/usr/libexec/gstreamer-1.0" }
+                .Where(directory => directory is not null)
+                .Select(directory => Path.Combine(directory!, "gst-plugin-scanner"))
+                .FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("Could not find the GStreamer plugin scanner.");
             File.Copy(scanner, Path.Combine(helpers, "gst-plugin-scanner"));
             File.SetUnixFileMode(Path.Combine(helpers, "gst-plugin-scanner"), Executable);
             deployArgs.AddRange(["--deploy-deps-only", media]);
@@ -171,6 +179,10 @@ internal sealed class AppImageBundle(ProcessRunner processes)
     }
 
     private async Task<string> PkgDirectory(string package, string variable, CancellationToken token)
+        => await OptionalPkgDirectory(package, variable, token) ??
+            throw new DirectoryNotFoundException($"pkg-config did not find {variable} for {package}. Install its Linux development package.");
+
+    private async Task<string?> OptionalPkgDirectory(string package, string variable, CancellationToken token)
     {
         var pkg = processes.FindTool("pkg-config") ?? throw new FileNotFoundException("Add pkg-config to PATH.");
         using var child = processes.Start(new ProcessStartInfo(pkg, [$"--variable={variable}", package]) { RedirectStandardOutput = true });
@@ -178,9 +190,7 @@ internal sealed class AppImageBundle(ProcessRunner processes)
         var status = await child.SafeHandle.WaitForExitOrKillOnCancellationAsync(token);
         token.ThrowIfCancellationRequested();
         var path = (await read).Trim();
-        if (status.ExitCode != 0 || !Path.IsPathFullyQualified(path) || !Directory.Exists(path))
-            throw new DirectoryNotFoundException($"pkg-config did not find {variable} for {package}. Install its Linux development package.");
-        return path;
+        return status.ExitCode == 0 && Path.IsPathFullyQualified(path) && Directory.Exists(path) ? path : null;
     }
 
     private static void ClearCompiledDirectory(byte[] contents, string original)
