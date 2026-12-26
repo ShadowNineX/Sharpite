@@ -8,19 +8,28 @@ $ErrorActionPreference = 'Stop'
 $hostArchitecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
 if ($hostArchitecture -notin 'x64', 'arm64') { throw 'Run this script with x64 or ARM64 PowerShell.' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot "../artifacts/native/win-$Architecture" }
-$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
-$cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
-$cache = [IO.Path]::GetFullPath($cache)
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$PSNativeCommandUseErrorActionPreference = $true
+$cache = if ($env:NUGET_PACKAGES) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:NUGET_PACKAGES)
+} else {
+    Push-Location "$PSScriptRoot/.."
+    try { $nugetOutput = @(dotnet nuget locals global-packages --list --force-english-output) }
+    finally { Pop-Location }
+    if ($nugetOutput.Count -ne 1 -or $nugetOutput[0] -notmatch '^global-packages:\s+(.+)$') {
+        throw 'Could not determine the NuGet global packages folder.'
+    }
+    $Matches[1].Trim()
+}
 $package = Join-Path $cache 'microsoft.web.webview2/1.0.3719.77/build/native'
 if (-not (Test-Path (Join-Path $package 'include/WebView2.h'))) { throw 'WebView2 1.0.3719.77 is required in the NuGet package cache.' }
-$PSNativeCommandUseErrorActionPreference = $true
 $target = switch ($Architecture) {
     x86   { 'i686-pc-windows-msvc' }
     x64   { 'x86_64-pc-windows-msvc' }
     arm64 { 'aarch64-pc-windows-msvc' }
 }
 $manifest = Join-Path $PSScriptRoot 'Cargo.toml'
-$build = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) }
+$build = if ($env:CARGO_TARGET_DIR) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR) }
     else { [IO.Path]::GetFullPath("$PSScriptRoot/../artifacts/rust-native") }
 $argsCommon = @('--manifest-path', $manifest, '--locked', '--target', $target, '--target-dir', $build)
 $previousFlags = $env:RUSTFLAGS
@@ -58,6 +67,8 @@ try {
         if ($Architecture -eq $hostArchitecture -or ($Architecture -eq 'x86' -and $hostArchitecture -eq 'x64')) {
             cargo test @argsCommon --release --workspace
             cargo test @argsCommon --profile updater -p sharpite_update
+        } else {
+            Write-Host "Skipping Windows $Architecture Rust tests on $hostArchitecture host; run them on a supported target host."
         }
     }
 } finally {
