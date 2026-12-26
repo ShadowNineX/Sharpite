@@ -25,10 +25,16 @@ if [[ -r $restriction && $(<"$restriction") == 1 ]]; then
     # Give each glob a short profile name, separate from its attachment path:
     # the long GUID pattern otherwise exceeds the kernel profile-name limit.
     guid=$(printf '[0-9a-f]%.0s' {1..32})
-    printf 'profile sharpite-ci-restart "%s/artifacts/restart-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$guid"
-    for probe in http websocket opener logging filesystem activation positioner; do
+    for probe in restart exit saved-selections; do
+      printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/bin/Debug/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
+    done
+    for probe in http websocket opener logging filesystem activation positioner overlay owner; do
       printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/bin/Release/net11.0/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
     done
+    for probe in clipboard shell; do
+      printf 'profile sharpite-ci-%s "%s/artifacts/%s-%s/published/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$probe" "$root" "$probe" "$guid"
+    done
+    printf 'profile sharpite-ci-sql "%s/artifacts/desktop-sql-%s/app/chromium/sharpite_browser" flags=(unconfined) {\n  userns,\n}\n' "$root" "$guid"
   } > "$policy"
   sudo apparmor_parser -a "$policy"
   trap 'sudo apparmor_parser -R "$policy"' EXIT

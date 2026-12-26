@@ -120,6 +120,16 @@ internal static class DesktopInput
 public sealed partial class WindowOptions
 {
     internal bool WindowDecorations;
+    internal bool WindowInputChanges;
+
+    /// <summary>Allows a local page to change focus eligibility and pointer pass-through for this window.</summary>
+    /// <remarks>Keep a way to restore interaction outside the page, such as a tray action.</remarks>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowInputChanges()
+    {
+        WindowInputChanges = true;
+        return this;
+    }
 
     /// <summary>Allows the packaged local page to change the calling window's native decorations.</summary>
     public WindowOptions AllowWindowDecorations()

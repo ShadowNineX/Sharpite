@@ -56,6 +56,10 @@ internal static partial class Native
     {
         if (Windows)
         {
+            if (feature == Feature.Focusable)
+                return value is 0 or 1 && WindowsHost.Find(id)?.SetFocusable(value == 1) == true ? 1 : 0;
+            if (feature == Feature.IgnoreCursorEvents)
+                return value is 0 or 1 && WindowsHost.Find(id)?.SetIgnoreCursorEvents(value == 1) == true ? 1 : 0;
             if (feature == Feature.Owner) return WindowsHost.SetOwner(id, value) ? 1 : 0;
             if (feature == Feature.TitleBarTheme)
                 return WindowsHost.Find(id)?.ApplyTheme((TitleBarTheme)value) == true ? 1 : 0;

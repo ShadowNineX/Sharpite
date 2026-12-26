@@ -169,10 +169,16 @@ static SPURLHandler *urlHandler;
 }
 @end
 @interface SPNativeWindow : NSWindow
+@property BOOL sharpiteFocusable;
 @end
 @implementation SPNativeWindow
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (BOOL)canBecomeMainWindow { return YES; }
+- (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSWindowStyleMask)style backing:(NSBackingStoreType)backing defer:(BOOL)defer {
+  if ((self = [super initWithContentRect:rect styleMask:style backing:backing defer:defer]))
+    _sharpiteFocusable = YES;
+  return self;
+}
+- (BOOL)canBecomeKeyWindow { return self.sharpiteFocusable; }
+- (BOOL)canBecomeMainWindow { return self.sharpiteFocusable; }
 @end
 @class SPAssetPump;
 @interface SPWindow : NSObject <NSWindowDelegate, WKNavigationDelegate,
@@ -1765,6 +1771,15 @@ SP int sp_extra(int windowId, int kind, int a, const char *text) {
     return 0;
   if (kind == SP_BACKDROP && SPNotchIsWindow(w)) return 0;
   switch (kind) {
+  case SP_IGNORE_CURSOR_EVENTS:
+    if (a != 0 && a != 1) return 0;
+    w.window.ignoresMouseEvents = a;
+    return 1;
+  case SP_FOCUSABLE:
+    if ((a != 0 && a != 1) || ![w.window isKindOfClass:[SPNativeWindow class]]) return 0;
+    ((SPNativeWindow *)w.window).sharpiteFocusable = a;
+    if (!a && w.window.isKeyWindow) [w.window resignKeyWindow];
+    return 1;
   case SP_OWNER: {
     SPWindow *parent = windows[@(a)];
     NSWindow *owner = parent.window;

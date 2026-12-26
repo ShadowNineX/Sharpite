@@ -109,7 +109,8 @@ public sealed class DesktopContractTests
                 DesktopAccess.AppRestart => ["desktop:app.restart"],
                 DesktopAccess.OsInfo => ["desktop:os.getInfo"],
                 DesktopAccess.HostName => ["desktop:os.getHostName"],
-                DesktopAccess.Window => methods.Where(m => m.Name != "window.setDecorations").Select(m => m.WireName).ToArray(),
+                DesktopAccess.Window => methods.Where(m => m.Name is not ("window.setDecorations" or
+                    "window.setIgnoreCursorEvents" or "window.setFocusable")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
@@ -203,7 +204,7 @@ public sealed class DesktopContractTests
     {
         await using var app = SharpiteApp.CreateBuilder().Build();
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
-            .AllowWindowDecorations()
+            .AllowWindowDecorations().AllowWindowInputChanges()
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

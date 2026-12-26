@@ -159,7 +159,7 @@ public sealed class FeatureTests
         foreach (bool remote in new[] { false, true })
         {
             var options = new WindowOptions("test").AllowDesktop(all).AllowStore("preferences")
-                .AllowWindowDecorations()
+                .AllowWindowDecorations().AllowWindowInputChanges()
                 .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

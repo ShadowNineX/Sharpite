@@ -62,6 +62,19 @@ try {
     dotnet publish samples/Sharpite.Demo -c Release -r $rid -o $aot -p:PublishAot=true -p:SharpiteBundleChromium=true -m:1
     Invoke-ChromiumSmoke "$aot/Sharpite.Demo$extension" @('--no-tray', '--two-windows', '--test-size-constraints')
     & "$PSScriptRoot/test-restart.ps1" -Chromium
+    & "$PSScriptRoot/test-exit.ps1" -Chromium
+    & "$PSScriptRoot/test-owned-windows.ps1" -Chromium
+    if (!$IsLinux -or $env:GDK_BACKEND -eq 'x11') { & "$PSScriptRoot/test-window-input.ps1" -Chromium }
+    if ($IsWindows) { & "$PSScriptRoot/test-window-state.ps1" -Chromium }
+    & "$PSScriptRoot/test-desktop-sql.ps1" -Chromium
+    & "$PSScriptRoot/test-shell.ps1" -Chromium
+    if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+        & "$PSScriptRoot/test-saved-selections.ps1" -Chromium
+        if ($IsLinux) {
+            $clipboard = & "$PSScriptRoot/test-clipboard.ps1" -Chromium | Select-Object -Last 1
+            Invoke-SharpiteSmoke $clipboard @('--disposable-clipboard', '--chromium')
+        }
+    }
     & "$PSScriptRoot/test-http.ps1" -Chromium
     & "$PSScriptRoot/test-websocket.ps1" -Chromium
     & "$PSScriptRoot/test-opener.ps1" -Chromium

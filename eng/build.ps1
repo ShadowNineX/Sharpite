@@ -62,6 +62,9 @@ try {
         Invoke-DesktopCheck 'desktop-app-arguments' { pwsh -NoProfile -File ./eng/test-desktop-app-arguments.ps1 -Desktop }
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
+        if (!$IsLinux -or $env:GDK_BACKEND -eq 'x11') {
+            Invoke-DesktopCheck 'window-input' { pwsh -NoProfile -File ./eng/test-window-input.ps1 }
+        }
         if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'saved-selections' { pwsh -NoProfile -File ./eng/test-saved-selections.ps1 }
         }

@@ -20,6 +20,9 @@ const groups = {
   'Build desktop apps': {
     bindings: 'C# and JavaScript',
     'desktop-api': 'Desktop APIs',
+    'desktop-paths': 'Desktop paths',
+    'file-metadata': 'File information',
+    'shell-profiles': 'Shell launch profiles',
     'desktop-plugins': 'Desktop plugins',
     'http-options': 'HTTP request options',
     'log-destinations': 'File log destinations',
@@ -30,6 +33,7 @@ const groups = {
     database: 'Database execute results',
     'window-state': 'Window state policies',
     'owned-windows': 'Owned windows',
+    'window-input': 'Window input and focus',
     'macos-binary': 'Binary transfers on macOS',
     'macos-login': 'macOS login items',
     'persisted-scopes': 'Saved file permissions',

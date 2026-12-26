@@ -129,6 +129,16 @@ public sealed partial class Window
 
     private bool IsBorderless => !(GetDecorations() ?? !Options.Frameless);
 
+    /// <summary>Requests that the desktop pass pointer input through this window to the window below.</summary>
+    /// <param name="ignore">Enable pass-through, or disable it to restore pointer input.</param>
+    /// <remarks>Keep a recovery action outside the page. Keyboard focus is configured independently.</remarks>
+    public void SetIgnoreCursorEvents(bool ignore) => app.Dispatch(() => Extra(Feature.IgnoreCursorEvents, ignore ? 1 : 0));
+
+    /// <summary>Changes whether the desktop window accepts keyboard focus.</summary>
+    /// <param name="focusable">Allow this window to become focused.</param>
+    /// <remarks>Restoring focus eligibility does not activate the window.</remarks>
+    public void SetFocusable(bool focusable) => app.Dispatch(() => Extra(Feature.Focusable, focusable ? 1 : 0));
+
     /// <summary>Switches between the native window frame and a borderless window.</summary>
     /// <param name="enabled">Whether native decorations should be shown outside fullscreen.</param>
     /// <remarks>The desktop may apply the frame change when the window leaves fullscreen.</remarks>

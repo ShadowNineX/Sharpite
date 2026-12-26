@@ -117,7 +117,8 @@ enum sp_extra_kind {
   SP_TITLE_BAR_THEME, // a: sp_title_bar_theme
   SP_PROGRESS_PAUSED, SP_PROGRESS_ERROR, // a: 0..100 percent
   SP_APP_ACTIONS, // text: ID TAB title rows separated by LF, empty clears
-  SP_OWNER // a: owner ID or 0 to detach
+  SP_OWNER, // a: owner ID or 0 to detach
+  SP_IGNORE_CURSOR_EVENTS, SP_FOCUSABLE // a: 0 disabled, 1 enabled
 };
 enum sp_title_bar_theme { SP_THEME_SYSTEM, SP_THEME_LIGHT, SP_THEME_DARK };
 SP int sp_extra(int id, int kind, int a, const char *text); // 1 accepted, 0 unavailable

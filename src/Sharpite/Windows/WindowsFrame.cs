@@ -31,6 +31,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private const int Caption = (int)WINDOW_STYLE.WS_CAPTION;
     private const int Popup = unchecked((int)WINDOW_STYLE.WS_POPUP);
     private readonly bool transparent;
+    private bool ignoringCursor;
     private TitleBarTheme theme;
     private int minWidth, minHeight, maxWidth, maxHeight, savedStyle;
     private WindowSizeConstraints? contentSizeLimits;
@@ -108,6 +109,38 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     }
 
     internal bool HasOwner(HWND owner) => !Handle.IsNull && GetOwnedWindow((nint)Handle, 4) == (nint)owner;
+
+    internal bool SetIgnoreCursorEvents(bool ignore)
+    {
+        if (Handle.IsNull) return false;
+        if (ignoringCursor == ignore) return true;
+        // A layered, transparent top-level HWND passes hit testing through the
+        // entire window, including browser child windows on other UI threads.
+        const int flags = (int)(WINDOW_EX_STYLE.WS_EX_LAYERED | WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
+        const WINDOW_LONG_PTR_INDEX index = WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE;
+        int style = PInvoke.GetWindowLong(Handle, index);
+        if (ignore && (style & flags) != 0) return false;
+        int next = ignore ? style | flags : style & ~flags;
+        PInvoke.SetWindowLong(Handle, index, next);
+        if (PInvoke.GetWindowLong(Handle, index) != next ||
+            (ignore && !PInvoke.SetLayeredWindowAttributes(Handle, default, 255, LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA)))
+        {
+            PInvoke.SetWindowLong(Handle, index, style);
+            return false;
+        }
+        ignoringCursor = ignore;
+        return true;
+    }
+
+    internal bool SetFocusable(bool focusable)
+    {
+        if (Handle.IsNull) return false;
+        const int noActivate = 0x08000000; // WS_EX_NOACTIVATE
+        int style = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        int next = focusable ? style & ~noActivate : style | noActivate;
+        if (next != style) PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, next);
+        return (PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & noActivate) == (next & noActivate);
+    }
 
     internal bool DetachOwner()
     {

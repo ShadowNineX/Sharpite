@@ -108,6 +108,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.setResizable", "enabled: boolean"),
         new("window.setFullscreen", "enabled: boolean"),
         new("window.setDecorations", "enabled: boolean"),
+        new("window.setIgnoreCursorEvents", "ignore: boolean"),
+        new("window.setFocusable", "focusable: boolean"),
         new("window.toggleFullscreen"),
         new("webView.setZoom", "percent: number"),
         new("webView.zoomIn"), new("webView.zoomOut"), new("webView.resetZoom"),

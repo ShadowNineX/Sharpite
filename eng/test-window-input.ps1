@@ -1,0 +1,104 @@
+#Requires -Version 7.3
+param([switch] $Chromium)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+. "$PSScriptRoot/smoke.ps1"
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root "artifacts/overlay-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
+Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/OverlayProbe.csproj"
+Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
+using Sharpite;
+using Sharpite.Samples;
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .Identity("org.sharpite.probe.overlay." + Guid.NewGuid().ToString("N"), "Input probe")
+    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
+    .MainWindow(w => w.Title(InputProbe.Base).Position(60, 60).Size(530, 420).AllowDesktop(DesktopAccess.Window))
+    .Window("overlay", w => w.OwnedBy("main").Title(InputProbe.Overlay).Position(185, 185)
+        .Size(240, 150).Borderless().Navigate("/?overlay").AllowWindowInputChanges())
+    .CaptureFrontendErrors().Build();
+Environment.ExitCode = 1;
+using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
+{
+    if (error is null) { Console.WriteLine("PASS: focus eligibility, pointer pass-through, restoration and scoped denial"); Environment.ExitCode = 0; }
+    else Console.Error.WriteLine(error);
+    app.Quit();
+});
+InputProbe.Smoke = smoke;
+smoke.Begin("input options");
+app.Error += error => smoke.Fail(error.Source + " " + error.Message);
+app.Run();
+
+/// <summary>Observes the test windows without synthesizing input.</summary>
+public static class InputProbe
+{
+    internal static readonly string Base = "Base " + Guid.NewGuid().ToString("N");
+    internal static readonly string Overlay = "Overlay " + Guid.NewGuid().ToString("N");
+    internal static SmokeTest Smoke = null!;
+    private static int reports;
+
+    /// <summary>Checks the top-level hit target at the center of the overlay.</summary>
+    /// <param name="through">Expect the underlying window.</param>
+    /// <returns>Whether the expected window is under the point.</returns>
+    [JsFunction] public static bool Matches(bool through)
+    {
+        if (!OperatingSystem.IsWindows()) return true;
+        var overlay = FindWindowW("SharpiteWindow", Overlay);
+        var target = through ? FindWindowW("SharpiteWindow", Base) : overlay;
+        if (overlay == 0 || target == 0 || !GetWindowRect(overlay, out var r)) return false;
+        return GetAncestor(WindowFromPoint(new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2)), 2) == target;
+    }
+    /// <summary>Reports a test result.</summary>
+    /// <param name="failure">Diagnostic on failure.</param>
+    [JsFunction] public static void Finish(string? failure)
+    {
+        if (failure is not null) Smoke.Fail(failure);
+        else if (Interlocked.Increment(ref reports) == 2) Smoke.Pass();
+    }
+    [StructLayout(LayoutKind.Sequential)] private readonly record struct Point(int X, int Y);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint FindWindowW(string cls, string name);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point pt);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flag);
+}
+'@
+Set-Content "$probe/frontend/index.html" @'
+<!doctype html><meta charset="utf-8"><style>body { background: #388B78 }</style>
+<script type="module">
+import { desktop, matches, finish } from './sharpite/bindings.js';
+const win = desktop.window;
+async function reach(through) {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (await matches(through)) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw Error('Wrong native pointer target, pass-through=' + through);
+}
+try {
+  if (location.search === '?overlay') {
+    await reach(false);
+    await win.setFocusable(false);
+    await win.setIgnoreCursorEvents(true);
+    await reach(true);
+    await win.setIgnoreCursorEvents(false);
+    await win.setFocusable(true);
+    await reach(false);
+  } else {
+    for (const call of [win.setFocusable, win.setIgnoreCursorEvents]) {
+      const result = await call(false).then(() => 'allowed', error => error.message);
+      if (result !== 'forbidden') throw Error('Expected denied input control, got ' + result);
+    }
+  }
+  await finish(null);
+} catch (error) { await finish(String(error)); }
+</script>
+'@
+$options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+dotnet build "$probe/OverlayProbe.csproj" -c Release -p:UseSharedCompilation=false -v:q @options
+$exe = "$probe/bin/Release/net11.0/OverlayProbe$(if ($IsWindows) { '.exe' })"
+$arguments = @(if ($Chromium) { '--chromium' })
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75

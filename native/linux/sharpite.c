@@ -1698,6 +1698,37 @@ SP int sp_extra(int id, int kind, int a, const char *text) {
   if (!w)
     return 0;
   switch (kind) {
+  case SP_IGNORE_CURSOR_EVENTS: {
+    if (a != 0 && a != 1) return 0;
+#ifdef GDK_WINDOWING_X11
+    GdkDisplay *display = gtk_widget_get_display(w->window);
+    if (!GDK_IS_X11_DISPLAY(display)) return 0;
+    // A window manager may own a decorated frame outside this input shape.
+    if (a && gtk_window_get_decorated(GTK_WINDOW(w->window))) return 0;
+    GdkWindow *window = gtk_widget_get_window(w->window);
+    if (!window) return 0;
+    cairo_region_t *region = a ? cairo_region_create() : NULL;
+    if (region && cairo_region_status(region) != CAIRO_STATUS_SUCCESS) {
+      cairo_region_destroy(region);
+      return 0;
+    }
+    gdk_window_input_shape_combine_region(window, region, 0, 0);
+    if (region) cairo_region_destroy(region);
+    return 1;
+#else
+    return 0;
+#endif
+  }
+  case SP_FOCUSABLE:
+    if (a != 0 && a != 1) return 0;
+#ifdef GDK_WINDOWING_X11
+    if (!GDK_IS_X11_DISPLAY(gtk_widget_get_display(w->window))) return 0;
+    gtk_window_set_accept_focus(GTK_WINDOW(w->window), a);
+    gtk_window_set_focus_on_map(GTK_WINDOW(w->window), a);
+    return 1;
+#else
+    return 0;
+#endif
   case SP_OWNER: {
     SharpiteWindow *owner = a ? lookup(a) : NULL;
     if (a && (!owner || owner == w)) return 0;

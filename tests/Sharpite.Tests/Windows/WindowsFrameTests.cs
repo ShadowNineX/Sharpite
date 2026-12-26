@@ -58,6 +58,18 @@ public sealed class WindowsFrameTests
             var second = WindowsHost.Find(2);
             Assert.NotNull(first);
             Assert.NotNull(second);
+            const int noActivate = 0x08000000;
+            Assert.Equal(1, Native.sp_extra(1, Feature.Focusable, 0, ""));
+            Assert.NotEqual(0, PInvoke.GetWindowLong(first.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & noActivate);
+            Assert.Equal(0, Native.sp_extra(1, Feature.Focusable, 2, ""));
+            Assert.Equal(1, Native.sp_extra(1, Feature.Focusable, 1, ""));
+            Assert.Equal(0, PInvoke.GetWindowLong(first.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & noActivate);
+            int before = PInvoke.GetWindowLong(first.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+            Assert.Equal(1, Native.sp_extra(1, Feature.IgnoreCursorEvents, 1, ""));
+            Assert.Equal(1, Native.sp_extra(1, Feature.IgnoreCursorEvents, 1, ""));
+            Assert.NotEqual(before, PInvoke.GetWindowLong(first.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE));
+            Assert.Equal(1, Native.sp_extra(1, Feature.IgnoreCursorEvents, 0, ""));
+            Assert.Equal(before, PInvoke.GetWindowLong(first.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE));
             var root = new DirectoryInfo(AppContext.BaseDirectory);
             while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "Sharpite.Build", "sharpite.ico"))) root = root.Parent;
             Assert.NotNull(root);

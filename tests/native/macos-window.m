@@ -84,7 +84,7 @@ int main(void) {
     assert(sp_mac_auth_start(0, "", NULL) == NULL);
     puts("PASS: LocalAuthentication readiness without a prompt");
     SPWindow *host = [SPWindow new];
-    host.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 300)
+    host.window = [[SPNativeWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 300)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     host.window.releasedWhenClosed = NO;
@@ -94,6 +94,16 @@ int main(void) {
                                   configuration:[WKWebViewConfiguration new]];
     host.window.contentView = host.view;
     windows = [@{ @1: host } mutableCopy];
+
+    assert(host.window.canBecomeKeyWindow && host.window.canBecomeMainWindow);
+    assert(sp_extra(1, SP_FOCUSABLE, 0, "") == 1);
+    assert(!host.window.canBecomeKeyWindow && !host.window.canBecomeMainWindow);
+    assert(sp_extra(1, SP_FOCUSABLE, 2, "") == 0);
+    assert(sp_extra(1, SP_FOCUSABLE, 1, "") == 1);
+    assert(host.window.canBecomeKeyWindow && host.window.canBecomeMainWindow);
+    assert(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 1, "") == 1 && host.window.ignoresMouseEvents);
+    assert(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 2, "") == 0 && host.window.ignoresMouseEvents);
+    assert(sp_extra(1, SP_IGNORE_CURSOR_EVENTS, 0, "") == 1 && !host.window.ignoresMouseEvents);
 
     assert(sp_extra(1, SP_BACKDROP, 1, "7") == 1);
     assert(host.backdrop && host.backdrop.material == NSVisualEffectMaterialSidebar);
