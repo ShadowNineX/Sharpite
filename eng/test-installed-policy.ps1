@@ -39,17 +39,31 @@ public static class Probe
     private static readonly ConcurrentDictionary<string, bool> results = new();
     private static readonly ConcurrentDictionary<string, byte> revoked = new();
     private static readonly ConcurrentDictionary<string, TaskCompletionSource> finished = new();
+    private static readonly BindingCapabilities Policy = BindingCapabilities.FromJson("""
+        {"version":1,"capabilities":[
+          {"id":"shared","windows":["main","other"],"origins":["https://sharpite.localhost","sharpite://localhost"],
+           "platforms":["windows","macos","linux"],"permissions":["run","feed"]},
+          {"id":"limited","windows":["other"],"origins":["https://sharpite.localhost","sharpite://localhost"],
+           "platforms":["windows","macos","linux"],"permissions":["deny-preview"]}
+        ]}
+        """, """
+        {"version":1,"permissions":[
+          {"id":"run","effect":"allow","operation":"invoke","commands":["read","revoke","complete","preview"]},
+          {"id":"deny-preview","effect":"deny","operation":"invoke","commands":["preview"]},
+          {"id":"feed","effect":"allow","operation":"stream","commands":["feed"]}
+        ]}
+        """);
     internal static bool Authorize(BindingPolicyContext context)
     {
-        if (context.Command is not ("read" or "feed" or "revoke" or "complete")) return false;
-        if (context.Command == "feed" && context.Operation != "stream") return false;
-        if (context.Command != "feed" && context.Operation != "invoke") return false;
+        if (!Policy.Allows(context)) return false;
         if (context.Command == "read" && revoked.ContainsKey(context.WindowName)) return false;
         return context.Omitted is null && context.Arguments is { } args && args.GetArrayLength() > 0 &&
             args[0].ValueKind == System.Text.Json.JsonValueKind.String && args[0].GetString() == context.WindowName;
     }
     [JsFunction]
     public static string Read(string scope) { Interlocked.Increment(ref reads); return scope; }
+    [JsFunction]
+    public static string Preview(string scope) => scope;
     [JsFunction]
     public static void Revoke(string scope) => revoked[scope] = 0;
     [JsFunction]
@@ -82,12 +96,13 @@ public static class Probe
 Set-Content "$scratch/frontend/index.html" '<!doctype html><meta charset="utf-8"><body data-scope="main"><script type="module" src="./verify.js"></script>'
 Set-Content "$scratch/frontend/other.html" '<!doctype html><meta charset="utf-8"><body data-scope="other"><script type="module" src="./verify.js"></script>'
 Set-Content "$scratch/frontend/verify.js" @'
-import { read, feed, revoke, complete } from './sharpite/bindings.js';
+import { read, feed, preview, revoke, complete } from './sharpite/bindings.js';
 const scope = document.body.dataset.scope;
 const other = scope === 'main' ? 'other' : 'main';
 let ok = false;
 try {
   const denied = promise => promise.then(() => false, error => error.message === 'forbidden');
+  if (scope === 'main' ? await preview(scope) !== scope : !(await denied(preview(scope)))) throw new Error('manifest denial failed');
   if (await read(scope) !== scope || !(await denied(read(other)))) throw new Error('call policy failed');
   const blocked = feed(other);
   if (!(await denied(blocked.next()))) throw new Error('stream policy failed');

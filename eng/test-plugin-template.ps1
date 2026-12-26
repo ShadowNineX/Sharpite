@@ -60,8 +60,15 @@ foreach ($expose in @($false, $true)) {
     Set-Content "$app/backend/Program.cs" @"
 using ProbePlugin;
 using Sharpite;
+var policy = BindingCapabilities.FromJson("""
+    {"version":1,"capabilities":[{"id":"local","windows":["main"],"origins":["https://sharpite.localhost","sharpite://localhost"],
+      "platforms":["windows","linux","macos"],"permissions":["example.plugin.read","finish"]}]}
+    """, Plugin.Permissions, """
+    {"version":1,"permissions":[{"id":"finish","effect":"allow","operation":"invoke","commands":["finish.complete"]}]}
+    """);
 using var app = SharpiteApp.CreateBuilder(args).UsePlugin(new Plugin())
     $exposure
+    .MainWindow(window => window.UseBindingPolicy(policy.Allows))
     .Expose<Finish, Finish>().Build();
 app.Run();
 public sealed class Finish(SharpiteApp app)
