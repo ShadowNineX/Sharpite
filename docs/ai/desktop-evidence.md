@@ -2,6 +2,14 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Selected workflow results at 749deca
+
+The [Apple Silicon job](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498535/job/160385563003) passed the WebKit app checks, including the three window-state launches, SQLite migrations, and the [ad-hoc hardened app and disk image](../../eng/macos/test-sign.sh). A local signature does not establish a Developer ID identity or notarization.
+
+On Ubuntu 24.04 [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498597/job/160385562704) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498597/job/160385563073), the [Openbox state test](../../eng/test-window-state.ps1) passed all three launches. The [AppImage media test](../../eng/test-appimage-media.sh) reached playback completion with a generated silent PCM file on both architectures. This covers audio playback in the extracted image. Video, hardware audio devices, subtitles and FUSE mounting are separate checks. Both jobs failed the independent database step when the host MySQL server could not create the disposable data directory. No PostgreSQL or MySQL app result was obtained from this revision.
+
+The local Windows x64 Chromium runs at this revision passed the three window-state launches, [HTTP transfers](../../eng/test-http.ps1), [WebSocket messages with the idle check](../../eng/test-websocket.ps1) and [SQLite upgrade and rollback](../../eng/test-desktop-sql.ps1). WebView2 also passed the window-state probe with Native AOT. The [isolation probe](../../eng/test-installed-isolation.ps1) passed on Windows x64 WebView2 and an isolated x64 WebKitGTK session in WSL using a locally built managed candidate and the e31e50d Linux adapter. It exercised transforms, denial, document replacement, worker failure and a stalled reply.
+
 ## Installed packages at 3db5171
 
 The [Desktop workflow](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159) passed its six installed consumers. [The versioned consumer script](https://github.com/ShadowNineX/Sharpite/blob/3db5171/eng/test-packages.ps1) ran CLI upgrade and completion checks, Vite automation with a delayed handler, private and exposed plugin contracts, the plugin starter, localhost, server and two-window binding policies. These checks predate the JSON permission manifests and custom store codec. The separate universal-app job failed on debug artifacts at this revision.

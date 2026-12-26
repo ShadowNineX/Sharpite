@@ -14,6 +14,7 @@ const groups = {
     development: 'Your first app',
     nuget: 'NuGet packages',
     tooling: 'Development tools',
+    'build-hooks': 'Build and development hooks',
     automation: 'Desktop app tests'
   },
   'Build desktop apps': {
@@ -28,6 +29,10 @@ const groups = {
     'ipc-isolation': 'Isolate IPC messages',
     database: 'Database execute results',
     'window-state': 'Window state policies',
+    'owned-windows': 'Owned windows',
+    'macos-binary': 'Binary transfers on macOS',
+    'macos-login': 'macOS login items',
+    'persisted-scopes': 'Saved file permissions',
     localhost: 'Localhost assets',
     server: 'Headless server',
     activation: 'Activation and deep links',
