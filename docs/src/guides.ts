@@ -35,6 +35,7 @@ const groups = {
     icons: 'Application icons',
     implementation: 'Platform support',
     publishing: 'Publish an app',
+    'macos-universal': 'Universal macOS apps',
     flatpak: 'Flatpak',
     snapcraft: 'Snapcraft'
   }

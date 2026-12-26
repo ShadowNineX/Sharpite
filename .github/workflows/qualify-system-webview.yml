@@ -176,3 +176,47 @@ jobs:
         run: |
           dotnet publish samples/Sharpite.Demo -c Release -r "$SHARPITE_EXPECTED_RID" --self-contained true -p:SharpiteAssetMode=External -o artifacts/demo-macos
           sh eng/test-macos-bundle.sh artifacts/demo-macos dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Produce a native slice for the universal app
+        if: runner.os == 'macOS'
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          dotnet publish samples/Sharpite.Demo -c Release -r "$RID" --self-contained true \
+            -p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=External \
+            -p:JsonSerializerIsReflectionEnabledByDefault=false -o artifacts/demo-native
+          sed 's/"schemes":/"minimumSystemVersion": "15.0", "schemes":/' \
+            samples/Sharpite.Demo/packaging/macos/app.json > artifacts/universal.json
+          dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll bundle app \
+            --manifest artifacts/universal.json --input artifacts/demo-native --output "artifacts/$RID.app"
+          tar -C artifacts -czf "artifacts/$RID.tar.gz" "$RID.app"
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: universal-${{ matrix.rid }}
+          path: artifacts/${{ matrix.rid }}.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  universal-app:
+    name: Universal app on ${{ matrix.os }}
+    needs: system-webview
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: universal-osx-*
+          merge-multiple: true
+          path: artifacts
+      - name: Assemble, inspect, sign and launch both native slices
+        run: |
+          tar -C artifacts -xzf artifacts/osx-arm64.tar.gz
+          tar -C artifacts -xzf artifacts/osx-x64.tar.gz
+          sh eng/macos/test-universal.sh artifacts/osx-arm64.app artifacts/osx-x64.app
