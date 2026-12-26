@@ -161,7 +161,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ReadRegStr $1 ${ROOT} "${OWNER}" "Build"
                 ${If} $0 != "{{identity}}"
                 ${OrIf} $1 != "${BUILD}"
-                    SetErrorLevel 1
+                    SetErrorLevel 31
                     Abort
                 ${EndIf}
                 StrCpy $Pruning 0
@@ -172,7 +172,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     ReadRegStr $1 ${ROOT} "${OWNER}" "PendingBuild"
                     ${If} $1 == ""
                     ${OrIf} $1 == "${BUILD}"
-                        SetErrorLevel 1
+                        SetErrorLevel 32
                         Abort
                     ${EndIf}
                     StrCpy $Pruning 1
@@ -502,10 +502,11 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${If} $OldBuild != ""
                 ${AndIf} $OldBuild != "${BUILD}"
                 ${AndIf} ${FileExists} "$INSTDIR\{{Uninstaller}}"
+                    ClearErrors
                     ExecWait '"$INSTDIR\{{Uninstaller}}" /S /SHARPITE_PRUNE _?=$INSTDIR' $0
                     IfErrors failed
                     StrCmp $0 0 +2
-                    Goto failed
+                    Goto prune_failed
                 ${EndIf}
                 ClearErrors
                 WriteUninstaller "$INSTDIR\{{Uninstaller}}"
@@ -525,11 +526,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Goto done
             unowned:
                 MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
-                SetErrorLevel 1
+                SetErrorLevel 11
+                Abort
+            prune_failed:
+                SetErrorLevel $0
                 Abort
             failed:
                 MessageBox MB_OK|MB_ICONSTOP "Setup could not write or update the installed files. Close the app and run setup again." /SD IDOK
-                SetErrorLevel 1
+                SetErrorLevel 12
                 Abort
             done:
             SectionEnd
@@ -599,7 +603,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Goto done
             failed:
                 MessageBox MB_OK|MB_ICONSTOP "Setup could not remove an installed file. Close the app and try again." /SD IDOK
-                SetErrorLevel 1
+                SetErrorLevel 34
                 Abort
             done:
             SectionEnd

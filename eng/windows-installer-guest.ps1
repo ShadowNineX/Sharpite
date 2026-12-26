@@ -1,4 +1,5 @@
-param([string] $CiInputDirectory, [string] $CiResultDirectory)
+param([string] $CiInputDirectory, [string] $CiResultDirectory, [switch] $ShellHelper,
+    [string] $ShellTarget, [string] $ShellProgId)
 $ErrorActionPreference = 'Stop'
 if ($CiInputDirectory -or $CiResultDirectory) {
     if (!$CiInputDirectory -or !$CiResultDirectory -or $env:GITHUB_ACTIONS -cne 'true' -or
@@ -45,7 +46,7 @@ function Write-Phase([string] $Message) {
     Add-Content -LiteralPath "$resultDirectory/probe.log" -Value $marker
 }
 
-function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $Description) {
+function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $Description, [int] $TimeoutSeconds = 60) {
     $start = [Diagnostics.ProcessStartInfo]::new($File, $Arguments)
     $start.WorkingDirectory = Split-Path -Parent $File
     $start.UseShellExecute = $false
@@ -56,7 +57,7 @@ function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        if (!$child.WaitForExit(60000)) {
+        if (!$child.WaitForExit($TimeoutSeconds * 1000)) {
             $child.Kill()
             throw "$Description timed out."
         }
@@ -68,6 +69,16 @@ function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $
         if ($child.ExitCode -ne 0) { throw "$Description exited with code $($child.ExitCode)." }
         return $output
     } finally { $child.Dispose() }
+}
+
+function Invoke-ShellProbe([string] $Target, [string] $ProgId) {
+    # ShellExecuteEx itself can block before returning a process handle. Isolate the
+    # entire shell call in a bounded STA process, including COM/DDE activation.
+    $hostPath = (Get-Process -Id $PID).Path
+    $options = "-NoProfile -NonInteractive -STA -File `"$PSCommandPath`" -ShellHelper -ShellTarget `"$Target`""
+    if ($ProgId) { $options += " -ShellProgId `"$ProgId`"" }
+    if ($CiInputDirectory) { $options += " -CiInputDirectory `"$inputDirectory`" -CiResultDirectory `"$resultDirectory`"" }
+    $null = Invoke-InstallerProcess $hostPath $options 'Shell activation helper' 75
 }
 
 function Install-Package($Case, [string] $Phase) {
@@ -104,7 +115,9 @@ public static class SharpiteInstallerShellProbe {
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr handle, uint code);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     public static void Open(string target, string progId) {
-        var info = new ShellExecuteInfo { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), fMask = 0x140u | (progId == null ? 0u : 1u),
+        if (String.IsNullOrEmpty(progId)) progId = null;
+        // NOCLOSEPROCESS + FLAG_NO_UI: do not hang on a shell error dialog in a headless runner.
+        var info = new ShellExecuteInfo { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), fMask = 0x440u | (progId == null ? 0u : 1u),
             lpVerb = "open", lpFile = target, lpClass = progId, nShow = 1 };
         if (!ShellExecuteEx(ref info)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         if (info.hProcess == IntPtr.Zero) throw new InvalidOperationException("Shell did not return a process handle.");
@@ -131,7 +144,9 @@ function Test-ShellActivation($Case, [string] $AppDirectory, [string] $ProgId) {
         Set-Content -LiteralPath $config -Encoding UTF8
     try {
         $uri = "$($Case.schemes[0])://open/verify?message=hello%20world"
-        [SharpiteInstallerShellProbe]::Open($uri, $null)
+        Write-Phase "Starting $($Case.format) protocol activation."
+        Invoke-ShellProbe $uri ''
+        Write-Phase "Finished $($Case.format) protocol activation."
         if (!(Test-Path -LiteralPath $result) -or @((Get-Content -LiteralPath $result)).Count -ne 1 -or
             (Get-Content -LiteralPath $result -Raw).TrimEnd("`r", "`n") -cne $uri) {
             throw "$($Case.format) protocol launch did not reach the application."
@@ -139,7 +154,9 @@ function Test-ShellActivation($Case, [string] $AppDirectory, [string] $ProgId) {
         Move-Item -LiteralPath $result -Destination (Join-Path $resultDirectory "$($Case.format)-protocol.txt")
         $document = Join-Path $resultDirectory "document with spaces.$($Case.fileAssociations[0].extensions[0])"
         Set-Content -LiteralPath $document -Value 'installer activation fixture' -Encoding UTF8
-        [SharpiteInstallerShellProbe]::Open($document, $ProgId)
+        Write-Phase "Starting $($Case.format) document activation."
+        Invoke-ShellProbe $document $ProgId
+        Write-Phase "Finished $($Case.format) document activation."
         if (!(Test-Path -LiteralPath $result) -or @((Get-Content -LiteralPath $result)).Count -ne 1 -or
             ![string]::Equals((Get-Content -LiteralPath $result -Raw).TrimEnd("`r", "`n"), $document, [StringComparison]::OrdinalIgnoreCase)) {
             throw "$($Case.format) document launch did not reach the application."
@@ -192,8 +209,9 @@ function Test-Installer($Case) {
     Install-Package $Case 'first'
     Write-Phase "Finished $($Case.format) first install; checking registration."
     $entry = Find-UninstallEntry $root $uninstall $Case.name
+    if (!$entry) { throw "$($Case.format) uninstall entry was not found in $hive $view." }
     if ($entry.Publisher -ne $Case.publisher -or $entry.DisplayVersion -ne '1.0.0') {
-        throw "$($Case.format) is missing the expected installed version or publisher."
+        throw "$($Case.format) registration has publisher '$($entry.Publisher)' and version '$($entry.DisplayVersion)'."
     }
     $link = Get-ChildItem -LiteralPath $programs -Filter "$($Case.name).lnk" -Recurse -File |
         Select-Object -First 1
@@ -299,16 +317,31 @@ try {
             }
         }
     }
+    if ($ShellHelper) {
+        $valid = $false
+        foreach ($case in $cases) {
+            $uri = "$($case.schemes[0])://open/verify?message=hello%20world"
+            $document = Join-Path $resultDirectory "document with spaces.$($case.fileAssociations[0].extensions[0])"
+            if ($ShellTarget -ceq $uri -and !$ShellProgId) { $valid = $true }
+            if ([string]::Equals($ShellTarget, $document, [StringComparison]::OrdinalIgnoreCase) -and
+                $ShellProgId -cmatch '^Sharpite\.(NSIS|File)\.[0-9A-Fa-f]+$') { $valid = $true }
+        }
+        if (!$valid) { throw 'Invalid installer shell activation target.' }
+        [SharpiteInstallerShellProbe]::Open($ShellTarget, $ShellProgId)
+        exit 0
+    }
     $failures = foreach ($case in $cases) {
         try { Test-Installer $case }
         catch {
             $_ | Out-String | Add-Content -LiteralPath "$resultDirectory/probe.log"
+            Write-Warning "$($case.format) verification failed: $($_.Exception.Message)"
             "$($case.format): $_"
         }
     }
     $message = if ($failures) { 'FAIL: ' + ($failures -join ' | ') }
         else { "PASS: NSIS and MSI install, Start menu, shell protocol and document delivery, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
 } catch {
+    if ($ShellHelper) { throw }
     $message = "FAIL: $_"
     $_ | Out-String | Add-Content -LiteralPath "$resultDirectory/probe.log"
 }
