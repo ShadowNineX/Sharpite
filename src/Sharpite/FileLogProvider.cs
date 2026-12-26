@@ -1,3 +1,6 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -15,32 +18,42 @@ internal sealed class FileLogProvider : DesktopLogProvider
     });
     private readonly Task worker;
 
-    internal FileLogProvider(string path, LogLevel minimum, long maxBytes, int archives) : base(minimum) =>
-        worker = Task.Run(() => WriteAsync(path, maxBytes, archives));
+    internal FileLogProvider(string path, LogLevel minimum, long maxBytes, int archives) :
+        this(path, new FileLogOptions { Minimum = minimum, MaxBytes = maxBytes, Archives = archives }) { }
+
+    internal FileLogProvider(string path, FileLogOptions options) : base(options.Minimum) =>
+        worker = Task.Run(() => WriteAsync(path, options));
 
     protected override void Publish(DesktopLogEntry entry) => entries.Writer.TryWrite(entry);
 
-    private async Task WriteAsync(string path, long maxBytes, int archives)
+    private async Task WriteAsync(string path, FileLogOptions options)
     {
         FileStream? lease = null, stream = null;
         try
         {
             await foreach (var entry in entries.Reader.ReadAllAsync().ConfigureAwait(false))
             {
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(entry, DesktopJson.Default.DesktopLogEntry);
+                byte[]? bytes;
+                try { bytes = Format(entry, options); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Console.Error.WriteLine("Sharpite could not format a local log record.");
+                    continue;
+                }
+                if (bytes is null) continue;
                 var size = bytes.Length + 1;
-                if (size > maxBytes) continue;
+                if (size > options.MaxBytes) continue;
                 if (stream is null)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     lease = File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     stream = Open(FileMode.Append);
                 }
-                if (stream.Length > maxBytes - size)
+                if (stream.Length > options.MaxBytes - size)
                 {
                     await stream.DisposeAsync().ConfigureAwait(false);
                     stream = null;
-                    if (archives > 0) Rotate(path, archives);
+                    if (options.Rotation == FileLogRotation.Numbered && options.Archives > 0) Rotate(path, options.Archives);
                     stream = Open(FileMode.Create);
                 }
                 await stream.WriteAsync(bytes).ConfigureAwait(false);
@@ -61,6 +74,21 @@ internal sealed class FileLogProvider : DesktopLogProvider
         }
 
         FileStream Open(FileMode mode) => new(path, mode, FileAccess.Write, FileShare.Read, 1, FileOptions.Asynchronous);
+    }
+
+    private static byte[]? Format(DesktopLogEntry entry, FileLogOptions options)
+    {
+        if (options.TimeZone == FileLogTimeZone.Local) entry = entry with { Timestamp = entry.Timestamp.ToLocalTime() };
+        if (options.Format == FileLogFormat.JsonLines)
+            return JsonSerializer.SerializeToUtf8Bytes(entry, DesktopJson.Default.DesktopLogEntry);
+        var text = options.TextFormatter is { } formatter
+            ? formatter(new(entry.Timestamp, entry.Level, entry.Category, entry.EventId, entry.EventName, entry.Message,
+                new ReadOnlyDictionary<string, string?>(entry.Fields.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))))
+            : $"{entry.Timestamp.ToString("O", CultureInfo.InvariantCulture)} [{entry.Level}] {entry.Category}: {entry.Message}";
+        if (text is null) throw new InvalidOperationException("Formatter returned null.");
+        if (text.Length >= options.MaxBytes) return null;
+        text = text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+        return Encoding.UTF8.GetBytes(text);
     }
 
     private static void Rotate(string path, int archives)

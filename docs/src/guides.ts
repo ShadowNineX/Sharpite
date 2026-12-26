@@ -21,6 +21,7 @@ const groups = {
     'desktop-api': 'Desktop APIs',
     'desktop-plugins': 'Desktop plugins',
     'http-options': 'HTTP request options',
+    'log-destinations': 'File log destinations',
     'store-codecs': 'Store codecs',
     vault: 'Secret vaults',
     'binding-policy': 'Binding authorization',
