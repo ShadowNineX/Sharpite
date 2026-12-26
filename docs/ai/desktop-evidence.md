@@ -2,6 +2,20 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Rust desktop adapters
+
+The [source build guide](../../rust/README.md) covers the locked adapter workspace and the separate optional Chromium workspace. At [379513b](https://github.com/ShadowNineX/Sharpite/commit/379513b7ac442b1825f0df071aaaf394e964f3f8), the Windows x64 development machine passed the [Chromium suite](../../eng/test-chromium.ps1) with the Rust-built helper, including Native AOT, four demos, file streaming and navigation rejection. The [locally installed package](../../eng/test-packages.ps1) passed system-webview checks for x64 and x86 under WOW64. The x86 [ABI probe](../../rust/windows/probes/src/bin/windows-x86-abi.rs) checked exported symbols, stream layout and 1,000 callbacks. The x64 DLL kept all 18 adapter exports. On Ubuntu 26.04 WSL the GTK adapter kept all 50 exports. The two-window demo ran with sandboxed Rust Chromium on X11 and native Wayland. Both x64 platforms passed the six Chromium unit tests against the staged SDK.
+
+The 379513b Linux jobs passed local [Snap and Flatpak launches](https://github.com/ShadowNineX/Sharpite/actions/runs/51888190953) and [desktop service checks](https://github.com/ShadowNineX/Sharpite/actions/runs/51888191028) on x64 and ARM64. The ARM64 system suite stopped while compiling the portal fixture because it assumed a signed C character. The desktop workflow also found a stale link and flagged raw COM output pointers.
+
+The earlier GTK and WKWebView switch at d9a1a14 passed the [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134385/job/160410242226) and [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134385/job/160410241875) source probes for window ownership, three-launch window state, scoped HTTP transfers, SQLite and read-only login item status. The Intel job subsequently failed DNS resolution during artifact upload. These probes predate the native focus and pointer assertions.
+
+## Installer and universal app checks
+
+At d9a1a14, the [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134349/job/160410241788) and [Windows x86](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134349/job/160410242120) jobs installed NSIS and MSI packages in both scopes on disposable desktops, checked Start menu, protocol and document delivery, upgraded and uninstalled. The ARM64 NSIS upgrade failed writing the uninstaller. These jobs used the previous Windows helpers.
+
+At 3c6a5ab, the [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296610) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296659) jobs passed the [universal app check](../../eng/macos/test-universal.sh) with ad-hoc signing. This checks local native launch on each Mac. Developer ID, notarization and store submission require separate evidence.
+
 ## Services at 3914251
 
 The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382336/job/160391682111) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382336/job/160391682339) Ubuntu jobs passed real PostgreSQL and MySQL migrations, scoped commands, large results and insert IDs. They used runner-local sockets and a disposable MySQL container. Both also passed Openbox window-state restarts and AppImage playback of silent PCM. The [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382390/job/160391682721) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382390/job/160391682665) jobs passed owner and remembered-selection checks. Apple Silicon also passed the 600 KiB WKWebView transfer and a signed app reading login-item status. No login item was registered. The universal app and Windows installer jobs still failed at this revision.
