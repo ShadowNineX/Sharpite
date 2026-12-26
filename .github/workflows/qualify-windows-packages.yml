@@ -71,7 +71,7 @@ jobs:
         shell: pwsh
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
-        run: ./eng/prepare-windows-packaging.ps1 -DotnetX64 "$env:RUNNER_TEMP\packaging-dotnet"
+        run: ./eng/prepare-windows-packaging.ps1 -DotnetX64 $env:DOTNET_ROOT
       - name: Check both installer scopes on the disposable desktop
         shell: pwsh
         env:

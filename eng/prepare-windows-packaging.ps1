@@ -44,7 +44,7 @@ $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
 $env:DOTNET_ROOT_X64 = [IO.Path]::GetFullPath($DotnetX64)
 
 function Download-Verified([string] $Url, [string] $Destination, [string] $Sha256) {
-    Invoke-WebRequest -Uri $Url -OutFile $Destination
+    Invoke-WebRequest -Uri $Url -OutFile $Destination -TimeoutSec 45
     if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -cne $Sha256.ToUpperInvariant()) {
         throw "SHA-256 mismatch for $([IO.Path]::GetFileName($Destination))."
     }
@@ -54,7 +54,17 @@ $wixPackage = Join-Path $feed 'wix.5.0.2.nupkg'
 Download-Verified 'https://api.nuget.org/v3-flatcontainer/wix/5.0.2/wix.5.0.2.nupkg' $wixPackage 'f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173'
 # NSIS project archive and its published SourceForge SHA-256.
 $nsisZip = Join-Path $tools 'nsis-3.13.zip'
-Download-Verified 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' $nsisZip 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+$verified = $false
+foreach ($mirror in 'pilotfiber', 'netix', 'phoenixnap', 'master') {
+    try {
+        Download-Verified "https://$mirror.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip" $nsisZip 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+        $verified = $true
+        break
+    } catch {
+        Write-Warning "SourceForge mirror $mirror did not deliver the pinned NSIS archive."
+    }
+}
+if (!$verified) { throw 'No SourceForge mirror returned the verified NSIS 3.13 ZIP.' }
 Expand-Archive -LiteralPath $nsisZip -DestinationPath $nsis
 $nsisRoot = Join-Path $nsis 'nsis-3.13'
 $compiler = Join-Path $nsisRoot 'bin/makensis.exe'
