@@ -22,6 +22,13 @@ case "$mode" in
     exe=$(plutil -extract CFBundleExecutable raw -o - "$source/Contents/Info.plist")
     case "$exe" in ''|*[!A-Za-z0-9._-]*|.*) echo 'Invalid executable name.' >&2; exit 1 ;; esac
     test -f "$source/Contents/MacOS/$exe" || { echo 'Missing app executable.' >&2; exit 1; }
+    # macOS treats everything in this directory as nested code, including managed DLLs.
+    find "$source/Contents/MacOS" -type f -print | while IFS= read -r candidate; do
+      file -b "$candidate" | grep -q 'Mach-O' || {
+        echo "Non-native file in Contents/MacOS: $candidate. Publish single-file or Native AOT with embedded assets." >&2
+        exit 1
+      }
+    done
     if [ -n "${SHARPITE_SIGN_ENTITLEMENTS:-}" ]; then plutil -lint "$SHARPITE_SIGN_ENTITLEMENTS" >/dev/null; fi
     ditto "$source" "$dest"
     # Sign nested standalone code before the outer bundle. Entitlements apply to the app executable.

@@ -26,6 +26,7 @@ on:
       - eng/fetch-appimage-test-tools.sh
       - eng/test-appimage.sh
       - eng/test-macos-bundle.sh
+      - eng/macos/**
       - eng/test-positioner.ps1
       - eng/test-clipboard.ps1
       - eng/test-opener.ps1
@@ -176,13 +177,24 @@ jobs:
         run: |
           dotnet publish samples/Sharpite.Demo -c Release -r "$SHARPITE_EXPECTED_RID" --self-contained true -p:SharpiteAssetMode=External -o artifacts/demo-macos
           sh eng/test-macos-bundle.sh artifacts/demo-macos dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify the hardened single-file application
+        if: runner.os == 'macOS'
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          dotnet publish samples/Sharpite.Demo -c Release -r "$RID" --self-contained true \
+            -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded \
+            -o artifacts/demo-single
+          dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll bundle app \
+            --manifest samples/Sharpite.Demo/packaging/macos/app.json --input artifacts/demo-single --output artifacts/Single.app
+          sh eng/macos/test-sign.sh artifacts/Single.app
       - name: Produce a native slice for the universal app
         if: runner.os == 'macOS'
         env:
           RID: ${{ matrix.rid }}
         run: |
           dotnet publish samples/Sharpite.Demo -c Release -r "$RID" --self-contained true \
-            -p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=External \
+            -p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded \
             -p:JsonSerializerIsReflectionEnabledByDefault=false -o artifacts/demo-native
           sed 's/"schemes":/"minimumSystemVersion": "15.0", "schemes":/' \
             samples/Sharpite.Demo/packaging/macos/app.json > artifacts/universal.json

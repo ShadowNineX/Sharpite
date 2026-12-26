@@ -57,7 +57,6 @@ fi
 
 iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$work/decoded.iconset"
 test -s "$work/decoded.iconset/icon_512x512@2x.png"
-sh eng/macos/test-sign.sh "$app"
 mount="$work/mounted"
 mkdir "$mount"
 mounted=0
