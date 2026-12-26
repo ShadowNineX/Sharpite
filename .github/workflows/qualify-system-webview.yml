@@ -189,6 +189,11 @@ jobs:
           dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll bundle app \
             --manifest samples/Sharpite.Demo/packaging/macos/app.json --input artifacts/single-code --output artifacts/Single.app
           sh eng/macos/test-sign.sh artifacts/Single.app
+      - name: Read the signed application's login item status
+        if: runner.os == 'macOS'
+        run: |
+          version=$(dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:PackageVersion -nologo)
+          sh eng/macos/test-login-item.sh "$PWD/artifacts/packages" "$version" dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Produce a native slice for the universal app
         if: runner.os == 'macOS'
         env:

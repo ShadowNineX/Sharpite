@@ -89,7 +89,7 @@ internal static partial class MacStartup
         }
     }
 
-    private static (string Target, string BundleId) LaunchTarget(string appId, string? executable, bool installed)
+    internal static (string Target, string BundleId) LaunchTarget(string appId, string? executable, bool installed)
     {
         const string message = "Startup requires the executable of a stable installed macOS .app bundle.";
         if (string.IsNullOrEmpty(executable) || !Path.IsPathFullyQualified(executable))
