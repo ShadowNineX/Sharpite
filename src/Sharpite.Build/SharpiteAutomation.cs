@@ -92,8 +92,23 @@ internal static class SharpiteAutomationSession
         {
             var parameters = args.Deserialize<Dictionary<string, JsonElement>>() ?? throw new InvalidDataException();
             parameters.Remove("window");
-            var result = await window.RequestAsync(new SharpiteAutomation(command, JsonSerializer.Serialize(parameters)), token);
-            return JsonSerializer.Deserialize<JsonElement>(result);
+            var request = new SharpiteAutomation(command, JsonSerializer.Serialize(parameters));
+            // WindowReady can precede the page's deferred module. Only no_handler
+            // confirms that the command was never dispatched to an application handler.
+            long deadline = Environment.TickCount64 + 5000;
+            while (true)
+            {
+                try
+                {
+                    var result = await window.RequestAsync(request, token);
+                    return JsonSerializer.Deserialize<JsonElement>(result);
+                }
+                catch (InvalidOperationException ex) when (ex.Message == "Frontend handler missing." &&
+                    Environment.TickCount64 < deadline)
+                {
+                    await Task.Delay(50, token);
+                }
+            }
         }
 
         if (args.GetProperty("action").GetString() == "devtools")

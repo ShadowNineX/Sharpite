@@ -24,8 +24,13 @@ const changes = new EventTarget();
 document.querySelector('#name').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'moved'));
 document.querySelector('#result').addEventListener('dragover', e => e.preventDefault());
 document.querySelector('#result').addEventListener('drop', e => e.target.dataset.drop = e.dataTransfer.getData('text/plain'));
-requests.sharpiteAutomation.handle(createAutomationHandler({
-  commands: { greet: name => greet(String(name)) },
+let failures = 0;
+const handle = createAutomationHandler({
+  commands: {
+    greet: name => greet(String(name)),
+    fail: () => { failures++; throw new Error('Rejected'); },
+    failureCount: () => failures,
+  },
   events: {
     changed: {
       emit: payload => changes.dispatchEvent(new CustomEvent('changed', { detail: payload })),
@@ -36,7 +41,9 @@ requests.sharpiteAutomation.handle(createAutomationHandler({
       },
     },
   },
-}));
+});
+// Force the native window to become ready before the page registers its handler.
+setTimeout(() => requests.sharpiteAutomation.handle(handle), 750);
 '@
 Set-Content -LiteralPath "$starter/frontend/test/drive.mjs" -Value @'
 import assert from 'node:assert/strict';
@@ -66,6 +73,8 @@ try {
   assert.deepEqual(event, { count: 42 });
   await assert.rejects(app.call('emit_event', { name: 'unknown' }));
   assert.equal(await app.call('call_bound_method', { method: 'greet', args: ['Mila'] }), 'Hello, Mila!');
+  await assert.rejects(app.call('call_bound_method', { method: 'fail', args: [] }), /Frontend handler failed/);
+  assert.equal(await app.call('call_bound_method', { method: 'failureCount', args: [] }), 1);
   await assert.rejects(app.call('call_bound_method', { method: 'unlisted', args: [] }));
   const messages = [
     { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'probe', version: '1' } } },
