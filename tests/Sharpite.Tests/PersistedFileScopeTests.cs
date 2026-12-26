@@ -6,6 +6,45 @@ namespace Sharpite.Tests;
 /// <summary>Checks durable picker grants and the boundary with ordinary app data.</summary>
 public sealed class PersistedFileScopeTests
 {
+    /// <summary>Backend selections reject relative paths and invalid recursive or save access.</summary>
+    [Fact]
+    public async Task AppSelectionValidatesArgumentsBeforeOpeningStorage()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var window = new Window(app, 1, new WindowOptions("editor"), null, null);
+        var token = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<ArgumentException>(() => window.RememberSelectionAsync("relative", SavedSelectionKind.File, FileRootAccess.Read, cancellationToken: token));
+        var path = Path.GetFullPath("selection.txt");
+        await Assert.ThrowsAsync<ArgumentException>(() => window.RememberSelectionAsync(path, SavedSelectionKind.File, FileRootAccess.Read, recursive: true, cancellationToken: token));
+        await Assert.ThrowsAsync<ArgumentException>(() => window.RememberSelectionAsync(path, SavedSelectionKind.Save, FileRootAccess.Read, cancellationToken: token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => window.RememberSelectionAsync(path, SavedSelectionKind.File, FileRootAccess.Read, cancellationToken: token));
+        window.Options.AllowPickedFiles().PersistPickedFileSelections();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => window.GetRememberedSelectionsAsync(token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => window.ForgetRememberedSelectionAsync("old", token));
+    }
+
+    /// <summary>App-selected folders persist no access beyond the current picker policy.</summary>
+    [Fact]
+    public void AppSelectionIsConstrainedByCurrentPolicy()
+    {
+        var fixture = Directory.CreateTempSubdirectory("sharpite-app-selections-");
+        try
+        {
+            var folder = fixture.CreateSubdirectory("chosen").FullName;
+            var options = new WindowOptions("editor").AllowPickedFolders(FileRootAccess.Read);
+            var prepared = Window.PrepareAppSelection(folder, SavedSelectionKind.Folder, FileRootAccess.ReadWrite, true, options);
+            Assert.Equal(FileRootAccess.Read, prepared.Selection.Access);
+            Assert.False(prepared.Selection.Recursive);
+            Assert.Throws<FileRootAccessException>(() => Window.PrepareAppSelection(folder, SavedSelectionKind.Folder,
+                FileRootAccess.Read, false, new WindowOptions("editor")));
+            var saved = new PersistedFileScopes(fixture.FullName, "editor");
+            var id = Assert.Single(saved.Remember([prepared.Selection], TestContext.Current.CancellationToken));
+            var loaded = saved.Read(TestContext.Current.CancellationToken)[id];
+            Assert.Null(PickedFileScopes.Restore(loaded, new WindowOptions("editor")));
+            Assert.True(saved.Forget(id, TestContext.Current.CancellationToken));
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
     /// <summary>A remembered recursive grant can come back with fewer operations and a shallower scope.</summary>
     [Fact]
     public async Task ReopensWithCurrentPolicyAndRevokesDocumentScope()
