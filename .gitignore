@@ -1,6 +1,7 @@
 bin/
 obj/
 artifacts/
+native/rust/target/
 .vs/
 .idea/
 node_modules/

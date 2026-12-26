@@ -10,8 +10,10 @@ Install the .NET 11 SDK selected by [global.json](../../global.json), PowerShell
 | --- | --- |
 | Windows x64 | Visual Studio C++ x64 build tools with a Windows SDK and WebView2 Evergreen |
 | Windows ARM64 | ARM64 .NET and PowerShell, Visual Studio C++ ARM64 build tools, the Windows 11 SDK, and WebView2 Evergreen. |
-| Ubuntu x64 and ARM64 | `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev` and a graphical session. |
-| macOS | Xcode command line tools. CI compiles Intel and Apple Silicon adapters. See the [runtime qualification workflow](testing.md#platform-qualification) for interactive tests. |
+| Ubuntu x64 and ARM64 | Rust and Cargo, `build-essential pkg-config libclang-dev libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev` and a graphical session. |
+| macOS | Rust and Cargo with Xcode command line tools. CI builds Intel and Apple Silicon adapters. See the [runtime qualification workflow](testing.md#platform-qualification) for interactive tests. |
+
+Sharpite builds the Linux and macOS system webviews from [one Rust crate](../../native/rust/README.md). Use stable Rust 1.93 or later for source builds. Apps using NuGet consume a compiled library and need no Rust tools.
 
 For the optional browser build, see [Compile the Chromium helper](#compile-the-chromium-helper). A managed System app built from the HTML or Razor template doesn't need the frontend tools once the packages are built.
 

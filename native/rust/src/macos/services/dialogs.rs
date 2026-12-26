@@ -1,0 +1,220 @@
+//! Synchronous native dialogs, tracked per owner while their modal loop runs.
+use crate::abi::*;
+use objc2::{
+    class, msg_send,
+    runtime::{AnyObject, Bool},
+};
+use objc2_foundation::NSString;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::{c_char, c_void, CStr},
+    ptr,
+};
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+extern "C" {}
+thread_local! { static DIALOGS: RefCell<HashMap<i32,*mut AnyObject>> = RefCell::new(HashMap::new()); }
+unsafe fn text(value: *const c_char) -> objc2::rc::Retained<NSString> {
+    if value.is_null() {
+        NSString::from_str("")
+    } else {
+        NSString::from_str(&CStr::from_ptr(value).to_string_lossy())
+    }
+}
+unsafe fn available(id: i32) -> bool {
+    !super::super::get_window(id).is_null()
+        && !super::super::is_quitting()
+        && DIALOGS.with(|d| !d.borrow().contains_key(&id))
+}
+unsafe fn run(id: i32, dialog: *mut AnyObject, runner: *mut AnyObject) -> isize {
+    let _: *mut AnyObject = msg_send![dialog, retain];
+    DIALOGS.with(|d| {
+        d.borrow_mut().insert(id, dialog);
+    });
+    let response: isize = msg_send![runner, runModal];
+    DIALOGS.with(|d| {
+        d.borrow_mut().remove(&id);
+    });
+    let _: () = msg_send![dialog, release];
+    response
+}
+pub(super) unsafe fn abort_dialog(id: i32) {
+    let dialog = DIALOGS.with(|d| d.borrow().get(&id).copied());
+    if let Some(dialog) = dialog {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let modal: *mut AnyObject = msg_send![app, modalWindow];
+        if modal == dialog {
+            let _: () = msg_send![app, abortModal];
+        }
+    }
+}
+pub(super) unsafe fn shutdown() {
+    let ids = DIALOGS.with(|d| d.borrow().keys().copied().collect::<Vec<_>>());
+    for id in ids {
+        abort_dialog(id);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_alert(id: i32, title: *const c_char, body: *const c_char) {
+    if !available(id) {
+        return;
+    }
+    let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
+    let title = text(title);
+    let body = text(body);
+    let _: () = msg_send![alert, setMessageText: &*title];
+    let _: () = msg_send![alert, setInformativeText: &*body];
+    let window: *mut AnyObject = msg_send![alert, window];
+    run(id, window, alert);
+    let _: () = msg_send![alert, release];
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_dialog_ex(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    body: *const c_char,
+    directory: *const c_char,
+    extensions: *const c_char,
+    ctx: *mut c_void,
+    reply: sp_reply_fn,
+) {
+    let Some(reply) = reply else {
+        return;
+    };
+    if !available(id) {
+        reply(ctx, 500, ptr::null(), ptr::null(), 0);
+        return;
+    }
+    if kind == SP_CONFIRM {
+        let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
+        let title = text(title);
+        let body = text(body);
+        let ok = NSString::from_str("OK");
+        let cancel = NSString::from_str("Cancel");
+        let _: () = msg_send![alert, setMessageText: &*title];
+        let _: () = msg_send![alert, setInformativeText: &*body];
+        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*ok];
+        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*cancel];
+        let window: *mut AnyObject = msg_send![alert, window];
+        let result = run(id, window, alert);
+        let _: () = msg_send![alert, release];
+        reply(
+            ctx,
+            if result == 1000 { 200 } else { 204 },
+            ptr::null(),
+            ptr::null(),
+            0,
+        );
+        return;
+    }
+    if !(SP_OPEN_FILES..=SP_OPEN_FOLDERS).contains(&kind) {
+        reply(ctx, 500, ptr::null(), ptr::null(), 0);
+        return;
+    }
+    let folders = kind == SP_OPEN_FOLDER || kind == SP_OPEN_FOLDERS;
+    let panel: *mut AnyObject = if kind == SP_SAVE_FILE {
+        msg_send![class!(NSSavePanel), savePanel]
+    } else {
+        msg_send![class!(NSOpenPanel), openPanel]
+    };
+    if kind == SP_SAVE_FILE {
+        if !body.is_null() {
+            let body = text(body);
+            let _: () = msg_send![panel, setNameFieldStringValue: &*body];
+        }
+    } else {
+        let _: () = msg_send![panel, setCanChooseFiles: Bool::new(kind==SP_OPEN_FILES || kind==SP_OPEN_FILE)];
+        let _: () = msg_send![panel, setCanChooseDirectories: Bool::new(folders)];
+        let _: () = msg_send![panel, setAllowsMultipleSelection: Bool::new(kind==SP_OPEN_FILES || kind==SP_OPEN_FOLDERS)];
+    }
+    if !directory.is_null() && *directory != 0 {
+        let path = text(directory);
+        let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+        let mut is_dir = Bool::NO;
+        let exists: Bool = msg_send![manager, fileExistsAtPath: &*path, isDirectory: &mut is_dir];
+        if exists.as_bool() && is_dir.as_bool() {
+            let url: *mut AnyObject =
+                msg_send![class!(NSURL), fileURLWithPath: &*path, isDirectory: Bool::YES];
+            let _: () = msg_send![panel, setDirectoryURL: url];
+        }
+    }
+    if !folders && !extensions.is_null() && *extensions != 0 {
+        let extensions = text(extensions);
+        let comma = NSString::from_str(",");
+        let parts: *mut AnyObject = msg_send![&*extensions, componentsSeparatedByString: &*comma];
+        let responds: Bool =
+            msg_send![panel, respondsToSelector: objc2::sel!(setAllowedContentTypes:)];
+        if responds.as_bool() {
+            let types: *mut AnyObject = msg_send![class!(NSMutableArray), array];
+            let count: usize = msg_send![parts, count];
+            for i in 0..count {
+                let ext: *mut AnyObject = msg_send![parts, objectAtIndex: i];
+                let typ: *mut AnyObject = msg_send![class!(UTType), typeWithFilenameExtension: ext];
+                if !typ.is_null() {
+                    let _: () = msg_send![types, addObject: typ];
+                }
+            }
+            let count: usize = msg_send![types, count];
+            if count > 0 {
+                let _: () = msg_send![panel, setAllowedContentTypes: types];
+            }
+        } else {
+            let _: () = msg_send![panel, setAllowedFileTypes: parts];
+        }
+    }
+    let title = text(title);
+    let _: () = msg_send![panel, setTitle: &*title];
+    let response = run(id, panel, panel);
+    if response != 1 {
+        reply(ctx, 204, ptr::null(), ptr::null(), 0);
+        return;
+    }
+    let urls: *mut AnyObject = if kind == SP_SAVE_FILE {
+        let url: *mut AnyObject = msg_send![panel, URL];
+        msg_send![class!(NSArray), arrayWithObject: url]
+    } else {
+        msg_send![panel, URLs]
+    };
+    let count: usize = msg_send![urls, count];
+    for i in 0..count {
+        let url: *mut AnyObject = msg_send![urls, objectAtIndex: i];
+        let path: *mut AnyObject = msg_send![url, path];
+        let bytes: *const c_char = msg_send![path, UTF8String];
+        if bytes.is_null() {
+            reply(ctx, 500, ptr::null(), ptr::null(), 0);
+        } else {
+            reply(
+                ctx,
+                200,
+                c"text/plain".as_ptr(),
+                bytes.cast(),
+                CStr::from_ptr(bytes).to_bytes().len() as i32,
+            );
+        }
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_dialog(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    body: *const c_char,
+    ctx: *mut c_void,
+    reply: sp_reply_fn,
+) {
+    sp_dialog_ex(id, kind, title, body, ptr::null(), ptr::null(), ctx, reply);
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_pick_file(id: i32, ctx: *mut c_void, reply: sp_reply_fn) {
+    sp_dialog_ex(
+        id,
+        SP_OPEN_FILE,
+        c"Open".as_ptr(),
+        ptr::null(),
+        ptr::null(),
+        ptr::null(),
+        ctx,
+        reply,
+    );
+}

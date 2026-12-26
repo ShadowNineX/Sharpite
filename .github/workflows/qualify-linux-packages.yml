@@ -7,6 +7,7 @@ on:
       - eng/flatpak/**
       - eng/snapcraft/**
       - native/linux/**
+      - native/rust/**
       - native/include/**
       - src/Sharpite/**
       - src/Sharpite.Build/**
@@ -42,7 +43,7 @@ jobs:
       - name: Build a native self-contained demo and verify the staging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
           sh native/linux/build.sh artifacts/native/linux-${{ matrix.arch }}

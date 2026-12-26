@@ -1,0 +1,104 @@
+use crate::abi::*;
+use objc2::runtime::AnyObject;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_char;
+use std::ptr::null_mut;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+mod app;
+mod assets;
+mod delegate;
+mod dock;
+mod notch;
+#[cfg(feature = "native-probes")]
+mod probe;
+mod services;
+mod webview;
+mod window;
+#[cfg(feature = "native-probes")]
+pub(super) unsafe fn run_probe() {
+    probe::run()
+}
+
+// Strong +1 Objective-C references from init, released on the UI thread after
+// the last callback drops its Rc. Never borrow the map across an AppKit call.
+struct WindowEntry {
+    id: i32,
+    window: *mut AnyObject,
+    view: *mut AnyObject,
+    delegate: *mut AnyObject,
+    title_bar_theme: Cell<i32>,
+    decorated: Cell<bool>,
+    fullscreen_transition: Cell<bool>,
+    focusable: Cell<bool>,
+    accepts_files: Cell<bool>,
+    backdrop: Cell<*mut AnyObject>,
+    notch: bool,
+}
+
+impl Drop for WindowEntry {
+    fn drop(&mut self) {
+        unsafe {
+            let _: () = objc2::msg_send![self.window, release];
+            let _: () = objc2::msg_send![self.view, release];
+            let _: () = objc2::msg_send![self.delegate, release];
+        }
+    }
+}
+
+// AppKit objects and their window registry are confined to the UI thread.
+thread_local! {
+    static WINDOWS: RefCell<HashMap<i32, Rc<WindowEntry>>> = RefCell::new(HashMap::new());
+}
+fn entry(id: i32) -> Option<Rc<WindowEntry>> {
+    WINDOWS.with_borrow(|windows| windows.get(&id).cloned())
+}
+fn owner(object: *mut AnyObject) -> Option<Rc<WindowEntry>> {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .values()
+            .find(|e| e.window == object || e.view == object || e.delegate == object)
+            .cloned()
+    })
+}
+static EVENTS: AtomicPtr<()> = AtomicPtr::new(null_mut());
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+pub(super) unsafe fn emit(id: i32, kind: i32, value: *const c_char, source: *const c_char) -> i32 {
+    let callback = EVENTS.load(Ordering::Acquire);
+    if callback.is_null() {
+        0
+    } else {
+        let callback: unsafe extern "C" fn(i32, i32, *const c_char, *const c_char) -> i32 =
+            std::mem::transmute(callback);
+        callback(id, kind, value, source)
+    }
+}
+
+pub(super) unsafe fn get_window(id: i32) -> *mut AnyObject {
+    WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .get(&id)
+            .map_or(null_mut(), |entry| entry.window)
+    })
+}
+
+unsafe fn get_view(id: i32) -> *mut AnyObject {
+    WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .get(&id)
+            .map_or(null_mut(), |entry| entry.view)
+    })
+}
+
+pub(super) unsafe fn is_quitting() -> bool {
+    QUITTING.load(Ordering::Acquire)
+}
+
+pub(super) unsafe fn is_initialized() -> bool {
+    !EVENTS.load(Ordering::Acquire).is_null()
+}

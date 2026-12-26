@@ -54,14 +54,13 @@ jobs:
           persist-credentials: false
       - name: Compile the system adapter for Apple Silicon and Intel
         run: |
-          for arch in arm64 x86_64; do
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for arch in aarch64 x86_64; do
             rid=osx-arm64
             if [ "$arch" = x86_64 ]; then rid=osx-x64; fi
             mkdir -p "artifacts/native/$rid"
             lib="artifacts/native/$rid/libsharpite_native.dylib"
-            clang -arch "$arch" -fobjc-arc -dynamiclib -fvisibility=hidden native/macos/sharpite.m \
-              -framework Carbon -framework Cocoa -framework WebKit -framework UserNotifications -framework UniformTypeIdentifiers \
-              -framework CoreGraphics -framework ImageIO -framework LocalAuthentication -o "$lib"
+            sh native/rust/build.sh "artifacts/native/$rid" "$arch-apple-darwin"
             nm -gU "$lib" | grep ' _sp_abi_version$'
           done
       - uses: actions/upload-artifact@v7
@@ -113,7 +112,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor rpm
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor rpm
       - name: Build, test WebView2, pack and publish Windows apps
         if: runner.os == 'Windows'
         shell: pwsh

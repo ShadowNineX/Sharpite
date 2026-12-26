@@ -1,0 +1,257 @@
+//! WKWebView hosting and application-owned window lifetime.
+use super::*;
+use objc2::{class, msg_send, runtime::Bool, sel};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use std::ffi::{c_void, CStr};
+use std::ptr::null;
+
+type Obj = *mut AnyObject;
+
+#[link(name = "WebKit", kind = "framework")]
+extern "C" {}
+extern "C" {
+    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
+}
+
+unsafe fn string(text: *const c_char) -> Obj {
+    let value = if text.is_null() { c"".as_ptr() } else { text };
+    msg_send![class!(NSString),stringWithUTF8String:value]
+}
+
+unsafe fn profile_store(profile: *const c_char) -> Obj {
+    let bytes = CStr::from_ptr(profile).to_bytes();
+    if bytes.len() > u32::MAX as usize || !bytes.iter().all(u8::is_ascii_alphanumeric) {
+        return null_mut();
+    }
+    let available: Bool =
+        msg_send![class!(WKWebsiteDataStore),respondsToSelector:sel!(dataStoreForIdentifier:)];
+    if !available.as_bool() {
+        return null_mut();
+    }
+    // The existing profile UUID is the first 16 digest bytes in network order.
+    let mut digest = [0u8; 32];
+    CC_SHA256(profile.cast(), bytes.len() as u32, digest.as_mut_ptr());
+    let uuid: Obj = msg_send![class!(NSUUID), alloc];
+    let uuid: Obj = msg_send![uuid,initWithUUIDBytes:digest.as_ptr()];
+    let store: Obj = msg_send![class!(WKWebsiteDataStore),dataStoreForIdentifier:uuid];
+    let _: () = msg_send![uuid, release];
+    store
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_create_window(
+    id: i32,
+    title: *const c_char,
+    width: i32,
+    height: i32,
+    url: *const c_char,
+    init_js: *const c_char,
+    transparent: i32,
+    borderless: i32,
+    profile: *const c_char,
+    theme: i32,
+) -> i32 {
+    if !is_initialized()
+        || is_quitting()
+        || id <= 0
+        || entry(id).is_some()
+        || url.is_null()
+        || width <= 0
+        || height <= 0
+    {
+        return 0;
+    }
+    let target: Obj = msg_send![class!(NSURL),URLWithString:string(url)];
+    if target.is_null() {
+        return 0;
+    }
+    let store = if !profile.is_null() && *profile != 0 {
+        let store = profile_store(profile);
+        if store.is_null() {
+            return 0;
+        }
+        store
+    } else {
+        null_mut()
+    };
+    let rect = NSRect::new(
+        NSPoint::new(0., 0.),
+        NSSize::new(width.into(), height.into()),
+    );
+    let panel = notch::prepared(id);
+    let win: Obj = if panel {
+        notch::create(id, rect)
+    } else {
+        let win: Obj = msg_send![delegate::window_class(), alloc];
+        let style = if borderless != 0 { 12usize } else { 15usize };
+        msg_send![win,initWithContentRect:rect,styleMask:style,backing:2usize,defer:Bool::NO]
+    };
+    if win.is_null() {
+        return 0;
+    }
+    let _: () = msg_send![win,setReleasedWhenClosed:Bool::NO];
+    let handler: Obj = msg_send![delegate::delegate_class(), new];
+    let config: Obj = msg_send![class!(WKWebViewConfiguration), new];
+    if !store.is_null() {
+        let _: () = msg_send![config,setWebsiteDataStore:store];
+    }
+    assets::open_window(id);
+    assets::register_schemes(config, handler);
+    let controller: Obj = msg_send![config, userContentController];
+    let _: () =
+        msg_send![controller,addScriptMessageHandler:handler,name:&*NSString::from_str("sharpite")];
+    if !init_js.is_null() {
+        let script: Obj = msg_send![class!(WKUserScript), alloc];
+        let script: Obj = msg_send![script,initWithSource:string(init_js),injectionTime:0isize,forMainFrameOnly:Bool::YES];
+        let _: () = msg_send![controller,addUserScript:script];
+        let _: () = msg_send![script, release];
+    }
+    let view: Obj = msg_send![delegate::view_class(), alloc];
+    let view: Obj = msg_send![view,initWithFrame:rect,configuration:config];
+    let _: () = msg_send![config, release];
+    if view.is_null() {
+        if panel {
+            notch::closed(id);
+        }
+        assets::close_window(id);
+        let _: () = msg_send![handler, release];
+        let _: () = msg_send![win, release];
+        return 0;
+    }
+    let w = Rc::new(WindowEntry {
+        id,
+        window: win,
+        view,
+        delegate: handler,
+        title_bar_theme: Cell::new(theme),
+        decorated: Cell::new(borderless == 0),
+        fullscreen_transition: Cell::new(false),
+        focusable: Cell::new(true),
+        accepts_files: Cell::new(false),
+        backdrop: Cell::new(null_mut()),
+        notch: panel,
+    });
+    let _: () = msg_send![view,setNavigationDelegate:handler];
+    delegate::observe_view(&w, true);
+    if transparent != 0 {
+        let clear: Obj = msg_send![class!(NSColor), clearColor];
+        let available: Bool = msg_send![view,respondsToSelector:sel!(setUnderPageBackgroundColor:)];
+        if available.as_bool() {
+            let _: () = msg_send![view,setUnderPageBackgroundColor:clear];
+        }
+        let _: () = msg_send![win,setOpaque:Bool::NO];
+        let _: () = msg_send![win,setBackgroundColor:clear];
+    }
+    let _: () = msg_send![win,setTitle:string(title)];
+    window::set_title_bar_theme(win, theme);
+    let _: () = msg_send![win,setContentView:view];
+    let _: () = msg_send![win,setDelegate:handler];
+    WINDOWS.with_borrow_mut(|windows| windows.insert(id, w.clone()));
+    if panel {
+        notch::attach(id)
+    } else {
+        let _: () = msg_send![win, center];
+        let _: () = msg_send![win,makeKeyAndOrderFront:null_mut::<AnyObject>()];
+    }
+    let request: Obj = msg_send![class!(NSURLRequest),requestWithURL:target];
+    let _: Obj = msg_send![view,loadRequest:request];
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_send(id: i32, message: *const c_char) {
+    let Some(w) = entry(id) else { return };
+    if message.is_null() {
+        return;
+    }
+    let value = string(message);
+    if value.is_null() {
+        return;
+    }
+    let array: Obj = msg_send![class!(NSArray),arrayWithObject:value];
+    let data: Obj = msg_send![class!(NSJSONSerialization),dataWithJSONObject:array,options:0usize,error:null_mut::<Obj>()];
+    if data.is_null() {
+        return;
+    }
+    let bytes: *const u8 = msg_send![data, bytes];
+    let len: usize = msg_send![data, length];
+    if bytes.is_null() {
+        return;
+    }
+    let Ok(payload) = std::str::from_utf8(std::slice::from_raw_parts(bytes, len)) else {
+        return;
+    };
+    let js = NSString::from_str(&format!("globalThis.__sharpiteReceive({payload}[0])"));
+    let _: () = msg_send![w.view,evaluateJavaScript:&*js,completionHandler:null::<block2::DynBlock<dyn Fn(Obj,Obj)>>()];
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_show(id: i32) {
+    let Some(w) = entry(id) else { return };
+    if w.notch {
+        if notch::sp_notch_show(id) == 0 {
+            return;
+        }
+    } else {
+        let _: () = msg_send![w.window,makeKeyAndOrderFront:null_mut::<AnyObject>()];
+        let _: () = msg_send![app::application(),activateIgnoringOtherApps:Bool::YES];
+    }
+    emit(id, SP_WINDOW_CHANGED, null(), null());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_hide(id: i32) {
+    let Some(w) = entry(id) else { return };
+    if w.notch {
+        if notch::sp_notch_hide(id) == 0 {
+            return;
+        }
+    } else {
+        let _: () = msg_send![w.window,orderOut:null_mut::<AnyObject>()];
+    }
+    emit(id, SP_WINDOW_CHANGED, null(), null());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_close(id: i32) {
+    if let Some(w) = entry(id) {
+        if is_quitting() || emit(id, SP_CLOSING, null(), null()) == 0 {
+            let _: () = msg_send![w.window, close];
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_reload(id: i32) {
+    if let Some(w) = entry(id) {
+        let _: Obj = msg_send![w.view, reload];
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_window_action(id: i32, action: i32) {
+    let Some(w) = entry(id).filter(|w| !is_quitting() && !w.notch) else {
+        return;
+    };
+    let win = w.window;
+    let nil = null_mut::<AnyObject>();
+    match action {
+        SP_DRAG => app::drag(win),
+        SP_MINIMIZE => {
+            let _: () = msg_send![win,miniaturize:nil];
+        }
+        SP_MAXIMIZE | SP_RESTORE | SP_TOGGLE_MAXIMIZE => {
+            if action == SP_RESTORE {
+                let mini: Bool = msg_send![win, isMiniaturized];
+                if mini.as_bool() {
+                    let _: () = msg_send![win,deminiaturize:nil];
+                }
+            }
+            let zoom: Bool = msg_send![win, isZoomed];
+            if action == SP_TOGGLE_MAXIMIZE || zoom.as_bool() != (action == SP_MAXIMIZE) {
+                let _: () = msg_send![win,zoom:nil];
+            }
+        }
+        _ => {}
+    }
+}

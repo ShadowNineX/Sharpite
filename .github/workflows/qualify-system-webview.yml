@@ -9,6 +9,7 @@ on:
       - eng/**
       - native/linux/**
       - native/macos/**
+      - native/rust/**
       - samples/Sharpite.*Demo/**
       - src/Sharpite/**
       - src/Sharpite.Build/**
@@ -52,11 +53,10 @@ on:
       - src/Sharpite/Window.Files.cs
       - src/Sharpite/Window.cs
       - src/Sharpite/SharpiteApp.NativeCallbacks.cs
-      - native/include/sharpite_file.h
       - src/Sharpite/Window.Opener.cs
       - src/Sharpite/Shortcuts.cs
       - native/macos/build.sh
-      - native/macos/sharpite.m
+      - native/rust/**
       - native/linux/**
       - src/Sharpite/WindowAnchor.cs
       - src/Sharpite.Cli/RpmBundle.cs
@@ -116,7 +116,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
       - name: Verify the build host and SDK target
         shell: pwsh
         env:
