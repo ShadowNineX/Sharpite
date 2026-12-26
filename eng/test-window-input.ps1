@@ -39,6 +39,7 @@ public static class InputProbe
     internal static readonly string Overlay = "Overlay " + Guid.NewGuid().ToString("N");
     internal static SmokeTest Smoke = null!;
     private static int reports;
+    private static string? lastDiagnostic;
 
     /// <summary>Checks the top-level hit target at the center of the overlay.</summary>
     /// <param name="through">Expect the underlying window.</param>
@@ -49,14 +50,28 @@ public static class InputProbe
         var overlay = FindWindowW("SharpiteWindow", Overlay);
         var owner = FindWindowW("SharpiteWindow", Base);
         if (overlay == 0 || owner == 0 || !GetWindowRect(overlay, out var r) || !GetWindowRect(owner, out var b))
-            return false;
+            return Check(false, $"Window lookup failed, overlay={overlay}, owner={owner}");
+        const int flags = 0x08000000 | 0x80000 | 0x20; // NOACTIVATE | LAYERED | TRANSPARENT
+        int style = GetWindowLongW(overlay, -20);
+        if ((style & flags) != (through ? flags : 0) || GetWindow(overlay, 4) != owner)
+            return Check(false, $"Unexpected overlay style 0x{style:X8} or owner, through={through}");
+        // A noninteractive window station has no pointer target. Still verify
+        // the actual HWND ownership and all three style changes above.
+        if (!Environment.UserInteractive)
+            return Check(true, $"Noninteractive station, verified native overlay style 0x{style:X8} and ownership");
         // Use the actual intersection after DPI scaling and window-manager placement.
         int left = Math.Max(r.Left, b.Left), right = Math.Min(r.Right, b.Right);
         int top = Math.Max(r.Top, b.Top), bottom = Math.Min(r.Bottom, b.Bottom);
-        if (left >= right || top >= bottom) return false;
+        if (left >= right || top >= bottom) return Check(false, $"Empty intersection {left},{top}..{right},{bottom}");
         var point = new Point((left + right) / 2, (top + bottom) / 2);
         var hit = GetAncestor(WindowFromPoint(point), 2);
-        return hit == (through ? owner : overlay);
+        return Check(hit == (through ? owner : overlay),
+            $"Hit={hit}, overlay={overlay}, owner={owner}, point={point}, style=0x{style:X8}, through={through}");
+    }
+    private static bool Check(bool result, string message)
+    {
+        if (Interlocked.Exchange(ref lastDiagnostic, message) != message) Console.WriteLine(message);
+        return result;
     }
     /// <summary>Reports a test result.</summary>
     /// <param name="failure">Diagnostic on failure.</param>
@@ -70,6 +85,8 @@ public static class InputProbe
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern nint FindWindowW(string cls, string name);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern int GetWindowLongW(nint hwnd, int index);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point pt);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flag);
 }

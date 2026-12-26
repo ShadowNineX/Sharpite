@@ -517,9 +517,18 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     Goto prune_failed
                 ${EndIf}
                 StrCpy $FailureStage 47
+                ; On ARM64 the emulator can keep the previous image mapped
+                ; briefly after ExecWait. Bound retries to this one write.
+                StrCpy $0 0
+            write_uninstaller:
                 ClearErrors
                 WriteUninstaller "$INSTDIR\{{Uninstaller}}"
-                IfErrors failed
+                IfErrors 0 uninstaller_written
+                IntOp $0 $0 + 1
+                IntCmp $0 40 failed 0 failed
+                Sleep 125
+                Goto write_uninstaller
+            uninstaller_written:
                 StrCpy $FailureStage 48
                 ClearErrors
                 WriteRegStr ${ROOT} "${ARP}" "DisplayName" "{{RuntimeText(app.Name)}}"
