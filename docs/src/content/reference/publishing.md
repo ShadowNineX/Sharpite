@@ -258,6 +258,8 @@ Set `bundleMediaFramework` to `true` to include GStreamer plugins installed on t
 
 Sharpite checks the scanner directory reported by pkg-config, then checks the system GStreamer library and libexec layouts for older packages. The build fails if no plugin or scanner is present. With the normal AppImage prerequisites, set `SHARPITE_APPIMAGE_TEST_MEDIA=1` when running `eng/test-appimage.sh` to check scanner discovery, packaged plugins and startup. Exercise the media formats your app needs separately.
 
+To check actual audio playback, also set `SHARPITE_APPIMAGE_MEDIA_FEED` to a directory containing the local Sharpite package and `SHARPITE_APPIMAGE_MEDIA_VERSION` to its exact version. The probe checks the restored package digest and plays a one-second silent PCM WAV in the bundled WebKit browser. Populate the local NuGet cache with the target runtime pack and dependencies first. Set `SHARPITE_APPIMAGE_NUGET_CACHE` if that cache is outside `~/.nuget/packages`.
+
 Use `APPIMAGE_EXTRACT_AND_RUN=1 './My App.AppImage'` on test hosts where FUSE mounting is unavailable. Test on a clean target desktop, including the bundled webview and any native sidecars or media formats you ship. The image carries its icon, launcher and optional `schemes`, `mimeTypes` and `fileAssociations` metadata for desktop integration. To update a manually distributed image, exit the app and replace the image file. To remove it, remove that file and any launcher your desktop integration registered. [AppImage runtime and extraction](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
 
 ## Publish a signed update feed

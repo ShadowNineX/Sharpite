@@ -78,3 +78,9 @@ EOF
     grep '^PASS: ' "$fixture/media-run.log"
     echo "PASS: media AppImage scanner fallback and packaged startup at $fixture"
 fi
+
+# Optional real audio playback probe. Both package sources must already be local.
+if [ -n "${SHARPITE_APPIMAGE_MEDIA_FEED:-}" ]; then
+    : "${SHARPITE_APPIMAGE_MEDIA_VERSION:?Set SHARPITE_APPIMAGE_MEDIA_VERSION for the local Sharpite package.}"
+    sh "$repo/eng/test-appimage-media.sh" "$SHARPITE_APPIMAGE_MEDIA_FEED" "$SHARPITE_APPIMAGE_MEDIA_VERSION" "$runtime" "$@"
+fi

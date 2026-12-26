@@ -1,0 +1,86 @@
+name: Qualify Linux desktop integrations
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-linux-services.yml
+      - eng/test-server-sql*
+      - eng/test-window-state.ps1
+      - eng/test-appimage*.sh
+      - tests/Fixtures/ServerSqlProbe/**
+      - src/Sharpite/**
+      - src/Sharpite.Cli/**
+      - src/Sharpite.Build/**
+      - src/Sharpite.Generator/**
+      - native/linux/**
+      - native/include/**
+      - web/runtime/**
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: Desktop services on Linux ${{ matrix.arch }}
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      GDK_BACKEND: x11
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.arch }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Prepare the disposable desktop and local package
+        id: prepare
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox \
+            libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          sh native/linux/build.sh artifacts/native/linux-${{ matrix.arch }}
+          dotnet publish samples/Sharpite.Demo -c Release -r linux-${{ matrix.arch }} --self-contained true -o artifacts/demo-linux
+          dotnet pack src/Sharpite/Sharpite.csproj -c Release -o artifacts/packages
+      - name: Save and restore selected windows under Openbox
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
+            sh -ec 'openbox >artifacts/openbox.log 2>&1 & exec pwsh -NoProfile -File eng/test-window-state.ps1'
+      - name: Exercise PostgreSQL and MySQL over private Unix sockets
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 mysql-server-core-8.0 mysql-client-core-8.0
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash eng/test-server-sql-linux.sh
+      - name: Play a generated PCM fixture in an AppImage
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          tools=$(sh eng/fetch-appimage-test-tools.sh artifacts/appimage-tools)
+          export PATH="$tools:$PATH"
+          export SHARPITE_APPIMAGE_MEDIA_FEED="$PWD/artifacts/packages"
+          version=$(dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:PackageVersion -nologo)
+          export SHARPITE_APPIMAGE_MEDIA_VERSION="$version"
+          export SHARPITE_APPIMAGE_TEST_MEDIA=1
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
+            sh eng/test-appimage.sh artifacts/demo-linux "$tools/runtime-$(uname -m)" \
+              dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll

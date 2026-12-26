@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../samples/SmokeTest.cs" Link="SmokeTest.cs" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+    <ProjectReference Include="../../../src/Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Sharpite.Build/Sharpite.targets" />
+  <Target Name="GuardDisposableCiRestore" BeforeTargets="_GenerateRestoreProjectPathWalk;CollectPackageReferences;PrepareForBuild" Condition="'$(GITHUB_ACTIONS)' != 'true' or '$(RUNNER_ENVIRONMENT)' != 'github-hosted' or '$(RUNNER_OS)' != 'Linux' or '$(SHARPITE_CI_RUNNER)' != 'github-hosted'">
+    <Error Text="Server SQL probe is restricted to disposable GitHub-hosted Linux runners." />
+  </Target>
+</Project>
