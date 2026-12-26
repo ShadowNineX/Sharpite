@@ -39,6 +39,12 @@ if (!(Test-Path -LiteralPath "$inputDirectory/cases.json" -PathType Leaf) -or
     throw 'Installer fixture input or result directory is missing.'
 }
 
+function Write-Phase([string] $Message) {
+    $marker = "[$([DateTime]::UtcNow.ToString('u'))] $Message"
+    Write-Host $marker
+    Add-Content -LiteralPath "$resultDirectory/probe.log" -Value $marker
+}
+
 function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $Description) {
     $start = [Diagnostics.ProcessStartInfo]::new($File, $Arguments)
     $start.WorkingDirectory = Split-Path -Parent $File
@@ -182,7 +188,9 @@ function Test-Installer($Case) {
     $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
     $protocol = "$classes\$($Case.schemes[0])"
     $extension = $Case.fileAssociations[0].extensions[0]
+    Write-Phase "Starting $($Case.format) first install."
     Install-Package $Case 'first'
+    Write-Phase "Finished $($Case.format) first install; checking registration."
     $entry = Find-UninstallEntry $root $uninstall $Case.name
     if ($entry.Publisher -ne $Case.publisher -or $entry.DisplayVersion -ne '1.0.0') {
         throw "$($Case.format) is missing the expected installed version or publisher."
@@ -218,7 +226,9 @@ function Test-Installer($Case) {
 
     $keep = Join-Path $appDirectory 'app-owned-data.txt'
     Set-Content -LiteralPath $keep -Value 'preserve across upgrade and uninstall'
+    Write-Phase "Starting $($Case.format) upgrade."
     Install-Package $Case 'second'
+    Write-Phase "Finished $($Case.format) upgrade; checking payload."
     $entry = Find-UninstallEntry $root $uninstall $Case.name
     if ($entry.DisplayVersion -ne '1.1.0' -or !(Test-Path -LiteralPath "$appDirectory/only-second-version.txt") -or
         (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep)) {
@@ -226,13 +236,16 @@ function Test-Installer($Case) {
     }
     $launchFailure = $null
     try {
+        Write-Phase "Starting $($Case.format) WebView smoke."
         $smoke = Invoke-InstallerProcess $target '--smoke --no-tray' "$($Case.format) installed Sharpite app"
         if ($smoke -notmatch '(?m)^PASS: native webview, generated C# call, broadcast and typed frontend request\r?$') {
             throw "$($Case.format) installed app did not finish its WebView2 smoke."
         }
+        Write-Phase "Starting $($Case.format) shell activation."
         Test-ShellActivation $Case $appDirectory $progId
     } catch { $launchFailure = $_ }
 
+    Write-Phase "Starting $($Case.format) uninstall."
     if ($Case.format -eq 'msi') {
         $package = Join-Path $inputDirectory $Case.second
         $log = Join-Path $resultDirectory "$($Case.format)-uninstall.log"
@@ -242,6 +255,7 @@ function Test-Installer($Case) {
         if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'NSIS did not install its uninstaller.' }
         $null = Invoke-InstallerProcess $uninstaller '/S' "$($Case.format) uninstall"
     }
+    Write-Phase "Finished $($Case.format) uninstall; checking removal."
     $limit = [DateTime]::UtcNow.AddSeconds(20)
     while ((Test-Path -LiteralPath $target) -and [DateTime]::UtcNow -lt $limit) {
         Start-Sleep -Milliseconds 250

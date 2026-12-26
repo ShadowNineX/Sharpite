@@ -84,7 +84,9 @@ $inputDirectory = Join-Path $fixture 'input'
 $resultDirectory = Join-Path $fixture 'results'
 New-Item -ItemType Directory -Path $inputDirectory, $resultDirectory | Out-Null
 $build = Join-Path $fixture 'cli'
+Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Starting CLI build."
 dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $build -p:UseSharedCompilation=false -v:q
+Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Finished CLI build."
 $cli = Join-Path $build 'Sharpite.Cli.dll'
 $payload = Join-Path $fixture 'payload'
 New-Item -ItemType Directory -Path $payload | Out-Null
@@ -129,12 +131,16 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
         $manifestPath = Join-Path $fixture "$($case.format)-$($phase.key).json"
         $manifest | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $manifestPath -Encoding utf8
         $output = Join-Path $inputDirectory $case[$phase.key]
+        Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Starting $($case.format) $($phase.key) bundle."
         dotnet $cli bundle $case.format --input $payload --manifest $manifestPath --output $output
+        Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Finished $($case.format) $($phase.key) bundle."
         if (!(Test-Path -LiteralPath $output -PathType Leaf) -or (Get-Item -LiteralPath $output).Length -lt 1024) {
             throw "Installer output is missing or empty at $output."
         }
         if ($case.format -eq 'msi') {
+            Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Starting MSI $($phase.key) validation."
             Confirm-MsiPackage $output (Join-Path $resultDirectory "$($case.format)-$($phase.key)-validate.log") $Scope
+            Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Finished MSI $($phase.key) validation."
         } else {
             $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($output)
             if ($metadata.ProductName -ne $case.name -or $metadata.CompanyName -ne $case.publisher -or
@@ -150,7 +156,22 @@ if (!$WithSandbox -and !$WithCiGuest) { return }
 ConvertTo-Json -InputObject @($formats) -Depth 7 |
     Set-Content -LiteralPath "$inputDirectory/cases.json" -Encoding utf8BOM
 if ($WithCiGuest) {
-    & "$PSScriptRoot/windows-installer-guest.ps1" -CiInputDirectory $inputDirectory -CiResultDirectory $resultDirectory
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    $start.UseShellExecute = $false
+    foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-installer-guest.ps1", '-CiInputDirectory', $inputDirectory, '-CiResultDirectory', $resultDirectory) {
+        $start.ArgumentList.Add($argument)
+    }
+    Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Starting disposable CI installer guest (six-minute deadline)."
+    $guest = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$guest.WaitForExit(360000)) {
+            try { $guest.Kill($true) } catch { Write-Warning "Could not terminate the guest process tree: $($_.Exception.Message)" }
+            if (!$guest.WaitForExit(5000)) { Write-Warning 'Guest process did not exit within five seconds after termination.' }
+            throw "Disposable CI installer guest timed out after six minutes. Check phase markers in $resultDirectory/probe.log and installer logs there. Runner teardown is required for any remaining installer service work."
+        }
+        if ($guest.ExitCode -ne 0) { throw "Disposable CI installer guest exited with code $($guest.ExitCode). Check $resultDirectory." }
+    } finally { $guest.Dispose() }
+    Write-Host "[$([DateTime]::UtcNow.ToString('u'))] Finished disposable CI installer guest."
     $report = Get-Content -LiteralPath "$resultDirectory/result.txt" -Raw
     Write-Host $report
     if ($report -notmatch '^PASS:') {
