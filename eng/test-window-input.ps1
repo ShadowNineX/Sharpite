@@ -39,6 +39,7 @@ public static class InputProbe
     internal static readonly string Overlay = "Overlay " + Guid.NewGuid().ToString("N");
     internal static SmokeTest Smoke = null!;
     private static int reports;
+    private static int relocations;
     private static string? lastDiagnostic;
 
     /// <summary>Checks the top-level hit target in the windows' shared area.</summary>
@@ -77,6 +78,19 @@ public static class InputProbe
         }
         var name = new System.Text.StringBuilder(128);
         GetClassNameW(hit, name, name.Capacity);
+        // A system flyout can cover every sampled point. Move only our two
+        // test windows to another corner without focusing or dismissing it.
+        if (relocations < 4)
+        {
+            int step = relocations++;
+            int x = (step & 1) == 0 ? Math.Max(0, GetSystemMetrics(0) - (b.Right - b.Left) - 16) : 16;
+            int y = step < 2 ? 16 : Math.Max(0, GetSystemMetrics(1) - (b.Bottom - b.Top) - 48);
+            int dx = (b.Right - b.Left - (r.Right - r.Left)) / 2;
+            int dy = (b.Bottom - b.Top - (r.Bottom - r.Top)) / 2;
+            const uint flagsNoResizeOrActivate = 0x0001 | 0x0010 | 0x0200;
+            SetWindowPos(owner, -1, x, y, 0, 0, flagsNoResizeOrActivate);
+            SetWindowPos(overlay, -1, x + dx, y + dy, 0, 0, flagsNoResizeOrActivate);
+        }
         return Check(false, $"Occluded by {hit} ({name}), desktop={GetDesktopWindow()}, overlay={overlay}, owner={owner}, through={through}");
     }
     private static bool Check(bool result, string message)
@@ -103,6 +117,8 @@ public static class InputProbe
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
     [DllImport("user32.dll")] private static extern nint GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool GetUserObjectInformationW(nint desktop, int index, out int input, int size, out int needed);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetClassNameW(nint hwnd, System.Text.StringBuilder name, int capacity);

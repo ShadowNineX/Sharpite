@@ -310,13 +310,26 @@ function Test-Installer($Case) {
     }
     Write-Phase "Finished $($Case.format) uninstall; checking removal."
     $limit = [DateTime]::UtcNow.AddSeconds(20)
-    while ((Test-Path -LiteralPath $target) -and [DateTime]::UtcNow -lt $limit) {
+    # NSIS can return from its launcher while the temporary uninstaller is
+    # still removing shortcuts and registrations after deleting the payload.
+    do {
+        $remaining = @(
+            if (Test-Path -LiteralPath $target) { 'app executable' }
+            if (Test-Path -LiteralPath "$appDirectory/only-second-version.txt") { 'upgrade payload' }
+            if (Test-Path -LiteralPath $link.FullName) { 'Start menu shortcut' }
+            if (Find-UninstallEntry $root $uninstall $Case) { 'uninstall registration' }
+            if (Open-Command $root $protocol) { 'protocol handler' }
+            if (Find-Association $root $classes $extension $command) { 'file association' }
+            if ($Case.format -eq 'nsis' -and (Test-Path -LiteralPath $uninstaller)) { 'uninstaller' }
+        )
+        if (!$remaining.Count) { break }
         Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $limit)
+    if ($remaining.Count) {
+        throw "$($Case.format) left installed components behind: $($remaining -join ', ')."
     }
-    if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $link.FullName) -or
-        (Find-UninstallEntry $root $uninstall $Case) -or (Open-Command $root $protocol) -or
-        (Find-Association $root $classes $extension $command) -or !(Test-Path -LiteralPath $keep)) {
-        throw "$($Case.format) did not remove the package registration and files while preserving app data."
+    if (!(Test-Path -LiteralPath $keep) -or (Get-Content -LiteralPath $keep -Raw).TrimEnd() -cne 'preserve across upgrade and uninstall') {
+        throw "$($Case.format) removed or changed app data on uninstall."
     }
     Add-Content -LiteralPath "$resultDirectory/probe.log" -Value "PASS: $($Case.format) install, registration, upgrade and removal."
     if ($launchFailure) { throw $launchFailure }
