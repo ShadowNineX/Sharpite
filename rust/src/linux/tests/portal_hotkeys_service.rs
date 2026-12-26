@@ -217,7 +217,7 @@ unsafe extern "C" fn caller_vanished(
         &mut previous,
         &mut next,
     );
-    if *caller != b':' as i8 || *previous == 0 || *next != 0 {
+    if *caller != b':' as c_char || *previous == 0 || *next != 0 {
         return;
     }
     if PENDING_OBJECT != 0 && equal(caller, (*PENDING_SESSION).owner.as_ptr()) {

@@ -10,7 +10,7 @@ Start by [building the framework](building.md) and running the sample closest to
 | JavaScript bindings | [Generator](../../src/Sharpite.Generator) | [Generated client tests](../../tests/Generator) |
 | Messages between a page and C# | [Document](../../src/Sharpite/Document.cs) | [TypeBox schema](../../web/runtime/protocol.ts) and [bridge tests](../../web/runtime/bridge.test.ts) |
 | Razor Interop | [Razor host](../../src/Sharpite.Razor) | [Framework adapters](../../web/razor-interop) and [demo](../../samples/Sharpite.RazorInteropDemo) |
-| Native behavior | [Native adapters](../../native) | [Platform limits](../src/content/reference/implementation.md) and [desktop test matrix](testing.md) |
+| Native behavior | [Rust adapters](../../rust/README.md) | [Platform limits](../src/content/reference/implementation.md) and [desktop test matrix](testing.md) |
 | Local development or packaging | [CLI](../../src/Sharpite.Cli) and [build targets](../../src/Sharpite.Build) | [Template sources](../../templates/content) and [package tests](../../eng/test-packages.ps1) |
 
 When adding a desktop operation, define the C# behavior, its generated signature and the smallest permission it needs. Exercise both an allowed call and a denied call. Check whether a late result could reach a different page after navigation. Document any platform that cannot provide the operation.

@@ -1,6 +1,7 @@
 //! WebView2 reads response bodies on background threads. Each COM stream has
 //! a private cursor. Clones share the host context and close it exactly once.
 use super::*;
+use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 use windows::Win32::System::Com::*;
 
@@ -33,40 +34,53 @@ pub(super) fn open(body: Body) -> IStream {
     .into()
 }
 
+// The generated COM traits require safe method signatures. Keep raw access
+// inside private unsafe functions with the caller's IStream contract.
+//
+// SAFETY: A non-null output slot must point to writable storage for one T.
+unsafe fn write_optional<T>(slot: *mut T, value: T) {
+    if !slot.is_null() {
+        slot.write(value);
+    }
+}
+
+impl Stream {
+    // SAFETY: COM supplies a buffer for length bytes and an optional count slot.
+    unsafe fn read_body(&self, bytes: *mut c_void, length: u32, count: *mut u32) -> HRESULT {
+        write_optional(count, 0);
+        if bytes.is_null() && length != 0 {
+            return STG_E_INVALIDPOINTER;
+        }
+        let mut cursor = self.position.lock().unwrap_or_else(|e| e.into_inner());
+        let mut total = 0;
+        let body = &self.body.0;
+        while total < length && *cursor < body.length {
+            let remaining = body.length - *cursor;
+            let request = i64::from(length - total).min(65536).min(remaining) as i32;
+            let Some(read) = body.read else {
+                return STG_E_READFAULT;
+            };
+            let n = read(body.ctx, *cursor, bytes.byte_add(total as usize), request);
+            if n <= 0 || n > request {
+                return STG_E_READFAULT;
+            }
+            total += n as u32;
+            *cursor += i64::from(n);
+            write_optional(count, total);
+        }
+        if total == length {
+            S_OK
+        } else {
+            S_FALSE
+        }
+    }
+}
+
 #[allow(non_snake_case)]
 impl ISequentialStream_Impl for Stream_Impl {
     fn Read(&self, bytes: *mut c_void, length: u32, count: *mut u32) -> HRESULT {
-        unsafe {
-            if !count.is_null() {
-                *count = 0;
-            }
-            if bytes.is_null() && length != 0 {
-                return STG_E_INVALIDPOINTER;
-            }
-            let mut cursor = self.position.lock().unwrap_or_else(|e| e.into_inner());
-            let mut total = 0;
-            let body = &self.body.0;
-            while total < length && *cursor < body.length {
-                let request = (length - total).min(65536) as i32;
-                let Some(read) = body.read else {
-                    return STG_E_READFAULT;
-                };
-                let n = read(body.ctx, *cursor, bytes.byte_add(total as usize), request);
-                if n <= 0 || n > request || i64::from(n) > body.length - *cursor {
-                    return STG_E_READFAULT;
-                }
-                total += n as u32;
-                *cursor += i64::from(n);
-            }
-            if !count.is_null() {
-                *count = total;
-            }
-            if total == length {
-                S_OK
-            } else {
-                S_FALSE
-            }
-        }
+        // SAFETY: Only the generated ISequentialStream vtable exposes this private type.
+        unsafe { self.read_body(bytes, length, count) }
     }
 
     fn Write(&self, _: *const c_void, _: u32, _: *mut u32) -> HRESULT {
@@ -88,20 +102,18 @@ impl IStream_Impl for Stream_Impl {
             .checked_add(delta)
             .filter(|x| *x >= 0)
             .ok_or(STG_E_INVALIDFUNCTION)?;
-        if !position.is_null() {
-            unsafe {
-                *position = *cursor as u64;
-            }
+        if let Some(output) = NonNull::new(position) {
+            // SAFETY: IStream::Seek requires a writable slot when provided.
+            unsafe { output.write(*cursor as u64) };
         }
         Ok(())
     }
 
     fn Stat(&self, info: *mut STATSTG, _: &STATFLAG) -> Result<()> {
-        if info.is_null() {
-            return Err(STG_E_INVALIDPOINTER.into());
-        }
+        let output = NonNull::new(info).ok_or(STG_E_INVALIDPOINTER)?;
+        // SAFETY: IStream::Stat requires a writable STATSTG output slot.
         unsafe {
-            info.write(STATSTG {
+            output.write(STATSTG {
                 r#type: STGTY_STREAM.0 as u32,
                 cbSize: self.body.0.length as u64,
                 grfMode: STGM_READ,
@@ -156,6 +168,40 @@ mod tests {
     }
     unsafe extern "C" fn close(ctx: *mut c_void) {
         *ctx.cast::<i32>() += 1;
+    }
+
+    #[test]
+    fn short_response_never_requests_past_the_end_and_reports_partial_failure() {
+        unsafe extern "C" fn read_once(_: *mut c_void, offset: i64, p: *mut c_void, n: i32) -> i32 {
+            if offset != 0 || n != 2 {
+                return -1;
+            }
+            *p.cast::<u8>() = 42;
+            1
+        }
+        let s = open(Body(sp_asset_stream {
+            ctx: null_mut(),
+            length: 2,
+            read: Some(read_once),
+            close: None,
+            cancel: None,
+        }));
+        let mut bytes = [0u8; 8];
+        let mut count = 99;
+        unsafe {
+            assert_eq!(
+                s.Read(bytes.as_mut_ptr().cast(), 8, Some(&mut count)),
+                STG_E_READFAULT
+            );
+            assert_eq!(count, 1);
+            assert_eq!(bytes[0], 42);
+            let mut cursor = 0;
+            s.Seek(0, STREAM_SEEK_CUR, Some(&mut cursor)).unwrap();
+            assert_eq!(cursor, 1);
+            let mut info = STATSTG::default();
+            s.Stat(&mut info, STATFLAG_NONAME).unwrap();
+            assert_eq!(info.cbSize, 2);
+        }
     }
 
     #[test]
