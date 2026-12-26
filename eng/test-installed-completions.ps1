@@ -1,0 +1,87 @@
+#Requires -Version 7.3
+param([Parameter(Mandatory)] [string] $Cli)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$cliPath = (Resolve-Path -LiteralPath $Cli).Path
+$root = (Resolve-Path "$PSScriptRoot/..").Path
+$work = "$root/artifacts/installed-completions-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $work | Out-Null
+$env:PATH = "$(Split-Path $cliPath -Parent)$([IO.Path]::PathSeparator)$env:PATH"
+$env:SHARPITE_COMPLETION_TEST_DIR = $work
+foreach ($shell in 'powershell', 'bash', 'zsh', 'fish', 'elvish') {
+    (& $cliPath completions $shell) | Set-Content -LiteralPath "$work/$shell.completion" -Encoding utf8
+}
+Invoke-Expression (Get-Content -LiteralPath "$work/powershell.completion" -Raw)
+function Candidates([string] $line) {
+    @([System.Management.Automation.CommandCompletion]::CompleteInput($line, $line.Length, $null).CompletionMatches.CompletionText)
+}
+if ('--runtime' -cnotin (Candidates 'sharpite bundle appimage --r') -or
+    '-d' -cnotin (Candidates 'sharpite bindings -d') -or
+    '--shell=powershell' -cnotin (Candidates 'sharpite completions --shell=po') -or
+    '--runtime' -cin (Candidates 'sharpite bundle appimage -- --r')) {
+    throw 'PowerShell native completion returned unexpected candidates.'
+}
+Write-Host 'PASS: installed PowerShell native completions'
+
+if ($IsLinux -or $IsMacOS) {
+    Set-Content "$work/bash-test.sh" @'
+set -eu
+source "$SHARPITE_COMPLETION_TEST_DIR/bash.completion"
+COMP_WORDS=(sharpite bundle appimage --r); COMP_CWORD=3; COMP_LINE='sharpite bundle appimage --r'; COMP_POINT=${#COMP_LINE}
+_sharpite_complete
+[[ " ${COMPREPLY[*]} " == *' --runtime '* ]] || exit 1
+COMP_WORDS=(sharpite completions --shell = po); COMP_CWORD=4; COMP_LINE='sharpite completions --shell=po'; COMP_POINT=${#COMP_LINE}
+_sharpite_complete
+[[ " ${COMPREPLY[*]} " == *' powershell '* ]] || exit 2
+COMP_WORDS=(sharpite bundle appimage -- --r); COMP_CWORD=4; COMP_LINE='sharpite bundle appimage -- --r'; COMP_POINT=${#COMP_LINE}
+_sharpite_complete
+[[ ${#COMPREPLY[@]} -eq 0 ]] || exit 3
+echo 'PASS: installed Bash completions'
+'@
+    if (!(Get-Command bash -ErrorAction SilentlyContinue)) { throw 'Bash is required on Linux and macOS.' }
+    bash "$work/bash-test.sh"
+    $zsh = Get-Command zsh -ErrorAction SilentlyContinue
+    if ($IsMacOS -and !$zsh) { throw 'Zsh is required on macOS.' }
+    if ($zsh) {
+        Set-Content "$work/zsh-test.zsh" @'
+emulate -L zsh
+compdef() { :; }
+source "$SHARPITE_COMPLETION_TEST_DIR/zsh.completion"
+compadd() { shift; print -rl -- "$@"; }
+_files() { :; }
+words=(sharpite bundle appimage --r); CURRENT=4; PREFIX=--r
+output=$(_sharpite)
+[[ "${(f)output}" == *--runtime* ]] || exit 1
+words=(sharpite completions --shell=po); CURRENT=3; PREFIX=--shell=po
+output=$(_sharpite)
+[[ "$output" == *--shell=powershell* ]] || exit 2
+words=(sharpite bundle appimage -- --r); CURRENT=5; PREFIX=--r
+output=$(_sharpite)
+[[ -z "$output" ]] || exit 3
+print 'PASS: installed Zsh completions'
+'@
+        & $zsh.Source "$work/zsh-test.zsh"
+    }
+    $fish = Get-Command fish -ErrorAction SilentlyContinue
+    if ($fish) {
+        Set-Content "$work/fish-test.fish" @'
+source "$SHARPITE_COMPLETION_TEST_DIR/fish.completion"
+contains -- --runtime (complete -C 'sharpite bundle appimage --r'); or exit 1
+contains -- --shell=powershell (complete -C 'sharpite completions --shell=po'); or exit 2
+contains -- --runtime (complete -C 'sharpite bundle appimage -- --r'); and exit 3
+echo 'PASS: installed Fish completions'
+'@
+        & $fish.Source "$work/fish-test.fish"
+    }
+    $elvish = Get-Command elvish -ErrorAction SilentlyContinue
+    if ($elvish) {
+        $load = 'eval (slurp < $E:SHARPITE_COMPLETION_TEST_DIR/elvish.completion); '
+        $runtime = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite bundle appimage --r | each {|x| echo $x }')
+        $attached = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite completions --shell=po | each {|x| echo $x }')
+        $ended = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite bundle appimage -- --r | each {|x| echo $x }')
+        if ('--runtime' -cnotin $runtime -or '--shell=powershell' -cnotin $attached -or '--runtime' -cin $ended) {
+            throw 'Elvish completion returned unexpected candidates.'
+        }
+        Write-Host 'PASS: installed Elvish completions'
+    }
+}

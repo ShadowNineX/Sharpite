@@ -2,6 +2,10 @@
 
 A desktop plugin is a trusted .NET library that registers services with Sharpite's host. Use a project reference while developing it, or distribute it as a normal NuGet package. No runtime assembly scanning, download or script execution is involved in registering it. This keeps plugins compatible with regular builds and lets applications qualify their own Native AOT dependencies.
 
+## Start a plugin project
+
+Install the matching `Sharpite.Templates` package, then run `dotnet new sharpite-plugin -n MyPlugin`. The generated .NET library contains a plugin and a sample greeting contract. Change its example plugin ID to a stable, unique ID before publishing, then use `dotnet pack` to produce a NuGet package. Register the plugin in the consuming app with `UsePlugin(new Plugin())`. The sample contract is available to JavaScript only if that app separately calls `Expose<IPluginGreeting>()`. Keep remote-origin grants and window binding policies as narrow as the application needs, and grant desktop APIs separately. The plugin runs as trusted application code.
+
 ## Define a plugin
 
 Put the implementation and its public contract into a library referencing the matching Sharpite version. Give it a stable ID (lowercase ASCII letters, digits, dots, underscores or hyphens, starting with a letter).

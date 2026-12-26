@@ -301,6 +301,7 @@ if (Get-ChildItem -LiteralPath $env:NUGET_PACKAGES -Directory -Filter 'sharpite.
     throw 'System starters must not download Chromium.'
 }
 if ($SmokeSystem) {
+    pwsh -NoProfile -File "$root/eng/test-installed-completions.ps1" -Cli "$cli"
     pwsh -NoProfile -File "$root/eng/test-cli-upgrades.ps1" -Package "$packages/Sharpite.Cli.$Version.nupkg" -Artifacts "$test/cli-upgrades"
     $app = "$test/Examplehtml"
     Set-Content "$app/backend/Program.cs" @'
@@ -366,6 +367,7 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
     Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-build', '--', '--hostname', $rid)
     & "$root/eng/test-automation.ps1" -Project "$test/Examplevite"
     pwsh -NoProfile -File "$root/eng/test-installed-plugin.ps1" -Project "$app" -Version $Version
+    pwsh -NoProfile -File "$root/eng/test-plugin-template.ps1" -Project "$app" -Version $Version -Templates "$packages/Sharpite.Templates.$Version.nupkg"
     pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version

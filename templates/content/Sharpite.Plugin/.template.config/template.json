@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/template",
+  "author": "Sharpite",
+  "identity": "Sharpite.Templates.Plugin",
+  "name": "Sharpite desktop plugin",
+  "shortName": "sharpite-plugin",
+  "description": "Create a reusable trusted desktop plugin and an optional exposed service contract.",
+  "classifications": ["Desktop", "Library", "Sharpite"],
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "StarterProject",
+  "defaultName": "SharpitePlugin",
+  "preferNameDirectory": true,
+  "constraints": { "sdk": { "type": "sdk-version", "args": "[11.0.100,)" } },
+  "forms": {
+    "escapeKeywords": {
+      "identifier": "replace",
+      "pattern": "(^|\\.)(abstract|as|base|bool|break|byte|case|catch|char|checked|class|const|continue|decimal|default|delegate|do|double|else|enum|event|explicit|extern|false|finally|fixed|float|for|foreach|goto|if|implicit|int|interface|internal|is|lock|long|namespace|new|null|object|operator|out|override|params|private|protected|public|readonly|ref|return|sbyte|sealed|short|sizeof|stackalloc|static|string|struct|switch|this|throw|true|try|typeof|uint|ulong|unchecked|unsafe|ushort|using|virtual|void|volatile|while)(?=\\.|$)",
+      "replacement": "$1@$2"
+    },
+    "projectNamespace": { "identifier": "chain", "steps": ["safe_namespace", "escapeKeywords"] }
+  },
+  "symbols": {
+    "pluginNamespace": {
+      "type": "derived", "valueSource": "name", "valueTransform": "projectNamespace",
+      "replaces": "StarterNamespace"
+    }
+  }
+}

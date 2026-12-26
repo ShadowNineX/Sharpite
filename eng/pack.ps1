@@ -103,8 +103,10 @@ try {
                     }
                 }
                 $starters = @($zip.Entries.FullName -match '/StarterProject\.csproj$')
-                if ($starters.Count -ne 5) { throw "Unexpected starter projects in package: $starters" }
-                foreach ($name in 'html', 'vite', 'razor', 'razor-interop', 'android') {
+                if ($starters.Count -ne 6 -or !$zip.GetEntry('content/Sharpite.Plugin/.template.config/template.json')) {
+                    throw "Unexpected starter projects in package: $starters"
+                }
+                foreach ($name in 'html', 'vite', 'razor', 'razor-interop', 'android', 'Sharpite.Plugin') {
                     if (!$zip.GetEntry("content/$name/StarterProject.csproj")) { throw "Missing $name starter." }
                 }
             }
