@@ -15,8 +15,9 @@ using Sharpite.Samples;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.overlay." + Guid.NewGuid().ToString("N"), "Input probe")
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
-    .MainWindow(w => w.Title(InputProbe.Base).Position(60, 60).Size(530, 420).AllowDesktop(DesktopAccess.Window))
-    .Window("overlay", w => w.OwnedBy("main").Title(InputProbe.Overlay).Position(185, 185)
+    .MainWindow(w => w.Title(InputProbe.Base).Position(60, 60).Size(530, 420)
+        .AlwaysOnTop(OperatingSystem.IsWindows()).AllowDesktop(DesktopAccess.Window))
+    .Window("overlay", w => w.OwnedBy("main").Title(InputProbe.Overlay).Position(185, 185).AlwaysOnTop(OperatingSystem.IsWindows())
         .Size(240, 150).Borderless().Navigate("/?overlay").AllowWindowInputChanges())
     .CaptureFrontendErrors().Build();
 Environment.ExitCode = 1;
@@ -46,9 +47,16 @@ public static class InputProbe
     {
         if (!OperatingSystem.IsWindows()) return true;
         var overlay = FindWindowW("SharpiteWindow", Overlay);
-        var target = through ? FindWindowW("SharpiteWindow", Base) : overlay;
-        if (overlay == 0 || target == 0 || !GetWindowRect(overlay, out var r)) return false;
-        return GetAncestor(WindowFromPoint(new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2)), 2) == target;
+        var owner = FindWindowW("SharpiteWindow", Base);
+        if (overlay == 0 || owner == 0 || !GetWindowRect(overlay, out var r) || !GetWindowRect(owner, out var b))
+            return false;
+        // Use the actual intersection after DPI scaling and window-manager placement.
+        int left = Math.Max(r.Left, b.Left), right = Math.Min(r.Right, b.Right);
+        int top = Math.Max(r.Top, b.Top), bottom = Math.Min(r.Bottom, b.Bottom);
+        if (left >= right || top >= bottom) return false;
+        var point = new Point((left + right) / 2, (top + bottom) / 2);
+        var hit = GetAncestor(WindowFromPoint(point), 2);
+        return hit == (through ? owner : overlay);
     }
     /// <summary>Reports a test result.</summary>
     /// <param name="failure">Diagnostic on failure.</param>
@@ -71,22 +79,22 @@ Set-Content "$probe/frontend/index.html" @'
 <script type="module">
 import { desktop, matches, finish } from './sharpite/bindings.js';
 const win = desktop.window;
-async function reach(through) {
+async function reach(through, phase) {
   for (let attempt = 0; attempt < 80; attempt++) {
     if (await matches(through)) return;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  throw Error('Wrong native pointer target, pass-through=' + through);
+  throw Error('Wrong native pointer target during ' + phase + ', pass-through=' + through);
 }
 try {
   if (location.search === '?overlay') {
-    await reach(false);
+    await reach(false, 'initial display');
     await win.setFocusable(false);
     await win.setIgnoreCursorEvents(true);
-    await reach(true);
+    await reach(true, 'click through');
     await win.setIgnoreCursorEvents(false);
     await win.setFocusable(true);
-    await reach(false);
+    await reach(false, 'restoration');
   } else {
     for (const call of [win.setFocusable, win.setIgnoreCursorEvents]) {
       const result = await call(false).then(() => 'allowed', error => error.message);
