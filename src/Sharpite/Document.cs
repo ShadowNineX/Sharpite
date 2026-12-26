@@ -151,6 +151,15 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             send(JsonSerializer.Serialize(message with { DocumentId = Id }, BridgeJson.Default.Envelope));
     }
 
+    internal void RejectIsolated(Envelope message)
+    {
+        if (ended) return;
+        if (message.Kind is "invoke" or "stream")
+            Send(new("reply", message.Name, message.Id, Error: "forbidden"));
+        else if (message.Kind is "result" or "failure" && requests.TryGetValue(message.Id, out var pending) && pending.Name == message.Name)
+            pending.Reply.TrySetException(new UnauthorizedAccessException("Frontend response denied."));
+    }
+
     internal void Receive(Envelope message)
     {
         if (ended || message.Name is null) return;

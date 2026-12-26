@@ -32,6 +32,7 @@ public sealed partial class Window
     private readonly IComponentAssets? componentAssets;
     private readonly string secret = BridgeScript.CreateSecret();
     private volatile Document? document;
+    private IsolationSession? isolation;
     private Uri? location;
     private readonly ComponentChannel razor;
     private readonly bool hasBinaryAssetOrigin;
@@ -43,7 +44,7 @@ public sealed partial class Window
     internal int Id { get; }
     internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
-    internal string BindingOrigin => location?.GetLeftPart(UriPartial.Authority) ?? "";
+    internal string BindingOrigin => location is null ? "" : WebOrigin.Key(location);
     /// <summary>Gets the configured window name.</summary>
     public string Name => Options.Name;
     /// <summary>Gets the app root service provider. Scoped services should be resolved from an explicit scope.</summary>
@@ -149,6 +150,11 @@ public sealed partial class Window
         var oldDocument = document;
         var oldHost = razor.Host;
         document = null;
+        if (isolation is { } current)
+        {
+            isolation = null;
+            app.Retire(current.EndAsync());
+        }
         razor.Host = null;
         contextMenu = null;
         if (oldDocument is not null)
@@ -191,11 +197,24 @@ public sealed partial class Window
                     else Native.sp_send(Id, data);
                 }, owner: this, useBinaryAssets: hasBinaryAssetOrigin, useBinaryUploads: UseBinaryUploads,
                 allowAppBindings: !Options.IsUpdateWindow);
+            if (Options.IpcWorker is { } worker)
+            {
+                var active = document;
+                isolation = new(worker, Name, BindingOrigin, app.DispatchAsync, Deliver, active.RejectIsolated,
+                    () => app.Report(new("isolation", "The IPC isolation worker failed. Further messages are denied.", Name)));
+            }
             if (IsLocalDesktopPage) document.UpdateBorderlessControls(IsBorderless);
             return;
         }
         if (document is null || document.Id != message.DocumentId) return;
         if (Diagnostics.Enabled) Console.WriteLine($"Sharpite {Name} received {message.Kind} ({text.Length} chars)");
+        if (isolation is not null) isolation.Receive(uri, message, text.Length);
+        else Deliver(uri, message);
+    }
+
+    private void Deliver(Uri uri, Envelope message)
+    {
+        if (document is null || document.Id != message.DocumentId) return;
         if (message.Kind == "window" && IsLocalDesktopPage && IsBorderless)
         {
             switch (message.Name)

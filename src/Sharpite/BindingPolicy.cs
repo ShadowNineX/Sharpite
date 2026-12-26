@@ -29,15 +29,16 @@ public sealed partial class WindowOptions
 
 internal static class BindingPolicyEvaluator
 {
+    internal static string Platform => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" :
+        OperatingSystem.IsLinux() ? "linux" : "other";
+
     internal static bool Allows(Func<BindingPolicyContext, bool>? policy, string window, string origin,
         string name, string operation, JsonElement? data, string? omitted = null)
     {
         if (policy is null) return true;
         try
         {
-            var platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" :
-                OperatingSystem.IsLinux() ? "linux" : "other";
-            return policy(new(window, origin, platform, name, operation, data?.Clone(), omitted));
+            return policy(new(window, origin, Platform, name, operation, data?.Clone(), omitted));
         }
         catch { return false; }
     }
