@@ -35,11 +35,13 @@ publish=$(CDPATH= cd -- "$1" && pwd)
 free_kb=$(df -Pk "$root" | awk 'NR == 2 { print $4 }')
 [ "$free_kb" -ge 8388608 ] || { echo 'At least 8 GiB of workspace disk space is required.' >&2; exit 1; }
 name=sharpite-ci-probe
-timeout 300 snap wait system seed.loaded
+echo 'Waiting for snapd to finish seeding the disposable runner'
+timeout 300 sudo -n snap wait system seed.loaded
 if snap list "$name" >/dev/null 2>&1; then
   echo "Refusing to replace installed snap $name." >&2
   exit 1
 fi
+echo "Staging the $arch snap"
 project=$(pwsh -NoProfile -File "$root/eng/snapcraft/New-SnapcraftProject.ps1" \
   -Publish "$publish" -Executable Sharpite.Demo -Name "$name" -Version 0.0.1 \
   -Title 'Sharpite CI Probe' -Icon "$root/src/Sharpite.Build/sharpite.png")
