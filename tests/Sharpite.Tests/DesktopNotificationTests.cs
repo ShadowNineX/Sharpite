@@ -133,14 +133,15 @@ public sealed class DesktopNotificationTests
         Assert.Equal(NotificationOperation.Status, Assert.Single(host.Calls).Op);
         host.Result = null;
         var prompt = host.Center.RequestPermissionAsync();
-        var next = host.Center.ClearAsync();
+        var queued = Enumerable.Range(0, 32).Select(_ => host.Center.ClearAsync()).ToArray();
         Assert.Equal(NotificationOperation.Authorize, host.Calls[^1].Op);
         await lifetime.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => prompt);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => next);
+        foreach (var request in queued)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
         host.Center.Shutdown();
-        Assert.Equal(NotificationOperation.Shutdown, host.Calls[^1].Op);
-        Assert.Equal(3, host.Calls.Count);
+        Assert.Equal([NotificationOperation.Status, NotificationOperation.Authorize, NotificationOperation.Shutdown],
+            host.Calls.Select(call => call.Op));
     }
 
     /// <summary>A pending timer can be cancelled without delivering. macOS sends the delay to the OS.</summary>

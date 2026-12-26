@@ -117,6 +117,9 @@ public sealed class DesktopNotifications
         await gate.WaitAsync(stopped).ConfigureAwait(false);
         try
         {
+            // A preceding request can release the semaphore before the
+            // cancellation callback for this waiter gets to run.
+            stopped.ThrowIfCancellationRequested();
             if (due is not null)
             {
                 if (timers.GetValueOrDefault(id!) != due) return Unavailable;
@@ -204,6 +207,7 @@ public sealed class DesktopNotifications
         {
             await dispatch(() =>
             {
+                stopped.ThrowIfCancellationRequested();
                 if (submit(op, ticket, payload)) initialized = true;
                 else completion.TrySetResult(Unavailable);
             }).ConfigureAwait(false);
@@ -233,6 +237,7 @@ public sealed class DesktopNotifications
             await gate.WaitAsync(stopped).ConfigureAwait(false);
             try
             {
+                stopped.ThrowIfCancellationRequested();
                 if (!active.TryGetValue(id, out var sent) || sent.Ticket != ticket) return;
                 if (action.Length == 0)
                 {
