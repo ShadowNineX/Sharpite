@@ -23,7 +23,7 @@ using var app = SharpiteApp.CreateBuilder(args)
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
 {
-    if (error is null) { Console.WriteLine("PASS: focus eligibility, pointer pass-through, restoration and scoped denial"); Environment.ExitCode = 0; }
+    if (error is null) { Console.WriteLine("PASS: focus eligibility, pointer settings, restoration and scoped denial"); Environment.ExitCode = 0; }
     else Console.Error.WriteLine(error);
     app.Quit();
 });
@@ -56,6 +56,9 @@ public static class InputProbe
         int style = GetWindowLongW(overlay, -20);
         if ((style & flags) != (through ? flags : 0) || GetWindow(overlay, 4) != owner)
             return Check(false, $"Unexpected overlay style 0x{style:X8} or owner, through={through}");
+        if (through && (!GetLayeredWindowAttributes(overlay, out _, out byte alpha, out uint attributes) ||
+            alpha != 255 || attributes != 2)) return Check(false, "Expected opaque LWA_ALPHA on the pass-through window");
+        if (!IsWindowVisible(owner) || !IsWindowVisible(overlay)) return Check(false, "Waiting for both native windows");
         // An interactive station may have a disconnected or locked desktop.
         // Never switch desktops. Verify HWND ownership and styles in every case.
         var desktop = GetThreadDesktop(GetCurrentThreadId());
@@ -67,7 +70,7 @@ public static class InputProbe
         if (left >= right || top >= bottom) return Check(false, $"Empty intersection {left},{top}..{right},{bottom}");
         // The taskbar or a runner's status window can cover the center.
         // A hit on the wrong test window always fails this sample.
-        nint hit = 0;
+        nint hit = 0, obstruction = 0;
         foreach (var (x, y) in new[] { (2, 2), (1, 1), (3, 1), (1, 3), (3, 3) })
         {
             var point = new Point(left + (right - left) * x / 4, top + (bottom - top) * y / 4);
@@ -75,6 +78,7 @@ public static class InputProbe
             if (hit == overlay || hit == owner)
                 return Check(hit == (through ? owner : overlay),
                     $"Hit={hit}, overlay={overlay}, owner={owner}, point={point}, style=0x{style:X8}, through={through}");
+            obstruction = obstruction == 0 || obstruction == hit ? hit : -1;
         }
         var name = new System.Text.StringBuilder(128);
         GetClassNameW(hit, name, name.Capacity);
@@ -90,6 +94,22 @@ public static class InputProbe
             const uint flagsNoResizeOrActivate = 0x0001 | 0x0010 | 0x0200;
             SetWindowPos(owner, -1, x, y, 0, 0, flagsNoResizeOrActivate);
             SetWindowPos(overlay, -1, x + dx, y + dy, 0, 0, flagsNoResizeOrActivate);
+        }
+        else if (obstruction == hit && name.ToString() == "Windows.UI.Core.CoreWindow" &&
+            GetWindowRect(hit, out var cover) && cover.Left <= 0 && cover.Top <= 0 &&
+            cover.Right >= GetSystemMetrics(0) && cover.Bottom >= GetSystemMetrics(1))
+        {
+            // A locked runner can still report an interactive input desktop.
+            // Check the actual Z order below the full-screen OS surface. Never
+            // send input, dismiss the surface or report a successful hit test.
+            var current = hit;
+            bool aboveOwner = false;
+            for (int i = 0; i < 1024 && (current = GetWindow(current, 2)) != 0; i++)
+            {
+                if (current == overlay) aboveOwner = true;
+                if (current == owner)
+                    return Check(aboveOwner, $"Hit test unavailable under full-screen CoreWindow. Overlay above owner={aboveOwner}, style=0x{style:X8}");
+            }
         }
         return Check(false, $"Occluded by {hit} ({name}), desktop={GetDesktopWindow()}, overlay={overlay}, owner={owner}, through={through}");
     }
@@ -110,6 +130,8 @@ public static class InputProbe
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern nint FindWindowW(string cls, string name);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd, out uint key, out byte alpha, out uint flags);
     [DllImport("user32.dll")] private static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, int command);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point pt);

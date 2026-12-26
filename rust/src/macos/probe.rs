@@ -10,6 +10,7 @@ use std::{
     ffi::{c_char, c_void},
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
 };
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
 extern "C" {
@@ -59,6 +60,18 @@ unsafe fn pump(seconds: f64) {
 unsafe fn visible(window: *mut AnyObject) -> bool {
     let result: Bool = msg_send![window, isVisible];
     result.as_bool()
+}
+unsafe fn wait_for_animation(window: *mut AnyObject, expected: bool) {
+    // Keep serving AppKit until the completion handler has reported the change.
+    // Animation duration alone doesn't bound delivery on a loaded desktop.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while CHANGES.load(Ordering::Relaxed) == 0 || visible(window) != expected {
+        assert!(
+            Instant::now() < deadline,
+            "notch animation did not settle (visible = {expected})"
+        );
+        pump(0.01);
+    }
 }
 unsafe fn create(id: i32, width: i32, height: i32, borderless: i32) {
     assert_eq!(
@@ -124,14 +137,15 @@ pub(super) unsafe fn run() {
     assert_eq!(notch::sp_notch_show(701), 1);
     assert!(visible(owner.window));
     assert_eq!(notch::sp_notch_hide(701), 1);
+    CHANGES.store(0, Ordering::Relaxed);
     assert_eq!(notch::sp_notch_show(701), 1);
+    wait_for_animation(owner.window, true);
+    // A superseded hide completion must never close the panel after the show.
     pump(0.15);
     assert!(visible(owner.window));
     CHANGES.store(0, Ordering::Relaxed);
     assert_eq!(notch::sp_notch_hide(701), 1);
-    pump(0.15);
-    assert!(!visible(owner.window));
-    assert!(CHANGES.load(Ordering::Relaxed) >= 1);
+    wait_for_animation(owner.window, false);
     webview::sp_close(701);
     assert!(entry(701).is_none());
     assert_eq!(notch::sp_notch_show(701), 0);
