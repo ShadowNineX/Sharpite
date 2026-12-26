@@ -35,14 +35,14 @@ internal sealed record BindingError(string Type, string Code, string Message, Js
 
 public static partial class GeneratedBindings
 {
-    private static readonly Dictionary<(string Method, Type Exception), Func<JsException, BindingError>> Errors = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Method, Type Exception), Func<JsException, BindingError>> Errors = new();
 
     /// <summary>Registers a declared error for one generated method.</summary>
     /// <typeparam name="TException">The exact application error type.</typeparam>
     /// <param name="method">Wire name of the method.</param>
     /// <param name="name">Name of the generated JavaScript error class.</param>
     public static void Error<TException>(string method, string name) where TException : JsException =>
-        Errors.Add((method, typeof(TException)), error => new(name, error.Code, error.PublicMessage, JsonElement.Parse("null")));
+        Register(Errors, (method, typeof(TException)), error => new(name, error.Code, error.PublicMessage, JsonElement.Parse("null")));
 
     /// <summary>Registers a declared error with JSON metadata for its details.</summary>
     /// <typeparam name="TException">The exact application error type.</typeparam>
@@ -52,7 +52,7 @@ public static partial class GeneratedBindings
     /// <param name="details">Source-generated metadata for the payload.</param>
     public static void Error<TException, TDetails>(string method, string name, JsonTypeInfo<TDetails> details)
         where TException : JsException<TDetails> =>
-        Errors.Add((method, typeof(TException)), error => new(name, error.Code, error.PublicMessage,
+        Register(Errors, (method, typeof(TException)), error => new(name, error.Code, error.PublicMessage,
             JsonSerializer.SerializeToElement(((TException)error).Details, details)));
 
     internal static JsonElement? DeclaredError(string method, Exception exception)

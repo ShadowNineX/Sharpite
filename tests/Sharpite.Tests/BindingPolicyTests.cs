@@ -17,6 +17,24 @@ public sealed class BindingPolicyTests
         GeneratedBindings.Request<PolicyRequest, string>("policy.request", (JsonTypeInfo<PolicyRequest>)json.GetTypeInfo(typeof(PolicyRequest)), (JsonTypeInfo<string>)json.GetTypeInfo(typeof(string)));
     }
 
+    /// <summary>Generated modules can register in parallel while other pages resolve methods.</summary>
+    [Fact]
+    public void ConcurrentRegistrationPreservesExportsAndRejectsDuplicates()
+    {
+        var prefix = "parallel." + Guid.NewGuid().ToString("N") + ".";
+        var exposed = new HashSet<Type>();
+        static ValueTask<JsonElement> Invoke(IServiceProvider _, JsonElement args, CancellationToken token) =>
+            ValueTask.FromResult(args);
+        Parallel.For(0, 256, index =>
+        {
+            GeneratedBindings.Method(prefix + index, null, true, Invoke);
+            Assert.NotNull(GeneratedBindings.Find("policy.read", exposed));
+        });
+        for (int i = 0; i < 256; i++)
+            Assert.NotNull(GeneratedBindings.Find(prefix + i, exposed));
+        Assert.Throws<ArgumentException>(() => GeneratedBindings.Method(prefix + 1, null, true, Invoke));
+    }
+
     /// <summary>Denials apply to calls and later outgoing traffic.</summary>
     [Fact]
     public async Task DeniesCallsAndRechecksSubscribedEventsAndRequests()

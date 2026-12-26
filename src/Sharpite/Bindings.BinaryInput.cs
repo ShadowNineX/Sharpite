@@ -13,7 +13,7 @@ public static partial class GeneratedBindings
     /// <param name="invoke">Generated invocation and serialization delegate.</param>
     public static void Method(string name, Type? service, bool explicitExport, int binaryIndex,
         Func<IServiceProvider, JsonElement, string?, BinaryInput, CancellationToken, ValueTask<JsonElement>> invoke) =>
-        Methods.Add(name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary input."))
+        Register(Methods, name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary input."))
         {
             BinaryIndex = binaryIndex,
             InvokeInput = invoke
@@ -27,7 +27,7 @@ public static partial class GeneratedBindings
     /// <param name="invoke">Generated invocation delegate.</param>
     public static void Binary(string name, Type? service, bool explicitExport, int binaryIndex,
         Func<IServiceProvider, JsonElement, string?, BinaryInput, CancellationToken, ValueTask<BinaryResult>> invoke) =>
-        Methods.Add(name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary input."))
+        Register(Methods, name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary input."))
         {
             BinaryIndex = binaryIndex,
             InvokeBinary = invoke

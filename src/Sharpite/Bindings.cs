@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -49,9 +50,17 @@ internal sealed record Contract(string Name, JsonTypeInfo Payload, JsonTypeInfo?
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static partial class GeneratedBindings
 {
-    private static readonly Dictionary<string, Export> Methods = new(StringComparer.Ordinal);
-    private static readonly Dictionary<Type, Contract> Contracts = [];
-    private static readonly HashSet<string> EventNames = new(StringComparer.Ordinal);
+    // Independent assembly initializers can run concurrently, even after the host starts.
+    private static readonly ConcurrentDictionary<string, Export> Methods = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<Type, Contract> Contracts = new();
+    private static readonly ConcurrentDictionary<string, byte> EventNames = new(StringComparer.Ordinal);
+
+    private static void Register<TKey, TValue>(ConcurrentDictionary<TKey, TValue> registry, TKey key, TValue value)
+        where TKey : notnull
+    {
+        if (!registry.TryAdd(key, value))
+            throw new ArgumentException($"A binding for '{key}' has already been registered.");
+    }
 
     /// <summary>Registers a generated method invoker. This API is intended for generated code.</summary>
     /// <param name="name">Wire name of the method.</param>
@@ -60,7 +69,7 @@ public static partial class GeneratedBindings
     /// <param name="invoke">Generated invocation and serialization delegate.</param>
     public static void Method(string name, Type? service, bool explicitExport,
         Func<IServiceProvider, JsonElement, CancellationToken, ValueTask<JsonElement>> invoke) =>
-        Methods.Add(name, new(service, explicitExport, invoke));
+        Register(Methods, name, new(service, explicitExport, invoke));
 
     /// <summary>Registers a generated invoker that distinguishes skipped JavaScript arguments from explicit nulls.</summary>
     /// <param name="name">Wire name of the method.</param>
@@ -69,7 +78,7 @@ public static partial class GeneratedBindings
     /// <param name="invoke">Receives the services, argument array, optional omission mask and cancellation token.</param>
     public static void Method(string name, Type? service, bool explicitExport,
         Func<IServiceProvider, JsonElement, string?, CancellationToken, ValueTask<JsonElement>> invoke) =>
-        Methods.Add(name, new(service, explicitExport, (services, args, ct) => invoke(services, args, null, ct))
+        Register(Methods, name, new(service, explicitExport, (services, args, ct) => invoke(services, args, null, ct))
         {
             InvokeOptional = invoke
         });
@@ -94,7 +103,7 @@ public static partial class GeneratedBindings
     /// <param name="invoke">Creates the binary result from the calling document's services and arguments.</param>
     public static void Binary(string name, Type? service, bool explicitExport,
         Func<IServiceProvider, JsonElement, string?, CancellationToken, ValueTask<BinaryResult>> invoke) =>
-        Methods.Add(name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary response."))
+        Register(Methods, name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a binary response."))
         {
             InvokeBinary = (services, args, omitted, _, token) => invoke(services, args, omitted, token)
         });
@@ -114,7 +123,7 @@ public static partial class GeneratedBindings
         Func<IServiceProvider, JsonElement, string?, BinaryInput, CancellationToken, ValueTask<IAsyncEnumerable<T>>> invoke,
         Func<T, BindingValue> encode)
     {
-        Methods.Add(name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a stream."))
+        Register(Methods, name, new(service, explicitExport, static (_, _, _) => throw new InvalidOperationException("Expected a stream."))
         {
             InvokeStream = Enumerate,
             BinaryIndex = binaryIndex
@@ -138,8 +147,8 @@ public static partial class GeneratedBindings
     /// <param name="payload">JSON metadata for the payload.</param>
     public static void Event<T>(string name, JsonTypeInfo<T> payload)
     {
-        Contracts.Add(typeof(T), new(name, payload, null));
-        EventNames.Add(name);
+        Register(Contracts, typeof(T), new(name, payload, null));
+        EventNames.TryAdd(name, 0);
     }
 
     /// <summary>Registers a generated frontend request contract.</summary>
@@ -149,9 +158,9 @@ public static partial class GeneratedBindings
     /// <param name="payload">JSON metadata for the request.</param>
     /// <param name="result">JSON metadata for the response.</param>
     public static void Request<T, TResult>(string name, JsonTypeInfo<T> payload, JsonTypeInfo<TResult> result)
-        => Contracts.Add(typeof(T), new(name, payload, result));
+        => Register(Contracts, typeof(T), new(name, payload, result));
 
-    internal static bool IsEvent(string name) => EventNames.Contains(name);
+    internal static bool IsEvent(string name) => EventNames.ContainsKey(name);
     internal static bool HasEvent(Type type) => Contracts.TryGetValue(type, out var item) && item.Result is null;
     internal static Contract Get(Type type) => Contracts.TryGetValue(type, out var item) ? item
         : throw new InvalidOperationException($"No generated contract for {type.Name}. Rebuild the app with Sharpite targets.");
