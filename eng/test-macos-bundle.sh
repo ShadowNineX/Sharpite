@@ -57,6 +57,7 @@ fi
 
 iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$work/decoded.iconset"
 test -s "$work/decoded.iconset/icon_512x512@2x.png"
+sh eng/macos/test-sign.sh "$app"
 mount="$work/mounted"
 mkdir "$mount"
 mounted=0
@@ -110,6 +111,8 @@ dmg="$work/Sharpite Demo.dmg"
 "$@" bundle app --input "$input" --manifest "$work/update.json" --output "$update"
 "$@" bundle dmg --input "$update" --output "$dmg" --volume-name 'Sharpite Demo update'
 hdiutil verify "$dmg" -quiet
+SHARPITE_SIGN_IDENTITY=- sh eng/macos/sign.sh dmg "$dmg" "$work/Signed.dmg"
+hdiutil verify "$work/Signed.dmg" -quiet
 hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount" -quiet
 mounted=1
 test "$(readlink "$mount/Applications")" = /Applications

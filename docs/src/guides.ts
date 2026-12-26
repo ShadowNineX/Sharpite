@@ -36,6 +36,7 @@ const groups = {
     implementation: 'Platform support',
     publishing: 'Publish an app',
     'macos-universal': 'Universal macOS apps',
+    'macos-signing': 'Sign macOS packages',
     flatpak: 'Flatpak',
     snapcraft: 'Snapcraft'
   }
