@@ -206,6 +206,8 @@ C# uses the same layout through `new ClipboardImage(width, height, rgba)`, where
 
 ### Notification feedback
 
+For buttons, replies, scheduling and removal, use the [host notification API](../reference/notifications.md). The existing title and message calls below remain available with their original grants.
+
 On Windows, set `AssemblyTitle` and [the app icon](../getting-started/development.md#app-icon) in your project file. Keep the SDK apphost enabled. Launch through `dotnet run` or `sharpite dev` so the shell sees your app's identity. Running `dotnet MyApp.dll` directly can show **.NET Host** as the sender. Without a tray, Sharpite creates a temporary notification icon.
 
 `NotifyAsync` returns `NotificationResult.Submitted` when the host hands the request to the desktop, or `Unavailable` if it cannot submit it. `desktop.notifications.show()` rejects when submission is unavailable. `desktop.notifications.send(title, message)` resolves to `submitted`, `bannerMayBeHidden` or `unavailable`. On Windows, `BannerMayBeHidden` means the shell accepted the request while [reporting a state that can suppress banners](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state), such as a full-screen application. Check Notification Center with **Win + N**. Only the OS decides whether to display a banner.

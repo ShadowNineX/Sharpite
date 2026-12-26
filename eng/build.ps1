@@ -53,6 +53,7 @@ try {
             timeout -k 5s 60s ./artifacts/title-bar-x11
             sh eng/test-linux-x11-hotkeys.sh
             sh eng/test-linux-portal-hotkeys.sh
+            sh eng/test-linux-notifications.sh
         }
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         bun run --cwd $razorInterop check

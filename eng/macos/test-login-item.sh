@@ -1,5 +1,5 @@
 #!/bin/sh
-# Read-only SMAppService probe. No login item is registered or removed.
+# Read-only service probes. Never register a login item or request permission.
 set -eu
 if [ "$(uname -s)" != Darwin ]; then echo 'This probe requires macOS.' >&2; exit 1; fi
 if [ "$#" -lt 3 ]; then echo 'Usage: test-login-item.sh PACKAGE_FEED VERSION CLI [CLI_ARGS...]' >&2; exit 2; fi
@@ -25,7 +25,24 @@ var status = MacLoginItem.GetStatus();
 Console.WriteLine($"LOGIN ITEM STATUS: {status}");
 if (status == MacLoginItemStatus.Unavailable || !Enum.IsDefined(status)) return 1;
 Console.WriteLine("PASS: read-only main app login item status");
-return 0;
+using var app = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.loginprobe", "Login Probe").Build();
+int result = 1;
+app.WindowReady += async window =>
+{
+    try
+    {
+        var permission = await app.Notifications.GetPermissionAsync();
+        if (permission is DesktopNotificationStatus.Allowed or DesktopNotificationStatus.Denied or DesktopNotificationStatus.Undetermined)
+        {
+            Console.WriteLine($"PASS: read-only notification permission {permission}");
+            result = 0;
+        }
+    }
+    catch (Exception ex) { Console.Error.WriteLine(ex.Message); }
+    finally { app.Quit(); }
+};
+app.Run();
+return result;
 EOF
 printf '%s\n' '<!doctype html><title>Login item status probe</title>' > "$work/app/frontend/index.html"
 cat > "$work/manifest.json" <<'EOF'
@@ -60,4 +77,5 @@ kill "$watchdog" 2>/dev/null || :; wait "$watchdog" 2>/dev/null || :
 cat "$work/stdout" "$work/stderr"
 test "$status" -eq 0 || { echo 'Login status probe failed or timed out.' >&2; exit 1; }
 grep -Fx 'PASS: read-only main app login item status' "$work/stdout" >/dev/null || { echo 'Status probe marker missing.' >&2; exit 1; }
+grep -F 'PASS: read-only notification permission ' "$work/stdout" >/dev/null || { echo 'Notification status marker missing.' >&2; exit 1; }
 echo "PASS: signed macOS login item status probe ($work)"

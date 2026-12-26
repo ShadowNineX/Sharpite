@@ -34,6 +34,7 @@ const groups = {
     'window-state': 'Window state policies',
     'owned-windows': 'Owned windows',
     'window-input': 'Window input and focus',
+    notifications: 'Interactive notifications',
     'macos-binary': 'Binary transfers on macOS',
     'macos-login': 'macOS login items',
     'persisted-scopes': 'Saved file permissions',

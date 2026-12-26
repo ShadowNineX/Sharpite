@@ -1,5 +1,6 @@
 mod abi;
 mod file;
+mod notifications;
 
 #[cfg(windows)]
 mod win32;

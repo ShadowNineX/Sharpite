@@ -62,6 +62,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         if (webView2SingleSignOn && (!Native.Windows || Backend != WebViewBackend.System))
             throw new InvalidOperationException("Windows account single sign-on requires the Windows system webview backend.");
         Info = GetInfo(builder);
+        Notifications = new(Info, DispatchAsync, Native.RequestNotification, Report, stopped.Token);
         Updater = CreateDesktopUpdater(builder.UpdateFeed);
         AssetHandler = builder.BuildAssetHandler();
         resourceSchemes = new(builder.ResourceSchemes, StringComparer.Ordinal);
@@ -229,6 +230,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 ClearShortcuts();
                 Native.sp_quit();
             }
+            Notifications.Shutdown();
             if (running && Native.Windows) WindowsHost.Shutdown();
             running = false;
             CancelAssetRequests();

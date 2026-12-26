@@ -39,9 +39,26 @@ Check.Smoke = smoke;
 Check.WarmPath = Path.Combine(Path.GetDirectoryName(args[1])!, "Warm open #2.spdoc");
 File.WriteAllText(Check.WarmPath, "Fixture document");
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-app.WindowReady += w => {
+app.WindowReady += async w => {
     if (!smoke.Begin("the secondary launch to forward arguments, send a deep link and exit")) return;
     Check.Stage("primary window ready");
+    if (OperatingSystem.IsWindows())
+    {
+        try
+        {
+            // Read only. The temporary app does not provision an AUMID.
+            var center = app.Notifications;
+            var state = await center.GetPermissionAsync();
+            if (state is not (DesktopNotificationStatus.Allowed or DesktopNotificationStatus.Denied or DesktopNotificationStatus.Unavailable))
+                throw new InvalidOperationException($"Unexpected WinRT notification status: {state}");
+            if (await center.RegisterCategoryAsync("sample", new NotificationAction("view", "View")) != DesktopNotificationStatus.Accepted ||
+                await center.RegisterCategoryAsync("reject", new NotificationAction("delete", "Delete", IsDestructive: true)) != DesktopNotificationStatus.Unsupported ||
+                await center.UnregisterCategoryAsync("sample") != DesktopNotificationStatus.Accepted)
+                throw new InvalidOperationException("Unexpected notification category support.");
+            Console.WriteLine($"PASS: WinRT notification settings ({state}) and category checks without sending a toast");
+        }
+        catch (Exception ex) { smoke.Fail(ex.ToString()); return; }
+    }
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
     start.ArgumentList.Add(args[0]);
     start.ArgumentList.Add("file with spaces");
