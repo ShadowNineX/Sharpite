@@ -2,6 +2,18 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Installed packages at 3db5171
+
+The [Desktop workflow](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159) passed its six installed consumers. [The versioned consumer script](https://github.com/ShadowNineX/Sharpite/blob/3db5171/eng/test-packages.ps1) ran CLI upgrade and completion checks, Vite automation with a delayed handler, private and exposed plugin contracts, the plugin starter, localhost, server and two-window binding policies. These checks predate the JSON permission manifests and custom store codec. The separate universal-app job failed on debug artifacts at this revision.
+
+| Webview | x64 | ARM64 |
+| --- | --- | --- |
+| Windows WebView2 | [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572615) | [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572745) |
+| Ubuntu WebKitGTK | [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572632) | [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572722) |
+| macOS WKWebView | [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572635) | [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51871209159/job/160377572652) |
+
+The server checks use a loopback WebSocket client. Linux also runs the generated browser client in WebKitGTK. No external account or public endpoint is involved.
+
 ## System jobs
 
 | Target | Native runtime | Source tests | Assembled NuGet and npm packages |

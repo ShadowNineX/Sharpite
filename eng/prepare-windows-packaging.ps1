@@ -62,7 +62,9 @@ if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The verified NS
 $config = Join-Path $tools 'NuGet.Config'
 $escapedFeed = [Security.SecurityElement]::Escape($feed)
 [IO.File]::WriteAllText($config, "<configuration><packageSources><clear/><add key=`"verified`" value=`"$escapedFeed`"/></packageSources></configuration>")
-& $dotnet tool install wix --version 5.0.2 --tool-path $wix --configfile $config --arch x64 --no-http-cache
+# The selected SDK is already x64, including on the ARM64 runner. Specifying
+# --arch forces a separate apphost package lookup outside the pinned WiX feed.
+& $dotnet tool install wix --version 5.0.2 --tool-path $wix --configfile $config --no-http-cache
 if ($LASTEXITCODE -ne 0) { throw 'WiX tool installation failed.' }
 $wixExe = Join-Path $wix 'wix.exe'
 if (!(Test-Path -LiteralPath $wixExe -PathType Leaf)) { throw 'WiX tool executable is missing.' }
