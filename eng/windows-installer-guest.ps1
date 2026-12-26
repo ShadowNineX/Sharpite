@@ -1,10 +1,42 @@
+param([string] $CiInputDirectory, [string] $CiResultDirectory)
 $ErrorActionPreference = 'Stop'
-$inputDirectory = 'C:\SharpiteInstallerInput'
-$resultDirectory = 'C:\SharpiteInstallerResults'
-if ($env:USERNAME -ne 'WDAGUtilityAccount' -or
-    !(Test-Path -LiteralPath "$inputDirectory/cases.json" -PathType Leaf) -or
+if ($CiInputDirectory -or $CiResultDirectory) {
+    if (!$CiInputDirectory -or !$CiResultDirectory -or $env:GITHUB_ACTIONS -cne 'true' -or
+        $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:RUNNER_OS -cne 'Windows' -or $env:OS -cne 'Windows_NT' -or
+        $env:GITHUB_REPOSITORY -cne 'ShadowNineX/Sharpite' -or $env:GITHUB_EVENT_NAME -cnotin 'push', 'workflow_dispatch') {
+        throw 'CI installation requires a disposable GitHub-hosted Windows runner.'
+    }
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'CI installer probe requires elevation.' }
+    $inputDirectory = (Resolve-Path -LiteralPath $CiInputDirectory).Path
+    $resultDirectory = (Resolve-Path -LiteralPath $CiResultDirectory).Path
+    $artifacts = (Resolve-Path -LiteralPath "$PSScriptRoot/../artifacts").Path
+    $fixture = Split-Path -Parent $inputDirectory
+    if ((Split-Path -Parent $fixture) -cne $artifacts -or (Split-Path -Leaf $inputDirectory) -cne 'input' -or
+        $resultDirectory -cne (Join-Path $fixture 'results') -or
+        (Split-Path -Leaf $fixture) -cnotmatch '^windows-installer-(currentUser|perMachine)-[0-9a-f]{8}$') {
+        throw 'CI paths must identify a freshly generated installer fixture under artifacts.'
+    }
+    $fixtureScope = $Matches[1]
+    $fixtureNonce = (Split-Path -Leaf $fixture).Split('-')[-1]
+    foreach ($path in $artifacts, $fixture, $inputDirectory, $resultDirectory, (Join-Path $inputDirectory 'cases.json')) {
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'CI fixture paths cannot contain links or junctions.'
+        }
+    }
+    $environmentLabel = 'disposable GitHub-hosted runner'
+} else {
+    $inputDirectory = 'C:\SharpiteInstallerInput'
+    $resultDirectory = 'C:\SharpiteInstallerResults'
+    if ($env:USERNAME -ne 'WDAGUtilityAccount') {
+        throw 'Run this fixture through the disposable Windows Sandbox installer probe.'
+    }
+    $environmentLabel = 'Windows Sandbox'
+}
+if (!(Test-Path -LiteralPath "$inputDirectory/cases.json" -PathType Leaf) -or
     !(Test-Path -LiteralPath $resultDirectory -PathType Container)) {
-    throw 'Run this fixture through the disposable Windows Sandbox installer probe.'
+    throw 'Installer fixture input or result directory is missing.'
 }
 
 function Invoke-InstallerProcess([string] $File, [string] $Arguments, [string] $Description) {
@@ -42,37 +74,52 @@ function Install-Package($Case, [string] $Phase) {
     }
 }
 
-function Open-Command([string] $Path) {
-    $key = Get-Item -LiteralPath "$Path/shell/open/command" -ErrorAction SilentlyContinue
-    if ($key) { return $key.GetValue('') }
+function Open-Command([Microsoft.Win32.RegistryKey] $Root, [string] $Path) {
+    $key = $Root.OpenSubKey("$Path\shell\open\command")
+    if ($key) { try { return $key.GetValue('') } finally { $key.Dispose() } }
 }
 
-function Find-Association([string] $Classes, [string] $Extension, [string] $Expected) {
-    $item = Get-Item -LiteralPath "$Classes/.$Extension" -ErrorAction SilentlyContinue
+function Find-Association([Microsoft.Win32.RegistryKey] $Root, [string] $Classes, [string] $Extension, [string] $Expected) {
+    $item = $Root.OpenSubKey("$Classes\.$Extension")
     if (!$item) { return $null }
-    $openWith = Get-Item -LiteralPath "$Classes/.$Extension/OpenWithProgids" -ErrorAction SilentlyContinue
-    $progIds = @($item.GetValue(''))
-    if ($openWith) { $progIds += $openWith.GetValueNames() }
+    try { $progIds = @($item.GetValue('')) } finally { $item.Dispose() }
+    $openWith = $Root.OpenSubKey("$Classes\.$Extension\OpenWithProgids")
+    if ($openWith) { try { $progIds += $openWith.GetValueNames() } finally { $openWith.Dispose() } }
     foreach ($progId in $progIds) {
-        if (![string]::IsNullOrWhiteSpace($progId) -and (Open-Command "$Classes/$progId") -eq $Expected) { return $progId }
+        if (![string]::IsNullOrWhiteSpace($progId) -and (Open-Command $Root "$Classes\$progId") -eq $Expected) { return $progId }
     }
 }
 
-function Find-UninstallEntry([string] $Path, [string] $Name) {
-    Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue |
-        Get-ItemProperty | Where-Object DisplayName -eq $Name | Select-Object -First 1
+function Find-UninstallEntry([Microsoft.Win32.RegistryKey] $Root, [string] $Path, [string] $Name) {
+    $entries = $Root.OpenSubKey($Path)
+    if (!$entries) { return $null }
+    try {
+        foreach ($subkey in $entries.GetSubKeyNames()) {
+            $entry = $entries.OpenSubKey($subkey)
+            if (!$entry) { continue }
+            try {
+                if ($entry.GetValue('DisplayName') -eq $Name) {
+                    return [pscustomobject]@{ Publisher = $entry.GetValue('Publisher'); DisplayVersion = $entry.GetValue('DisplayVersion')
+                        InstallLocation = $entry.GetValue('InstallLocation') }
+                }
+            } finally { $entry.Dispose() }
+        }
+    } finally { $entries.Dispose() }
 }
 
 function Test-Installer($Case) {
-    $root = if ($Case.scope -eq 'perMachine') { 'HKLM:' } else { 'HKCU:' }
+    $hive = if ($Case.scope -eq 'perMachine') { [Microsoft.Win32.RegistryHive]::LocalMachine } else { [Microsoft.Win32.RegistryHive]::CurrentUser }
+    $view = if ($Case.architecture -eq 'x86') { [Microsoft.Win32.RegistryView]::Registry32 } else { [Microsoft.Win32.RegistryView]::Registry64 }
+    $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+    try {
     $programs = if ($Case.scope -eq 'perMachine') { [Environment]::GetFolderPath('CommonPrograms') }
         else { [Environment]::GetFolderPath('Programs') }
-    $classes = "$root/Software/Classes"
-    $uninstall = "$root/Software/Microsoft/Windows/CurrentVersion/Uninstall"
-    $protocol = "$classes/$($Case.schemes[0])"
+    $classes = 'Software\Classes'
+    $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+    $protocol = "$classes\$($Case.schemes[0])"
     $extension = $Case.fileAssociations[0].extensions[0]
     Install-Package $Case 'first'
-    $entry = Find-UninstallEntry $uninstall $Case.name
+    $entry = Find-UninstallEntry $root $uninstall $Case.name
     if ($entry.Publisher -ne $Case.publisher -or $entry.DisplayVersion -ne '1.0.0') {
         throw "$($Case.format) is missing the expected installed version or publisher."
     }
@@ -90,8 +137,14 @@ function Test-Installer($Case) {
         throw "$($Case.format) installed an invalid Start menu shortcut."
     }
     $appDirectory = Split-Path -Parent $target
+    if ($Case.scope -eq 'perMachine') {
+        $folder = if ($Case.architecture -eq 'x86') { [Environment]::GetFolderPath('ProgramFilesX86') }
+            else { [Environment]::GetFolderPath('ProgramFiles') }
+        if (!$folder) { $folder = [Environment]::GetFolderPath('ProgramFiles') }
+        if ($appDirectory -ine (Join-Path $folder $Case.id)) { throw "$($Case.format) installed to the wrong Program Files directory." }
+    }
     $command = '"' + $target + '" "%1"'
-    if ((Open-Command $protocol) -ne $command -or !(Find-Association $classes $extension $command)) {
+    if ((Open-Command $root $protocol) -ne $command -or !(Find-Association $root $classes $extension $command)) {
         throw "$($Case.format) did not register quoted deep link and file handlers."
     }
     if (!(Test-Path -LiteralPath "$appDirectory/only-first-version.txt")) {
@@ -101,7 +154,7 @@ function Test-Installer($Case) {
     $keep = Join-Path $appDirectory 'app-owned-data.txt'
     Set-Content -LiteralPath $keep -Value 'preserve across upgrade and uninstall'
     Install-Package $Case 'second'
-    $entry = Find-UninstallEntry $uninstall $Case.name
+    $entry = Find-UninstallEntry $root $uninstall $Case.name
     if ($entry.DisplayVersion -ne '1.1.0' -or !(Test-Path -LiteralPath "$appDirectory/only-second-version.txt") -or
         (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep)) {
         throw "$($Case.format) did not replace obsolete files and preserve app data at the installed location."
@@ -109,7 +162,9 @@ function Test-Installer($Case) {
     $launchFailure = $null
     try {
         $smoke = Invoke-InstallerProcess $target '--smoke --no-tray' "$($Case.format) installed Sharpite app"
-        if ($smoke -notmatch '(?m)^PASS: ') { throw "$($Case.format) installed app did not finish its WebView2 smoke." }
+        if ($smoke -notmatch '(?m)^PASS: native webview, generated C# call, broadcast and typed frontend request\r?$') {
+            throw "$($Case.format) installed app did not finish its WebView2 smoke."
+        }
     } catch { $launchFailure = $_ }
 
     if ($Case.format -eq 'msi') {
@@ -126,17 +181,43 @@ function Test-Installer($Case) {
         Start-Sleep -Milliseconds 250
     }
     if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $link.FullName) -or
-        (Find-UninstallEntry $uninstall $Case.name) -or (Open-Command $protocol) -or
-        (Find-Association $classes $extension $command) -or !(Test-Path -LiteralPath $keep)) {
+        (Find-UninstallEntry $root $uninstall $Case.name) -or (Open-Command $root $protocol) -or
+        (Find-Association $root $classes $extension $command) -or !(Test-Path -LiteralPath $keep)) {
         throw "$($Case.format) did not remove the package registration and files while preserving app data."
     }
     Add-Content -LiteralPath "$resultDirectory/probe.log" -Value "PASS: $($Case.format) install, registration, upgrade and removal."
     if ($launchFailure) { throw $launchFailure }
     Add-Content -LiteralPath "$resultDirectory/probe.log" -Value "PASS: $($Case.format) installed WebView2 first run."
+    } finally { $root.Dispose() }
 }
 
 try {
-    $cases = Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json
+    $cases = @(Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json)
+    if ($CiInputDirectory) {
+        if ($cases.Count -ne 2 -or @($cases.format | Sort-Object -Unique).Count -ne 2) { throw 'Expected the two generated installer cases.' }
+        foreach ($case in $cases) {
+            if ($case.format -cnotin 'msi', 'nsis' -or $case.scope -cne $fixtureScope -or
+                $case.architecture -cnotin 'x86', 'x64', 'arm64' -or
+                $case.id -cne "org.sharpite.installer.$($case.format).$fixtureNonce" -or
+                $case.name -cne "Sharpite $($case.format) installer $fixtureNonce" -or
+                $case.publisher -cne 'Sharpite Test Publisher' -or $case.executable -cne 'Sharpite.Demo.exe' -or
+                @($case.schemes).Count -ne 1 -or $case.schemes[0] -cne "sharpite-$($case.format)-$fixtureNonce" -or
+                @($case.fileAssociations).Count -ne 1 -or @($case.fileAssociations[0].extensions).Count -ne 1 -or
+                $case.fileAssociations[0].extensions[0] -cne "sp$($case.format[0])$fixtureNonce") {
+                throw 'Unexpected installer case in disposable CI fixture.'
+            }
+            $extension = if ($case.format -eq 'msi') { 'msi' } else { 'exe' }
+            if ($case.first -cne "$($case.format)-first.$extension" -or $case.second -cne "$($case.format)-second.$extension") {
+                throw 'Unexpected installer filenames in disposable CI fixture.'
+            }
+            foreach ($name in $case.first, $case.second) {
+                $file = Get-Item -LiteralPath (Join-Path $inputDirectory $name) -Force
+                if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw 'Installer files must be ordinary files within the generated fixture.'
+                }
+            }
+        }
+    }
     $failures = foreach ($case in $cases) {
         try { Test-Installer $case }
         catch {
@@ -145,7 +226,7 @@ try {
         }
     }
     $message = if ($failures) { 'FAIL: ' + ($failures -join ' | ') }
-        else { 'PASS: NSIS and MSI install, Start menu and file registration, upgrade, WebView2 startup, and uninstall in Windows Sandbox.' }
+        else { "PASS: NSIS and MSI install, Start menu and file registration, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
 } catch {
     $message = "FAIL: $_"
     $_ | Out-String | Add-Content -LiteralPath "$resultDirectory/probe.log"

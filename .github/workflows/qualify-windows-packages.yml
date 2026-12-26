@@ -1,0 +1,89 @@
+name: Qualify Windows installers
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-windows-packages.yml
+      - eng/*windows*.ps1
+      - native/windows/**
+      - native/include/**
+      - src/Sharpite.Cli/**
+      - src/Sharpite/**
+      - src/Sharpite.Build/**
+      - samples/Sharpite.Demo/**
+      - web/runtime/**
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    name: NSIS and MSI on win-${{ matrix.target }}
+    timeout-minutes: 35
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            host: x64
+            target: x86
+          - os: windows-2025
+            host: x64
+            target: x64
+          - os: windows-11-vs2026-arm
+            host: arm64
+            target: arm64
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.host }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Publish the demo with its own native adapter
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          dotnet restore samples/Sharpite.Demo -r "win-$env:TARGET" -p:SelfContained=true
+          ./native/windows/build.ps1 -Architecture $env:TARGET
+          dotnet publish samples/Sharpite.Demo -r "win-$env:TARGET" -c Release --self-contained true -o artifacts/demo-install
+      - name: Set up the x64 packaging toolchain
+        uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}\packaging-dotnet
+        with:
+          architecture: x64
+          dotnet-version: |
+            8.0.x
+            11.0.1xx
+      - name: Verify the pinned WiX and NSIS compilers
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/prepare-windows-packaging.ps1 -DotnetX64 "$env:RUNNER_TEMP\packaging-dotnet"
+      - name: Check both installer scopes on the disposable desktop
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          $failed = @()
+          foreach ($scope in 'currentUser', 'perMachine') {
+            try {
+              ./eng/test-windows-installers.ps1 -PublishedDirectory artifacts/demo-install -Scope $scope -WithCiGuest
+            } catch {
+              Write-Warning $_
+              $failed += $scope
+            }
+          }
+          if ($failed) { throw "Installer verification failed for $failed" }

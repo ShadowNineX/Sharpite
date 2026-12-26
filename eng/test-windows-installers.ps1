@@ -3,12 +3,28 @@
 param(
     [Parameter(Mandatory)] [string] $PublishedDirectory,
     [ValidateSet('currentUser', 'perMachine')] [string] $Scope = 'currentUser',
-    [switch] $WithSandbox
+    [switch] $WithSandbox,
+    [switch] $WithCiGuest
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw 'Windows installer verification requires Windows.' }
+if ($WithSandbox -and $WithCiGuest) { throw 'Choose either Windows Sandbox or the disposable CI runner.' }
+if ($WithCiGuest) {
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or
+        $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+        $env:GITHUB_REPOSITORY -cne 'ShadowNineX/Sharpite' -or $env:GITHUB_EVENT_NAME -cnotin 'push', 'workflow_dispatch') {
+        throw 'CI installation requires a disposable GitHub-hosted Windows runner.'
+    }
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'The disposable CI installer probe requires an elevated runner.'
+    }
+    if ([Environment]::Is64BitOperatingSystem -and ![Environment]::Is64BitProcess) {
+        throw 'Run the CI installer probe in native 64-bit PowerShell.'
+    }
+}
 foreach ($tool in 'makensis.exe', 'wix.exe') {
     if (!(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
         throw "Put $tool on PATH before running the installer probe."
@@ -26,12 +42,42 @@ function Confirm-MsiPackage([string] $File, [string] $Log, [string] $InstallScop
     if ($exitCode) { throw "WiX couldn't validate $File. See $Log." }
 }
 
+$root = (Resolve-Path "$PSScriptRoot/..").Path
 $published = (Resolve-Path -LiteralPath $PublishedDirectory).Path
+if ($WithCiGuest) {
+    $artifactsRoot = (Resolve-Path -LiteralPath "$root/artifacts").Path
+    if (!$published.StartsWith($artifactsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'CI must use a published app under the workspace artifacts directory.'
+    }
+    $directory = Get-Item -LiteralPath $published -Force
+    while ($directory.FullName -ine $root) {
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'CI publish paths cannot contain links or junctions.' }
+        $directory = $directory.Parent
+        if (!$directory) { throw 'CI publish path must be inside the workspace.' }
+    }
+    if (@(Get-ChildItem -LiteralPath $published -Force -Recurse | Where-Object {
+        $_.Attributes -band [IO.FileAttributes]::ReparsePoint
+    }).Count) { throw 'CI publish contents cannot contain links or junctions.' }
+}
 $executable = 'Sharpite.Demo.exe'
 if (!(Test-Path -LiteralPath (Join-Path $published $executable) -PathType Leaf)) {
-    throw 'Publish Sharpite.Demo for win-x64 or win-arm64 before running the installer probe.'
+    throw 'Publish Sharpite.Demo for win-x86, win-x64 or win-arm64 before running the installer probe.'
 }
-$root = (Resolve-Path "$PSScriptRoot/..").Path
+$architecture = $null
+if ($WithSandbox -or $WithCiGuest) {
+    $stream = [IO.File]::OpenRead((Join-Path $published $executable))
+    try {
+        $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
+        try {
+            $architecture = switch ($pe.PEHeaders.CoffHeader.Machine) {
+                ([Reflection.PortableExecutable.Machine]::I386) { 'x86' }
+                ([Reflection.PortableExecutable.Machine]::Amd64) { 'x64' }
+                ([Reflection.PortableExecutable.Machine]::Arm64) { 'arm64' }
+                default { throw 'Unsupported Windows apphost architecture.' }
+            }
+        } finally { $pe.Dispose() }
+    } finally { $stream.Dispose() }
+}
 $nonce = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $fixture = Join-Path $root "artifacts/windows-installer-$($Scope)-$nonce"
 $inputDirectory = Join-Path $fixture 'input'
@@ -55,6 +101,7 @@ $formats = foreach ($format in 'nsis', 'msi') {
         publisher = 'Sharpite Test Publisher'
         executable = $executable
         scope = $Scope
+        architecture = $architecture
         upgradeCode = [Guid]::NewGuid().ToString()
         schemes = @("sharpite-$format-$nonce")
         fileAssociations = @(@{
@@ -75,6 +122,7 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
     foreach ($case in $formats) {
         $manifest = $case.Clone()
         $manifest.Remove('format')
+        $manifest.Remove('architecture')
         $manifest.Remove('first')
         $manifest.Remove('second')
         $manifest.version = $phase.version
@@ -97,11 +145,19 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
     }
 }
 Write-Host "PASS: built and checked two NSIS and two MSI packages from the $Scope app publish at $fixture."
-if (!$WithSandbox) { return }
+if (!$WithSandbox -and !$WithCiGuest) { return }
 
-$wsb = (Get-Command wsb.exe -CommandType Application).Source
 ConvertTo-Json -InputObject @($formats) -Depth 7 |
     Set-Content -LiteralPath "$inputDirectory/cases.json" -Encoding utf8BOM
+if ($WithCiGuest) {
+    & "$PSScriptRoot/windows-installer-guest.ps1" -CiInputDirectory $inputDirectory -CiResultDirectory $resultDirectory
+    $report = Get-Content -LiteralPath "$resultDirectory/result.txt" -Raw
+    Write-Host $report
+    if ($report -notmatch '^PASS:') { throw "Disposable CI installer probe failed. Check $resultDirectory." }
+    return
+}
+
+$wsb = (Get-Command wsb.exe -CommandType Application).Source
 Copy-Item -LiteralPath "$PSScriptRoot/windows-installer-guest.ps1" -Destination $inputDirectory
 $inputXml = [Security.SecurityElement]::Escape($inputDirectory)
 $resultXml = [Security.SecurityElement]::Escape($resultDirectory)
