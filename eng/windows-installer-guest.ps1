@@ -79,6 +79,70 @@ function Open-Command([Microsoft.Win32.RegistryKey] $Root, [string] $Path) {
     if ($key) { try { return $key.GetValue('') } finally { $key.Dispose() } }
 }
 
+function Initialize-ShellProbe {
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SharpiteInstallerShellProbe {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShellExecuteInfo {
+        public int cbSize; public uint fMask; public IntPtr hwnd;
+        public string lpVerb; public string lpFile; public string lpParameters; public string lpDirectory;
+        public int nShow; public IntPtr hInstApp; public IntPtr lpIDList; public string lpClass;
+        public IntPtr hkeyClass; public uint dwHotKey; public IntPtr hIcon; public IntPtr hProcess;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ShellExecuteEx(ref ShellExecuteInfo info);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint timeout);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr handle, uint code);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    public static void Open(string target, string progId) {
+        var info = new ShellExecuteInfo { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), fMask = 0x140u | (progId == null ? 0u : 1u),
+            lpVerb = "open", lpFile = target, lpClass = progId, nShow = 1 };
+        if (!ShellExecuteEx(ref info)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        if (info.hProcess == IntPtr.Zero) throw new InvalidOperationException("Shell did not return a process handle.");
+        try {
+            if (WaitForSingleObject(info.hProcess, 60000) != 0) {
+                TerminateProcess(info.hProcess, 1);
+                WaitForSingleObject(info.hProcess, 5000);
+                throw new TimeoutException("Shell-launched application did not exit.");
+            }
+            uint code;
+            if (!GetExitCodeProcess(info.hProcess, out code) || code != 0) throw new InvalidOperationException("Shell-launched application failed.");
+        } finally { CloseHandle(info.hProcess); }
+    }
+}
+'@
+}
+
+function Test-ShellActivation($Case, [string] $AppDirectory, [string] $ProgId) {
+    $config = Join-Path $AppDirectory 'sharpite-installer-activation-probe.txt'
+    if (Test-Path -LiteralPath $config) { throw 'Activation fixture file already exists.' }
+    $result = Join-Path $resultDirectory 'activation.txt'
+    if (Test-Path -LiteralPath $result) { throw 'Activation result already exists.' }
+    @($Case.schemes[0], $Case.fileAssociations[0].extensions[0], $resultDirectory) |
+        Set-Content -LiteralPath $config -Encoding UTF8
+    try {
+        $uri = "$($Case.schemes[0])://open/verify?message=hello%20world"
+        [SharpiteInstallerShellProbe]::Open($uri, $null)
+        if (!(Test-Path -LiteralPath $result) -or @((Get-Content -LiteralPath $result)).Count -ne 1 -or
+            (Get-Content -LiteralPath $result -Raw).TrimEnd("`r", "`n") -cne $uri) {
+            throw "$($Case.format) protocol launch did not reach the application."
+        }
+        Move-Item -LiteralPath $result -Destination (Join-Path $resultDirectory "$($Case.format)-protocol.txt")
+        $document = Join-Path $resultDirectory "document with spaces.$($Case.fileAssociations[0].extensions[0])"
+        Set-Content -LiteralPath $document -Value 'installer activation fixture' -Encoding UTF8
+        [SharpiteInstallerShellProbe]::Open($document, $ProgId)
+        if (!(Test-Path -LiteralPath $result) -or @((Get-Content -LiteralPath $result)).Count -ne 1 -or
+            ![string]::Equals((Get-Content -LiteralPath $result -Raw).TrimEnd("`r", "`n"), $document, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "$($Case.format) document launch did not reach the application."
+        }
+        Move-Item -LiteralPath $result -Destination (Join-Path $resultDirectory "$($Case.format)-document.txt")
+        Add-Content -LiteralPath "$resultDirectory/probe.log" -Value "PASS: $($Case.format) shell protocol and explicit file association delivery."
+    } finally { Remove-Item -LiteralPath $config -ErrorAction SilentlyContinue }
+}
+
 function Find-Association([Microsoft.Win32.RegistryKey] $Root, [string] $Classes, [string] $Extension, [string] $Expected) {
     $item = $Root.OpenSubKey("$Classes\.$Extension")
     if (!$item) { return $null }
@@ -144,7 +208,8 @@ function Test-Installer($Case) {
         if ($appDirectory -ine (Join-Path $folder $Case.id)) { throw "$($Case.format) installed to the wrong Program Files directory." }
     }
     $command = '"' + $target + '" "%1"'
-    if ((Open-Command $root $protocol) -ne $command -or !(Find-Association $root $classes $extension $command)) {
+    $progId = Find-Association $root $classes $extension $command
+    if ((Open-Command $root $protocol) -ne $command -or !$progId) {
         throw "$($Case.format) did not register quoted deep link and file handlers."
     }
     if (!(Test-Path -LiteralPath "$appDirectory/only-first-version.txt")) {
@@ -165,6 +230,7 @@ function Test-Installer($Case) {
         if ($smoke -notmatch '(?m)^PASS: native webview, generated C# call, broadcast and typed frontend request\r?$') {
             throw "$($Case.format) installed app did not finish its WebView2 smoke."
         }
+        Test-ShellActivation $Case $appDirectory $progId
     } catch { $launchFailure = $_ }
 
     if ($Case.format -eq 'msi') {
@@ -192,6 +258,7 @@ function Test-Installer($Case) {
 }
 
 try {
+    Initialize-ShellProbe
     $cases = @(Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json)
     if ($CiInputDirectory) {
         if ($cases.Count -ne 2 -or @($cases.format | Sort-Object -Unique).Count -ne 2) { throw 'Expected the two generated installer cases.' }
@@ -226,7 +293,7 @@ try {
         }
     }
     $message = if ($failures) { 'FAIL: ' + ($failures -join ' | ') }
-        else { "PASS: NSIS and MSI install, Start menu and file registration, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
+        else { "PASS: NSIS and MSI install, Start menu, shell protocol and document delivery, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
 } catch {
     $message = "FAIL: $_"
     $_ | Out-String | Add-Content -LiteralPath "$resultDirectory/probe.log"

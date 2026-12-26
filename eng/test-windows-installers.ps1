@@ -153,7 +153,13 @@ if ($WithCiGuest) {
     & "$PSScriptRoot/windows-installer-guest.ps1" -CiInputDirectory $inputDirectory -CiResultDirectory $resultDirectory
     $report = Get-Content -LiteralPath "$resultDirectory/result.txt" -Raw
     Write-Host $report
-    if ($report -notmatch '^PASS:') { throw "Disposable CI installer probe failed. Check $resultDirectory." }
+    if ($report -notmatch '^PASS:') {
+        # Show MSI action failures without dumping the installer's environment or properties.
+        Get-ChildItem -LiteralPath $resultDirectory -Filter 'msi-*.log' -File | ForEach-Object {
+            Select-String -LiteralPath $_.FullName -Pattern '^Action ended .+ Return value 3\.' | Select-Object -First 5 -ExpandProperty Line
+        }
+        throw "Disposable CI installer probe failed. Check $resultDirectory."
+    }
     return
 }
 

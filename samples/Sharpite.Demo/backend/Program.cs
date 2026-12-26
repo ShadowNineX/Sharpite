@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Sharpite;
 using Sharpite.Samples;
 
+var installerProbe = InstallerActivationProbe.Read();
 var builder = SharpiteApp.CreateBuilder(args)
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .Identity("org.sharpite.demo", "Sharpite Demo")
@@ -15,6 +16,8 @@ var builder = SharpiteApp.CreateBuilder(args)
         .AllowDesktop(DesktopAccess.Theme | DesktopAccess.FileDrops | DesktopAccess.Window | DesktopAccess.WebView | DesktopAccess.Dialogs
             | DesktopAccess.AppInfo | DesktopAccess.Displays))
     .Expose<IDemoService>();
+if (installerProbe is not null)
+    builder.DeepLink(installerProbe.Scheme).HandleFileExtension(installerProbe.Extension);
 if (args.Contains("--smoke"))
     builder.MainWindow(window => window.Profile("smoke")
         .AllowDesktop(DesktopAccess.WebViewData | DesktopAccess.Activation | DesktopAccess.AppLifecycle
@@ -34,7 +37,7 @@ if (args.Contains("--transparent"))
 builder.Services.AddSingleton<DemoService>();
 builder.Services.AddSingleton<IDemoService>(sp => sp.GetRequiredService<DemoService>());
 
-if (!args.Contains("--no-tray"))
+if (!args.Contains("--no-tray") && installerProbe is null)
     builder.UseTray(tray => tray.Tooltip("Sharpite Demo")
         .Menu(menu => menu.Open("Show demo")
             .Item("Send test event", app => _ = app.BroadcastAsync(new Pulse("Tray")))
@@ -49,7 +52,60 @@ if (args.Contains("--smoke") && args.Contains("--test-dev-host"))
         throw new InvalidOperationException("The Windows development session lost its app identity.");
     Console.WriteLine("OK: live development session uses the expected desktop host");
 }
-SmokeTest.Run(builder, args, 20, "native webview, generated C# call, broadcast and typed frontend request");
+if (installerProbe is null)
+    SmokeTest.Run(builder, args, 20, "native webview, generated C# call, broadcast and typed frontend request");
+else
+{
+    using var app = builder.Build();
+    app.WindowReady += window =>
+    {
+        if (window.Name != "main") return;
+        File.WriteAllLines(Path.Combine(installerProbe.Results, "activation.txt"),
+            app.GetInitialDeepLinks().Concat(app.GetInitialFiles()));
+        app.Quit();
+    };
+    app.Run();
+}
+
+internal sealed record InstallerActivationProbe(string Scheme, string Extension, string Results)
+{
+    internal static InstallerActivationProbe? Read()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        bool sandbox = Environment.UserName == "WDAGUtilityAccount";
+        bool ci = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("SHARPITE_CI_RUNNER") == "github-hosted" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
+            Environment.GetEnvironmentVariable("RUNNER_OS") == "Windows" &&
+            Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "ShadowNineX/Sharpite" &&
+            Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") is "push" or "workflow_dispatch";
+        if (!sandbox && !ci) return null;
+        var config = Path.Combine(AppContext.BaseDirectory, "sharpite-installer-activation-probe.txt");
+        if (!File.Exists(config)) return null;
+        var lines = File.ReadAllLines(config);
+        if (lines.Length != 3) throw new InvalidDataException("Invalid installer activation fixture.");
+        var match = System.Text.RegularExpressions.Regex.Match(lines[0], @"\Asharpite-(nsis|msi)-([0-9a-f]{8})\z",
+            System.Text.RegularExpressions.RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+        if (!match.Success || lines[1] != $"sp{match.Groups[1].Value[0]}{match.Groups[2].Value}")
+            throw new InvalidDataException("Invalid installer activation fixture.");
+        var results = Path.GetFullPath(lines[2]);
+        if (sandbox)
+        {
+            if (!string.Equals(results, @"C:\SharpiteInstallerResults", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid installer activation result directory.");
+        }
+        else
+        {
+            string workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? throw new InvalidDataException("Missing workspace.");
+            string artifacts = Path.Combine(Path.GetFullPath(workspace), "artifacts");
+            string nonce = match.Groups[2].Value;
+            if (!new[] { "currentUser", "perMachine" }.Any(scope => string.Equals(results,
+                Path.Combine(artifacts, $"windows-installer-{scope}-{nonce}", "results"), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Invalid installer activation result directory.");
+        }
+        return new(lines[0], lines[1], results);
+    }
+}
 
 /// <summary>Reports the field that needs a value before the app can greet the user.</summary>
 public sealed class GreetingError() : JsException<string>("name_required", "Enter a name.", "name");

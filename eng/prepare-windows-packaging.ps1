@@ -52,19 +52,9 @@ function Download-Verified([string] $Url, [string] $Destination, [string] $Sha25
 # Official NuGet package, pinned to WiX 5.0.2 (MS-RL); never install WiX 6+ or accept an EULA.
 $wixPackage = Join-Path $feed 'wix.5.0.2.nupkg'
 Download-Verified 'https://api.nuget.org/v3-flatcontainer/wix/5.0.2/wix.5.0.2.nupkg' $wixPackage 'f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173'
-# NSIS project archive and its published SourceForge SHA-256.
+# Tauri mirrors the unmodified SourceForge release. Check the original archive digest.
 $nsisZip = Join-Path $tools 'nsis-3.13.zip'
-$verified = $false
-foreach ($mirror in 'pilotfiber', 'netix', 'phoenixnap', 'master') {
-    try {
-        Download-Verified "https://$mirror.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip" $nsisZip 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
-        $verified = $true
-        break
-    } catch {
-        Write-Warning "SourceForge mirror $mirror did not deliver the pinned NSIS archive."
-    }
-}
-if (!$verified) { throw 'No SourceForge mirror returned the verified NSIS 3.13 ZIP.' }
+Download-Verified 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip' $nsisZip 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
 Expand-Archive -LiteralPath $nsisZip -DestinationPath $nsis
 $nsisRoot = Join-Path $nsis 'nsis-3.13'
 $compiler = Join-Path $nsisRoot 'bin/makensis.exe'
