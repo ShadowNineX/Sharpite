@@ -157,10 +157,12 @@ public sealed class DesktopWebSocketTlsTests
                 request.CertificateExtensions.Add(names.Build());
                 using var issued = request.Create(Root, now.AddMinutes(-5), now.AddHours(12), RandomNumberGenerator.GetBytes(16));
                 using var server = issued.CopyWithPrivateKey(serverKey);
-                // Schannel needs a temporary user key container; no certificate is installed or trusted.
+                // Schannel uses a temporary user key container. macOS requires
+                // a temporary keychain for a private key. Neither installs trust.
                 var pfx = server.Export(X509ContentType.Pkcs12);
-                try { Server = X509CertificateLoader.LoadPkcs12(pfx, null,
-                    OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet); }
+                var flags = OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet :
+                    OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
+                try { Server = X509CertificateLoader.LoadPkcs12(pfx, null, flags); }
                 finally { CryptographicOperations.ZeroMemory(pfx); }
             }
             catch
