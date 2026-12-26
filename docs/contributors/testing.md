@@ -58,7 +58,7 @@ Both tools built x64 current-user and per-machine packages and ARM64 current-use
 
 Live prerequisite installation still needs qualification. Windows Sandbox already had an active session during the package checks. In a disposable Windows environment, exercise setup with Evergreen already installed and with the registration absent. For `perMachine`, include a case with only a per-user registration. Check that the prerequisite succeeds before the app is installed and that setup stops if the prerequisite fails. Run `offlineInstaller` with networking disabled. After successful setup, launch and uninstall the app, then check that Evergreen remains registered.
 
-For a minimum-version MSI built from source, first build the native version checker with `pwsh -NoProfile -File native/windows/build.ps1 -Architecture x64`. Use `-Architecture arm64` for an ARM64 app. Add `-MinimumVersion 159.0.4402.72` to the package probe above to inspect packages with an embedded prerequisite and a minimum.
+For a minimum-version MSI built from source, first build the native version checker with `pwsh -NoProfile -File rust/build.ps1 -Architecture x64`. Use `-Architecture arm64` for an ARM64 app. Add `-MinimumVersion 159.0.4402.72` to the package probe above to inspect packages with an embedded prerequisite and a minimum.
 
 NSIS 3.13 compiled six x64 configurations covering both scopes with a minimum-version gate, both scopes with an embedded prerequisite plus a minimum, and the existing embedded and skip modes without a minimum. Package inspection verified the expected payloads, and generated-script inspection verified scoped detection before and after the vendor installer. A scratch interpreter exercised the emitted version comparison in 2,635 cases, including exact matches, lower and higher versions, leading zeros and malformed values.
 
@@ -438,7 +438,7 @@ A published self-contained Linux x64 WebKitGTK app also passed in the isolated X
 
 A second self-contained Linux x64 WebKitGTK run in network-isolated Xvfb verified one ordered press and release pair with the original spelling, including a 650 ms hold without an early or duplicate event. A subscribed peer received neither event, and unregistering while held suppressed the later release. The app-owned startup chord delivered its two managed callbacks in order, and neither reached the page.
 
-On WSLg, the native Wayland GTK probe ran at scale 2 with `DISPLAY` unset. Direct X11 shortcut registration returned unavailable, and the painting, input, decorations and tray fallback checks passed. A full Chromium frontend and a physical X11 desktop remain pending. [Native Wayland probe](../../tests/native/wayland.c).
+On WSLg, the native Wayland GTK probe ran at scale 2 with `DISPLAY` unset. Direct X11 shortcut registration returned unavailable, and the painting, input, decorations and tray fallback checks passed. A full Chromium frontend and a physical X11 desktop remain pending. [Native Wayland probe](../../rust/src/linux/probe.rs).
 
 ## Wayland global shortcut qualification
 
@@ -447,7 +447,7 @@ Run `sh eng/test-linux-portal-hotkeys.sh` with the Linux adapter development dep
 To also exercise the generated frontend bindings, use the .NET SDK and the repository's web build prerequisites to publish the probe. Pass its Linux apphost to the same script.
 
 ```sh
-dotnet publish native/linux/tests/PortalShortcutProbe/PortalShortcutProbe.csproj -c Release -r linux-x64 --self-contained -o artifacts/portal-shortcut-probe
+dotnet publish tests/Fixtures/PortalShortcutProbe/PortalShortcutProbe.csproj -c Release -r linux-x64 --self-contained -o artifacts/portal-shortcut-probe
 sh eng/test-linux-portal-hotkeys.sh artifacts/portal-shortcut-probe/PortalShortcutProbe
 ```
 

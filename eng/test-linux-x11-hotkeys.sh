@@ -3,9 +3,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$root/artifacts"
 output=$(mktemp -d "$root/artifacts/linux-x11-hotkeys.XXXXXX")
-sh "$root/native/linux/build.sh" "$output" >"$output/build.log" 2>&1 || { cat "$output/build.log"; exit 1; }
-cc -std=c11 -O2 "$root/native/linux/tests/x11_hotkeys.c" -o "$output/test" \
-  -L"$output" -Wl,-rpath,'$ORIGIN' -lsharpite_native $(pkg-config --cflags --libs gdk-x11-3.0 x11 xtst)
+sh "$root/rust/linux-fixture.sh" "$output/x11-hotkeys"
 
 Xvfb -displayfd 3 -screen 0 640x480x24 -nolisten tcp 3>"$output/display" >"$output/xvfb.log" 2>&1 &
 server=$!
@@ -23,6 +21,6 @@ export GDK_BACKEND=x11
 export XDG_CONFIG_HOME="$output/config" XDG_DATA_HOME="$output/data" XDG_CACHE_HOME="$output/cache"
 export XDG_STATE_HOME="$output/state" GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1
 unset WAYLAND_DISPLAY
-XDG_SESSION_TYPE=x11 timeout 15s "$output/test" system
-XDG_SESSION_TYPE=x11 timeout 15s "$output/test" chromium-container
-XDG_SESSION_TYPE=wayland timeout 15s "$output/test" wayland-session
+XDG_SESSION_TYPE=x11 timeout 15s "$output/x11-hotkeys" system
+XDG_SESSION_TYPE=x11 timeout 15s "$output/x11-hotkeys" chromium-container
+XDG_SESSION_TYPE=wayland timeout 15s "$output/x11-hotkeys" wayland-session

@@ -90,11 +90,13 @@ Sharpite/
     Sharpite.Build/          MSBuild integration
     Sharpite.Generator/      Roslyn contract reader and C#, JS and TS emitters
     Sharpite.Cli/            Development sessions and diagnostics
-  native/
-    include/                 Shared C ABI in sharpite.hpp
-    windows/                 Win32 and WebView2
-    macos/                   AppKit and WKWebView
-    linux/                   GTK and WebKitGTK
+  rust/
+    src/abi.rs               Shared C ABI for the managed host
+    src/win32/               WebView2 and Windows interop
+    src/macos/               AppKit and WKWebView
+    src/linux/               GTK and WebKitGTK
+    windows/                 WinUI, updater, MSI actions and test helpers
+    chromium/                Optional CEF process on Windows and Linux
   web/
     runtime/                 Transport, subscriptions and request handlers
     vite/                    Vite integration

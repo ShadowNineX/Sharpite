@@ -21,7 +21,7 @@ try {
     else { $Version = dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:PackageVersion -nologo | Select-Object -Last 1 }
 
     $expected = @{
-        Sharpite = @('lib/net11.0/Sharpite.dll', 'lib/net11.0/Sharpite.xml', 'build/Sharpite.targets',
+        Sharpite = @('RUST-NOTICES.txt', 'lib/net11.0/Sharpite.dll', 'lib/net11.0/Sharpite.xml', 'build/Sharpite.targets',
             'tools/generator/Sharpite.Generator.dll', 'tools/runner/Sharpite.Cli.dll', 'tools/runner/System.CommandLine.dll',
             'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
         'Sharpite.Razor' = @('lib/net11.0/Sharpite.Razor.dll', 'lib/net11.0/Sharpite.Razor.xml',

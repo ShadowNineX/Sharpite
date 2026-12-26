@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Sharpite;
 
-// See native/include/sharpite.hpp. The adapter uses cdecl, including on 32-bit Windows.
+// See rust/src/abi.rs. The adapter uses cdecl, including on 32-bit Windows.
 internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     private const string Library = "sharpite_native";

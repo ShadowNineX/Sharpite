@@ -37,9 +37,8 @@ try {
     bun install --cwd $razorInterop --frozen-lockfile
     dotnet restore Sharpite.slnx -m:1
     switch ($rid) {
-        { $_ -in 'win-x64', 'win-arm64' } { & ./native/windows/build.ps1 -Architecture $rid.Substring(4) -BuildTests:$Test }
-        { $_ -in 'linux-x64', 'linux-arm64' } { sh native/linux/build.sh "artifacts/native/$rid" }
-        { $_ -in 'osx-x64', 'osx-arm64' } { sh native/macos/build.sh "artifacts/native/$rid" }
+        { $_ -in 'win-x64', 'win-arm64' } { & ./rust/build.ps1 -Architecture $rid.Substring(4) -BuildTests:$Test }
+        { $_ -in 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64' } { sh rust/build.sh "artifacts/native/$rid" }
         default { throw "Unsupported desktop architecture $rid." }
     }
 
@@ -47,12 +46,13 @@ try {
     if ($Test) {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         pwsh -NoProfile -File ./eng/test-icons.ps1
-        if ($IsLinux -or $IsMacOS) { sh native/rust/test.sh unit }
-        if ($IsMacOS) { sh native/rust/test.sh desktop }
+        if ($IsLinux -or $IsMacOS) { sh rust/test.sh unit }
+        if ($IsMacOS) { sh rust/test.sh desktop }
         if ($IsLinux -and $env:DISPLAY) {
-            $gtk = (pkg-config --cflags --libs gtk+-3.0).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-            cc -std=c11 tests/native/title-bar-x11.c "-Lartifacts/native/$rid" -lsharpite_native "-Wl,-rpath,$PWD/artifacts/native/$rid" @gtk -o artifacts/title-bar-x11
+            sh rust/linux-fixture.sh artifacts/title-bar-x11
             timeout -k 5s 60s ./artifacts/title-bar-x11
+            sh eng/test-linux-x11-hotkeys.sh
+            sh eng/test-linux-portal-hotkeys.sh
         }
         node "$vite/node_modules/typescript/bin/tsc" -p $vite
         bun run --cwd $razorInterop check

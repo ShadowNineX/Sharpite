@@ -12,9 +12,7 @@ on:
       - src/Sharpite.Cli/**
       - src/Sharpite.Build/**
       - src/Sharpite.Generator/**
-      - native/linux/**
-      - native/rust/**
-      - native/include/**
+      - rust/**
       - web/runtime/**
 permissions:
   contents: read
@@ -59,7 +57,7 @@ jobs:
             libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
-          sh native/linux/build.sh artifacts/native/linux-${{ matrix.arch }}
+          sh rust/build.sh artifacts/native/linux-${{ matrix.arch }}
           dotnet publish samples/Sharpite.Demo -c Release -r linux-${{ matrix.arch }} --self-contained true -o artifacts/demo-linux
           dotnet pack src/Sharpite/Sharpite.csproj -c Release -o artifacts/packages
       - name: Save and restore selected windows under Openbox

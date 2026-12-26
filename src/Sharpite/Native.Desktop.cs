@@ -9,7 +9,7 @@ using Windows.Win32.Storage.FileSystem;
 
 namespace Sharpite;
 
-// Values and field order must match native/include/sharpite.hpp.
+// Values and field order must match rust/src/abi.rs.
 internal enum WindowControl
 {
     Title = 1, Size, Position, Center, Focus, Topmost, Resizable, Fullscreen,

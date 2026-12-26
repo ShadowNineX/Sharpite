@@ -8,7 +8,7 @@ if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchite
 Push-Location "$PSScriptRoot/.."
 try {
     . ./eng/smoke.ps1
-    ./native/windows/build.ps1 -Architecture x86 -BuildTests
+    ./rust/build.ps1 -Architecture x86 -BuildTests
     ./artifacts/native-tests/win-x86/windows-x86-abi.exe (Resolve-Path artifacts/native/win-x86/sharpite_native.dll).Path `
         (Resolve-Path artifacts/native/win-x86/sharpite_msi_webview2.dll).Path
     $publish = @('-c', 'Release', '-r', 'win-x86', '--self-contained', 'true', '-p:UseSharedCompilation=false')

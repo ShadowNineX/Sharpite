@@ -1,7 +1,9 @@
 bin/
 obj/
 artifacts/
-native/rust/target/
+rust/target/
+rust/chromium/target/
+!rust/windows/probes/src/bin/
 .vs/
 .idea/
 node_modules/

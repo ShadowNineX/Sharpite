@@ -14,12 +14,9 @@ if [ "$#" -eq 1 ]; then
 fi
 mkdir -p "$root/artifacts"
 output=$(mktemp -d "$root/artifacts/linux-portal-hotkeys.XXXXXX")
-tests="$root/native/linux/tests"
-sh "$root/native/linux/build.sh" "$output" >"$output/build.log" 2>&1 || { cat "$output/build.log"; exit 1; }
-cc -std=c11 -O2 -Wall -Wextra -Werror "$tests/portal_hotkeys_service.c" -o "$output/portal" \
-  $(pkg-config --cflags --libs gio-2.0)
-cc -std=c11 -O2 -Wall -Wextra -Werror "$tests/portal_hotkeys.c" -o "$output/test" \
-  -L"$output" -Wl,-rpath,'$ORIGIN' -lsharpite_native $(pkg-config --cflags --libs gio-2.0)
+if [ -n "$bridge" ]; then sh "$root/rust/build.sh" "$output"; fi
+sh "$root/rust/linux-fixture.sh" "$output/portal-hotkeys"
+sh "$root/rust/linux-fixture.sh" "$output/portal-hotkeys-service"
 
 for mode in $mode_list; do (
   fixture="$output/$mode"
@@ -41,7 +38,7 @@ for mode in $mode_list; do (
 [Desktop Entry]
 Type=Application
 Name=Sharpite Test Portal
-Exec=$output/test
+Exec=$output/portal-hotkeys
 NoDisplay=true
 EOF
 
@@ -49,7 +46,7 @@ EOF
     display_server=$!
     registry=$mode
     if [ "$mode" = bridge ]; then registry=registry; fi
-    "$output/portal" "$registry" >"$fixture/portal.log" 2>&1 &
+    "$output/portal-hotkeys-service" "$registry" >"$fixture/portal.log" 2>&1 &
     service=$!
     trap "kill $service $display_server 2>/dev/null || true; wait $service $display_server 2>/dev/null || true" EXIT
     for attempt in $(seq 1 50); do
@@ -66,6 +63,6 @@ EOF
       cp -R "$(dirname "$app")/." "$fixture/app/"
       cp "$output/libsharpite_native.so" "$fixture/app/"
       if ! timeout 40s "$fixture/app/$(basename "$app")"; then cat "$fixture/portal.log"; exit 1; fi
-    elif ! timeout 24s "$output/test" "$mode"; then cat "$fixture/portal.log"; exit 1; fi
+    elif ! timeout 24s "$output/portal-hotkeys" "$mode"; then cat "$fixture/portal.log"; exit 1; fi
   ' sharpite-portal-test "$output" "$mode" "$bridge"
 ); done

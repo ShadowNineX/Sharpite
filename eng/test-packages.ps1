@@ -392,7 +392,7 @@ foreach ($platform in 'win-x64', 'linux-x64') {
     if ($runtime.Length -ge 250000000) { throw "$platform Chromium package exceeds the NuGet size limit." }
     $archive = [IO.Compression.ZipFile]::OpenRead($runtime.FullName)
     try {
-        foreach ($asset in 'LICENSE.txt', 'CREDITS.html', 'locales/en-US.pak', 'icudtl.dat', 'resources.pak') {
+        foreach ($asset in 'LICENSE.txt', 'CREDITS.html', 'RUST-NOTICES.txt', 'locales/en-US.pak', 'icudtl.dat', 'resources.pak') {
             if (!$archive.GetEntry("tools/chromium/$asset").Length) { throw "Missing $platform Chromium file $asset." }
         }
     } finally { $archive.Dispose() }

@@ -1,0 +1,481 @@
+//! Native WebView2 bridge. The C# host owns HWNDs, the message pump and
+//! application policy. COM objects and window registrations stay on its STA.
+use crate::abi::*;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::rc::Rc;
+use webview2_com::{self as wv, Microsoft::Web::WebView2::Win32::*};
+use windows::core::{Interface, Result, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::*;
+
+mod assets;
+mod events;
+mod stream;
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_winui_show(
+    owner: isize,
+    anchor: isize,
+    source: isize,
+    generation: isize,
+) -> i32 {
+    sharpite_winui_tray::show(owner, anchor, source, generation) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_winui_hide() {
+    sharpite_winui_tray::hide();
+}
+
+thread_local! {
+    static WINDOWS: RefCell<BTreeMap<i32, Rc<Window>>> = const { RefCell::new(BTreeMap::new()) };
+    static EVENTS: Cell<sp_event_fn> = const { Cell::new(None) };
+    static ASSETS: Cell<sp_asset_fn> = const { Cell::new(None) };
+    static UPLOADS: Cell<sp_upload_fn> = const { Cell::new(None) };
+}
+
+#[derive(Default)]
+struct Window {
+    id: i32,
+    hwnd: HWND,
+    url: HSTRING,
+    script: HSTRING,
+    transparent: bool,
+    borderless: bool,
+    drops: Cell<bool>,
+    bounds: Cell<RECT>,
+    controller: RefCell<Option<ICoreWebView2Controller>>,
+    web: RefCell<Option<ICoreWebView2>>,
+    handlers: Cell<events::Handlers>,
+    latest: Cell<u64>,
+    committed: Cell<u64>,
+    error_page: Cell<bool>,
+    denied: RefCell<BTreeSet<u64>>,
+    requests: RefCell<BTreeMap<i32, assets::Pending>>,
+}
+
+fn window(id: i32) -> Option<Rc<Window>> {
+    WINDOWS.with_borrow(|map| map.get(&id).cloned())
+}
+
+impl Window {
+    fn active(&self) -> bool {
+        window(self.id).is_some_and(|w| std::ptr::eq(w.as_ref(), self))
+    }
+    fn web(&self) -> Option<ICoreWebView2> {
+        self.web.borrow().clone()
+    }
+    fn controller(&self) -> Option<ICoreWebView2Controller> {
+        self.controller.borrow().clone()
+    }
+
+    fn emit(&self, kind: i32, value: &str, source: &str) -> i32 {
+        if !self.active() {
+            return 0;
+        }
+        emit(self.id, kind, value, source)
+    }
+
+    fn error(&self, reason: &str) {
+        self.emit(SP_ERROR, reason, "");
+    }
+
+    fn init_error(&self, fixed: bool, reason: &str, result: HRESULT) {
+        self.error(&initialization_error(fixed, reason, result))
+    }
+}
+
+fn initialization_error(fixed: bool, reason: &str, result: HRESULT) -> String {
+    if !fixed {
+        return reason.into();
+    }
+    format!("{reason} for the Fixed Version runtime (0x{:08X}). Check the runtime files, architecture and permissions, and the writable WebView2 profile.",result.0)
+}
+
+fn emit(id: i32, kind: i32, value: &str, source: &str) -> i32 {
+    let Some(callback) = EVENTS.get() else {
+        return 0;
+    };
+    let (Ok(value), Ok(source)) = (CString::new(value), CString::new(source)) else {
+        return 0;
+    };
+    unsafe { callback(id, kind, value.as_ptr(), source.as_ptr()) }
+}
+
+unsafe fn utf8<'a>(p: *const c_char) -> &'a str {
+    if p.is_null() {
+        ""
+    } else {
+        CStr::from_ptr(p).to_str().unwrap_or_default()
+    }
+}
+
+unsafe fn string(get: impl FnOnce(*mut PWSTR) -> Result<()>) -> Result<String> {
+    let mut p = PWSTR::null();
+    let result = get(&mut p);
+    let s = wv::take_pwstr(p);
+    result.map(|_| s)
+}
+
+#[no_mangle]
+pub extern "C" fn sp_webview_module() -> usize {
+    extern "C" {
+        static __ImageBase: u8;
+    }
+    std::ptr::addr_of!(__ImageBase) as usize
+}
+
+#[no_mangle]
+pub extern "C" fn sp_supports_upload() -> i32 {
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn sp_init(event: sp_event_fn, asset: sp_asset_fn, upload: sp_upload_fn) -> i32 {
+    if event.is_none()
+        || asset.is_none()
+        || upload.is_none()
+        || !WINDOWS.with_borrow(|m| m.is_empty())
+    {
+        return 0;
+    }
+    EVENTS.set(event);
+    ASSETS.set(asset);
+    UPLOADS.set(upload);
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_detach(id: i32) {
+    // Drop registry borrows before completing a request or calling COM. Those
+    // calls may run another callback and the managed host may close a window.
+    let Some(w) = WINDOWS.with_borrow_mut(|m| m.remove(&id)) else {
+        return;
+    };
+    drop(w.requests.take());
+    let controller = w.controller.take();
+    if let (Some(web), Some(c)) = (w.web.take(), &controller) {
+        w.handlers.get().detach(&web, c);
+    }
+    if let Some(c) = controller {
+        let _ = c.Close();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_bounds(id: i32, moved: i32, width: i32, height: i32) {
+    let Some(w) = window(id) else { return };
+    w.bounds.set(RECT {
+        right: width,
+        bottom: height,
+        ..Default::default()
+    });
+    if let Some(c) = w.controller() {
+        let _ = if moved != 0 {
+            c.NotifyParentWindowPositionChanged()
+        } else {
+            c.SetBounds(w.bounds.get())
+        };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
+    let (Some(w), Some(out)) = (window(id), out.as_mut()) else {
+        return 0;
+    };
+    let mut zoom = 1.0;
+    let (mut back, mut forward) = (BOOL::default(), BOOL::default());
+    if let Some(c) = w.controller() {
+        let _ = c.ZoomFactor(&mut zoom);
+    }
+    if let Some(web) = w.web() {
+        let _ = web.CanGoBack(&mut back);
+        let _ = web.CanGoForward(&mut forward);
+    }
+    *out = sp_window_info {
+        zoom: (zoom * 100.0 + 0.5) as i32,
+        can_back: back.0,
+        can_forward: forward.0,
+        ..Default::default()
+    };
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_control(
+    id: i32,
+    command: i32,
+    a: i32,
+    _: i32,
+    _: *const c_char,
+) -> i32 {
+    let Some(w) = window(id) else { return 0 };
+    if command == SP_ZOOM {
+        return w
+            .controller()
+            .is_some_and(|c| c.SetZoomFactor(a as f64 / 100.0).is_ok()) as i32;
+    }
+    let Some(web) = w.web() else { return 0 };
+    let result = match command {
+        SP_BACK => web.GoBack(),
+        SP_FORWARD => web.GoForward(),
+        SP_PRINT => web
+            .cast::<ICoreWebView2_16>()
+            .and_then(|v| v.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)),
+        _ => return 0,
+    };
+    result.is_ok() as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const c_char) -> i32 {
+    let Some(w) = window(id) else { return 0 };
+    match kind {
+        SP_DROPS => {
+            let enable = a != 0;
+            if enable != w.drops.get() {
+                if let Some(c) = w.controller() {
+                    if c.cast::<ICoreWebView2Controller4>()
+                        .and_then(|c| c.SetAllowExternalDrop(!enable))
+                        .is_err()
+                    {
+                        return 0;
+                    }
+                }
+                w.drops.set(enable);
+            }
+            1
+        }
+        SP_DEVTOOLS if a != 0 => w.web().is_some_and(|web| web.OpenDevToolsWindow().is_ok()) as i32,
+        SP_CLEAR_DATA if (1..=3).contains(&a) => {
+            let Some(web) = w.web() else { return 0 };
+            let mut kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
+            if a & 1 != 0 {
+                kinds.0 |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0;
+            }
+            if a & 2 != 0 {
+                kinds.0 |= COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES.0;
+            }
+            web.cast::<ICoreWebView2_13>()
+                .and_then(|w| w.Profile())
+                .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+                .and_then(|p| {
+                    p.ClearBrowsingData(
+                        kinds,
+                        &wv::ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
+                    )
+                })
+                .is_ok() as i32
+        }
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_send(id: i32, m: *const c_char) {
+    if let Some(web) = window(id).and_then(|w| w.web()) {
+        let _ = web.PostWebMessageAsString(&HSTRING::from(utf8(m)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_reload(id: i32) {
+    if let Some(web) = window(id).and_then(|w| w.web()) {
+        let _ = web.Reload();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+) -> i32 {
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        PCWSTR::null(),
+        false,
+    )
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach_with_runtime(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+) -> i32 {
+    if runtime.is_null() {
+        return 0;
+    }
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        runtime,
+        false,
+    )
+}
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach_with_sso(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+) -> i32 {
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        runtime,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn attach(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+    sso: bool,
+) -> i32 {
+    let fixed = !runtime.is_null();
+    if id <= 0
+        || parent == 0
+        || url.is_null()
+        || script.is_null()
+        || folder.is_null()
+        || folder.is_empty()
+        || (fixed && runtime.is_empty())
+        || window(id).is_some()
+    {
+        return 0;
+    }
+    let options: Option<ICoreWebView2EnvironmentOptions> = sso.then(|| {
+        let opt = wv::CoreWebView2EnvironmentOptions::default();
+        opt.set_target_compatible_browser_version(env!("WEBVIEW2_TARGET_VERSION").into());
+        opt.set_allow_single_sign_on_using_os_primary_account(true);
+        opt.into()
+    });
+    let w = Rc::new(Window {
+        id,
+        hwnd: HWND(parent as _),
+        url: HSTRING::from_wide(url.as_wide()),
+        script: HSTRING::from_wide(script.as_wide()),
+        transparent: transparent != 0,
+        borderless: borderless != 0,
+        bounds: Cell::new(RECT {
+            right: width,
+            bottom: height,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    WINDOWS.with_borrow_mut(|m| m.insert(id, w.clone()));
+    let handler =
+        wv::CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
+            if !w.active() {
+                return Ok(());
+            }
+            let env = match (result, env) {
+                (Ok(()), Some(env)) => env,
+                (r, _) => {
+                    w.init_error(
+                        fixed,
+                        "WebView2 environment failed",
+                        r.err().map_or(E_UNEXPECTED, |e| e.code()),
+                    );
+                    return Ok(());
+                }
+            };
+            let target = w.clone();
+            let keep = env.clone();
+            let on_ready = wv::CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+                move |result, controller| {
+                    if !target.active() {
+                        if let Some(c) = controller {
+                            let _ = c.Close();
+                        }
+                        return Ok(());
+                    }
+                    match (result, controller) {
+                        (Ok(()), Some(c)) => {
+                            if let Err(message) = events::install(&target, &keep, c) {
+                                target.error(message);
+                            }
+                        }
+                        (r, _) => target.init_error(
+                            fixed,
+                            "WebView2 controller failed",
+                            r.err().map_or(E_UNEXPECTED, |e| e.code()),
+                        ),
+                    }
+                    Ok(())
+                },
+            ));
+            if let Err(e) = env.CreateCoreWebView2Controller(w.hwnd, &on_ready) {
+                w.init_error(fixed, "WebView2 controller creation failed", e.code());
+            }
+            Ok(())
+        }));
+    if let Err(e) =
+        CreateCoreWebView2EnvironmentWithOptions(runtime, folder, options.as_ref(), &handler)
+    {
+        WINDOWS.with_borrow_mut(|m| m.remove(&id));
+        if fixed {
+            emit(
+                id,
+                SP_ERROR,
+                &initialization_error(true, "WebView2 environment creation failed", e.code()),
+                "",
+            );
+        }
+        return 0;
+    }
+    1
+}

@@ -28,7 +28,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)src/Sharpite.Build/sharpite.png" Pack="true" PackagePath="/" />
-    <None Include="$(MSBuildThisFileDirectory)LICENSE;$(MSBuildThisFileDirectory)THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)LICENSE;$(MSBuildThisFileDirectory)THIRD-PARTY-NOTICES.md;$(MSBuildThisFileDirectory)RUST-NOTICES.txt" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Sharpite.Templates' and '$(MSBuildProjectName)' != 'Sharpite.Chromium'">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" />

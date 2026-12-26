@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Sharpite;
 
-// Must match native/chromium/transport.hpp. Events 3 through 19 reuse the desktop ABI.
+// Must match rust/chromium/src/wire.rs. Events 3 through 19 reuse the desktop ABI.
 internal enum BrowserCommand
 {
     Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19,

@@ -1,0 +1,13 @@
+[package]
+name = "sharpite_windows_probes"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

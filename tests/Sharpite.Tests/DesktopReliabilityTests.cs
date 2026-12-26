@@ -8,7 +8,7 @@ namespace Sharpite.Tests;
 /// <summary>Exercises the desktop event loop's managed boundaries without a graphical session.</summary>
 public sealed class DesktopReliabilityTests
 {
-    // Native callback values from native/include/sharpite.hpp.
+    // Native callback values from rust/src/abi.rs.
     private const int Navigating = 2, Ready = 3, Closing = 5, Closed = 6, Committed = 11,
         RendererLost = 19, OpenUrl = 21;
 

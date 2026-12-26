@@ -7,9 +7,7 @@ on:
     paths:
       - .github/workflows/qualify-system-webview.yml
       - eng/**
-      - native/linux/**
-      - native/macos/**
-      - native/rust/**
+      - rust/**
       - samples/Sharpite.*Demo/**
       - src/Sharpite/**
       - src/Sharpite.Build/**
@@ -38,7 +36,6 @@ on:
       - eng/test-opener-linux.sh
       - eng/test-linux-x11-hotkeys.sh
       - eng/test-wayland.sh
-      - tests/native/file-manager.c
       - src/Sharpite/DesktopOpener.cs
       - src/Sharpite/DesktopLogging.cs
       - src/Sharpite/FileLogProvider.cs
@@ -55,9 +52,7 @@ on:
       - src/Sharpite/SharpiteApp.NativeCallbacks.cs
       - src/Sharpite/Window.Opener.cs
       - src/Sharpite/Shortcuts.cs
-      - native/macos/build.sh
-      - native/rust/**
-      - native/linux/**
+      - rust/**
       - src/Sharpite/WindowAnchor.cs
       - src/Sharpite.Cli/RpmBundle.cs
       - src/Sharpite.Cli/AppImageBundle.cs
@@ -116,7 +111,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libxtst-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
       - name: Verify the build host and SDK target
         shell: pwsh
         env:

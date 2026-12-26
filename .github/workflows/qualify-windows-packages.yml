@@ -5,8 +5,7 @@ on:
     paths:
       - .github/workflows/qualify-windows-packages.yml
       - eng/*windows*.ps1
-      - native/windows/**
-      - native/include/**
+      - rust/**
       - src/Sharpite.Cli/**
       - src/Sharpite/**
       - src/Sharpite.Build/**
@@ -53,10 +52,12 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:TARGET -eq 'x86') { rustup target add i686-pc-windows-msvc }
+          if ($env:TARGET -eq 'arm64') { rustup target add aarch64-pc-windows-msvc }
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
           dotnet restore samples/Sharpite.Demo -r "win-$env:TARGET" -p:SelfContained=true
-          ./native/windows/build.ps1 -Architecture $env:TARGET
+          ./rust/build.ps1 -Architecture $env:TARGET
           dotnet publish samples/Sharpite.Demo -r "win-$env:TARGET" -c Release --self-contained true -o artifacts/demo-install
       - name: Set up the x64 packaging toolchain
         uses: actions/setup-dotnet@v5

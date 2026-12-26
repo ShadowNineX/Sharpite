@@ -6,7 +6,7 @@ This snapshot predates the 0.1.1 release. For current supported behavior, see [p
 
 ## What runs today
 
-Sharpite targets .NET 11. The system backend has native adapters for Win32 and WebView2, GTK 3 and WebKitGTK 4.1, and AppKit and WKWebView. The adapters share a C ABI in `native/include/sharpite.hpp`. The host uses direct platform APIs so it can check navigation and message sources before calling .NET.
+Sharpite targets .NET 11. The system backend has native adapters for Win32 and WebView2, GTK 3 and WebKitGTK 4.1, and AppKit and WKWebView. The adapters share a C ABI in `rust/src/abi.rs`. The host uses direct platform APIs so it can check navigation and message sources before calling .NET.
 
 | Feature | Current coverage |
 | --- | --- |

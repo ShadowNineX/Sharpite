@@ -226,9 +226,8 @@ public sealed class Greeting(BrowserClient client)
 }
 '@
 if ($IsLinux) {
-    $flags = @(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -split '\s+' | Where-Object { $_ }
     $env:SHARPITE_BROWSER_HELPER = "$scratch/browser-client"
-    cc "$root/tests/native/browser-client.c" -o $env:SHARPITE_BROWSER_HELPER @flags
+    sh "$root/rust/linux-fixture.sh" $env:SHARPITE_BROWSER_HELPER
 }
 dotnet build "$scratch/Consumer.csproj" -c Release --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
 $declarations = Get-Content "$scratch/obj/Sharpite/types/bindings.d.ts" -Raw

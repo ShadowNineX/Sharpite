@@ -27,7 +27,7 @@ if [[ ${1:-} != --existing-display ]]; then
   fi
 fi
 
-sh native/rust/test.sh desktop
+sh rust/test.sh desktop
 
 smoke() {
   local name=$1 backend=$2 app=$3

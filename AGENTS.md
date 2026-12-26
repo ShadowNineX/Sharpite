@@ -3,7 +3,7 @@
 ## Project Structure
 
 - `src/Sharpite/` hosts the desktop runtime. Sibling projects provide Razor integration, the CLI, and the binding generator. `src/Sharpite.Build/` contains MSBuild targets and default icons.
-- `native/` contains the Windows, Linux, and macOS webview adapters and optional Chromium host. `web/` contains the TypeScript bridge, framework adapters, Vite plugin, and obfuscator.
+- `rust/` contains the Windows, Linux, and macOS webview adapters and optional Chromium host. `web/` contains the TypeScript bridge, framework adapters, Vite plugin, and obfuscator.
 - `samples/` has four demos, each with a C# `backend/` and a `frontend/` for UI code and assets. Keep starter projects in `templates/content/`.
 - `eng/` holds build and integration scripts. Keep generated output in `artifacts/` and `web/dist/` out of commits.
 - App guides live in `docs/src/content/`. Use `docs/contributors/` for framework build and test instructions. Keep planning, architecture and agent notes in [docs/ai/](docs/ai/README.md) as plain Markdown outside the public search index.

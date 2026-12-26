@@ -1,0 +1,18 @@
+[package]
+name = "sharpite_winui_tray"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics", "UI_Core", "UI_Text", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62"
+windows-collections = "0.3"
+windows-future = "0.3"
+windows-numerics = "0.3"
+
+[build-dependencies]
+windows-bindgen = "0.62"

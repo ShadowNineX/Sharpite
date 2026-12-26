@@ -9,7 +9,7 @@ public="$base/opener fixture/public"
 first="$public/report #100%.txt"
 second="$public/readme Å.txt"
 
-cc -std=c11 "$here/../tests/native/file-manager.c" $(pkg-config --cflags --libs gio-2.0) -o "$fixture/file-manager"
+sh "$here/../rust/linux-fixture.sh" "$fixture/file-manager"
 mkdir -p "$fixture/bin" "$fixture/data/applications" "$fixture/config"
 cat > "$fixture/bin/sharpite-opener-handler" <<'EOF'
 #!/bin/sh

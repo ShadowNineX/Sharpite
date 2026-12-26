@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Sharpite;
 
-// Mirrors sp_window_command in native/include/sharpite.hpp.
+// Mirrors sp_window_command in rust/src/abi.rs.
 internal enum WindowAction { Drag = 1, Minimize, Maximize, Restore, ToggleMaximize }
 
 internal interface IComponentHost : IAsyncDisposable

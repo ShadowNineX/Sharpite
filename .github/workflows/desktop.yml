@@ -60,7 +60,7 @@ jobs:
             if [ "$arch" = x86_64 ]; then rid=osx-x64; fi
             mkdir -p "artifacts/native/$rid"
             lib="artifacts/native/$rid/libsharpite_native.dylib"
-            sh native/rust/build.sh "artifacts/native/$rid" "$arch-apple-darwin"
+            sh rust/build.sh "artifacts/native/$rid" "$arch-apple-darwin"
             nm -gU "$lib" | grep ' _sp_abi_version$'
           done
       - uses: actions/upload-artifact@v7
@@ -112,7 +112,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor rpm
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libxtst-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth weston dbus-x11 clang zlib1g-dev cmake ninja-build libnss3 libnspr4 libasound2t64 libgbm1 apparmor rpm
       - name: Build, test WebView2, pack and publish Windows apps
         if: runner.os == 'Windows'
         shell: pwsh
@@ -124,6 +124,8 @@ jobs:
           if ($hostRid -ne $env:SHARPITE_EXPECTED_RID -or $sdkRid -ne $env:SHARPITE_EXPECTED_RID) {
               throw "Expected $env:SHARPITE_EXPECTED_RID host and .NET SDK, got $hostRid and $sdkRid."
           }
+          if ($hostRid -eq 'win-x64') { rustup target add i686-pc-windows-msvc }
+          else { rustup target add aarch64-pc-windows-msvc }
           ./eng/build.ps1 -Test -Pack -PublishTests
       - name: Run 32-bit Windows interop tests and the WebView2 demo
         if: matrix.rid == 'win-x64'
@@ -214,7 +216,7 @@ jobs:
         if: matrix.rid == 'win-x64'
         shell: pwsh
         run: |
-          ./eng/build-chromium.ps1
+          ./eng/build-chromium.ps1 -Test
           ./eng/test-chromium.ps1
           . ./eng/smoke.ps1
           $probe = ./eng/test-clipboard.ps1 -PublishAot -Chromium | Select-Object -Last 1
@@ -228,7 +230,7 @@ jobs:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
-          sh eng/build-chromium.sh
+          sh eng/build-chromium.sh -Test
           bash eng/test-chromium-ubuntu.sh
       - name: Pack the tested Chromium runtime
         if: matrix.arch == 'x64'
@@ -352,7 +354,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libxtst-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
       - uses: actions/download-artifact@v8
         with:
           name: sharpite-packages
