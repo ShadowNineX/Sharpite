@@ -2,6 +2,8 @@
 
 This opt-in workflow merges two Native AOT app bundles into a conventional universal app. The executable stays in `Contents/MacOS`, and each matching native library is merged with `lipo`. It requires macOS and the Xcode command line tools.
 
+Run `sh eng/macos/stage-code.sh PUBLISH_DIRECTORY NEW_CODE_DIRECTORY` on each publish before bundling. Use the resulting code directory as the input to `sharpite bundle app`. This [staging step](./macos-signing.md) keeps dSYMs and XML documentation available separately.
+
 Publish the same app separately for `osx-arm64` and `osx-x64` using Native AOT, identical version and frontend assets. Package each publish as a normal `.app` with `sharpite bundle app` and the same bundle manifest. For the demo, publish each architecture with `-p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded`. Include the correct Sharpite native adapter and other native dependencies in each publish. Put loose resources in `Contents/Resources` using the manifest so they pass strict signature verification.
 
 Keep dSYM bundles outside the `.app`. Archive and manage the architecture-specific debug symbols separately. This workflow does not merge or publish dSYMs.

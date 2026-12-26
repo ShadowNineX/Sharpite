@@ -185,8 +185,9 @@ jobs:
           dotnet publish samples/Sharpite.Demo -c Release -r "$RID" --self-contained true \
             -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded \
             -o artifacts/demo-single
+          sh eng/macos/stage-code.sh artifacts/demo-single artifacts/single-code
           dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll bundle app \
-            --manifest samples/Sharpite.Demo/packaging/macos/app.json --input artifacts/demo-single --output artifacts/Single.app
+            --manifest samples/Sharpite.Demo/packaging/macos/app.json --input artifacts/single-code --output artifacts/Single.app
           sh eng/macos/test-sign.sh artifacts/Single.app
       - name: Produce a native slice for the universal app
         if: runner.os == 'macOS'
@@ -196,10 +197,11 @@ jobs:
           dotnet publish samples/Sharpite.Demo -c Release -r "$RID" --self-contained true \
             -p:PublishAot=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded \
             -p:JsonSerializerIsReflectionEnabledByDefault=false -o artifacts/demo-native
+          sh eng/macos/stage-code.sh artifacts/demo-native artifacts/native-code
           sed 's/"schemes":/"minimumSystemVersion": "15.0", "schemes":/' \
             samples/Sharpite.Demo/packaging/macos/app.json > artifacts/universal.json
           dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll bundle app \
-            --manifest artifacts/universal.json --input artifacts/demo-native --output "artifacts/$RID.app"
+            --manifest artifacts/universal.json --input artifacts/native-code --output "artifacts/$RID.app"
           tar -C artifacts -czf "artifacts/$RID.tar.gz" "$RID.app"
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'

@@ -4,7 +4,14 @@ This opt-in workflow signs a copy of a completed Sharpite `.app`. It does not co
 
 Publish with `-p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -p:SharpiteAssetMode=Embedded` or use Native AOT with embedded assets. Keep loose resources in the bundle manifest's `resources` list. Apple treats [files in Contents/MacOS as nested code](https://developer.apple.com/library/archive/technotes/tn2206/_index.html). Loose managed DLLs, external frontend files and debug symbols in that directory prevent strict signature verification.
 
-The script signs standalone Mach-O files before signing the app with hardened runtime and a secure timestamp. Nested app, framework, extension and bundle directories and symlinks require a separate signing plan. The input stays untouched and the output must be new. An interrupted operation can leave an incomplete output, so use a fresh destination for a retry.
+Stage the publish before bundling. This leaves generated XML documentation, PDB files and dSYM directories in the original location. Staging rejects symlinks and unexpected loose files so you can explicitly package the resources your application needs.
+
+```sh
+sh eng/macos/stage-code.sh ./publish ./app-code
+sharpite bundle app --input ./app-code --manifest app.json --output ./Unsigned.app
+```
+
+The signing script signs standalone Mach-O files before signing the app with hardened runtime and a secure timestamp. Nested app, framework, extension and bundle directories and symlinks require a separate signing plan. The input stays untouched and the output must be new. An interrupted operation can leave an incomplete output, so use a fresh destination for a retry.
 
 Choose your own entitlements for the app. A self-contained .NET JIT app may require `com.apple.security.cs.allow-jit` and `com.apple.security.cs.allow-unsigned-executable-memory`. Review the runtime and native dependencies for your actual app and test the signed result. The script applies the supplied entitlements to the main app, not to helper executables. It does not grant entitlements automatically or disable library validation. See Apple's [hardened runtime documentation](https://developer.apple.com/documentation/security/hardened-runtime).
 
