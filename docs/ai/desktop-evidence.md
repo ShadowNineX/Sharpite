@@ -1,17 +1,17 @@
 # Desktop evidence for the Wails 3.2 and Tauri 2.13 baseline
 
-These are observed runs of the [capability matrix](feature-parity.md), dated 2026-12-25 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
+These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
 ## System jobs
 
 | Target | Native runtime | Source tests | Assembled NuGet and npm packages |
 | --- | --- | --- | --- |
-| Windows x64 | WebView2 | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160346543473) | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160355032449) |
-| Windows ARM64 | WebView2 | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160346543717) | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160355032491) |
-| Ubuntu x64 | WebKitGTK, X11 | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160346543654) | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160355032479) |
-| Ubuntu ARM64 | WebKitGTK, X11 | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115460) | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160355032508) |
-| macOS 15 Apple Silicon | WKWebView | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115714) | [6eaa514](https://github.com/ShadowNineX/Sharpite/actions/runs/51864370380/job/160355032481) |
-| macOS 15 Intel | WKWebView | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115670) | Pending |
+| Windows x64 | WebView2 | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160351116031) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694397) |
+| Windows ARM64 | WebView2 | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160351116096) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694392) |
+| Ubuntu x64 | WebKitGTK, X11 | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160351116064) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694385) |
+| Ubuntu ARM64 | WebKitGTK, X11 | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115460) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694373) |
+| macOS 15 Apple Silicon | WKWebView | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115714) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694331) |
+| macOS 15 Intel | WKWebView | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795658/job/160351115670) | [02bcc69](https://github.com/ShadowNineX/Sharpite/actions/runs/51865795715/job/160359694360) |
 
 Use the [primary workflow](../../.github/workflows/desktop.yml) and [additional system workflow](../../.github/workflows/qualify-system-webview.yml) for the corresponding runner setup. Run `pwsh ./eng/build.ps1 -Test -Pack` on the target with a graphical session. The primary Windows and Linux jobs add `-PublishTests`. The additional jobs collect independent failures and fail at the end if any check fails. The versioned [6eaa514](https://github.com/ShadowNineX/Sharpite/blob/6eaa514/eng/build.ps1) and [02bcc69](https://github.com/ShadowNineX/Sharpite/blob/02bcc69/eng/build.ps1) scripts define the tests covered by the links above.
 
@@ -22,7 +22,7 @@ Use the [primary workflow](../../.github/workflows/desktop.yml) and [additional 
 | Network and transfer | [HTTP](../../eng/test-http.ps1) includes a scoped file transfer. [WebSocket](../../eng/test-websocket.ps1) exercises local frames. | Remote TLS, optional idle mode and provider-specific behavior |
 | Shell, logging and filesystem | [Shell](../../eng/test-shell.ps1), [logging](../../eng/test-logging.ps1), [filesystem](../../eng/test-filesystem.ps1) and [opener](../../eng/test-opener.ps1) use app-defined grants and disposable data. | Privileged resources and actual default-app selection |
 | Windows, assets and bridge | [Positioner](../../eng/test-positioner.ps1), [middleware](../../eng/test-asset-middleware.ps1), [resource schemes](../../eng/test-resource-schemes.ps1) and all four demo smoke tests | Physical displays, hot plugging, real tray geometry and new CSP assertions |
-| Installed consumers | [Candidate check at 6eaa514](https://github.com/ShadowNineX/Sharpite/blob/6eaa514/eng/test-packages.ps1) uses `-SmokeSystem` to install the assembled candidate, generate projects, run the frontend mock, check the native RID in a real window and reject a disallowed app call. | The additional CLI, independent plugin, biometric and automation scenarios need runs containing those changes. |
+| Installed consumers | [Candidate check at 02bcc69](https://github.com/ShadowNineX/Sharpite/blob/02bcc69/eng/test-packages.ps1) uses `-SmokeSystem` to install the assembled candidate, generate projects, run the frontend mock, check the native RID in a real window and reject a disallowed app call. The [Debug automation probe](../../eng/test-automation.ps1) also exercised MCP and checked publish safeguards. | The additional CLI, independent plugin, and biometric scenarios need runs containing those changes. |
 
 ## Distribution limits
 
