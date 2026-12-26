@@ -51,6 +51,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     private int shellProcessCount;
     private bool ended;
     internal string Id => id;
+    internal IServiceProvider Services => scope.ServiceProvider;
     internal int BinaryResultLimit => binaryAssets is null ? BinaryAssets.MaxInline : BinaryAssets.MaxValue;
     internal TimeProvider Time => clock ?? TimeProvider.System;
     internal ClipboardImageUpload? ClipboardUpload { get; set; }
@@ -65,6 +66,8 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     private bool Allowed(string name) => !ended &&
         (allowAppBindings || name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal)) &&
         (grants is null || grants.Contains(name));
+    private bool PolicyAllows(string name, string operation, JsonElement? data = null, string? omitted = null) =>
+        BindingPolicyEvaluator.Allows(owner?.Options.BindingPolicy, owner?.Name ?? "", owner?.BindingOrigin ?? "", name, operation, data, omitted);
 
     private sealed record Upload(string Ticket, int Length)
     {
@@ -167,7 +170,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                         entry => DesktopEvent(DesktopMethod.LogEntry, entry));
                 else owner.Subscribed(this, name);
                 break;
-            case "subscribe" when GeneratedBindings.IsEvent(name): subscriptions.Add(name); break;
+            case "subscribe" when GeneratedBindings.IsEvent(name):
+                if (PolicyAllows(name, kind)) subscriptions.Add(name);
+                break;
             case "unsubscribe":
                 subscriptions.Remove(name);
                 if (name == DesktopMethod.LogEntry) UnsubscribeLogs();
@@ -198,6 +203,11 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
                     message.Omitted is { } mask && (mask.Length != args.GetArrayLength() || mask.AsSpan().ContainsAnyExcept('0', '1')))
                 {
                     Send(new("reply", name, key, Error: "invalid_call"));
+                    return;
+                }
+                if (!desktop && !PolicyAllows(name, kind, args, message.Omitted))
+                {
+                    Send(new("reply", name, key, Error: "forbidden"));
                     return;
                 }
                 StartInvocation(message, target, args);
@@ -413,7 +423,10 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
     {
         var contract = GeneratedBindings.Get(typeof(T));
         if (Allowed(contract.Name) && subscriptions.Contains(contract.Name))
-            Send(new("event", contract.Name, Data: JsonSerializer.SerializeToElement(payload, contract.Payload)));
+        {
+            var data = JsonSerializer.SerializeToElement(payload, contract.Payload);
+            if (PolicyAllows(contract.Name, "event", data)) Send(new("event", contract.Name, Data: data));
+        }
     }
 
     internal async Task<TResult> RequestAsync<TResult>(IRequest<TResult> request, TimeSpan timeout, CancellationToken cancellation)
@@ -424,13 +437,15 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         if (timeout == TimeSpan.Zero) throw new TimeoutException();
         var binding = GeneratedBindings.Get(request.GetType());
         if (!Allowed(binding.Name)) throw new UnauthorizedAccessException("Request denied.");
+        var data = JsonSerializer.SerializeToElement(request, binding.Payload);
+        if (!PolicyAllows(binding.Name, "request", data)) throw new UnauthorizedAccessException("Request denied.");
         if (requests.Count >= 256) throw new InvalidOperationException("Too many pending requests.");
         var key = ++nextRequest;
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         requests[key] = (binding.Name, result);
         try
         {
-            Send(new("request", binding.Name, key, JsonSerializer.SerializeToElement(request, binding.Payload)));
+            Send(new("request", binding.Name, key, data));
             var value = await result.Task.WaitAsync(timeout, cancellation).ConfigureAwait(false);
             return value.Deserialize((JsonTypeInfo<TResult>)binding.Result!)!;
         }

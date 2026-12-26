@@ -43,6 +43,7 @@ public sealed partial class Window
     internal int Id { get; }
     internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
+    internal string BindingOrigin => location?.GetLeftPart(UriPartial.Authority) ?? "";
     /// <summary>Gets the configured window name.</summary>
     public string Name => Options.Name;
     /// <summary>Gets the app root service provider. Scoped services should be resolved from an explicit scope.</summary>
