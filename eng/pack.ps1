@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/npm.ps1"
+. "$PSScriptRoot/test-msi-resources.ps1"
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 Push-Location "$PSScriptRoot/.."
 try {
@@ -51,6 +52,15 @@ try {
         try {
             foreach ($path in @('LICENSE', 'README.md', 'sharpite.png', 'THIRD-PARTY-NOTICES.md') + $expected[$id]) {
                 if (!$zip.GetEntry($path).Length) { throw "$id is missing $path." }
+            }
+            if ($id -in 'Sharpite', 'Sharpite.Cli') {
+                $cliPath = if ($id -eq 'Sharpite') { 'tools/runner/Sharpite.Cli.dll' } else { 'tools/net11.0/any/Sharpite.Cli.dll' }
+                $cli = [IO.MemoryStream]::new()
+                try {
+                    $content = $zip.GetEntry($cliPath).Open()
+                    try { $content.CopyTo($cli) } finally { $content.Dispose() }
+                    Assert-MsiResources $cli.ToArray() -RequireAll:$RequireAllRuntimes
+                } finally { $cli.Dispose() }
             }
             if ($id -eq 'Sharpite') {
                 foreach ($architecture in 'x64', 'arm64') {

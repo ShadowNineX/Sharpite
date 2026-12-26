@@ -156,12 +156,12 @@ public sealed class MacBundleUpdateTests
         var bundle = Path.Combine(fixture.Path, BundleName);
         var commands = Directory.CreateDirectory(Path.Combine(bundle, "Contents/MacOS")).FullName;
         var resources = Directory.CreateDirectory(Path.Combine(bundle, "Contents/Resources")).FullName;
-        var source = Path.Combine(fixture.Path, "probe.c");
+        var source = Path.Combine(fixture.Path, "probe.rs");
         var asset = Path.Combine(resources, "safe.txt");
         File.WriteAllBytes(Path.Combine(bundle, "Contents/Info.plist"), PropertyList());
-        File.WriteAllText(source, "int main(void) { return 0; }");
+        File.WriteAllText(source, "fn main() {}");
         File.WriteAllText(asset, "original resource");
-        await MacSystemTool.RunAsync("/usr/bin/clang", [source, "-o", Path.Combine(commands, "Probe")], token);
+        await MacSystemTool.RunAsync("rustc", [source, "-o", Path.Combine(commands, "Probe")], token);
         await MacSystemTool.RunAsync("/usr/bin/codesign", ["--force", "--sign", "-", bundle], token);
         using var requirement = MacUpdateNative.ReadRequirement(bundle);
         MacUpdateNative.Verify(bundle, requirement);

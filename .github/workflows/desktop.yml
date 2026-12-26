@@ -290,6 +290,7 @@ jobs:
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
           ./eng/pack.ps1 -RequireAllRuntimes
+          ./eng/test-msi-resources.ps1 -SelfTest -FixtureAssembly src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Check release safeguards and all twelve archives
         shell: pwsh
         run: |

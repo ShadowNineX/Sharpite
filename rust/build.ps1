@@ -10,6 +10,7 @@ if ($hostArchitecture -notin 'x64', 'arm64') { throw 'Run this script with x64 o
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot "../artifacts/native/win-$Architecture" }
 $OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 $cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
+$cache = [IO.Path]::GetFullPath($cache)
 $package = Join-Path $cache 'microsoft.web.webview2/1.0.3719.77/build/native'
 if (-not (Test-Path (Join-Path $package 'include/WebView2.h'))) { throw 'WebView2 1.0.3719.77 is required in the NuGet package cache.' }
 $PSNativeCommandUseErrorActionPreference = $true
@@ -23,9 +24,17 @@ $build = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_D
     else { [IO.Path]::GetFullPath("$PSScriptRoot/../artifacts/rust-native") }
 $argsCommon = @('--manifest-path', $manifest, '--locked', '--target', $target, '--target-dir', $build)
 $previousFlags = $env:RUSTFLAGS
+$previousEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$previousNugetPackages = $env:NUGET_PACKAGES
 try {
     # All helpers ship standalone, including the MSI action and updater.
-    $env:RUSTFLAGS = "$previousFlags -C target-feature=+crt-static".Trim()
+    $env:NUGET_PACKAGES = $cache
+    if ($null -ne [Environment]::GetEnvironmentVariable('CARGO_ENCODED_RUSTFLAGS', 'Process')) {
+        $prefix = if ($env:CARGO_ENCODED_RUSTFLAGS) { "$($env:CARGO_ENCODED_RUSTFLAGS)`u{1f}" } else { '' }
+        $env:CARGO_ENCODED_RUSTFLAGS = "${prefix}-C`u{1f}target-feature=+crt-static"
+    } else {
+        $env:RUSTFLAGS = "$previousFlags -C target-feature=+crt-static".Trim()
+    }
     cargo build @argsCommon --release -p sharpite_native -p sharpite_msi
     cargo build @argsCommon --profile updater -p sharpite_update
     $release = Join-Path $build "$target/release"
@@ -53,4 +62,6 @@ try {
     }
 } finally {
     $env:RUSTFLAGS = $previousFlags
+    $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedFlags
+    $env:NUGET_PACKAGES = $previousNugetPackages
 }
