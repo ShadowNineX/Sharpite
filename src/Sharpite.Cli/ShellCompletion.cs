@@ -56,6 +56,7 @@ internal static class ShellCompletion
         var current = (Command)root;
         Option? waitingForValue = null;
         var shellProvided = false;
+        long positionalCount = 0;
         foreach (var word in previous)
         {
             if (word == "--") return [];
@@ -82,10 +83,20 @@ internal static class ShellCompletion
             {
                 path.Add(child);
                 current = child;
+                positionalCount = 0;
                 continue;
             }
 
-            if (current.Name == CommandName && Shells.Contains(word)) shellProvided = true;
+            // Positional inputs (for example, the source PNG for icons) can precede later options.
+            if (!word.StartsWith('-') && positionalCount < current.Arguments.Sum(argument => (long)argument.Arity.MaximumNumberOfValues))
+            {
+                if (current.Name == CommandName)
+                {
+                    if (shellProvided || !Shells.Contains(word)) return [];
+                    shellProvided = true;
+                }
+                positionalCount++;
+            }
             else if (current.TreatUnmatchedTokensAsErrors) return [];
         }
 

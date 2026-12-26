@@ -17,11 +17,19 @@ function Candidates([string] $line) {
 }
 if ('--runtime' -cnotin (Candidates 'sharpite bundle appimage --r') -or
     '-d' -cnotin (Candidates 'sharpite bindings -d') -or
+    '--output' -cnotin (Candidates 'sharpite icons "source image.png" --o') -or
     '--shell=powershell' -cnotin (Candidates 'sharpite completions --shell=po') -or
     '--runtime' -cin (Candidates 'sharpite bundle appimage -- --r')) {
     throw 'PowerShell native completion returned unexpected candidates.'
 }
 Write-Host 'PASS: installed PowerShell native completions'
+if ('--output' -cnotin @(& $cliPath __complete 'x--o' icons 'source image.png') -or
+    '--name' -cnotin @(& $cliPath __complete 'x--n' icons --output 'output directory' 'source image.png') -or
+    @(& $cliPath __complete 'x--o' icons 'source image.png' extra).Count -ne 0 -or
+    @(& $cliPath __complete 'x--o' icons 'source image.png' --).Count -ne 0) {
+    throw 'Installed completion parser mishandled positional arguments or the terminator.'
+}
+Write-Host 'PASS: installed positional argument completion'
 
 if ($IsLinux -or $IsMacOS) {
     Set-Content "$work/bash-test.sh" @'
@@ -30,6 +38,9 @@ source "$SHARPITE_COMPLETION_TEST_DIR/bash.completion"
 COMP_WORDS=(sharpite bundle appimage --r); COMP_CWORD=3; COMP_LINE='sharpite bundle appimage --r'; COMP_POINT=${#COMP_LINE}
 _sharpite_complete
 [[ " ${COMPREPLY[*]} " == *' --runtime '* ]] || exit 1
+COMP_WORDS=(sharpite icons 'source image.png' --o); COMP_CWORD=3; COMP_LINE='sharpite icons "source image.png" --o'; COMP_POINT=${#COMP_LINE}
+_sharpite_complete
+[[ " ${COMPREPLY[*]} " == *' --output '* ]] || exit 4
 COMP_WORDS=(sharpite completions --shell = po); COMP_CWORD=4; COMP_LINE='sharpite completions --shell=po'; COMP_POINT=${#COMP_LINE}
 _sharpite_complete
 [[ " ${COMPREPLY[*]} " == *' powershell '* ]] || exit 2
@@ -52,6 +63,9 @@ _files() { :; }
 words=(sharpite bundle appimage --r); CURRENT=4; PREFIX=--r
 output=$(_sharpite)
 [[ "${(f)output}" == *--runtime* ]] || exit 1
+words=(sharpite icons 'source image.png' --o); CURRENT=4; PREFIX=--o
+output=$(_sharpite)
+[[ "${(f)output}" == *--output* ]] || exit 4
 words=(sharpite completions --shell=po); CURRENT=3; PREFIX=--shell=po
 output=$(_sharpite)
 [[ "$output" == *--shell=powershell* ]] || exit 2
@@ -67,6 +81,7 @@ print 'PASS: installed Zsh completions'
         Set-Content "$work/fish-test.fish" @'
 source "$SHARPITE_COMPLETION_TEST_DIR/fish.completion"
 contains -- --runtime (complete -C 'sharpite bundle appimage --r'); or exit 1
+contains -- --output (complete -C 'sharpite icons "source image.png" --o'); or exit 4
 contains -- --shell=powershell (complete -C 'sharpite completions --shell=po'); or exit 2
 contains -- --runtime (complete -C 'sharpite bundle appimage -- --r'); and exit 3
 echo 'PASS: installed Fish completions'
@@ -77,9 +92,10 @@ echo 'PASS: installed Fish completions'
     if ($elvish) {
         $load = 'eval (slurp < $E:SHARPITE_COMPLETION_TEST_DIR/elvish.completion); '
         $runtime = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite bundle appimage --r | each {|x| echo $x }')
+        $positional = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite icons "source image.png" --o | each {|x| echo $x }')
         $attached = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite completions --shell=po | each {|x| echo $x }')
         $ended = & $elvish.Source -c ($load + '$edit:completion:arg-completer[sharpite] sharpite bundle appimage -- --r | each {|x| echo $x }')
-        if ('--runtime' -cnotin $runtime -or '--shell=powershell' -cnotin $attached -or '--runtime' -cin $ended) {
+        if ('--runtime' -cnotin $runtime -or '--output' -cnotin $positional -or '--shell=powershell' -cnotin $attached -or '--runtime' -cin $ended) {
             throw 'Elvish completion returned unexpected candidates.'
         }
         Write-Host 'PASS: installed Elvish completions'

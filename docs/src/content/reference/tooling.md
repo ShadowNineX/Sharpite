@@ -67,6 +67,8 @@ sharpite dev --project "My App" -- "first argument"
 
 ## Enable shell completions
 
+Completion follows the installed command's option and argument definitions. For example, after typing `sharpite icons "source image.png" --o`, press Tab to complete `--output`. The `--` separator ends option suggestions.
+
 Run `sharpite completions <shell>` with the global command installed. Use `bash`, `elvish`, `fish`, `powershell` or `zsh`. `--shell` and `-s` also accept the shell name. The command writes a script to standard output. Save or load that script using your shell's completion setup.
 
 In Bash, load the script for the current session.
