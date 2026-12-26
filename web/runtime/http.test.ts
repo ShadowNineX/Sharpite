@@ -38,6 +38,18 @@ it('limits the request body before starting a host invocation', async () => {
   expect(open).not.toHaveBeenCalled();
 });
 
+it('forwards only bounded named proxy and timeout options', async () => {
+  const open = vi.fn(async function* (_args: unknown[]) { yield { ...head, status: 204, hasBody: false }; });
+  await fetchThroughHost(url, { proxy: 'work', timeoutMs: 120000, connectTimeoutMs: 30000, maxRedirections: 0 }, 100, open);
+  expect(open).toHaveBeenCalledWith([expect.objectContaining({ proxy: 'work', timeoutMs: 120000, connectTimeoutMs: 30000, maxRedirections: 0 }), expect.any(Uint8Array)]);
+  for (const options of [{ proxy: 'http://example.test' }, { proxy: '' }, { timeoutMs: 0 },
+    { timeoutMs: 120001 }, { timeoutMs: NaN }, { connectTimeoutMs: 30001 }, { connectTimeoutMs: 1.5 },
+    { maxRedirections: -1 }, { maxRedirections: 11 }, { maxRedirections: 0.5 }]) {
+    await expect(fetchThroughHost(url, options, 100, open)).rejects.toThrow();
+  }
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
 it('cancels the host iterator when the signal aborts after response headers', async () => {
   const controller = new AbortController();
   let release!: (value: IteratorResult<unknown, void>) => void;

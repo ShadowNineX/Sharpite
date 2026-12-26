@@ -875,6 +875,15 @@ The host uses standard TLS validation, sends no webview cookies, and rejects req
 
 `send()` accepts text, `ArrayBuffer` or a typed-array view. Incoming `text` and `binary` items contain complete messages, including reassembled fragments. The limit is 512 KiB per message and 16 concurrent connections per document. Read messages with one iterator to apply backpressure. A pending read can stay open while the server is idle.
 
+Set `window.WebSocketMessageLimit(65536)` in C# to reduce the incoming and outgoing limit for new connections in that window. This setting grants no network access. The page can lower the limit further with `maxMessageSize` in the connection options. Both limits use bytes, including UTF-8 encoding for text. An oversized inbound message ends the stream with `binary_limit`.
+
+| Connection option | Range | Effect |
+| --- | --- | --- |
+| `readBufferSize` | 256 to 131072 bytes | Size of the host's read buffer, capped by the message limit. The default is 16 KiB. |
+| `sendFragmentSize` | 256 to 524288 bytes | Split larger writes into fragments without changing the message boundary. |
+| `maxWriteBufferSize` | 1 byte to 16 MiB | Bound outstanding sends in this client. The default is 16 MiB. A full queue rejects the new send with `write_buffer_full`. At most 32 writes can be pending. |
+| `keepAliveIntervalMs`, `keepAliveTimeoutMs` | 1000 to 300000 ms each | Configure the .NET heartbeat. Supply both to request automatic PING and detect a missing PONG. Keep reading messages so the client can process control frames. Omit both to use the runtime defaults. |
+
 Call `await socket.close()` to send a close frame, then keep reading for the peer's `close` item. Call `socket.abort()`, abort the original signal, or exit the `for await` loop to stop immediately. Sharpite also closes the connection when its document is replaced or retired.
 
 ### Run a registered command

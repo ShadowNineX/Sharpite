@@ -61,7 +61,8 @@ try {
         dotnet test --solution Sharpite.slnx --no-build
         Invoke-DesktopCheck 'desktop-app-arguments' { pwsh -NoProfile -File ./eng/test-desktop-app-arguments.ps1 -Desktop }
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
-        foreach ($probe in 'activation', 'restart', 'exit', 'shell', 'http', 'websocket', 'opener',
+        Invoke-DesktopCheck 'websocket' { pwsh -NoProfile -File ./eng/test-websocket.ps1 -CheckIdle }
+        foreach ($probe in 'activation', 'restart', 'exit', 'shell', 'http', 'opener',
             'logging', 'filesystem', 'asset-middleware', 'resource-schemes', 'positioner') {
             Invoke-DesktopCheck $probe { pwsh -NoProfile -File "./eng/test-$probe.ps1" }
             if ($probe -eq 'asset-middleware' -and ($IsWindows -or $IsLinux)) {

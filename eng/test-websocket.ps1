@@ -28,7 +28,7 @@ Probe.CheckIdle = args.Contains("--check-idle");
 
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.websocket." + Guid.NewGuid().ToString("N"), "WebSocket probe")
     .CaptureFrontendErrors().MainWindow(w => w.Profile("websocket")
-        .AllowWebSocket(Probe.Origin + "/api/").DenyWebSocket(Probe.Origin + "/api/private/"));
+        .WebSocketMessageLimit(400000).AllowWebSocket(Probe.Origin + "/api/").DenyWebSocket(Probe.Origin + "/api/private/"));
 if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
 using var app = builder.Build();
 Environment.ExitCode = 1;
@@ -87,10 +87,14 @@ async Task Echo(HttpListenerContext request)
     var protocol = request.Request.Headers["Sec-WebSocket-Protocol"] == "example.echo" ? "example.echo" : null;
     using var socket = (await request.AcceptWebSocketAsync(protocol)).WebSocket;
     var token = stop.Token;
+    var buffer = new byte[8192];
+    Task<ValueWebSocketReceiveResult>? pending = null;
     try
     {
         if (request.Request.Url!.AbsolutePath == "/api/idle")
         {
+            // A pending receive lets the peer respond to keepalive PINGs during the idle period.
+            pending = socket.ReceiveAsync(buffer.AsMemory(), token).AsTask();
             await Task.Delay(TimeSpan.FromSeconds(31), token);
             await socket.SendAsync("after idle"u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, token);
         }
@@ -100,10 +104,10 @@ async Task Echo(HttpListenerContext request)
             await socket.SendAsync(header.AsMemory(), WebSocketMessageType.Text, true, token);
         }
 
-        var buffer = new byte[8192];
         while (true)
         {
-            var frame = await socket.ReceiveAsync(buffer.AsMemory(), token);
+            var frame = pending is null ? await socket.ReceiveAsync(buffer.AsMemory(), token) : await pending;
+            pending = null;
             if (frame.MessageType == WebSocketMessageType.Close)
             {
                 await socket.CloseOutputAsync(socket.CloseStatus ?? WebSocketCloseStatus.Empty, socket.CloseStatusDescription, token);
@@ -158,16 +162,18 @@ async function observe(count) {
 }
 try {
   if (sessionStorage.getItem('check-retired')) {
-    await observe(2);
+    await observe(3);
     await checkpoint('OK: the retired document released its WebSocket');
     await finish(null);
   } else {
     await rejects(sockets.connect(origin + '/api/private/target'), 'forbidden');
     await rejects(sockets.connect(origin + '/other'), 'forbidden');
     await rejects(sockets.connect(origin + '/api/redirect'));
-    const socket = await sockets.connect(origin + '/api/echo', {protocols: ['example.echo'], headers: {'X-Probe': 'header sent'}});
+    const socket = await sockets.connect(origin + '/api/echo', {protocols: ['example.echo'], headers: {'X-Probe': 'header sent'},
+      readBufferSize: 1024, sendFragmentSize: 4096, maxMessageSize: 500000});
     verify(socket.protocol === 'example.echo', 'Subprotocol was not negotiated.');
     verify((await socket.messages.next()).value?.data === 'header sent', 'Handshake header was not received.');
+    await rejects(socket.send(new Uint8Array(400001)), 'binary_limit');
     await Promise.all([socket.send('first Å'), socket.send('second')]);
     verify((await socket.messages.next()).value?.data === 'first Å', 'First text message differed.');
     verify((await socket.messages.next()).value?.data === 'second', 'Second text message differed.');
@@ -185,8 +191,13 @@ try {
     const frame = (await closing).value;
     verify(frame?.type === 'close' && frame.code === 4001 && frame.reason === 'finished', 'Close handshake did not round-trip.');
     await checkpoint('OK: scope denials, redirect rejection, headers, subprotocol, ordered text, fragmented binary and graceful close');
+    const small = await sockets.connect(origin + '/api/echo', {
+      protocols: ['example.echo'], headers: {'X-Probe': 'too long'}, maxMessageSize: 4,
+    });
+    await rejects(small.messages.next(), 'binary_limit');
+    await checkpoint('OK: window and connection message limits enforced in both directions');
     if (await idleEnabled()) {
-      const idle = await sockets.connect(origin + '/api/idle');
+      const idle = await sockets.connect(origin + '/api/idle', {keepAliveIntervalMs: 5000, keepAliveTimeoutMs: 5000});
       verify((await idle.messages.next()).value?.data === 'after idle', 'Idle socket stopped receiving.');
       await idle.close();
       verify((await idle.messages.next()).value?.type === 'close', 'Idle socket did not close gracefully.');
@@ -197,7 +208,7 @@ try {
     const aborting = abortable.messages.next();
     controller.abort();
     verify((await aborting).done, 'Abort did not stop message delivery.');
-    await observe(1);
+    await observe(2);
     await checkpoint('OK: abort released the peer connection');
     await sockets.connect(origin + '/api/echo');
     sessionStorage.setItem('check-retired', '1');

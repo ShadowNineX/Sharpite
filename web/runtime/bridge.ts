@@ -1,6 +1,6 @@
 import { readHostMessage, type HostMessage } from './protocol';
 import { installWindowControls } from './window';
-import { fetchThroughHost } from './http';
+import { fetchThroughHost, type HttpRequestOptions } from './http';
 import { connectThroughHost, type WebSocketOptions } from './websocket';
 import { openFileHandle } from './file-handle';
 import { executeCommand, spawnCommand, type ShellOptions } from './shell';
@@ -425,7 +425,7 @@ interface StreamRead {
   Object.defineProperty(globalThis, "__sharpite", { value: Object.freeze({
     isBindingError(error: Error) { return bindingErrors.has(error); },
     stream: iterate,
-    httpFetch(input: RequestInfo | URL, init?: RequestInit) {
+    httpFetch(input: RequestInfo | URL, init?: HttpRequestOptions) {
       const limit = (SHARPITE_RAW_UPLOAD ? 16 : 0.5) * 1024 * 1024;
       return fetchThroughHost(input, init, limit, args => iterate('desktop:http.fetch', args, undefined, 1));
     },

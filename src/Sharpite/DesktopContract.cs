@@ -164,7 +164,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new(FileWatch, "root: string, path: string | readonly string[], options?: boolean | FileWatchOptions", "FileRootChange", Stream: true),
         new(RestoreSelections, Result: "RememberedSelection[]"),
         new(ForgetSelection, "id: string", Result: "boolean"),
-        new(HttpFetch, "input: string | URL | Request, init?: RequestInit", "Response", WireArity: 2),
+        new(HttpFetch, "input: string | URL | Request, init?: HttpRequestOptions", "Response", WireArity: 2),
         new(FileUpload, "root: string, path: string, url: string | URL, options?: FileUploadOptions", "FileUploadResult", WireArity: 3),
         new(FileDownload, "root: string, path: string, url: string | URL, options?: FileDownloadOptions", "FileTransferResult", WireArity: 3),
         new(WebSocketConnect, "url: string | URL, options?: WebSocketOptions", "HostWebSocket", WireArity: 1),

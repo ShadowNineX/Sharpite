@@ -5,7 +5,8 @@ using System.Text.Json;
 
 namespace Sharpite;
 
-internal sealed record DesktopHttpRequest(string Url, string Method, string[][] Headers, bool HasBody, string Redirect);
+internal sealed record DesktopHttpRequest(string Url, string Method, string[][] Headers, bool HasBody, string Redirect,
+    string? Proxy = null, int? TimeoutMs = null, int? ConnectTimeoutMs = null, int? MaxRedirections = null);
 internal sealed record DesktopHttpHead(int Status, string StatusText, string Url, string[][] Headers, bool HasBody, bool Redirected);
 internal sealed class HttpScopeDeniedException : Exception;
 
@@ -22,15 +23,7 @@ internal static class DesktopHttp
 {
     private const int MaxRedirects = 10;
     private const int ChunkSize = 64 * 1024;
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        Credentials = null,
-        ConnectTimeout = TimeSpan.FromSeconds(10),
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-    }) { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient Client = CreateClient(null, null);
 
     private static readonly HashSet<string> TransportHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -55,11 +48,23 @@ internal static class DesktopHttp
     }
 
     internal static async IAsyncEnumerable<BindingValue> Send(DesktopHttpRequest request, ReadOnlyMemory<byte> body,
-        DesktopHttpRule[] rules, [EnumeratorCancellation] CancellationToken token)
+        DesktopHttpRule[] rules, [EnumeratorCancellation] CancellationToken token, IReadOnlyDictionary<string, Uri>? proxies = null)
     {
         if (!request.HasBody && !body.IsEmpty) throw new ArgumentException("Invalid HTTP body.");
+        ValidateRequest(request, rules);
+        if (request.TimeoutMs is <= 0 or > 120_000 || request.ConnectTimeoutMs is <= 0 or > 30_000)
+            throw new ArgumentOutOfRangeException(nameof(request), "Invalid HTTP timeout.");
+        if (request.MaxRedirections is < 0 or > MaxRedirects)
+            throw new ArgumentOutOfRangeException(nameof(request), "Invalid HTTP redirect limit.");
+        Uri? proxy = null;
+        if (request.Proxy is not null && (proxies is null || !proxies.TryGetValue(request.Proxy, out proxy)))
+            throw new HttpScopeDeniedException();
+        using var lifetime = request.TimeoutMs is not null ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+        if (lifetime is not null) { lifetime.CancelAfter(request.TimeoutMs!.Value); token = lifetime.Token; }
+        using var customClient = proxy is not null || request.ConnectTimeoutMs is not null
+            ? CreateClient(proxy, request.ConnectTimeoutMs) : null;
         using var exchange = await OpenAsync(request, request.HasBody ? () => new ReadOnlyMemoryContent(body) : null,
-            rules, token).ConfigureAwait(false);
+            rules, token, customClient).ConfigureAwait(false);
         yield return new(JsonSerializer.SerializeToElement(exchange.Head, DesktopJson.Default.DesktopHttpHead));
         if (!exchange.Head.HasBody) yield break;
 
@@ -70,7 +75,7 @@ internal static class DesktopHttp
     }
 
     internal static async Task<DesktopHttpExchange> OpenAsync(DesktopHttpRequest request, Func<HttpContent>? content,
-        DesktopHttpRule[] rules, CancellationToken token)
+        DesktopHttpRule[] rules, CancellationToken token, HttpClient? client = null)
     {
         var (uri, method) = ValidateRequest(request, rules);
         if (request.HasBody != (content is not null)) throw new ArgumentException("Invalid HTTP body.");
@@ -83,11 +88,12 @@ internal static class DesktopHttp
             var handedOff = false;
             try
             {
-                response = await Client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                response = await (client ?? Client).SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
                 var status = (int)response.StatusCode;
-                if (IsRedirect(status) && response.Headers.Location is { } location && request.Redirect != "manual")
+                if (IsRedirect(status) && response.Headers.Location is { } location && request.Redirect != "manual" &&
+                    !(request.Redirect == "follow" && request.MaxRedirections == 0))
                 {
-                    if (request.Redirect == "error" || hop >= MaxRedirects)
+                    if (request.Redirect == "error" || hop >= (request.MaxRedirections ?? MaxRedirects))
                         throw new HttpRequestException("HTTP redirect limit or policy reached.");
                     var next = DesktopHttpRule.ParseDestination(new Uri(uri, location).GetLeftPart(UriPartial.Query));
                     if ((status is 301 or 302 && method == "POST") || (status == 303 && method != "HEAD"))
@@ -125,6 +131,21 @@ internal static class DesktopHttp
                 }
             }
         }
+    }
+
+    private static HttpClient CreateClient(Uri? proxy, int? connectTimeoutMs)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            Credentials = null,
+            ConnectTimeout = TimeSpan.FromMilliseconds(connectTimeoutMs ?? 10_000),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+        };
+        if (proxy is not null) handler.Proxy = new WebProxy(proxy);
+        return new(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     internal static (Uri Uri, string Method) ValidateRequest(DesktopHttpRequest request, DesktopHttpRule[] rules)

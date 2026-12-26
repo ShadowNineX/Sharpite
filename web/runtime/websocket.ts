@@ -2,6 +2,12 @@ export interface WebSocketOptions {
   headers?: HeadersInit;
   protocols?: readonly string[];
   signal?: AbortSignal;
+  maxMessageSize?: number;
+  readBufferSize?: number;
+  sendFragmentSize?: number;
+  maxWriteBufferSize?: number;
+  keepAliveIntervalMs?: number;
+  keepAliveTimeoutMs?: number;
 }
 
 export type HostWebSocketMessage = { type: 'text'; data: string } | { type: 'binary'; data: ArrayBuffer } |
@@ -16,7 +22,13 @@ export interface HostWebSocket {
 }
 
 const done = { done: true, value: undefined } as const;
-const messageLimit = 512 * 1024;
+const hardLimit = 512 * 1024;
+
+function bounded(value: number | undefined, min: number, max: number) {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < min || value > max))
+    throw new RangeError(`Expected a WebSocket option between ${min} and ${max}.`);
+  return value;
+}
 
 export async function connectThroughHost(url: string | URL, options: WebSocketOptions | undefined,
   open: (args: unknown[]) => AsyncIterableIterator<unknown, void>,
@@ -25,7 +37,16 @@ export async function connectThroughHost(url: string | URL, options: WebSocketOp
   signal?.throwIfAborted();
   const headers: [string, string][] = [];
   new Headers(options?.headers).forEach((value, name) => headers.push([name, value]));
-  const request = { url: String(url), headers, protocols: [...protocols] };
+  const maxMessageSize = bounded(options?.maxMessageSize, 1, hardLimit);
+  const messageLimit = maxMessageSize ?? hardLimit;
+  const queueLimit = bounded(options?.maxWriteBufferSize, 1, 32 * hardLimit) ?? 32 * hardLimit;
+  const request = {
+    url: String(url), headers, protocols: [...protocols], maxMessageSize,
+    readBufferSize: bounded(options?.readBufferSize, 256, 131072),
+    sendFragmentSize: bounded(options?.sendFragmentSize, 256, hardLimit),
+    keepAliveIntervalMs: bounded(options?.keepAliveIntervalMs, 1000, 300000),
+    keepAliveTimeoutMs: bounded(options?.keepAliveTimeoutMs, 1000, 300000),
+  };
   signal?.throwIfAborted();
   const stream = open([request]);
   let finished = false;
@@ -48,6 +69,7 @@ export async function connectThroughHost(url: string | URL, options: WebSocketOp
     const { id, protocol } = head;
     let writing = Promise.resolve();
     let pendingWrites = 0;
+    let pendingBytes = 0;
     let reading = false;
     let closing: Promise<void> | undefined;
 
@@ -93,6 +115,10 @@ export async function connectThroughHost(url: string | URL, options: WebSocketOp
         if (finished || closing) throw new Error('websocket_closed');
         if (pendingWrites >= 32) throw new Error('too_many_calls');
         if ((typeof data === 'string' ? data.length : data.byteLength) > messageLimit) throw new Error('binary_limit');
+        const size = typeof data === 'string' ? new TextEncoder().encode(data).byteLength : data.byteLength;
+        if (size > messageLimit) throw new Error('binary_limit');
+        if (pendingBytes + size > queueLimit) throw new Error('write_buffer_full');
+        pendingBytes += size;
         ++pendingWrites;
         try {
           if (typeof data === 'string') await write('sendText', [data]);
@@ -101,7 +127,7 @@ export async function connectThroughHost(url: string | URL, options: WebSocketOp
             const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
             await write('sendBinary', [bytes.slice()], 1);
           }
-        } finally { --pendingWrites; }
+        } finally { --pendingWrites; pendingBytes -= size; }
       },
       close(code = 1000, reason = '') {
         if (finished) return Promise.resolve();

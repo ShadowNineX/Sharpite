@@ -14,7 +14,7 @@ internal sealed class ClientEmitter
           readonly __sharpite: {
             invoke<T>(name: string, args: readonly unknown[], binaryIndex?: number, signal?: globalThis.AbortSignal): Promise<T>;
             stream<T>(name: string, args: readonly unknown[], rethrow?: (error: unknown) => never, binaryIndex?: number): globalThis.AsyncIterableIterator<T, void>;
-            httpFetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
+            httpFetch(input: string | URL | Request, init?: HttpRequestOptions): Promise<Response>;
             httpUploadFile(root: string, path: string, url: string | URL, options?: FileUploadOptions): Promise<FileUploadResult>;
             httpDownloadFile(root: string, path: string, url: string | URL, options?: FileDownloadOptions): Promise<FileTransferResult>;
             webSocketConnect(url: string | URL, options?: WebSocketOptions): Promise<HostWebSocket>;
@@ -92,6 +92,8 @@ internal sealed class ClientEmitter
               readonly bytesPerSecond: number;
               readonly attempt: number;
             };
+            /** Fetch options are constrained by the window's HTTP and named proxy grants. Timeouts are milliseconds. */
+            export type HttpRequestOptions = RequestInit & { proxy?: string; timeoutMs?: number; connectTimeoutMs?: number; maxRedirections?: number };
             export type FileTransferOptions = {
               headers?: HeadersInit;
               redirect?: RequestRedirect;
@@ -138,7 +140,11 @@ internal sealed class ClientEmitter
               readonly message: string;
               readonly fields: Readonly<Record<string, string | null>>;
             };
-            export type WebSocketOptions = { headers?: HeadersInit; protocols?: readonly string[]; signal?: AbortSignal };
+            export type WebSocketOptions = {
+              headers?: HeadersInit; protocols?: readonly string[]; signal?: AbortSignal;
+              maxMessageSize?: number; readBufferSize?: number; sendFragmentSize?: number; maxWriteBufferSize?: number;
+              keepAliveIntervalMs?: number; keepAliveTimeoutMs?: number;
+            };
             export type HostWebSocketMessage = { type: 'text'; data: string } | { type: 'binary'; data: ArrayBuffer }
               | { type: 'close'; code: number | null; reason: string };
             export type HostWebSocket = {

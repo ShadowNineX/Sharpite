@@ -6,6 +6,18 @@ namespace Sharpite;
 public sealed partial class WindowOptions
 {
     internal readonly List<DesktopHttpRule> WebSocketRules = [];
+    internal int SocketMessageLimit { get; private set; } = BinaryAssets.MaxInline;
+
+    /// <summary>Bounds each incoming and outgoing WebSocket message for new connections in this window.</summary>
+    /// <param name="bytes">Maximum payload size in bytes from 1 to 524288. Text uses UTF-8.</param>
+    /// <returns>These options. This limit grants no access to WebSocket destinations.</returns>
+    public WindowOptions WebSocketMessageLimit(int bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes, BinaryAssets.MaxInline);
+        SocketMessageLimit = bytes;
+        return this;
+    }
 
     /// <summary>Allows a local page to connect through the host WebSocket client.</summary>
     /// <param name="url">A WS or WSS origin, exact path, or path ending in a slash to include descendants.
@@ -53,18 +65,18 @@ public sealed partial class Window
             ?? throw new ArgumentException("Expected WebSocket connection options.");
         var id = Guid.NewGuid().ToString("N");
         using var connection = new DesktopWebSocket();
-        var rules = await app.OnUiAsync(() =>
+        var (rules, limit) = await app.OnUiAsync(() =>
         {
             token.ThrowIfCancellationRequested();
             if (document != sender || !PermitsWebSocket) throw new OperationCanceledException();
             if (sender.WebSockets.Count >= MaxWebSockets) throw new InvalidOperationException("Too many WebSocket connections.");
             var configured = Options.WebSocketRules.ToArray();
             if (!sender.WebSockets.TryAdd(id, connection)) throw new InvalidOperationException("WebSocket identifier in use.");
-            return configured;
+            return (configured, Options.SocketMessageLimit);
         }).ConfigureAwait(false);
         try
         {
-            var opened = await connection.Connect(id, request, rules, token).ConfigureAwait(false);
+            var opened = await connection.Connect(id, request, rules, limit, token).ConfigureAwait(false);
             yield return new(JsonSerializer.SerializeToElement(opened, DesktopJson.Default.DesktopWebSocketOpened));
             await foreach (var message in connection.Receive(token).ConfigureAwait(false)) yield return message;
         }

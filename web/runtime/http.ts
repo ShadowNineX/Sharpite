@@ -9,8 +9,18 @@ interface HttpHead {
 
 type OpenRequest = (args: unknown[]) => AsyncIterableIterator<unknown, void>;
 
-export async function fetchThroughHost(input: RequestInfo | URL, init: RequestInit | undefined,
+export type HttpRequestOptions = RequestInit & { proxy?: string; timeoutMs?: number; connectTimeoutMs?: number; maxRedirections?: number };
+
+export async function fetchThroughHost(input: RequestInfo | URL, init: HttpRequestOptions | undefined,
   uploadLimit: number, open: OpenRequest): Promise<Response> {
+  if (init?.proxy !== undefined && (typeof init.proxy !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(init.proxy)))
+    throw new TypeError('Invalid HTTP proxy name');
+  if (init?.timeoutMs !== undefined && (!Number.isInteger(init.timeoutMs) || init.timeoutMs < 1 || init.timeoutMs > 120_000))
+    throw new RangeError('Invalid HTTP timeout');
+  if (init?.connectTimeoutMs !== undefined && (!Number.isInteger(init.connectTimeoutMs) || init.connectTimeoutMs < 1 || init.connectTimeoutMs > 30_000))
+    throw new RangeError('Invalid HTTP connect timeout');
+  if (init?.maxRedirections !== undefined && (!Number.isInteger(init.maxRedirections) || init.maxRedirections < 0 || init.maxRedirections > 10))
+    throw new RangeError('Invalid HTTP redirect limit');
   const request = new Request(input, init);
   const { signal } = request;
   const reason = () => signal.reason ?? new DOMException('The request was aborted.', 'AbortError');
@@ -24,6 +34,10 @@ export async function fetchThroughHost(input: RequestInfo | URL, init: RequestIn
   url.hash = '';
   const iterator = open([{
     url: url.href, method: request.method, headers, hasBody: request.body !== null, redirect: request.redirect,
+    ...(init?.proxy === undefined ? {} : { proxy: init.proxy }),
+    ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }),
+    ...(init?.connectTimeoutMs === undefined ? {} : { connectTimeoutMs: init.connectTimeoutMs }),
+    ...(init?.maxRedirections === undefined ? {} : { maxRedirections: init.maxRedirections }),
   }, body]);
 
   let controller: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>> | undefined;

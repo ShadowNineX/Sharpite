@@ -5,13 +5,17 @@ using System.Text.Json;
 
 namespace Sharpite;
 
-internal sealed record DesktopWebSocketRequest(string Url, string[][] Headers, string[] Protocols);
+internal sealed record DesktopWebSocketRequest(string Url, string[][] Headers, string[] Protocols,
+    int? MaxMessageSize = null, int? ReadBufferSize = null, int? SendFragmentSize = null,
+    int? KeepAliveIntervalMs = null, int? KeepAliveTimeoutMs = null);
 internal sealed record DesktopWebSocketOpened(string Id, string Protocol);
 internal sealed record DesktopWebSocketClosed(int? Code, string Reason);
 
 internal sealed class DesktopWebSocket : IDisposable
 {
-    private const int MessageLimit = BinaryAssets.MaxInline;
+    private int messageLimit = BinaryAssets.MaxInline;
+    private int readSize = 16 * 1024;
+    private int fragmentSize = BinaryAssets.MaxInline;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly HttpMessageInvoker Transport = new(new SocketsHttpHandler
     {
@@ -26,11 +30,23 @@ internal sealed class DesktopWebSocket : IDisposable
     private readonly CancellationTokenSource closeDeadline = new();
 
     internal async Task<DesktopWebSocketOpened> Connect(string id, DesktopWebSocketRequest request,
-        DesktopHttpRule[] rules, CancellationToken token)
+        DesktopHttpRule[] rules, int windowLimit, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrEmpty(request.Url);
         var uri = DesktopHttpRule.ParseDestination(request.Url, webSocket: true);
         DesktopHttp.CheckScope(uri, "GET", rules);
+        if (windowLimit is < 1 or > BinaryAssets.MaxInline ||
+            request.MaxMessageSize is < 1 or > BinaryAssets.MaxInline ||
+            request.ReadBufferSize is < 256 or > 131072 ||
+            request.SendFragmentSize is < 256 or > BinaryAssets.MaxInline ||
+            request.KeepAliveIntervalMs is < 1000 or > 300000 ||
+            request.KeepAliveTimeoutMs is < 1000 or > 300000)
+            throw new ArgumentOutOfRangeException(nameof(request), "Invalid WebSocket limits or heartbeat timings.");
+        messageLimit = Math.Min(windowLimit, request.MaxMessageSize ?? BinaryAssets.MaxInline);
+        readSize = Math.Min(messageLimit, request.ReadBufferSize ?? readSize);
+        fragmentSize = request.SendFragmentSize ?? fragmentSize;
+        if (request.KeepAliveIntervalMs is int interval) socket.Options.KeepAliveInterval = TimeSpan.FromMilliseconds(interval);
+        if (request.KeepAliveTimeoutMs is int timeout) socket.Options.KeepAliveTimeout = TimeSpan.FromMilliseconds(timeout);
         DesktopHttp.ValidateHeaders(request.Headers);
         if (request.Protocols is null || request.Protocols.Length > 16 ||
             request.Protocols.Any(protocol => string.IsNullOrEmpty(protocol) || protocol.Length > 128))
@@ -46,7 +62,7 @@ internal sealed class DesktopWebSocket : IDisposable
 
     internal async IAsyncEnumerable<BindingValue> Receive([EnumeratorCancellation] CancellationToken token)
     {
-        var buffer = new byte[16 * 1024];
+        var buffer = new byte[readSize];
         using var receive = CancellationTokenSource.CreateLinkedTokenSource(token, closeDeadline.Token);
         while (true)
         {
@@ -56,7 +72,7 @@ internal sealed class DesktopWebSocket : IDisposable
             {
                 frame = await socket.ReceiveAsync(buffer.AsMemory(), receive.Token).ConfigureAwait(false);
                 if (frame.MessageType == WebSocketMessageType.Close) break;
-                if (message.Length + frame.Count > MessageLimit) throw new BinaryLimitException();
+                if (message.Length + frame.Count > messageLimit) throw new BinaryLimitException();
                 message.Write(buffer, 0, frame.Count);
             } while (!frame.EndOfMessage);
 
@@ -78,13 +94,13 @@ internal sealed class DesktopWebSocket : IDisposable
 
     internal Task SendText(string text, CancellationToken token)
     {
-        if (text.Length > MessageLimit || Utf8.GetByteCount(text) > MessageLimit) throw new BinaryLimitException();
+        if (text.Length > messageLimit || Utf8.GetByteCount(text) > messageLimit) throw new BinaryLimitException();
         return Send(Utf8.GetBytes(text), WebSocketMessageType.Text, token);
     }
 
     internal Task SendBinary(ReadOnlyMemory<byte> data, CancellationToken token)
     {
-        if (data.Length > MessageLimit) throw new BinaryLimitException();
+        if (data.Length > messageLimit) throw new BinaryLimitException();
         return Send(data, WebSocketMessageType.Binary, token);
     }
 
@@ -94,6 +110,11 @@ internal sealed class DesktopWebSocket : IDisposable
         try
         {
             if (socket.State != WebSocketState.Open) throw new InvalidOperationException("The socket is closing or closed.");
+            while (data.Length > fragmentSize)
+            {
+                await socket.SendAsync(data[..fragmentSize], type, endOfMessage: false, token).ConfigureAwait(false);
+                data = data[fragmentSize..];
+            }
             await socket.SendAsync(data, type, endOfMessage: true, token).ConfigureAwait(false);
         }
         finally { writer.Release(); }

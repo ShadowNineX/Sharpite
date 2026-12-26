@@ -19,10 +19,13 @@ using Sharpite.Samples;
 using var stop = new CancellationTokenSource();
 using var local = new TcpListener(IPAddress.Loopback, 0);
 using var other = new TcpListener(IPAddress.Loopback, 0);
+using var proxy = new TcpListener(IPAddress.Loopback, 0);
 local.Start();
 other.Start();
+proxy.Start();
 Probe.Local = $"http://127.0.0.1:{((IPEndPoint)local.LocalEndpoint).Port}";
 Probe.Other = $"http://127.0.0.1:{((IPEndPoint)other.LocalEndpoint).Port}";
+var proxyOrigin = $"http://127.0.0.1:{((IPEndPoint)proxy.LocalEndpoint).Port}";
 var files = Path.Combine(AppContext.BaseDirectory, "transfer fixture " + Guid.NewGuid().ToString("N"));
 var source = Directory.CreateDirectory(Path.Combine(files, "read-only")).FullName;
 Probe.Output = Directory.CreateDirectory(Path.Combine(files, "write-only")).FullName;
@@ -36,6 +39,8 @@ var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.http.
     .CaptureFrontendErrors().MainWindow(w => w.Profile("http")
         .AllowHttp(Probe.Local + "/api/").DenyHttp(Probe.Local + "/api/private/")
         .AllowHttp(Probe.Local + "/readonly", "GET").AllowHttp(Probe.Other + "/report", "GET")
+        .AllowHttp("http://proxy-target.invalid/").DenyHttp("http://proxy-target.invalid/private")
+        .AllowHttpProxy("test", proxyOrigin)
         .AllowHttp(Probe.Other + "/upload", "PUT")
         .AllowFileRoot("source", FileRootAccess.Read).AllowFileRoot("target", FileRootAccess.Write)
         .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download));
@@ -55,9 +60,28 @@ using var smoke = new SmokeTest(TimeProvider.System, 90, error =>
 Probe.Smoke = smoke;
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 app.WindowReady += _ => smoke.Begin("the scoped HTTP checks");
-var servers = Task.WhenAll(Serve(local, false), Serve(other, true));
+var servers = Task.WhenAll(Serve(local, false), Serve(other, true), ServeProxy());
 try { app.Run(); }
 finally { stop.Cancel(); servers.GetAwaiter().GetResult(); }
+
+async Task ServeProxy()
+{
+    try
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            using var client = await proxy.AcceptTcpClientAsync(stop.Token);
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            var line = await reader.ReadLineAsync(stop.Token);
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
+            if (line != "GET http://proxy-target.invalid/test HTTP/1.1") throw new InvalidOperationException("Unexpected proxy request.");
+            await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+        }
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    catch (Exception ex) { smoke.Fail($"Proxy server failed: {ex.Message}"); }
+}
 
 async Task Serve(TcpListener listener, bool alternate)
 {
@@ -121,6 +145,10 @@ static async Task Reply(NetworkStream stream, bool alternate, CancellationToken 
         await Send(stream, "303 See Other", [], "Location: /api/data\r\n", token);
     else if (!alternate && target == "/api/redirect" && method == "GET")
         await Send(stream, "302 Found", [], "Location: /api/data\r\n", token);
+    else if (!alternate && target == "/api/redirect-twice" && method == "GET")
+        await Send(stream, "302 Found", [], "Location: /api/redirect\r\n", token);
+    else if (!alternate && target == "/api/redirect-denied" && method == "GET")
+        await Send(stream, "302 Found", [], "Location: /api/private/data\r\n", token);
     else if (!alternate && target == "/api/denied" && method == "GET")
         await Send(stream, "302 Found", [], "Location: /api/private/data\r\n", token);
     else if (!alternate && target == "/api/file-replay" && method == "PUT" && body.AsSpan().SequenceEqual(Probe.TransferBytes))
@@ -217,6 +245,10 @@ const forbidden = request => rejected(request, "forbidden");
 try {
   const [origin, other] = await origins();
   const http = desktop.http;
+  await forbidden(http.fetch("http://proxy-target.invalid/test", {proxy: "unknown"}));
+  await forbidden(http.fetch("http://proxy-target.invalid/private", {proxy: "test"}));
+  const proxied = await http.fetch("http://proxy-target.invalid/test", {proxy: "test", timeoutMs: 5000, connectTimeoutMs: 1000});
+  if (proxied.status !== 204) throw new Error("Named proxy fetch failed.");
   await forbidden(http.fetch(origin + "/api/private/data"));
   await forbidden(http.fetch(origin + "/readonly", {method: "POST"}));
   await forbidden(http.fetch(other + "/outside"));
@@ -228,6 +260,13 @@ try {
   const manual = await http.fetch(origin + "/api/redirect", {redirect: "manual"});
   if (manual.status !== 302 || manual.headers.get("Location") !== "/api/data" || await manual.text() !== "")
     throw new Error("Unexpected manual redirect response.");
+  const noFollow = await http.fetch(origin + "/api/redirect", {maxRedirections: 0});
+  if (noFollow.status !== 302 || noFollow.redirected || noFollow.headers.get("Location") !== "/api/data")
+    throw new Error("Zero redirect limit did not return the redirect response.");
+  if ((await http.fetch(origin + "/api/redirect", {maxRedirections: 1})).status !== 201)
+    throw new Error("A permitted redirect was not followed.");
+  await rejected(http.fetch(origin + "/api/redirect-twice", {maxRedirections: 1}));
+  await forbidden(http.fetch(origin + "/api/redirect-denied", {maxRedirections: 1}));
   const cross = await http.fetch(origin + "/api/alternate", {headers: {Authorization: "Bearer local-test"}});
   if (cross.url !== other + "/report" || await cross.text() !== "clean") throw new Error("Redirect leaked request headers.");
   const ordinary = await http.fetch(origin + "/readonly");

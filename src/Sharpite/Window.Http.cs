@@ -6,6 +6,26 @@ namespace Sharpite;
 public sealed partial class WindowOptions
 {
     internal readonly List<DesktopHttpRule> HttpRules = [];
+    internal readonly Dictionary<string, Uri> HttpProxies = new(StringComparer.Ordinal);
+
+    /// <summary>Allows the page to select a named, application-configured HTTP proxy for fetch requests.</summary>
+    /// <param name="name">A lowercase identifier used in the page's request options.</param>
+    /// <param name="url">An HTTP or HTTPS proxy origin without credentials, path, query or fragment.</param>
+    /// <returns>These options.</returns>
+    public WindowOptions AllowHttpProxy(string name, string url)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(url);
+        if (name.Length is < 1 or > 32 || name[0] is < 'a' or > 'z' ||
+            name.Any(c => c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')))
+            throw new ArgumentException("Use a lowercase proxy name of at most 32 letters, digits, hyphens or underscores.", nameof(name));
+        var uri = DesktopHttpRule.ParseDestination(url);
+        if (uri.AbsolutePath != "/" || uri.Query.Length != 0 || url.Contains('?'))
+            throw new ArgumentException("Use an HTTP proxy origin without a path or query.", nameof(url));
+        if (HttpProxies.Count >= 16 || !HttpProxies.TryAdd(name, uri))
+            throw new ArgumentException("Proxy names must be unique and each window may configure at most 16.", nameof(name));
+        return this;
+    }
 
     /// <summary>Allows a local page to make host-backed HTTP requests to a destination.</summary>
     /// <param name="url">An HTTP or HTTPS origin, exact path, or path ending in a slash to include descendants.
@@ -105,12 +125,12 @@ public sealed partial class Window
         method.SuppliedCount(args.GetArrayLength(), omitted);
         var request = args[0].Deserialize(DesktopJson.Default.DesktopHttpRequest)
             ?? throw new ArgumentException("Expected HTTP request options.");
-        var rules = await app.OnUiAsync(() =>
+        var policy = await app.OnUiAsync(() =>
         {
             token.ThrowIfCancellationRequested();
             if (document != sender || !PermitsHttp) throw new OperationCanceledException();
-            return Options.HttpRules.ToArray();
+            return (Rules: Options.HttpRules.ToArray(), Proxies: new Dictionary<string, Uri>(Options.HttpProxies, StringComparer.Ordinal));
         }).ConfigureAwait(false);
-        await foreach (var item in DesktopHttp.Send(request, body.Bytes, rules, token).ConfigureAwait(false)) yield return item;
+        await foreach (var item in DesktopHttp.Send(request, body.Bytes, policy.Rules, token, policy.Proxies).ConfigureAwait(false)) yield return item;
     }
 }
