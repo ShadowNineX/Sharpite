@@ -65,6 +65,7 @@ const examples = {
     place: [['bottomRight', true], true],
     restore: noArgs, toggleMaximize: noArgs, close: noArgs,
     setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null], setDecorations: [[false], null],
+    setIgnoreCursorEvents: [[true], null], setFocusable: [[false], null],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     onChanged: ['window.changed', state],
   },

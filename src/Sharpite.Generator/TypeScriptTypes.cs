@@ -113,7 +113,13 @@ internal static class TypeScriptTypes
         return properties;
     }
 
-    private static string FormatProperties(INamedTypeSymbol type, HashSet<ITypeSymbol> stack)
+    // Keep older structural values (including mocks) assignable when adding fields to a desktop response.
+    internal static string FormatExtensibleModel(INamedTypeSymbol type, params string[] requiredFields) =>
+        FormatProperties(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { type },
+            new HashSet<string>(requiredFields, StringComparer.Ordinal));
+
+    private static string FormatProperties(INamedTypeSymbol type, HashSet<ITypeSymbol> stack,
+        HashSet<string>? requiredFields = null)
     {
         var fields = new List<string>();
         var jsonNames = new HashSet<string>(StringComparer.Ordinal);
@@ -129,7 +135,7 @@ internal static class TypeScriptTypes
                 throw new InvalidOperationException($"Unsupported JSON ignore condition on {property}.");
             var name = GetAttribute(property, "JsonPropertyNameAttribute")?.ConstructorArguments.FirstOrDefault().Value as string ?? JavaScriptNames.Camel(property.Name);
             if (!jsonNames.Add(name)) throw new InvalidOperationException($"Conflicting JSON property name '{name}' on {type}.");
-            var optional = condition is 2 or 3 ? "?" : "";
+            var optional = condition is 2 or 3 || requiredFields?.Contains(name) == false ? "?" : "";
             fields.Add(JsonSerializer.Serialize(name) + optional + ": " + Format(property.Type, stack));
         }
         return "{ " + string.Join("; ", fields) + " }";

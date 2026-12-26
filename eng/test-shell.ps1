@@ -28,7 +28,9 @@ switch (args[0])
         {
             Arguments = args[1..],
             CorrectDirectory = Path.GetFileName(Environment.CurrentDirectory) == "worker kit",
+            DirectoryName = Path.GetFileName(Environment.CurrentDirectory),
             Configured = Environment.GetEnvironmentVariable("SHARPITE_SHELL_FIXED") == "passed",
+            ProfileValue = Environment.GetEnvironmentVariable("SHARPITE_SHELL_FIXED"),
             ParentVariableAbsent = Environment.GetEnvironmentVariable("SHARPITE_SHELL_PARENT") is null
         }));
         Console.Error.Write("fixture stderr");
@@ -79,6 +81,11 @@ var builder = SharpiteApp.CreateBuilder(args).CaptureFrontendErrors()
         options.FixedArguments = ["inspect"];
         options.ValidateArguments = arguments => arguments is ["report #1.txt", "", "two \"words\""];
         options.Environment.Add("SHARPITE_SHELL_FIXED", "passed");
+        options.AddProfile("alternate", profile =>
+        {
+            profile.WorkingDirectory = "sidecars";
+            profile.Environment.Add("SHARPITE_SHELL_FIXED", "profiled");
+        });
     })
     .RegisterCommand("interactive", worker, options => options.FixedArguments = ["interactive"])
     .RegisterCommand("hold", worker, options => options.FixedArguments = ["hang"])
@@ -86,10 +93,12 @@ var builder = SharpiteApp.CreateBuilder(args).CaptureFrontendErrors()
     .RegisterCommand("overflow", worker, options => options.FixedArguments = ["overflow"])
     .RegisterCommand("private", Path.Combine(AppContext.BaseDirectory, worker), options => options.FixedArguments = ["hang"])
     .MainWindow(window => window.AllowCommand("inspect", ShellAccess.Execute)
+        .AllowCommandProfile("inspect", "alternate")
         .AllowCommand("interactive", ShellAccess.Spawn | ShellAccess.Write)
         .AllowCommand("hold", ShellAccess.Spawn | ShellAccess.Kill)
         .AllowCommand("restricted", ShellAccess.Spawn)
-        .AllowCommand("overflow", ShellAccess.Execute));
+        .AllowCommand("overflow", ShellAccess.Execute))
+    .Window("unprofiled", window => window.Navigate("/unprofiled.html").AllowCommand("inspect", ShellAccess.Execute));
 if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
 
 using var app = builder.Build();
@@ -114,6 +123,7 @@ public static class Check
 {
     internal static SmokeTest Smoke = null!;
     private static volatile int finalChild;
+    private static int completed;
 
     /// <summary>Records the helper the first page leaves running.</summary>
     [JsFunction] public static void LeaveRunning(int pid) => finalChild = pid;
@@ -136,7 +146,11 @@ public static class Check
     }
 
     /// <summary>Completes the native smoke test.</summary>
-    [JsFunction] public static void Finish(string? error) { if (error is null) Smoke.Pass(); else Smoke.Fail(error); }
+    [JsFunction] public static void Finish(string? error)
+    {
+        if (error is not null) Smoke.Fail(error);
+        else if (Interlocked.Increment(ref completed) == 2) Smoke.Pass();
+    }
 }
 '@
 Set-Content "$probe/frontend/index.html" @'
@@ -162,6 +176,11 @@ try {
     const details = JSON.parse(decode.decode(result.stdout));
     check(JSON.stringify(details.Arguments) === JSON.stringify(args), 'The argument vector changed.');
     check(details.Configured && details.CorrectDirectory && details.ParentVariableAbsent, 'The launch environment escaped its scope.');
+    const profiled = await shell.execute('inspect', { args, profile: 'alternate' });
+    const selected = JSON.parse(decode.decode(profiled.stdout));
+    check(profiled.code === 7 && selected.DirectoryName === 'sidecars' && selected.ProfileValue === 'profiled' &&
+        selected.ParentVariableAbsent && JSON.stringify(selected.Arguments) === JSON.stringify(args), 'The host profile was not applied.');
+    await rejected(() => shell.execute('inspect', { args, profile: 'unknown' }), 'forbidden');
     await rejected(() => shell.execute('inspect', { args: ['disallowed'] }), 'forbidden');
     await rejected(() => shell.spawn('inspect', { args }), 'forbidden');
     await rejected(() => shell.execute('interactive'), 'forbidden');
@@ -207,6 +226,17 @@ try {
     await ready(abandoned);
     await leaveRunning(abandoned.pid);
     location.href = '/verify.html';
+} catch (error) { await finish(String(error)); }
+</script>
+'@
+Set-Content "$probe/frontend/unprofiled.html" @'
+<!doctype html><title>Scoped shell profile probe</title>
+<script type="module">
+import { desktop, finish } from './sharpite/bindings.js';
+try {
+    const args = ['report #1.txt', '', 'two "words"'];
+    const denied = await desktop.shell.execute('inspect', { args, profile: 'alternate' }).then(() => false, e => e.message === 'forbidden');
+    await finish(denied ? null : 'Another window used an ungranted profile.');
 } catch (error) { await finish(String(error)); }
 </script>
 '@

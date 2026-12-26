@@ -22,7 +22,8 @@ public enum FileRootAccess
 
 internal sealed class FileRootAccessException : Exception;
 internal sealed class FileRootLimitException : Exception;
-internal sealed record FileRootEntry(string Name, string Kind, long Size, DateTimeOffset Modified);
+internal sealed record FileRootEntry(string Name, string Kind, long Size, DateTimeOffset Modified,
+    DateTimeOffset? Accessed = null, DateTimeOffset? Created = null, bool? ReadOnly = null, int? UnixMode = null);
 internal sealed record FileRootChange(string Kind, string Path, string? OldPath = null);
 internal enum FileWriteMode { Replace, Create, Append }
 internal enum FileCreateMode { Existing, IfMissing, Exclusive }
@@ -125,8 +126,20 @@ internal sealed class FileRoot(string directory, string? selectedFile = null, bo
     {
         if (!path.Exists) return null;
         var name = path.Relative.Length == 0 ? "" : Path.GetFileName(path.Absolute);
-        return new(name, path.Directory ? "directory" : "file", path.Directory ? 0 : new FileInfo(path.Absolute).Length,
-            File.GetLastWriteTimeUtc(path.Absolute));
+        FileSystemInfo info = path.Directory ? new DirectoryInfo(path.Absolute) : new FileInfo(path.Absolute);
+        info.Refresh();
+        if (!info.Exists) throw new FileNotFoundException();
+        CheckAttributes(info.Attributes);
+        return Entry(info, name);
+    }
+
+    private static FileRootEntry Entry(FileSystemInfo info, string name)
+    {
+        int? unixMode = OperatingSystem.IsWindows() ? null : (int)File.GetUnixFileMode(info.FullName);
+        return new(name, info is DirectoryInfo ? "directory" : "file", info is FileInfo file ? file.Length : 0,
+            info.LastWriteTimeUtc, info.LastAccessTimeUtc,
+            OperatingSystem.IsLinux() ? null : info.CreationTimeUtc,
+            info.Attributes.HasFlag(FileAttributes.ReadOnly), unixMode);
     }
 
     internal static FileRootEntry[] List(FileRootPath path, CancellationToken token)
@@ -138,7 +151,7 @@ internal sealed class FileRoot(string directory, string? selectedFile = null, bo
             token.ThrowIfCancellationRequested();
             if (IsTemporary(item.Name) || (item.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0) continue;
             if (entries.Count == ListLimit) throw new FileRootLimitException();
-            entries.Add(new(item.Name, item is FileInfo ? "file" : "directory", item is FileInfo file ? file.Length : 0, item.LastWriteTimeUtc));
+            entries.Add(Entry(item, item.Name));
         }
         return entries.OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
     }

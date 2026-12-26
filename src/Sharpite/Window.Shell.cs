@@ -27,20 +27,22 @@ public sealed partial class Window
         var name = args[0].GetString() ?? throw new ArgumentException("Expected a command name.");
         var capture = method.Name == DesktopMethod.ShellExecute;
         var required = capture ? ShellAccess.Execute : ShellAccess.Spawn;
+        var (values, profile) = ShellArguments(args[1]);
         var (command, granted) = await app.OnUiAsync(() =>
         {
             CheckShellSender(sender, token);
             var access = Options.ShellGrants.GetValueOrDefault(name);
-            if ((access & required) == 0 || !app.ShellCommands.TryGetValue(name, out var registered))
+            if ((access & required) == 0 || !app.ShellCommands.TryGetValue(name, out var registered) ||
+                profile is not null && !Options.AllowsCommandProfile(name, profile))
                 throw new ShellAccessException();
             return (registered, access);
         }).ConfigureAwait(false);
 
-        if (args[1] is not { ValueKind: JsonValueKind.Array } values || values.GetArrayLength() > ShellCommand.ArgumentLimit)
+        if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() > ShellCommand.ArgumentLimit)
             throw new ArgumentException("Expected a bounded argument list.");
         var arguments = values.Deserialize(BridgeJson.Default.StringArray)
             ?? throw new ArgumentException("Expected an argument list.");
-        var start = command.Prepare(arguments);
+        var start = command.Prepare(arguments, profile);
         var id = capture ? null : Guid.NewGuid().ToString("N");
         sender.ReserveShellProcess();
         try
@@ -59,6 +61,26 @@ public sealed partial class Window
             finally { if (id is not null) sender.ShellProcesses.TryRemove(id, out _); }
         }
         finally { sender.ReleaseShellProcess(); }
+    }
+
+    internal static (JsonElement Arguments, string? Profile) ShellArguments(JsonElement input)
+    {
+        if (input.ValueKind == JsonValueKind.Array) return (input, null);
+        if (input.ValueKind != JsonValueKind.Object) throw new ArgumentException("Expected command arguments.");
+        JsonElement arguments = default;
+        string? profile = null;
+        bool seenArguments = false, seenProfile = false;
+        foreach (var property in input.EnumerateObject())
+        {
+            if (property.NameEquals("args") && !seenArguments) { seenArguments = true; arguments = property.Value; }
+            else if (property.NameEquals("profile") && !seenProfile && property.Value.ValueKind == JsonValueKind.String)
+            { seenProfile = true; profile = property.Value.GetString(); }
+            else throw new ArgumentException("Invalid command profile options.");
+        }
+        if (!seenArguments || arguments.ValueKind != JsonValueKind.Array || !seenProfile || string.IsNullOrEmpty(profile))
+            throw new ArgumentException("Invalid command profile options.");
+        ShellCommand.ValidateName(profile);
+        return (arguments, profile);
     }
 
     private async ValueTask<JsonElement> ControlShellAsync(DesktopMethod method, Document sender, JsonElement args,

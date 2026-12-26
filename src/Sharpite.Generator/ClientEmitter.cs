@@ -124,6 +124,10 @@ internal sealed class ClientEmitter
               readonly kind: 'file' | 'directory';
               readonly size: number;
               readonly modified: string;
+              readonly accessed?: string | null;
+              readonly created?: string | null;
+              readonly readOnly?: boolean | null;
+              readonly unixMode?: number | null;
             };
             export type FileRootChange = {
               readonly kind: 'ready' | 'created' | 'changed' | 'deleted' | 'renamed' | 'overflow';
@@ -154,7 +158,7 @@ internal sealed class ClientEmitter
               close(code?: number, reason?: string): Promise<void>;
               abort(): void;
             };
-            export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal };
+            export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal; profile?: string };
             export type DatabaseValue = boolean | number | string | null;
             export type DatabaseRow = Readonly<Record<string, DatabaseValue>>;
             export type DatabaseExecuteResult = { readonly rowsAffected: number; readonly lastInsertId: string | null };
@@ -232,6 +236,9 @@ internal sealed class ClientEmitter
         {
             var type = framework.GetTypeByMetadataName($"Sharpite.{model}")
                 ?? throw new InvalidOperationException($"Missing Sharpite.{model}. Rebuild the desktop host and generator together.");
+            if (model == "DesktopPaths")
+                return TypeScriptTypes.FormatExtensibleModel(type, "home", "desktop", "documents", "pictures",
+                    "appData", "localAppData", "temp", "downloads", "music", "videos");
             return TypeScriptTypes.Format(type);
         }
     }

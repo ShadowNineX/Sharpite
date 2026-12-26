@@ -5,7 +5,7 @@ namespace Sharpite;
 internal static partial class UserDirectories
 {
     // GUserDirectory constants from glib/gutils.h.
-    internal enum DirectoryId { Downloads = 2, Music = 3, Videos = 7 }
+    internal enum DirectoryId { Downloads = 2, Music = 3, Public = 5, Templates = 6, Videos = 7 }
 
     internal static string? Xdg(DirectoryId folder)
     {

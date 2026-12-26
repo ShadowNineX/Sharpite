@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -5,6 +7,56 @@ namespace Sharpite.Tests;
 /// <summary>Shell action and progress contracts without accessing the native shell.</summary>
 public sealed class ShellIntegrationTests
 {
+    /// <summary>A host-defined profile changes the child directory and environment without widening window grants.</summary>
+    [Fact]
+    public async Task NamedProfileStartsTrustedChildWithConfiguredSettings()
+    {
+        var fixture = Directory.CreateTempSubdirectory("sharpite-shell-profile-");
+        try
+        {
+            var executable = OperatingSystem.IsWindows()
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe") : "/bin/sh";
+            var options = new ShellCommandOptions();
+            options.FixedArguments = OperatingSystem.IsWindows() ? ["/d", "/c", "cd & echo %SHARPITE_PROFILE_PROBE%"]
+                : ["-c", "pwd; printf '%s\\n' \"$SHARPITE_PROFILE_PROBE\""];
+            options.Environment["SHARPITE_PROFILE_PROBE"] = "default";
+            options.AddProfile("safe", profile => { profile.WorkingDirectory = fixture.FullName; profile.Environment["SHARPITE_PROFILE_PROBE"] = "profile-value"; });
+            var command = ShellCommand.Create(executable, options);
+            var allowed = new WindowOptions("allowed").AllowCommand("worker", ShellAccess.Execute).AllowCommandProfile("worker", "safe");
+            var denied = new WindowOptions("denied").AllowCommand("worker", ShellAccess.Execute);
+            Assert.True(allowed.AllowsCommandProfile("worker", "safe"));
+            Assert.False(allowed.AllowsCommandProfile("other", "safe"));
+            Assert.False(denied.AllowsCommandProfile("worker", "safe"));
+            Assert.Throws<ShellAccessException>(() => command.Prepare([], "unknown"));
+            var start = command.Prepare([], "safe");
+            Assert.Equal(fixture.FullName, start.WorkingDirectory);
+            using var child = Process.Start(start)!;
+            var output = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var error = child.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(0, child.ExitCode);
+            var text = await output;
+            Assert.Contains(fixture.Name, text, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("profile-value", text, StringComparison.Ordinal);
+            Assert.Equal("", await error);
+            Assert.Equal("default", command.Prepare([]).Environment["SHARPITE_PROFILE_PROBE"]);
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
+
+    /// <summary>Profile wire data cannot carry arbitrary launch settings or duplicate fields.</summary>
+    [Fact]
+    public void ProfileWireOnlyAcceptsNameAndArguments()
+    {
+        using var valid = JsonDocument.Parse("""{"args":["one"],"profile":"safe"}""");
+        var (args, profile) = Window.ShellArguments(valid.RootElement);
+        Assert.Equal("safe", profile);
+        Assert.Equal("one", args[0].GetString());
+        using var extra = JsonDocument.Parse("""{"args":[],"profile":"safe","cwd":"/tmp"}""");
+        Assert.Throws<ArgumentException>(() => Window.ShellArguments(extra.RootElement));
+        using var duplicate = JsonDocument.Parse("""{"args":[],"profile":"safe","profile":"other"}""");
+        Assert.Throws<ArgumentException>(() => Window.ShellArguments(duplicate.RootElement));
+    }
     /// <summary>Action identifiers and titles must obey the registered input limits.</summary>
     [Fact]
     public void ValidatesActionDefinitions()

@@ -165,6 +165,7 @@ async function checkScopedFiles() {
   await rejects(fs.watch('reference', '').next(), 'forbidden');
   await rejects(fs.remove(work, '', true), 'forbidden');
   if (links) await rejects(fs.readFile(work, 'outside-link'), 'forbidden');
+  if (links) await rejects(fs.stat(work, 'outside-link'), 'forbidden');
   if (fifo) await rejects(fs.readFile(work, 'pipe'), 'fs_io');
   await checkpoint('OK: independent root grants, traversal, links and root removal are scoped');
   if (fifo) await checkpoint('OK: a named pipe was rejected without blocking');
@@ -191,6 +192,9 @@ async function checkScopedFiles() {
     }
     const record = await fs.stat(work, path);
     verify(record?.size === view.length && record.kind === 'file', 'Invalid byte length or metadata.');
+    verify(typeof record.accessed === 'string' && typeof record.readOnly === 'boolean', 'Missing file metadata.');
+    const directory = await fs.stat(work, 'scratch/sub');
+    verify(directory?.kind === 'directory' && typeof directory.accessed === 'string', 'Missing directory metadata.');
     const actual = new Uint8Array(await fs.readFile(work, path));
     verify(actual.length === view.length && actual.every((value, i) => value === view[i]), 'Binary contents changed.');
     await rejects(fs.writeTextFile(work, path, 'must not overwrite', 'create'), 'fs_io');
@@ -202,6 +206,7 @@ async function checkScopedFiles() {
     verify(await fs.readTextFile(work, 'scratch/note.txt') === 'First Å\nSecond ☀', 'Text append did not preserve the data.');
     const listing = await fs.readDir(work, 'scratch');
     verify(listing.map(entry => entry.name).join('|') === 'note.txt|renamed.bin|sub', 'Directory results differed.');
+    verify(listing.every(entry => typeof entry.readOnly === 'boolean'), 'Directory entries lack metadata.');
     verify((await fs.stat(work, path))?.size === view.length, 'A refused overwrite changed the original file.');
   } finally {
     await watcher.return?.();

@@ -104,10 +104,11 @@ public sealed class DesktopTests
         }
         var editor = Create("editor", w => w.AllowDesktop(DesktopAccess.ClipboardWrite).AllowDesktop(DesktopAccess.Window));
         var frame = Create("frame", w => w.AllowWindowDecorations());
+        var overlay = Create("overlay", w => w.AllowWindowInputChanges());
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, overlay, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -116,6 +117,7 @@ public sealed class DesktopTests
             foreach (var method in DesktopMethod.All)
             {
                 var permitted = method.Name == "window.setDecorations" ? window == frame :
+                    method.Name is "window.setIgnoreCursorEvents" or "window.setFocusable" ? window == overlay :
                     window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }
@@ -227,6 +229,27 @@ public sealed class DesktopTests
         Assert.Equal(JsonValueKind.Null, json.GetProperty("downloads").ValueKind);
         Assert.Equal(JsonValueKind.Null, json.GetProperty("music").ValueKind);
         Assert.Equal(JsonValueKind.Null, json.GetProperty("videos").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("appSpecificData").ValueKind);
+        Assert.Equal(JsonValueKind.Null, json.GetProperty("runtime").ValueKind);
         Assert.Equal("tmp", json.GetProperty("temp").GetString());
+    }
+
+    /// <summary>App roots use a stable, safe component even for path-like identities.</summary>
+    [Fact]
+    public void AppDirectoryRootsUseStorageKey()
+    {
+        var first = UserDirectories.Roots("../unsafe/app");
+        var second = UserDirectories.Roots("../unsafe/app");
+        Assert.Equal(first, second);
+        if (first.AppSpecificData is not null)
+        {
+            Assert.Equal(SharpiteApp.StorageKey("../unsafe/app"), Path.GetFileName(first.AppSpecificData));
+            Assert.Equal(Path.Combine(first.Data!, "Sharpite", SharpiteApp.StorageKey("../unsafe/app")), first.AppSpecificData);
+        }
+        Assert.Null(UserDirectories.Absolute("relative/path"));
+        var home = Path.GetFullPath("test-home");
+        Assert.Equal(Path.Join(home, ".cache"), UserDirectories.ResolveXdgRoot("relative", home, ".cache"));
+        Assert.Null(UserDirectories.ResolveXdgRoot(null, null, ".cache"));
+        Assert.Equal(home, UserDirectories.ResolveXdgRoot(home, null, ".cache"));
     }
 }

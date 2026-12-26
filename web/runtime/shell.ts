@@ -1,4 +1,4 @@
-export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal };
+export type ShellOptions = { args?: readonly string[]; signal?: AbortSignal; profile?: string };
 export type ShellEvent = { type: 'stdout' | 'stderr'; data: Uint8Array<ArrayBuffer> } |
   { type: 'exit'; code: number };
 export type ShellOutput = { code: number; stdout: Uint8Array<ArrayBuffer>; stderr: Uint8Array<ArrayBuffer> };
@@ -19,9 +19,11 @@ const inputLimit = 64 * 1024;
 const done = { done: true, value: undefined } as const;
 
 async function openProcess(name: string, options: ShellOptions | undefined, capture: boolean, open: OpenStream) {
-  const { args = [], signal } = options ?? {};
+  const { args = [], signal, profile } = options ?? {};
+  if (profile !== undefined && (typeof profile !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(profile)))
+    throw new TypeError('Invalid command profile');
   signal?.throwIfAborted();
-  const stream = open([name, [...args]]);
+  const stream = open([name, profile === undefined ? [...args] : { args: [...args], profile }]);
   let closed = false;
   let reading = false;
   function finish() {

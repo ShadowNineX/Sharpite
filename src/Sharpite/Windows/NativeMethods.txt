@@ -48,6 +48,7 @@ ExtractIconEx
 FILE_ACCESS_RIGHTS
 FILE_DISPOSITION_INFO
 FOLDERID_Downloads
+FOLDERID_Public
 FileOpenDialog
 FileSaveDialog
 FillRect

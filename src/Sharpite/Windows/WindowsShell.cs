@@ -98,9 +98,12 @@ internal static unsafe class WindowsShell // sonda-ignore: cs/unsafe-code
         return null;
     }
 
-    internal static string? Downloads()
+    internal static string? Downloads() => KnownFolder(PInvoke.FOLDERID_Downloads);
+
+    internal static string? PublicFolder() => KnownFolder(PInvoke.FOLDERID_Public);
+
+    private static string? KnownFolder(Guid folder)
     {
-        var folder = PInvoke.FOLDERID_Downloads;
         PWSTR path = default;
         var result = PInvoke.SHGetKnownFolderPath(&folder, KNOWN_FOLDER_FLAG.KF_FLAG_DONT_VERIFY, default, &path);
         try { return result.Succeeded ? path.ToString() : null; }

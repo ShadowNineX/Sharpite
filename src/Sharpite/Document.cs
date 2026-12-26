@@ -337,6 +337,8 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
         catch (FileRootLimitException) { reply = new("reply", name, key, Error: "fs_limit"); }
         catch (IOException ex) when (name.StartsWith("desktop:fs.", StringComparison.Ordinal))
         {
+            if (Diagnostics.Enabled)
+                Console.Error.WriteLine($"Sharpite {name} failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
             reply = new("reply", name, key, Error: ex is FileNotFoundException or DirectoryNotFoundException ? "fs_not_found" : "fs_io");
         }
         catch (PlatformNotSupportedException) when (name.StartsWith(DesktopMethod.Prefix, StringComparison.Ordinal))

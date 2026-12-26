@@ -5,6 +5,45 @@ namespace Sharpite.Tests;
 /// <summary>Exercises filesystem path validation and atomic write behavior.</summary>
 public sealed class FileRootTests
 {
+    /// <summary>Reports metadata for scoped files and directories and rejects links.</summary>
+    [Fact]
+    public void StatAndListReportScopedMetadata()
+    {
+        var directory = Directory.CreateTempSubdirectory("sharpite-metadata-").FullName;
+        try
+        {
+            var file = Path.Combine(directory, "file.txt");
+            File.WriteAllText(file, "hello");
+            Directory.CreateDirectory(Path.Combine(directory, "sub"));
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead);
+            var root = new FileRoot(DesktopOpener.ConfiguredPath(DesktopOpener.Normalize(directory)));
+            var stat = Assert.IsType<FileRootEntry>(FileRoot.Stat(root.Resolve("file.txt")));
+            Assert.Equal("file", stat.Kind);
+            Assert.Equal(5, stat.Size);
+            Assert.NotNull(stat.Accessed);
+            Assert.NotNull(stat.ReadOnly);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal((int)UnixFileMode.UserRead, stat.UnixMode);
+                Assert.True(stat.ReadOnly);
+            }
+            else Assert.Null(stat.UnixMode);
+            if (OperatingSystem.IsLinux()) Assert.Null(stat.Created);
+            var folder = Assert.IsType<FileRootEntry>(FileRoot.Stat(root.Resolve("sub")));
+            Assert.Equal("directory", folder.Kind);
+            Assert.Equal(0, folder.Size);
+            var listed = FileRoot.List(root.Resolve("", allowRoot: true), CancellationToken.None);
+            Assert.Equal(stat.UnixMode, Assert.Single(listed, item => item.Name == "file.txt").UnixMode);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.CreateSymbolicLink(Path.Combine(directory, "link"), file);
+                Assert.Throws<FileRootAccessException>(() => root.Resolve("link"));
+                Assert.DoesNotContain(FileRoot.List(root.Resolve("", allowRoot: true), CancellationToken.None), item => item.Name == "link");
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     /// <summary>Rejects absolute, ambiguous and reserved file paths before any I/O.</summary>
     [Theory]
     [InlineData("../outside")]

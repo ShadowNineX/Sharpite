@@ -21,6 +21,7 @@ public enum ShellAccess
 /// <summary>Host-owned launch settings for a named command.</summary>
 public sealed class ShellCommandOptions
 {
+    internal readonly Dictionary<string, ShellLaunchProfileOptions> Profiles = new(StringComparer.Ordinal);
     /// <summary>Arguments always inserted before any supplied by the page.</summary>
     public IReadOnlyList<string> FixedArguments { get; set; } = [];
 
@@ -32,6 +33,29 @@ public sealed class ShellCommandOptions
     public string? WorkingDirectory { get; set; }
 
     /// <summary>Explicit child environment. The host environment is omitted except for Windows SystemRoot.</summary>
+    public IDictionary<string, string> Environment { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>Registers a named host-owned working directory and environment overlay.</summary>
+    /// <param name="name">Profile name separately granted to each window.</param>
+    /// <param name="configure">Host-owned profile settings.</param>
+    /// <returns>These options.</returns>
+    public ShellCommandOptions AddProfile(string name, Action<ShellLaunchProfileOptions> configure)
+    {
+        ShellCommand.ValidateName(name);
+        ArgumentNullException.ThrowIfNull(configure);
+        var profile = new ShellLaunchProfileOptions();
+        configure(profile);
+        if (!Profiles.TryAdd(name, profile)) throw new ArgumentException("Duplicate command profile.", nameof(name));
+        return this;
+    }
+}
+
+/// <summary>Host-owned launch settings selected by a named command profile.</summary>
+public sealed class ShellLaunchProfileOptions
+{
+    /// <summary>Absolute or app-relative working directory; null retains the command default.</summary>
+    public string? WorkingDirectory { get; set; }
+    /// <summary>Host-owned values overlaid on the command's explicit environment.</summary>
     public IDictionary<string, string> Environment { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
@@ -58,6 +82,23 @@ public sealed partial class SharpiteBuilder
 public sealed partial class WindowOptions
 {
     internal readonly Dictionary<string, ShellAccess> ShellGrants = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, HashSet<string>> ShellProfileGrants = new(StringComparer.Ordinal);
+
+    /// <summary>Allows a local window to select a named profile for a separately granted command.</summary>
+    /// <param name="name">Registered command name.</param>
+    /// <param name="profile">Host-configured profile name.</param>
+    /// <returns>These options.</returns>
+    public WindowOptions AllowCommandProfile(string name, string profile)
+    {
+        ShellCommand.ValidateName(name);
+        ShellCommand.ValidateName(profile);
+        if (!ShellProfileGrants.TryGetValue(name, out var profiles)) ShellProfileGrants.Add(name, profiles = new(StringComparer.Ordinal));
+        profiles.Add(profile);
+        return this;
+    }
+
+    internal bool AllowsCommandProfile(string name, string profile) =>
+        ShellProfileGrants.TryGetValue(name, out var profiles) && profiles.Contains(profile);
 
     /// <summary>Grants the specified operations on one registered command to this local window.</summary>
     /// <param name="name">Registered command name.</param>
@@ -74,7 +115,8 @@ public sealed partial class WindowOptions
 }
 
 internal sealed record ShellCommand(string Executable, string WorkingDirectory, string[] FixedArguments,
-    Func<IReadOnlyList<string>, bool>? ValidateArguments, KeyValuePair<string, string>[] Environment)
+    Func<IReadOnlyList<string>, bool>? ValidateArguments, KeyValuePair<string, string>[] Environment,
+    IReadOnlyDictionary<string, ShellLaunchProfile> Profiles)
 {
     internal const int ArgumentLimit = 128;
     internal static void ValidateName(string name)
@@ -96,18 +138,27 @@ internal sealed record ShellCommand(string Executable, string WorkingDirectory, 
         var directory = options.WorkingDirectory is null
             ? Path.GetDirectoryName(path) ?? throw new ArgumentException("Expected an executable file path.", nameof(executable))
             : ResolvePath(options.WorkingDirectory);
-        return new(path, directory, arguments, options.ValidateArguments, environment);
+        var profiles = options.Profiles.ToDictionary(pair => pair.Key, pair =>
+        {
+            var values = pair.Value.Environment.ToArray();
+            if (values.Any(item => item.Key.Length == 0 || item.Key.AsSpan().ContainsAny('=', '\0') ||
+                item.Value is null || item.Value.Contains('\0'))) throw new ArgumentException("Invalid profile environment.");
+            return new ShellLaunchProfile(pair.Value.WorkingDirectory is null ? directory : ResolvePath(pair.Value.WorkingDirectory), values);
+        }, StringComparer.Ordinal);
+        return new(path, directory, arguments, options.ValidateArguments, environment, profiles);
     }
 
-    internal ProcessStartInfo Prepare(string[] arguments)
+    internal ProcessStartInfo Prepare(string[] arguments, string? profile = null)
     {
+        ShellLaunchProfile? selected = null;
+        if (profile is not null && !Profiles.TryGetValue(profile, out selected)) throw new ShellAccessException();
         ValidateArgumentList(FixedArguments.Concat(arguments).ToArray());
         if (!(ValidateArguments?.Invoke(Array.AsReadOnly(arguments)) ?? (arguments.Length == 0)))
             throw new ShellAccessException();
         if (!File.Exists(Executable)) throw new FileNotFoundException("The registered executable is unavailable.");
         var start = new ProcessStartInfo(Executable)
         {
-            WorkingDirectory = WorkingDirectory,
+            WorkingDirectory = selected?.WorkingDirectory ?? WorkingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -118,6 +169,7 @@ internal sealed record ShellCommand(string Executable, string WorkingDirectory, 
         if (OperatingSystem.IsWindows() && System.Environment.GetEnvironmentVariable("SystemRoot") is { } systemRoot)
             start.Environment["SystemRoot"] = systemRoot;
         foreach (var (name, value) in Environment) start.Environment[name] = value;
+        if (selected is not null) foreach (var (name, value) in selected.Environment) start.Environment[name] = value;
         foreach (var argument in FixedArguments) start.ArgumentList.Add(argument);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         return start;
@@ -139,5 +191,7 @@ internal sealed record ShellCommand(string Executable, string WorkingDirectory, 
         return Path.GetFullPath(path, AppContext.BaseDirectory);
     }
 }
+
+internal sealed record ShellLaunchProfile(string WorkingDirectory, KeyValuePair<string, string>[] Environment);
 
 internal sealed class ShellAccessException : Exception;

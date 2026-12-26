@@ -120,8 +120,12 @@ async function checkRoundTrip() {
   if (!["light", "dark", "unknown"].includes(await desktop.theme.get())) throw new Error("Invalid theme");
   if (await desktop.storage.getProfile() !== "smoke") throw new Error("Incorrect profile");
   const paths = await desktop.paths.get();
-  for (const key of ["downloads", "music", "videos"]) {
+  for (const key of ["downloads", "music", "videos", "config", "cache", "data", "localData", "public", "templates",
+    "runtime", "executable", "fonts", "appConfig", "appSpecificData", "appLocalData", "appCache", "appLog"]) {
     if (paths[key] !== null && typeof paths[key] !== "string") throw new Error("Invalid path response");
+  }
+  for (const key of ["appSpecificData", "appConfig", "appLocalData", "appCache"]) {
+    if (paths[key] && !/[/\\]Sharpite[/\\][\da-f]{32}$/i.test(paths[key])) throw new Error("Invalid application path");
   }
   try {
     await greet(" ");

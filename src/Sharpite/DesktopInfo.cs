@@ -86,6 +86,48 @@ public sealed record DesktopPaths(string? Home, string? Desktop, string? Documen
 
     /// <summary>The user's video library, if configured.</summary>
     public string? Videos { get; init; }
+
+    /// <summary>User cache root, if available.</summary>
+    public string? Cache { get; init; }
+
+    /// <summary>User configuration root, if available.</summary>
+    public string? Config { get; init; }
+
+    /// <summary>User data root, if available.</summary>
+    public string? Data { get; init; }
+
+    /// <summary>User local data root, if available.</summary>
+    public string? LocalData { get; init; }
+
+    /// <summary>Public sharing directory, if available.</summary>
+    public string? Public { get; init; }
+
+    /// <summary>User templates directory, if available.</summary>
+    public string? Templates { get; init; }
+
+    /// <summary>User runtime directory, if available.</summary>
+    public string? Runtime { get; init; }
+
+    /// <summary>User executable directory, if available.</summary>
+    public string? Executable { get; init; }
+
+    /// <summary>User font directory, if available.</summary>
+    public string? Fonts { get; init; }
+
+    /// <summary>Application configuration directory, if available.</summary>
+    public string? AppConfig { get; init; }
+
+    /// <summary>Application data directory, if available.</summary>
+    public string? AppSpecificData { get; init; }
+
+    /// <summary>Application local data directory, if available.</summary>
+    public string? AppLocalData { get; init; }
+
+    /// <summary>Application cache directory, if available.</summary>
+    public string? AppCache { get; init; }
+
+    /// <summary>Application log directory, if available.</summary>
+    public string? AppLog { get; init; }
 }
 
 public sealed partial class SharpiteApp
@@ -100,15 +142,35 @@ public sealed partial class SharpiteApp
         OperatingSystem.IsWindows() ? "exe" : "");
 
     /// <summary>Gets the current user's standard directories without creating them.</summary>
-    public DesktopPaths Paths => new(Folder(Environment.SpecialFolder.UserProfile),
-        Folder(Environment.SpecialFolder.DesktopDirectory), Folder(Environment.SpecialFolder.MyDocuments),
-        Folder(Environment.SpecialFolder.MyPictures), Folder(Environment.SpecialFolder.ApplicationData),
-        Folder(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath())
+    public DesktopPaths Paths => GetPaths();
+
+    private DesktopPaths GetPaths()
     {
-        Downloads = UserDirectories.Downloads(),
-        Music = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Music) : Folder(Environment.SpecialFolder.MyMusic),
-        Videos = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Videos) : Folder(Environment.SpecialFolder.MyVideos)
-    };
+        var roots = UserDirectories.Roots(Info.Id);
+        return new(Folder(Environment.SpecialFolder.UserProfile),
+            Folder(Environment.SpecialFolder.DesktopDirectory), Folder(Environment.SpecialFolder.MyDocuments),
+            Folder(Environment.SpecialFolder.MyPictures), Folder(Environment.SpecialFolder.ApplicationData),
+            Folder(Environment.SpecialFolder.LocalApplicationData), Path.GetTempPath())
+        {
+            Downloads = UserDirectories.Downloads(),
+            Music = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Music) : Folder(Environment.SpecialFolder.MyMusic),
+            Videos = OperatingSystem.IsLinux() ? UserDirectories.Xdg(UserDirectories.DirectoryId.Videos) : Folder(Environment.SpecialFolder.MyVideos),
+            Cache = roots.Cache,
+            Config = roots.Config,
+            Data = roots.Data,
+            LocalData = roots.LocalData,
+            Public = roots.Public,
+            Templates = roots.Templates,
+            Runtime = roots.Runtime,
+            Executable = roots.Executable,
+            Fonts = roots.Fonts,
+            AppConfig = roots.AppConfig,
+            AppSpecificData = roots.AppSpecificData,
+            AppLocalData = roots.AppLocalData,
+            AppCache = roots.AppCache,
+            AppLog = roots.AppLog,
+        };
+    }
 
     private static string? Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } path ? path : null;

@@ -188,6 +188,8 @@ public sealed partial class GeneratorTests
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
             import { desktop, greet, files, themeSettings, events, requests, type WindowState } from '#bindings';
             const state: Promise<WindowState> = desktop.window.getState();
+            await desktop.window.setIgnoreCursorEvents(false);
+            await desktop.window.setFocusable(true);
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());
             const args: string[] = await desktop.activation.getInitialArguments();
