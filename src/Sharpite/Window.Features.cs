@@ -130,7 +130,9 @@ public sealed partial class Window
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
-    internal string ProfileKey => Profile is null ? "" : SharpiteApp.StorageKey(app.Info.Id + "\0" + Profile);
+    internal string ProfileKey => app.LocalhostOrigin is not null
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0localhost\0" + Profile)
+        : Profile is null ? "" : SharpiteApp.StorageKey(app.Info.Id + "\0" + Profile);
 
     /// <summary>Occurs once per absolute path dropped on a window configured with AcceptFileDrops.</summary>
     public event Action<string>? FileDropped;

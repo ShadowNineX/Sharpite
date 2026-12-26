@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Title>Sharpite ASP.NET Core web host</Title>
+    <Description>Opt in to loopback desktop assets or serve authenticated Sharpite clients from ASP.NET Core.</Description>
+    <PackageTags>$(PackageTags);aspnetcore;webhost</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+</Project>

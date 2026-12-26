@@ -9,8 +9,8 @@ Sharpite is in **development preview**. The Windows and Linux test suites exerci
 | Windows x64 | WebView2 Evergreen | Supported |
 | Windows ARM64 | WebView2 Evergreen. Native ARM64 CI covers source builds, Native AOT and MSIX packaging. | Unavailable |
 | Linux x64 | GTK 3 and WebKitGTK 4.1 on Wayland or X11 | [Native Wayland](../desktop/chromium.md#native-wayland) or X11. Requires a working Chromium sandbox. |
-| Linux ARM64 | GTK 3 and WebKitGTK 4.1. Ubuntu 24.04 CI covers X11, Debian, RPM and AppImage builds. | Unavailable |
-| macOS Intel and Apple Silicon | WKWebView. Interactive qualification is in progress. | Unavailable |
+| Linux ARM64 | GTK 3 and WebKitGTK 4.1. Ubuntu CI exercises X11, Wayland, Native AOT, installed NuGet packages, Debian, RPM and extracted AppImages. | Unavailable |
+| macOS Intel and Apple Silicon | WKWebView. macOS 15 CI exercises installed NuGet packages, app bundles, activation and mounted disk images. | Unavailable |
 
 See [desktop requirements](../getting-started/development.md#desktop-requirements) for the runtime dependencies. The [Chromium guide](../desktop/chromium.md) covers browser selection, download size and deployment.
 

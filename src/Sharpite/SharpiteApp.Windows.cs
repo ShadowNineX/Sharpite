@@ -45,7 +45,9 @@ public sealed partial class SharpiteApp
 
     internal Window Create(WindowOptions options, Func<Window, Action?> createShell, Func<int, string, int> attachMenu, Action<int> close)
     {
-        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, assets?.DevServer);
+        if (LocalhostOrigin is not null && (options.Remote is not null || options.ResourceSchemeName is not null))
+            throw new InvalidOperationException("Localhost windows require a packaged local page.");
+        var window = new Window(this, ++nextWindow, options, builder.ComponentFactory, LocalhostOrigin ?? assets?.DevServer);
         // Creation can call back into the host synchronously.
         windows[window.Id] = window;
         var opened = false;

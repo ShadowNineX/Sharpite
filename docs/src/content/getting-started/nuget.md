@@ -57,6 +57,7 @@ Run `dotnet run` to open the window. To add interactive Razor components, also r
 | --- | --- |
 | [Sharpite](https://www.nuget.org/packages/Sharpite) | The runtime used by every Sharpite app. |
 | [Sharpite.Razor](https://www.nuget.org/packages/Sharpite.Razor) | Interactive Razor components and [Razor Interop](../frontend/razor-interop.md). |
+| `Sharpite.WebHost` | Optional [localhost assets](../reference/localhost.md) or an [authenticated browser server](../reference/server.md). Use a matching build from the candidate feed until published. |
 | [Sharpite.Templates](https://www.nuget.org/packages/Sharpite.Templates) | Install once to enable `dotnet new sharpite`. |
 | [Sharpite.Cli](https://www.nuget.org/packages/Sharpite.Cli) | [Optional tools](../reference/tooling.md) for diagnostics, dev sessions and binding generation. |
 | [Sharpite.Chromium.win-x64](https://www.nuget.org/packages/Sharpite.Chromium.win-x64) | [Prebuilt Chromium](../desktop/chromium.md) for Windows x64. |

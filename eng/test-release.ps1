@@ -14,6 +14,7 @@ function Assert-Rejected([scriptblock] $Action, [string] $Reason) {
 
 $version = '0.1.3'
 $commit = 'a' * 40
+if ($releasePackages -cnotcontains 'Sharpite.WebHost') { throw 'The release must include Sharpite.WebHost.' }
 foreach ($tag in 'v0.0.0', 'v1.2.3', 'v2.0.0-rc.1', 'v12.34.56-beta-2') {
     if ((Get-ReleaseVersion $tag) -cne $tag.Substring(1)) { throw "Incorrect version for $tag." }
 }

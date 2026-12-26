@@ -6,6 +6,7 @@ import { openFileHandle } from './file-handle';
 import { executeCommand, spawnCommand, type ShellOptions } from './shell';
 import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
 import { readClipboardImage, writeClipboardImage } from './clipboard';
+import { createServerPipe } from './server';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
@@ -15,6 +16,7 @@ declare const SHARPITE_BORDERLESS: boolean;
 declare const SHARPITE_WINDOW_CONTROLS: boolean;
 declare const SHARPITE_RAW_UPLOAD: boolean;
 declare const SHARPITE_MESSAGE_PORT: boolean;
+declare const SHARPITE_SERVER: boolean;
 
 interface HostPipe {
   postMessage(text: string): void;
@@ -85,6 +87,7 @@ interface StreamRead {
 (() => {
   "use strict";
   if (window !== window.top || !SHARPITE_ALLOWED) return;
+  const isServer = typeof SHARPITE_SERVER !== 'undefined' && SHARPITE_SERVER;
   const secret = "%%secret%%";
   const native = window as Window & {
     __sharpitePost?: (text: string) => void;
@@ -94,13 +97,14 @@ interface StreamRead {
   };
   // Chromium can commit about:blank without a network request. Preserve the
   // current page and pending calls when it tries to navigate to a special URL.
-  if (native.__sharpitePost) native.navigation?.addEventListener("navigate", event => {
+  if (!isServer && native.__sharpitePost) native.navigation?.addEventListener("navigate", event => {
     const { destination } = event as Event & { destination: { url: string } };
     if (!/^https?:/i.test(destination.url)) event.preventDefault();
   });
-  const pipe: HostPipe | undefined = SHARPITE_MESSAGE_PORT ? createPortPipe(secret)
+  const serverPipe = isServer ? createServerPipe(location, WebSocket, window) : undefined;
+  const pipe: HostPipe | undefined = serverPipe ?? (SHARPITE_MESSAGE_PORT ? createPortPipe(secret)
     : native.__sharpitePost ? { postMessage: native.__sharpitePost }
-      : native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite;
+      : native.chrome?.webview ?? native.webkit?.messageHandlers.sharpite);
   if (!pipe) return;
   const send = pipe.postMessage.bind(pipe);
   const newDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
@@ -111,6 +115,7 @@ interface StreamRead {
   const subscriptions = new Map<string, Map<Callback, symbol>>();
   const requests = new Map<string, Callback>();
   let nextId = 0;
+  let serverDisconnected = false;
   let razor: ((value: string) => void) | undefined;
   const post = (kind: string, name: string, data?: unknown, id = 0, omitted?: string, sequence?: number,
     binary?: string, binaryLength?: number) =>
@@ -118,11 +123,11 @@ interface StreamRead {
   const omissionMask = (args: unknown[]) =>
     args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
   const callsFull = () => pending.size + streams.size >= 256;
-  const windowControls = SHARPITE_BORDERLESS || SHARPITE_WINDOW_CONTROLS
+  const windowControls = !isServer && (SHARPITE_BORDERLESS || SHARPITE_WINDOW_CONTROLS)
     ? installWindowControls(post, Boolean(native.chrome?.webview || (native.__sharpitePost && navigator.platform.startsWith('Win'))), SHARPITE_BORDERLESS)
     : undefined;
   if (SHARPITE_TRACE) {
-    const report = (message: string) => post("clientError", "", message.slice(0, 2048));
+    const report = (message: string) => { if (!serverDisconnected) post("clientError", "", message.slice(0, 2048)); };
     addEventListener("error", event => {
       const file = event.filename?.split(/[?#]/, 1)[0]?.split("/").pop();
       report(file ? `${file}(${event.lineno},${event.colno}): ${event.message}` : event.message);
@@ -241,7 +246,7 @@ interface StreamRead {
       const handler = requests.get(name);
       if (!handler) return post("failure", name, "no_handler", id);
       const respond = (kind: string, value: unknown) => {
-        if (message.documentId === documentId) post(kind, name, value, id);
+        if (message.documentId === documentId && !serverDisconnected) post(kind, name, value, id);
       };
       Promise.resolve().then(() => handler(message.data))
         .then(value => respond("result", value))
@@ -251,15 +256,30 @@ interface StreamRead {
     else if (kind === "razor") razor?.(message.data);
     else if (kind === "navigate") location.assign(message.data);
   };
-  if (!SHARPITE_MESSAGE_PORT) Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
+  if (!SHARPITE_MESSAGE_PORT && !isServer) Object.defineProperty(globalThis, "__sharpiteReceive", { value: receive });
   // The host transport is scoped to the main-frame origin and receive checks the document ID.
   pipe.addEventListener?.("message", e => receive(e.data)); // sonda-ignore: js/postmessage-origin
+  serverPipe?.onDisconnect(() => {
+    serverDisconnected = true;
+    for (const call of pending.values()) {
+      call.clean();
+      call.binary?.abort();
+      call.upload?.controller.abort();
+      call.reject(new Error('bridge_disconnected'));
+    }
+    pending.clear();
+    for (const stream of streams.values()) stream.finish(new Error('bridge_disconnected'));
+    for (const callbacks of subscriptions.values()) callbacks.clear();
+    subscriptions.clear();
+    requests.clear();
+  });
   const on = (name: string, fn: Callback) => {
     let list = subscriptions.get(name);
     if (!list) {
       list = new Map();
       subscriptions.set(name, list);
-      post("subscribe", name);
+      try { post("subscribe", name); }
+      catch (error) { subscriptions.delete(name); throw error; }
     }
     const registration = list.get(fn) ?? Symbol();
     list.set(fn, registration);
@@ -443,12 +463,13 @@ interface StreamRead {
       return off;
     },
     handle(name: string, fn: Callback) {
+      if (serverDisconnected) throw new Error('bridge_disconnected');
       if (requests.has(name)) throw new Error("duplicate_handler");
       requests.set(name, fn);
       return () => { if (requests.get(name) === fn) requests.delete(name); };
     }
   }) });
-  if (SHARPITE_RAZOR) {
+  if (SHARPITE_RAZOR && !isServer) {
     Object.defineProperty(window, "external", { configurable: true, value: {
       sendMessage: (value: string) => post("razor", "", value),
       receiveMessage: (fn: (value: string) => void) => { razor = fn; }
@@ -458,7 +479,7 @@ interface StreamRead {
     if (!event.persisted) return;
     // History can restore the JS heap after the host has disposed its DI scope.
     // A cached Blazor renderer cannot reattach to a different component tree.
-    if (SHARPITE_RAZOR || SHARPITE_MESSAGE_PORT) return location.reload();
+    if (SHARPITE_RAZOR || SHARPITE_MESSAGE_PORT || isServer) return location.reload();
     for (const call of pending.values()) {
       call.clean();
       call.binary?.abort();

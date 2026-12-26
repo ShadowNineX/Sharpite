@@ -2,6 +2,7 @@
   <Folder Name="/Framework/">
     <Project Path="src/Sharpite/Sharpite.csproj" />
     <Project Path="src/Sharpite.Razor/Sharpite.Razor.csproj" />
+    <Project Path="src/Sharpite.WebHost/Sharpite.WebHost.csproj" />
   </Folder>
   <Folder Name="/Tooling/">
     <Project Path="src/Sharpite.Generator/Sharpite.Generator.csproj" />

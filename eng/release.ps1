@@ -2,7 +2,7 @@
 # Shared by the release jobs. Loading this file never publishes anything.
 . "$PSScriptRoot/npm.ps1"
 $releaseRepository = 'ShadowNineX/Sharpite'
-$releasePackages = 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64',
+$releasePackages = 'Sharpite', 'Sharpite.Razor', 'Sharpite.WebHost', 'Sharpite.Cli', 'Sharpite.Chromium.win-x64',
     'Sharpite.Chromium.linux-x64', 'Sharpite.Templates'
 
 function Get-ReleaseVersion([string] $Tag) {
@@ -42,7 +42,7 @@ function Assert-PackageSource($Metadata, $Id, $Version, $Commit) {
 
 function Assert-ReleaseArchives($Directory, $Version, $Commit) {
     foreach ($id in $releasePackages) {
-        $extensions = if ($id -in 'Sharpite', 'Sharpite.Razor') { 'nupkg', 'snupkg' } else { 'nupkg' }
+        $extensions = if ($id -in 'Sharpite', 'Sharpite.Razor', 'Sharpite.WebHost') { 'nupkg', 'snupkg' } else { 'nupkg' }
         foreach ($extension in $extensions) {
             $file = "$Directory/$id.$Version.$extension"
             $zip = [IO.Compression.ZipFile]::OpenRead($file)

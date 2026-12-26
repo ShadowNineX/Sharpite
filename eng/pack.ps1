@@ -26,6 +26,7 @@ try {
             'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
         'Sharpite.Razor' = @('lib/net11.0/Sharpite.Razor.dll', 'lib/net11.0/Sharpite.Razor.xml',
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
+        'Sharpite.WebHost' = @('lib/net11.0/Sharpite.WebHost.dll', 'lib/net11.0/Sharpite.WebHost.xml')
         'Sharpite.Cli' = @('tools/net11.0/any/DotnetToolSettings.xml', 'tools/net11.0/any/Sharpite.Cli.dll',
             'tools/net11.0/any/System.CommandLine.dll')
         'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json',
@@ -40,7 +41,7 @@ try {
             'notices/webview2/NOTICE.txt', 'notices/webview2/LICENSE.txt')
     }
 
-    $packageIds = @('Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates')
+    $packageIds = @('Sharpite', 'Sharpite.Razor', 'Sharpite.WebHost', 'Sharpite.Cli', 'Sharpite.Templates')
     if ($IncludeAndroid) { $packageIds += 'Sharpite.Android' }
     foreach ($id in $packageIds) {
         $project = if ($id -eq 'Sharpite.Templates') { "templates/$id.csproj" } else { "src/$id/$id.csproj" }
@@ -127,7 +128,7 @@ try {
                 throw "Unexpected build outputs in $id."
             }
         } finally { $zip.Dispose() }
-        if ($id -in 'Sharpite', 'Sharpite.Razor' -and !(Test-Path -LiteralPath "$output/$id.$Version.snupkg")) {
+        if ($id -in 'Sharpite', 'Sharpite.Razor', 'Sharpite.WebHost' -and !(Test-Path -LiteralPath "$output/$id.$Version.snupkg")) {
             throw "Missing symbols for $id."
         }
         Write-Host "PASS: $id $Version package metadata and contents"

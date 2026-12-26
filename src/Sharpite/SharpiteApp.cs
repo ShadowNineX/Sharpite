@@ -54,6 +54,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
 
     internal SharpiteApp(SharpiteBuilder builder)
     {
+        builder.ValidateLocalhost();
+        startLocalhost = builder.LocalhostFactory;
         this.builder = builder;
         Backend = builder.Backend;
         webView2SingleSignOn = builder.WebView2SingleSignOn;
@@ -184,6 +186,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             }
             Native.EnsureCompatible(Native.sp_abi_version);
             assets = AssetStore.Load(InterceptAssets);
+            StartLocalhost();
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
             if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime, webView2SingleSignOn) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
@@ -234,6 +237,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             foreach (var window in windows.Values.ToArray()) window.EndDocument();
             windows.Clear();
             Interlocked.Exchange(ref current, null);
+            Interlocked.Exchange(ref localhost, null)?.Dispose();
         }
     }
 

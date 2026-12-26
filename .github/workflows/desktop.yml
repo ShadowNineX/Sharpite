@@ -284,7 +284,7 @@ jobs:
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
           ./eng/pack.ps1 -RequireAllRuntimes
-      - name: Check release safeguards and all ten archives
+      - name: Check release safeguards and all twelve archives
         shell: pwsh
         run: |
           ./eng/test-release.ps1

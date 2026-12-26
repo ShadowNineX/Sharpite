@@ -21,7 +21,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <DefaultItemExcludes>$(DefaultItemExcludes);**/node_modules/**;**/dist/**;**/artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Sharpite' or '$(MSBuildProjectName)' == 'Sharpite.Razor'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Sharpite' or '$(MSBuildProjectName)' == 'Sharpite.Razor' or '$(MSBuildProjectName)' == 'Sharpite.WebHost'">
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

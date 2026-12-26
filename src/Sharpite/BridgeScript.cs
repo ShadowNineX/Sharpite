@@ -15,7 +15,7 @@ internal static class BridgeScript
 
     internal static string Build(string[] origins, string secret, bool borderless = false,
         bool trace = false, bool rawUpload = false, bool razor = false, bool messagePort = false,
-        bool windowControls = false)
+        bool windowControls = false, bool server = false)
     {
         var allowed = string.Join(" || ", origins.Select(origin =>
             "location.protocol + '//' + location.host === " + JsonSerializer.Serialize(origin, BridgeJson.Default.String)));
@@ -26,6 +26,7 @@ internal static class BridgeScript
             .Replace("SHARPITE_RAW_UPLOAD", rawUpload ? "true" : "false")
             .Replace("SHARPITE_RAZOR", razor ? "true" : "false")
             .Replace("SHARPITE_MESSAGE_PORT", messagePort ? "true" : "false")
+            .Replace("SHARPITE_SERVER", server ? "true" : "false")
             .Replace("%%secret%%", secret);
     }
 

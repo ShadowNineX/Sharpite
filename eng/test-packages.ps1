@@ -17,7 +17,7 @@ if (!$Version) {
     $Version = dotnet msbuild "$root/templates/Sharpite.Templates.csproj" -p:Configuration=Release -getProperty:PackageVersion -nologo |
         Select-Object -Last 1
 }
-foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.Cli', 'Sharpite.Templates') {
+foreach ($id in 'Sharpite', 'Sharpite.Razor', 'Sharpite.WebHost', 'Sharpite.Cli', 'Sharpite.Templates') {
     if (!(Test-Path -LiteralPath "$packages/$id.$Version.nupkg")) { throw "Missing $id.$Version.nupkg in $packages." }
 }
 $env:DOTNET_CLI_HOME = "$test/home"
@@ -366,6 +366,9 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
     Invoke-SharpiteSmoke dotnet @('run', '--project', $app, '--no-build', '--', '--hostname', $rid)
     & "$root/eng/test-automation.ps1" -Project "$test/Examplevite"
     pwsh -NoProfile -File "$root/eng/test-installed-plugin.ps1" -Project "$app" -Version $Version
+    pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version
+    pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version
+    pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version
 }
 if (!$RequireChromium) { return }
 
