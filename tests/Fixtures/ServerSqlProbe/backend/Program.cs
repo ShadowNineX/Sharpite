@@ -27,7 +27,7 @@ static void Validate(string? database)
 Validate(pg.Database);
 Validate(mysql.Database);
 if (pg.Host != root || pg.Username != "sharpite" || !string.IsNullOrEmpty(pg.Password) ||
-    mysql.Server != Path.Combine(root, "mysql.sock") || mysql.ConnectionProtocol != MySqlConnectionProtocol.UnixSocket ||
+    mysql.Server != Path.Combine(root, "mysql", "mysql.sock") || mysql.ConnectionProtocol != MySqlConnectionProtocol.UnixSocket ||
     mysql.UserID != "sharpite" || !string.IsNullOrEmpty(mysql.Password))
     throw new InvalidOperationException("Expected private local SQL sockets and CI-only accounts.");
 pg.Pooling = false;

@@ -70,7 +70,7 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: |
-          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 mysql-server-core-8.0 mysql-client-core-8.0
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 mysql-client-core-8.0
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash eng/test-server-sql-linux.sh
       - name: Play a generated PCM fixture in an AppImage
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
