@@ -34,6 +34,13 @@ pub extern "C" fn sp_abi_version() -> i32 {
     abi::SP_ABI_VERSION
 }
 
+// Old ABI 19 adapters keep working for existing apps. Opt-in policies
+// require an explicit support check before the first navigation.
+#[no_mangle]
+pub extern "C" fn sp_webview_permission_version() -> i32 {
+    1
+}
+
 #[cfg(feature = "native-probes")]
 pub fn run_native_probe() {
     #[cfg(target_os = "linux")]

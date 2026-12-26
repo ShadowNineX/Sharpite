@@ -68,6 +68,8 @@ public sealed partial class Window
         BaseUri = options.ResourceSchemeName is { } scheme ? app.GetResourceOrigin(scheme) :
             directDevelopmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
                 ? "https://sharpite.localhost/" : "sharpite://localhost/");
+        webPermissions = options.WebPermissions;
+        permissionOrigin = options.Remote ?? BaseUri;
     }
 
     internal (string Script, string[] Origins) BuildBridge()
@@ -84,6 +86,7 @@ public sealed partial class Window
 
     internal Action? CreateShell()
     {
+        CheckWebViewPermissions();
         if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();

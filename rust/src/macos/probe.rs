@@ -1,11 +1,11 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
-use super::{entry, notch, webview, window};
+use super::{delegate, entry, notch, webview, window};
 use crate::abi::*;
 use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
-use objc2_foundation::{NSRect, NSSize};
+use objc2_foundation::{NSRect, NSSize, NSString};
 use std::{
     ffi::{c_char, c_void},
     ptr,
@@ -21,8 +21,117 @@ extern "C" {
         reason: *const c_char,
         cancel_title: *const c_char,
     ) -> *mut c_void;
+    fn sp_clipboard_write_image(width: i32, height: i32, data: *const u8, length: i32) -> i32;
+    fn sp_clipboard_read_image(ctx: *mut c_void, reply: sp_clipboard_image_reply_fn);
+}
+#[derive(Default)]
+struct ImageReply {
+    calls: usize,
+    status: i32,
+    width: i32,
+    height: i32,
+    pixels: Vec<u8>,
+}
+unsafe extern "C" fn image_reply(
+    ctx: *mut c_void,
+    status: i32,
+    width: i32,
+    height: i32,
+    data: *const u8,
+    length: i32,
+) {
+    let reply = &mut *ctx.cast::<ImageReply>();
+    reply.calls += 1;
+    reply.status = status;
+    reply.width = width;
+    reply.height = height;
+    if !data.is_null() && (0..=1024).contains(&length) {
+        reply.pixels = std::slice::from_raw_parts(data, length as usize).to_vec();
+    }
+}
+
+unsafe fn clipboard_image_probe() {
+    // The adapter uses the global pasteboard. Require both the caller's
+    // deliberate opt-in and GitHub's disposable hosted-runner markers before
+    // even inspecting it. Never run this portion on ordinary local machines.
+    if std::env::var("SHARPITE_CI_CLIPBOARD_PROBE").as_deref() != Ok("1") {
+        println!("SKIP: macOS clipboard image probe (explicit CI opt-in absent)");
+        return;
+    }
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(std::env::var("CI").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    assert_eq!(std::env::var("RUNNER_OS").as_deref(), Ok("macOS"));
+
+    let board: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+    assert!(!board.is_null(), "general pasteboard unavailable");
+    let before: isize = msg_send![board, changeCount];
+    let pixels: [u8; 16] = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+    ];
+    assert_eq!(sp_clipboard_write_image(2, 2, ptr::null(), 16), 0);
+    assert_eq!(sp_clipboard_write_image(0, 2, pixels.as_ptr(), 16), 0);
+    assert_eq!(sp_clipboard_write_image(2, 2, pixels.as_ptr(), 15), 0);
+    assert_eq!(
+        sp_clipboard_write_image(i32::MAX, 2, pixels.as_ptr(), 16),
+        0
+    );
+    let after_invalid: isize = msg_send![board, changeCount];
+    assert_eq!(before, after_invalid, "invalid image changed the clipboard");
+    assert_eq!(sp_clipboard_write_image(2, 2, pixels.as_ptr(), 16), 1);
+
+    // Read the published native representations and inspect their pixel
+    // metadata independently of the adapter's RGBA decoding.
+    for (name, required) in [("public.png", true), ("public.tiff", false)] {
+        let kind = NSString::from_str(name);
+        let data: *mut AnyObject = msg_send![board, dataForType: &*kind];
+        if data.is_null() {
+            assert!(!required, "clipboard did not publish {name}");
+            continue;
+        }
+        let bytes: usize = msg_send![data, length];
+        assert!(bytes > 0, "empty clipboard representation {name}");
+        let image: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: data];
+        assert!(
+            !image.is_null(),
+            "cannot decode native representation {name}"
+        );
+        let width: isize = msg_send![image, pixelsWide];
+        let height: isize = msg_send![image, pixelsHigh];
+        let bits: isize = msg_send![image, bitsPerSample];
+        let samples: isize = msg_send![image, samplesPerPixel];
+        let stride: isize = msg_send![image, bytesPerRow];
+        let format: usize = msg_send![image, bitmapFormat];
+        assert_eq!(
+            (width, height, bits),
+            (2, 2, 8),
+            "invalid {name} dimensions or depth"
+        );
+        assert!(
+            (3..=4).contains(&samples) && stride >= width * samples,
+            "invalid {name} pixel layout"
+        );
+        println!("Clipboard native {name}: {width}x{height}, {bits}-bit, {samples} samples, stride {stride}, format {format:#x}");
+    }
+    let mut reply = ImageReply::default();
+    sp_clipboard_read_image((&mut reply as *mut ImageReply).cast(), Some(image_reply));
+    assert_eq!(
+        (reply.calls, reply.status, reply.width, reply.height),
+        (1, 1, 2, 2)
+    );
+    assert_eq!(
+        reply.pixels, pixels,
+        "clipboard RGBA pixels or row order changed"
+    );
+    println!("PASS: macOS clipboard image metadata and exact RGBA round trip");
 }
 unsafe extern "C" fn event(id: i32, kind: i32, _: *const c_char, _: *const c_char) -> i32 {
+    if id == 703 && kind == SP_PERMISSION {
+        return 1;
+    }
     if id == 701 && kind == SP_WINDOW_CHANGED {
         CHANGES.fetch_add(1, Ordering::Relaxed);
     }
@@ -95,6 +204,7 @@ pub(super) unsafe fn run() {
     assert!(main.as_bool());
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+    clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;
         let status = sp_mac_auth_status(credentials, &mut touch);
@@ -158,6 +268,21 @@ pub(super) unsafe fn run() {
     let owner = entry(1).expect("window");
     let win = owner.window;
     let view = owner.view;
+    let normal_ui: *mut AnyObject = msg_send![view, UIDelegate];
+    assert!(normal_ui.is_null());
+    create(703, 240, 160, 0);
+    let permission_window = entry(703).expect("permission window");
+    let permission_ui: *mut AnyObject = msg_send![permission_window.view, UIDelegate];
+    let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+    let supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: objc2_foundation::NSOperatingSystemVersion { majorVersion: 12, minorVersion: 0, patchVersion: 0 }];
+    if supported.as_bool() {
+        assert_eq!(permission_ui, permission_window.delegate);
+        delegate::probe_media(&permission_window);
+    } else {
+        assert!(permission_ui.is_null());
+    }
+    webview::sp_close(703);
+    drop(permission_window);
     let key: Bool = msg_send![win, canBecomeKeyWindow];
     let main: Bool = msg_send![win, canBecomeMainWindow];
     assert!(key.as_bool() && main.as_bool());

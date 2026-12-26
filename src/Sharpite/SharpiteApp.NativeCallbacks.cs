@@ -112,7 +112,7 @@ public sealed partial class SharpiteApp
             catch (Exception error)
             {
                 current?.Report(new($"callback {kind}", error.Message, Exception: error));
-                return kind == 2 ? 1 : 0;
+                return kind switch { 2 => 1, 28 => (int)WebViewPermissionDecision.Deny, _ => 0 };
             }
         }
 

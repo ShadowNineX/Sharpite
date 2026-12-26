@@ -15,7 +15,13 @@ using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.navigation." + Guid.NewGuid().ToString("N"), "Navigation probe")
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(w => w.AllowDesktop(DesktopAccess.WebView | DesktopAccess.Window))
-    .Window("denied", w => w.Navigate("/denied.html"))
+    .Window("denied", w =>
+    {
+        w.Navigate("/denied.html");
+        if (!args.Contains("--chromium"))
+            w.SetWebViewPermission(WebViewPermission.Camera, WebViewPermissionDecision.Deny)
+                .SetWebViewPermission(WebViewPermission.Microphone, WebViewPermissionDecision.Deny);
+    })
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 60, error => {

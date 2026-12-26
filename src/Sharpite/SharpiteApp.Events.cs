@@ -71,6 +71,12 @@ public sealed partial class SharpiteApp
             }
             return 0;
         }
+        if (kind == 28)
+        {
+            if (quitting || !windows.TryGetValue(id, out var active))
+                return value == "enabled" ? 0 : (int)WebViewPermissionDecision.Deny;
+            return active.BrowserPermission(value, source);
+        }
         if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
         switch (kind)
         {

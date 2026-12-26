@@ -161,6 +161,8 @@ jobs:
       - name: Exercise WKWebView applications and local packages
         if: runner.os == 'macOS'
         shell: pwsh
+        env:
+          SHARPITE_CI_CLIPBOARD_PROBE: '1'
         run: |
           ./eng/build.ps1 -Test -Pack -CollectSmokeFailures
           . ./eng/smoke.ps1

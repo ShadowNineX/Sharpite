@@ -8,7 +8,7 @@ use objc2::{
     sel,
 };
 use objc2_foundation::NSString;
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::ptr::null;
 use std::sync::OnceLock;
 
@@ -100,10 +100,203 @@ unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let _: () =
         msg_send![controller,removeScriptMessageHandlerForName:&*NSString::from_str("sharpite")];
     assets::close_window(w.id);
+    let ui: Obj = msg_send![w.view, UIDelegate];
+    if ui == w.delegate {
+        let _: () = msg_send![w.view, setUIDelegate: null_mut::<AnyObject>()];
+    }
     let _: () = msg_send![w.view,setNavigationDelegate:null_mut::<AnyObject>()];
     let _: () = msg_send![w.window,setDelegate:null_mut::<AnyObject>()];
     let _: () = msg_send![w.window,setContentView:null_mut::<AnyObject>()];
     emit(w.id, SP_CLOSED, null(), null());
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Origin {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+fn origin(scheme: &str, host: &str, port: isize) -> Option<Origin> {
+    if scheme.is_empty() || host.is_empty() || !(0..=65535).contains(&port) {
+        return None;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let port = if port == 0 {
+        match scheme.as_str() {
+            "http" => 80,
+            "https" => 443,
+            _ => 0,
+        }
+    } else {
+        port as u16
+    };
+    Some(Origin {
+        scheme,
+        host: host.to_ascii_lowercase(),
+        port,
+    })
+}
+unsafe fn owned_text(obj: Obj) -> Option<String> {
+    let value = text(obj);
+    if value.is_null() {
+        return None;
+    }
+    Some(CStr::from_ptr(value).to_str().ok()?.to_owned())
+}
+unsafe fn security_origin(value: Obj) -> Option<Origin> {
+    if value.is_null() {
+        return None;
+    }
+    let scheme: Obj = msg_send![value, protocol];
+    let host: Obj = msg_send![value, host];
+    let port: isize = msg_send![value, port];
+    origin(&owned_text(scheme)?, &owned_text(host)?, port)
+}
+unsafe fn url_origin(value: Obj) -> Option<Origin> {
+    if value.is_null() {
+        return None;
+    }
+    let scheme: Obj = msg_send![value, scheme];
+    let host: Obj = msg_send![value, host];
+    let user: Obj = msg_send![value, user];
+    let password: Obj = msg_send![value, password];
+    if !user.is_null() || !password.is_null() {
+        return None;
+    }
+    let port_obj: Obj = msg_send![value, port];
+    let port: isize = if port_obj.is_null() {
+        0
+    } else {
+        msg_send![port_obj, integerValue]
+    };
+    if !port_obj.is_null() && port == 0 {
+        return None;
+    }
+    origin(&owned_text(scheme)?, &owned_text(host)?, port)
+}
+fn media_kind(kind: isize) -> Option<&'static CStr> {
+    match kind {
+        0 => Some(c"camera"),
+        1 => Some(c"microphone"),
+        2 => Some(c"camera+microphone"),
+        _ => None,
+    }
+}
+fn permission_decision(value: i32) -> isize {
+    match value {
+        0 => 0,
+        1 => 1,
+        _ => 2,
+    }
+}
+unsafe extern "C-unwind" fn media_permission(
+    this: Obj,
+    _: Sel,
+    view: Obj,
+    origin_obj: Obj,
+    frame: Obj,
+    kind: isize,
+    handler: &DynBlock<dyn Fn(isize)>,
+) {
+    let decision = (|| {
+        let w = owner(this).filter(|w| !is_quitting() && !view.is_null() && w.view == view)?;
+        let current_delegate: Obj = msg_send![view, UIDelegate];
+        if current_delegate != this || frame.is_null() {
+            return None;
+        }
+        let main: Bool = msg_send![frame, isMainFrame];
+        let frame_view: Obj = msg_send![frame, webView];
+        if !main.as_bool() || frame_view != view {
+            return None;
+        }
+        let frame_origin: Obj = msg_send![frame, securityOrigin];
+        let request: Obj = msg_send![frame, request];
+        let source_url: Obj = if request.is_null() {
+            null_mut()
+        } else {
+            msg_send![request, URL]
+        };
+        let current_url: Obj = msg_send![view, URL];
+        let expected = security_origin(origin_obj)?;
+        if security_origin(frame_origin)? != expected
+            || url_origin(source_url)? != expected
+            || url_origin(current_url)? != expected
+        {
+            return None;
+        }
+        let current_text: Obj = msg_send![current_url, absoluteString];
+        let before = owned_text(current_text)?;
+        let source: Obj = msg_send![source_url, absoluteString];
+        let source = owned_text(source)?;
+        let source = std::ffi::CString::new(source).ok()?;
+        let kind = media_kind(kind)?;
+        let result = emit(w.id, SP_PERMISSION, kind.as_ptr(), source.as_ptr());
+        // The callback can close or replace the window reentrantly.
+        if is_quitting() || entry(w.id).is_none_or(|current| !Rc::ptr_eq(&current, &w)) {
+            return None;
+        }
+        let ui: Obj = msg_send![view, UIDelegate];
+        let now: Obj = msg_send![view, URL];
+        let now_text: Obj = if now.is_null() {
+            null_mut()
+        } else {
+            msg_send![now, absoluteString]
+        };
+        if ui != this || url_origin(now)? != expected || owned_text(now_text)? != before {
+            return None;
+        }
+        Some(permission_decision(result))
+    })()
+    .unwrap_or(2);
+    handler.call((decision,));
+}
+
+#[cfg(feature = "native-probes")]
+pub(super) unsafe fn probe_media(w: &WindowEntry) {
+    use std::sync::{
+        atomic::{AtomicIsize, Ordering},
+        Arc,
+    };
+    assert_eq!(
+        origin("HTTPS", "Example.COM", 0),
+        origin("https", "example.com", 443)
+    );
+    assert_ne!(
+        origin("https", "example.com", 444),
+        origin("https", "example.com", 443)
+    );
+    assert_ne!(
+        origin("sharpite", "localhost", 0),
+        origin("https", "localhost", 0)
+    );
+    assert!(origin("", "localhost", 0).is_none());
+    assert!(origin("https", "", 0).is_none());
+    assert!(origin("https", "example.com", 65536).is_none());
+    assert_eq!(
+        (
+            permission_decision(0),
+            permission_decision(1),
+            permission_decision(2),
+            permission_decision(99)
+        ),
+        (0, 1, 2, 2)
+    );
+    assert!(media_kind(-1).is_none() && media_kind(3).is_none());
+    let answer = Arc::new(AtomicIsize::new(-1));
+    let captured = answer.clone();
+    let block = block2::RcBlock::new(move |value: isize| {
+        captured.store(value, Ordering::SeqCst);
+    });
+    media_permission(
+        w.delegate,
+        sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
+        w.view,
+        null_mut(),
+        null_mut(),
+        0,
+        &block,
+    );
+    assert_eq!(answer.load(Ordering::SeqCst), 2);
 }
 
 unsafe extern "C-unwind" fn scheme(this: Obj, selector: Sel, view: Obj, task: Obj) {
@@ -217,6 +410,7 @@ pub(super) unsafe fn delegate_class() -> &'static AnyClass {
             c"WKNavigationDelegate",
             c"WKURLSchemeHandler",
             c"WKScriptMessageHandler",
+            c"WKUIDelegate",
         ] {
             if let Some(protocol) = AnyProtocol::get(name) {
                 b.add_protocol(protocol);
@@ -282,6 +476,10 @@ pub(super) unsafe fn delegate_class() -> &'static AnyClass {
         b.add_method(
             sel!(userContentController:didReceiveScriptMessage:),
             message as unsafe extern "C-unwind" fn(_, _, _, _),
+        );
+        b.add_method(
+            sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
+            media_permission as unsafe extern "C-unwind" fn(_, _, _, _, _, _, _),
         );
         b.register()
     })

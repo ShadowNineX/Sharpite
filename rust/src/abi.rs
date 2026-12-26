@@ -183,6 +183,7 @@ pub const SP_CHROMIUM_INPUT: i32 = 24;
 pub const SP_HOTKEY_RELEASED: i32 = 25;
 pub const SP_HOTKEY_PORTAL_BOUND: i32 = 26;
 pub const SP_HOTKEY_PORTAL_CLOSED: i32 = 27;
+pub const SP_PERMISSION: i32 = 28;
 
 // sp_extra_kind
 pub const SP_DROPS: i32 = 1;

@@ -42,6 +42,28 @@ For Vite, import from `@sharpite/bindings`. Use `sharpite bindings` to refresh t
 
 Each window starts with `DesktopAccess.None`. Calls to `AllowDesktop` accumulate flags. Ungranted operations reject with `forbidden`. An ungranted state subscription receives no events. Remote documents cannot acquire these APIs, even through `AllowOrigin`. A C# service that you export separately has its own permission boundary. Review what that service does before granting access to it.
 
+## Control browser permissions
+
+Browser APIs such as `getUserMedia()` use their engine's permission system. A Sharpite clipboard grant does not grant browser clipboard access, and browser notification permission does not expose host notifications. Leave the policy unset to preserve the webview's existing behavior.
+
+```csharp
+builder.MainWindow(w => w
+    .SetWebViewPermission(WebViewPermission.Camera, WebViewPermissionDecision.Deny)
+    .SetWebViewPermission(WebViewPermission.Microphone, WebViewPermissionDecision.Deny));
+```
+
+Set `Default` to remove an override before the window opens. `Deny` blocks the requested capability. `Allow` can skip the browser prompt for a trusted page. The requesting origin and the current document must match the configured origin, including its port. After a remote window navigates elsewhere it cannot take an allow decision with it. For a combined camera and microphone request, either denial wins and both must be allowed to grant it without a browser prompt. Operating system settings still apply.
+
+| System backend | Supported overrides | Requirements |
+| --- | --- | --- |
+| Windows WebView2 | `Camera`, `Microphone`, `Geolocation`, `Notifications`, `ClipboardRead` | Explicit allow decisions require [nonpersistent permission handling](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2permissionrequestedeventargs3). If that setting is unavailable Sharpite denies the request. |
+| Linux WebKitGTK | `Camera`, `Microphone` | Grant only to a trusted packaged app page. WebKitGTK reports the top-level URI for the [permission request](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebView.permission-request.html). Keep the built-in restrictions on frames. Neither screen capture nor remote grants are enabled by this policy. |
+| macOS 12+ WKWebView | `Camera`, `Microphone` | Only a main frame with matching security origins can receive a grant. Supply purpose strings for `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` as applicable through the bundle's [additional property list](../reference/publishing.md). System privacy prompts can occur before the browser decision. |
+
+Set the policy before opening the window. Windows and Linux separate the configured browser profile by app, origin, profile name and permission choices so a policy change does not inherit the previous profile's grants. This also separates cookies and site storage. Other sites and default-handled permissions remain subject to browser settings and saved choices.
+
+Explicit overrides require a matching native adapter. Unsupported permissions, operating systems and the optional Chromium backend reject configured overrides. Grants are unavailable for display-only content and local development sessions. A permission decision never changes the app's binding allowlist.
+
 ## Native title bar colors
 
 Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.

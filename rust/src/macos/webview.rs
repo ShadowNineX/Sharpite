@@ -1,7 +1,7 @@
 //! WKWebView hosting and application-owned window lifetime.
 use super::*;
 use objc2::{class, msg_send, runtime::Bool, sel};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSOperatingSystemVersion, NSPoint, NSRect, NSSize, NSString};
 use std::ffi::{c_void, CStr};
 use std::ptr::null;
 
@@ -147,6 +147,27 @@ pub unsafe extern "C" fn sp_create_window(
     let _: () = msg_send![win,setContentView:view];
     let _: () = msg_send![win,setDelegate:handler];
     WINDOWS.with_borrow_mut(|windows| windows.insert(id, w.clone()));
+    let enabled = emit(id, SP_PERMISSION, c"enabled".as_ptr(), c"".as_ptr()) == 1;
+    if is_quitting() || entry(id).is_none_or(|current| !Rc::ptr_eq(&current, &w)) {
+        return 0;
+    }
+    if enabled {
+        let process: Obj = msg_send![class!(NSProcessInfo), processInfo];
+        let supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: NSOperatingSystemVersion {
+            majorVersion: 12, minorVersion: 0, patchVersion: 0
+        }];
+        let current: Obj = msg_send![view, UIDelegate];
+        if supported.as_bool() && current.is_null() {
+            let _: () = msg_send![view, setUIDelegate: handler];
+        }
+        let installed: Obj = msg_send![view, UIDelegate];
+        if installed != handler {
+            // This window has not navigated yet. Tear it down without asking
+            // the app to approve a close or replacing another delegate.
+            let _: () = msg_send![win, close];
+            return 0;
+        }
+    }
     if panel {
         notch::attach(id)
     } else {

@@ -79,6 +79,7 @@ public sealed partial class WindowOptions
     }
 
     /// <summary>Shares a persistent profile only with windows using this app ID and profile name.</summary>
+    /// <remarks>Windows and Linux isolate configured browser permissions by policy and origin.</remarks>
     public WindowOptions Profile(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -130,7 +131,10 @@ public sealed partial class Window
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
-    internal string ProfileKey => app.LocalhostOrigin is not null
+    internal string ProfileKey => webPermissions != default && !OperatingSystem.IsMacOS()
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0web-permissions\0" + webPermissions.Fingerprint +
+            "\0" + WebOrigin.Key(permissionOrigin) + "\0" + Profile)
+        : app.LocalhostOrigin is not null
         ? SharpiteApp.StorageKey(app.Info.Id + "\0localhost\0" + Profile)
         : Profile is null ? "" : SharpiteApp.StorageKey(app.Info.Id + "\0" + Profile);
 

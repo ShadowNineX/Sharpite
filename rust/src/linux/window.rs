@@ -178,6 +178,113 @@ unsafe fn permitted(w: *mut SharpiteWindow, uri: *const std::ffi::c_char) -> boo
         && (uri.len() == origin.len() || matches!(uri[origin.len()], b'/' | b'?' | b'#'))
 }
 
+fn media_permission_kind(audio: bool, video: bool, display: bool) -> Option<&'static [u8]> {
+    match (audio, video, display) {
+        (true, false, false) => Some(b"microphone\0"),
+        (false, true, false) => Some(b"camera\0"),
+        (true, true, false) => Some(b"camera+microphone\0"),
+        _ => None,
+    }
+}
+
+// Managed decisions are not WebKit permission enum values.
+fn media_permission_decision(result: i32) -> Option<bool> {
+    match result {
+        0 => None,
+        1 => Some(true),
+        _ => Some(false),
+    }
+}
+
+unsafe extern "C" fn permission_request(
+    view: *mut WebKitWebView,
+    request: *mut WebKitPermissionRequest,
+    data: gpointer,
+) -> gboolean {
+    if g_type_check_instance_is_a(
+        request.cast(),
+        webkit_user_media_permission_request_get_type(),
+    ) == 0
+    {
+        return 0;
+    }
+    let media: *mut WebKitUserMediaPermissionRequest = request.cast();
+    let kind = media_permission_kind(
+        webkit_user_media_permission_is_for_audio_device(media) != 0,
+        webkit_user_media_permission_is_for_video_device(media) != 0,
+        webkit_user_media_permission_is_for_display_device(media) != 0,
+    );
+    let w = data as *mut SharpiteWindow;
+    let uri = webkit_web_view_get_uri(view);
+    if kind.is_none() || QUITTING != 0 || (*w).privileged == 0 || !permitted(w, uri) {
+        webkit_permission_request_deny(request);
+        return 1;
+    }
+    let id = (*w).id;
+    // The managed callback can reenter the event loop and close or navigate the window.
+    let source = g_strdup(uri);
+    g_object_ref(request.cast());
+    g_object_ref(view.cast());
+    let result = emit(id, SP_PERMISSION, kind.unwrap().as_ptr().cast(), source);
+    let current = webkit_web_view_get_uri(view);
+    let still_valid = lookup(id) == w
+        && QUITTING == 0
+        && (*w).view == view
+        && !current.is_null()
+        && libc::strcmp(current, source) == 0
+        && permitted(w, current);
+    g_free(source.cast());
+    let decision = if still_valid {
+        media_permission_decision(result)
+    } else {
+        Some(false)
+    };
+    match decision {
+        Some(true) => webkit_permission_request_allow(request),
+        Some(false) => webkit_permission_request_deny(request),
+        None => {}
+    }
+    g_object_unref(view.cast());
+    g_object_unref(request.cast());
+    decision.is_some() as gboolean
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::{media_permission_decision, media_permission_kind};
+
+    #[test]
+    fn media_kinds_reject_display_and_empty_requests() {
+        assert_eq!(
+            media_permission_kind(true, false, false),
+            Some(&b"microphone\0"[..])
+        );
+        assert_eq!(
+            media_permission_kind(false, true, false),
+            Some(&b"camera\0"[..])
+        );
+        assert_eq!(
+            media_permission_kind(true, true, false),
+            Some(&b"camera+microphone\0"[..])
+        );
+        for audio in [false, true] {
+            for video in [false, true] {
+                assert_eq!(media_permission_kind(audio, video, true), None);
+            }
+        }
+        assert_eq!(media_permission_kind(false, false, false), None);
+    }
+
+    #[test]
+    fn managed_results_map_to_webkit_decisions() {
+        assert_eq!(media_permission_decision(0), None);
+        assert_eq!(media_permission_decision(1), Some(true));
+        assert_eq!(media_permission_decision(2), Some(false));
+        assert_eq!(media_permission_decision(-1), Some(false));
+        assert_eq!(media_permission_decision(3), Some(false));
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_send(id: i32, message: *const std::ffi::c_char) {
     let w = lookup(id);
@@ -658,6 +765,15 @@ unsafe fn create_webview(
         b"sharpite-window\0".as_ptr().cast(),
         w.cast(),
     );
+    if emit(
+        (*w).id,
+        SP_PERMISSION,
+        b"enabled\0".as_ptr().cast(),
+        b"\0".as_ptr().cast(),
+    ) == 1
+    {
+        connect!((*w).view, b"permission-request\0", permission_request, w, 0);
+    }
     connect!((*w).view, b"notify::zoom-level\0", zoom_changed, w, 0);
     connect!(
         webkit_web_view_get_back_forward_list((*w).view),
@@ -712,6 +828,7 @@ unsafe extern "C" fn destroyed(_: *mut GtkWidget, data: gpointer) {
         g_object_unref((*w).input.cast());
     }
     if !(*w).view.is_null() {
+        disconnect((*w).view.cast(), data);
         disconnect(
             webkit_web_view_get_back_forward_list((*w).view).cast(),
             data,

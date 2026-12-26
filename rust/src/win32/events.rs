@@ -11,6 +11,7 @@ pub(super) struct Handlers {
     process: i64,
     history: i64,
     zoom: i64,
+    permission: Option<i64>,
 }
 
 impl Handlers {
@@ -24,6 +25,9 @@ impl Handlers {
         let _ = web.remove_ProcessFailed(self.process);
         let _ = web.remove_HistoryChanged(self.history);
         let _ = controller.remove_ZoomFactorChanged(self.zoom);
+        if let Some(token) = self.permission {
+            let _ = web.remove_PermissionRequested(token);
+        }
     }
 }
 
@@ -108,6 +112,40 @@ unsafe fn register(
                 Ok(())
             }))
         }}
+    }
+    if window.emit(SP_PERMISSION, "enabled", "") == 1 && window.active() {
+        let mut token = 0;
+        web.add_PermissionRequested(
+            &callback!(PermissionRequestedEventHandler, |w, _sender, args| {
+                let a = args.ok_or(E_POINTER)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                if a.PermissionKind(&mut kind).is_err() {
+                    a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    return Ok(());
+                }
+                if let Some(kind) = permission_kind(kind) {
+                    let uri = string(|p| a.Uri(p)).unwrap_or_default();
+                    let mut decision = if uri.is_empty() {
+                        2
+                    } else {
+                        w.emit(SP_PERMISSION, kind, &uri)
+                    };
+                    if !w.active() {
+                        decision = 2;
+                    }
+                    if decision != 0 {
+                        let transient = a
+                            .cast::<ICoreWebView2PermissionRequestedEventArgs3>()
+                            .and_then(|a| a.SetSavesInProfile(false))
+                            .is_ok();
+                        let state = permission_state(decision, transient && w.active());
+                        a.SetState(state)?;
+                    }
+                }
+            }),
+            &mut token,
+        )?;
+        h.permission = Some(token);
     }
     web.add_HistoryChanged(
         &callback!(HistoryChangedEventHandler, |w, _sender, _args| {
@@ -242,6 +280,67 @@ unsafe fn register(
         &mut h.resource,
     )?;
     Ok(())
+}
+
+fn permission_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+    match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => Some("camera"),
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Some("microphone"),
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Some("geolocation"),
+        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => Some("notifications"),
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Some("clipboard-read"),
+        _ => None,
+    }
+}
+
+fn permission_state(decision: i32, transient_and_active: bool) -> COREWEBVIEW2_PERMISSION_STATE {
+    if decision == 1 && transient_and_active {
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+    } else {
+        COREWEBVIEW2_PERMISSION_STATE_DENY
+    }
+}
+
+#[test]
+fn permission_policy_maps_only_supported_kinds_and_fails_closed() {
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND_CAMERA),
+        Some("camera")
+    );
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND_MICROPHONE),
+        Some("microphone")
+    );
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION),
+        Some("geolocation")
+    );
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS),
+        Some("notifications")
+    );
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ),
+        Some("clipboard-read")
+    );
+    assert_eq!(
+        permission_kind(COREWEBVIEW2_PERMISSION_KIND::default()),
+        None
+    );
+    assert_eq!(
+        permission_state(1, true),
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+    );
+    assert_eq!(
+        permission_state(1, false),
+        COREWEBVIEW2_PERMISSION_STATE_DENY
+    );
+    for code in [2, -1, 3, i32::MAX] {
+        assert_eq!(
+            permission_state(code, true),
+            COREWEBVIEW2_PERMISSION_STATE_DENY
+        );
+    }
 }
 
 // window.stop() or a remote HTTP error can leave a usable document. A local
