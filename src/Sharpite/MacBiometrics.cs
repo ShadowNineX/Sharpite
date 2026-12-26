@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32.SafeHandles;
@@ -93,15 +94,19 @@ internal sealed class MacAuthenticationHandle : SafeHandleZeroOrMinusOneIsInvali
 
 internal static partial class Native
 {
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_mac_auth_status(int credentials, out int touchId);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial MacAuthenticationHandle sp_mac_auth_start(int credentials, string reason, string? cancelTitle);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_mac_auth_result(MacAuthenticationHandle request);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial void sp_mac_auth_release(nint request);
 }

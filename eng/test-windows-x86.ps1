@@ -1,0 +1,21 @@
+#Requires -Version 7.3
+# Use the 64-bit SDK and Visual Studio tools to build a 32-bit process. Run after eng/build.ps1.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
+    throw 'Run this probe on x64 Windows with 64-bit PowerShell.'
+}
+Push-Location "$PSScriptRoot/.."
+try {
+    . ./eng/smoke.ps1
+    ./native/windows/build.ps1 -Architecture x86 -BuildTests
+    ./artifacts/native-tests/win-x86/windows-x86-abi.exe (Resolve-Path artifacts/native/win-x86/sharpite_native.dll).Path `
+        (Resolve-Path artifacts/native/win-x86/sharpite_msi_webview2.dll).Path
+    $publish = @('-c', 'Release', '-r', 'win-x86', '--self-contained', 'true', '-p:UseSharedCompilation=false')
+    dotnet publish tests/Sharpite.Tests @publish -o artifacts/tests-x86
+    ./artifacts/tests-x86/Sharpite.Tests.exe
+    dotnet publish samples/Sharpite.Demo @publish -o artifacts/demo-x86
+    Invoke-SharpiteSmoke './artifacts/demo-x86/Sharpite.Demo.exe' @('--smoke', '--no-tray')
+} finally {
+    Pop-Location
+}

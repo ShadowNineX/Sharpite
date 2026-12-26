@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Windows.Win32.UI.Shell;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -9,6 +11,18 @@ namespace Sharpite.Tests;
 /// <summary>Qualifies Windows WebView2 runtime configuration.</summary>
 public sealed class WindowsWebViewTests
 {
+    /// <summary>Check the native SDK layouts after the AnyCPU assembly is loaded by a specific host.</summary>
+    [Fact]
+    public void NativeLayoutsMatchWindowsSdk()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) return;
+        Assert.Equal(IntPtr.Size == 4 ? 956 : 976, Unsafe.SizeOf<NOTIFYICONDATAW>());
+        Assert.Equal(IntPtr.Size == 4 ? 28 : 40, Unsafe.SizeOf<NOTIFYICONIDENTIFIER>());
+        Assert.Equal(IntPtr.Size == 4 ? 32 : 40, Unsafe.SizeOf<NativeAssetStream>());
+        Assert.Equal(8, Marshal.OffsetOf<NativeAssetStream>(nameof(NativeAssetStream.Length)));
+        Assert.Equal(16, Marshal.OffsetOf<NativeAssetStream>(nameof(NativeAssetStream.Read)));
+    }
+
     /// <summary>Returning to the default mode cannot reuse a profile from account-enabled browsing.</summary>
     [Fact]
     public void SingleSignOnSeparatesBrowserProfilesAndPreservesLegacyNames()
@@ -50,7 +64,7 @@ public sealed class WindowsWebViewTests
             File.WriteAllBytes(executable, imageBytes);
             var mismatch = Assert.Throws<InvalidOperationException>(
                 () => WindowsWebView.ResolveFixedRuntime(fixture.FullName, "webview2"));
-            Assert.Contains("match the application's x64 or ARM64 architecture", mismatch.Message, StringComparison.Ordinal);
+            Assert.Contains("match the application's x86, x64 or ARM64 architecture", mismatch.Message, StringComparison.Ordinal);
         }
         finally { fixture.Delete(recursive: true); }
     }

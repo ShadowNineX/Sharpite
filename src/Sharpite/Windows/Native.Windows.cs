@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -8,17 +9,23 @@ internal static partial class Native
     [SupportedOSPlatformGuard("windows10.0.14393")]
     internal static bool Windows => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial nint sp_webview_module();
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int sp_webview_attach(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int sp_webview_attach_with_runtime(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string runtime);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int sp_webview_attach_with_sso(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string? runtime);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
 
     internal static nint sp_win32_dispatch() => Windows ? WindowsHost.Dispatcher : 0;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -9,7 +10,9 @@ namespace Sharpite;
 
 internal static partial class Native
 {
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial int sp_chromium_mode();
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, EntryPoint = "sp_chromium_parent")]
     private static partial nuint sp_chromium_parent_native(int id, out int width, out int height);
     internal static nuint sp_chromium_parent(int id, out int width, out int height) => Windows

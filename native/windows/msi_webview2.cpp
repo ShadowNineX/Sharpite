@@ -1,5 +1,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#if defined(_M_IX86)
+// MSI looks up custom actions by their undecorated names; x86 stdcall exports
+// otherwise include the argument-byte suffix.
+#pragma comment(linker, "/EXPORT:CheckWebView2Minimum=_CheckWebView2Minimum@4")
+#pragma comment(linker, "/EXPORT:VerifyWebView2Minimum=_VerifyWebView2Minimum@4")
+#endif
 #include <msiquery.h>
 #include <array>
 #include <cstdint>

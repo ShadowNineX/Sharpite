@@ -1,6 +1,6 @@
 param(
     [string] $OutputDirectory,
-    [ValidateSet('x64', 'arm64')]
+    [ValidateSet('x86', 'x64', 'arm64')]
     [string] $Architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant(),
     [switch] $BuildTests
 )
@@ -55,4 +55,10 @@ if ($BuildTests) {
     $probe = 'call "{0}" -arch={1} -host_arch={2} >nul && cl /nologo /std:c++17 /EHsc /MT /W4 "{3}" /Fo"{4}\tray-shell.obj" /link /MACHINE:{5} /OUT:"{4}\tray-shell.exe" user32.lib shell32.lib' -f $devcmd, $Architecture, $hostArchitecture, $fixture, $tests, $Architecture.ToUpperInvariant()
     & cmd.exe /d /s /c $probe
     if ($LASTEXITCODE -ne 0) { throw "Windows shell availability probe build failed ($LASTEXITCODE)." }
+    if ($Architecture -eq 'x86') {
+        $abiFixture = [IO.Path]::GetFullPath("$PSScriptRoot/../../tests/native/windows-x86-abi.cpp")
+        $abiProbe = 'call "{0}" -arch=x86 -host_arch={1} >nul && cl /nologo /std:c++17 /EHsc /MT /W4 "{2}" /Fo"{3}\windows-x86-abi.obj" /link /MACHINE:X86 /OUT:"{3}\windows-x86-abi.exe"' -f $devcmd, $hostArchitecture, $abiFixture, $tests
+        & cmd.exe /d /s /c $abiProbe
+        if ($LASTEXITCODE -ne 0) { throw "Windows x86 ABI probe build failed ($LASTEXITCODE)." }
+    }
 }

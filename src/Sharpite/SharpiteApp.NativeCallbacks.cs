@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -10,9 +11,9 @@ internal unsafe struct NativeAssetStream // sonda-ignore: cs/unsafe-code
 {
     internal nint Context;
     internal long Length;
-    internal delegate* unmanaged<nint, long, byte*, int, int> Read;
-    internal delegate* unmanaged<nint, void> Close;
-    internal delegate* unmanaged<nint, void> Cancel;
+    internal delegate* unmanaged[Cdecl]<nint, long, byte*, int, int> Read;
+    internal delegate* unmanaged[Cdecl]<nint, void> Close;
+    internal delegate* unmanaged[Cdecl]<nint, void> Cancel;
 }
 
 public sealed partial class SharpiteApp
@@ -48,7 +49,7 @@ public sealed partial class SharpiteApp
                 middleware ? 1 : 0, schemes);
         }
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void OnAssetRequest(int id, int ticket, byte* url, byte* method, byte* headers, byte* body, int length)
         {
             try
@@ -69,7 +70,7 @@ public sealed partial class SharpiteApp
             }
         }
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void OnCancelAssetRequest(int id, int ticket) => current?.CancelAssetRequest(id, ticket);
 
         private static void CompleteAssetRequest(int id, int ticket, Asset asset)
@@ -100,7 +101,7 @@ public sealed partial class SharpiteApp
             fixed (byte* bytes = image) Native.sp_app_icon(null, bytes, image.Length);
         }
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static int OnEvent(int id, int kind, byte* value, byte* source)
         {
             try
@@ -115,9 +116,9 @@ public sealed partial class SharpiteApp
             }
         }
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void OnAsset(int id, byte* url, byte* method, byte* range, byte* origin, nint context,
-            delegate* unmanaged<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void> reply)
+            delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void> reply)
         {
             var result = Asset.Missing;
             try
@@ -149,15 +150,15 @@ public sealed partial class SharpiteApp
             Cancel = body is HttpAssetBody ? &CancelAssetBody : null
         };
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static int ReadAssetBody(nint context, long offset, byte* buffer, int length) =>
             ((AssetBody)GCHandle.FromIntPtr(context).Target!).Read(offset, new Span<byte>(buffer, length));
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void CancelAssetBody(nint context) =>
             ((AssetBody)GCHandle.FromIntPtr(context).Target!).Dispose();
 
-        [UnmanagedCallersOnly]
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void CloseAssetBody(nint context)
         {
             var handle = GCHandle.FromIntPtr(context);
@@ -165,8 +166,8 @@ public sealed partial class SharpiteApp
             handle.Free();
         }
 
-        [UnmanagedCallersOnly]
-        private static int OnUpload(int id, byte* url, nint context, delegate* unmanaged<nint, byte*, int, int> read)
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        private static int OnUpload(int id, byte* url, nint context, delegate* unmanaged[Cdecl]<nint, byte*, int, int> read)
         {
             try
             {

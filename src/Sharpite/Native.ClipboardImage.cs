@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Sharpite;
@@ -5,9 +6,11 @@ namespace Sharpite;
 // Native clipboard ABI uses unmanaged callbacks and validates dimensions/length before copying.
 internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
-    private static partial void sp_clipboard_read_image(nint context, delegate* unmanaged<nint, int, int, int, byte*, int, void> reply);
+    private static partial void sp_clipboard_read_image(nint context, delegate* unmanaged[Cdecl]<nint, int, int, int, byte*, int, void> reply);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     private static partial int sp_clipboard_write_image(int width, int height, byte* pixels, int length);
 
@@ -34,7 +37,7 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         internal bool Failed = true;
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnClipboardImage(nint context, int status, int width, int height, byte* pixels, int length)
     {
         var result = (ClipboardImageReply)GCHandle.FromIntPtr(context).Target!;

@@ -58,7 +58,7 @@
 
   <!-- Fixed Version WebView2 is an external browser runtime, including for single-file and Native AOT apps. -->
   <PropertyGroup Condition="'$(SharpiteWebView2RuntimePath)' != ''">
-    <_SpFixedWebView2Supported Condition="('$(_SpRid)' == 'win-x64' or '$(_SpRid)' == 'win-arm64') and
+    <_SpFixedWebView2Supported Condition="('$(_SpRid)' == 'win-x86' or '$(_SpRid)' == 'win-x64' or '$(_SpRid)' == 'win-arm64') and
         ('$(_SpPlatform)' == '' or '$(_SpPlatform)' == 'windows') and '$(_SpExecutable)' == 'true'">true</_SpFixedWebView2Supported>
     <_SpFixedWebView2Root Condition="'$(_SpFixedWebView2Supported)' == 'true' and
         $([System.IO.File]::Exists($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(SharpiteWebView2RuntimePath)', 'msedgewebview2.exe'))))">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(SharpiteWebView2RuntimePath)'))</_SpFixedWebView2Root>
@@ -76,7 +76,7 @@
   <Target Name="ValidateSharpiteFixedWebView2" BeforeTargets="PrepareForBuild;ComputeFilesToPublish"
           Condition="'$(SharpiteWebView2RuntimePath)' != '' and '$(DesignTimeBuild)' != 'true'">
     <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2Supported)' != 'true'"
-           Text="SharpiteWebView2RuntimePath requires a Windows executable project targeting win-x64 or win-arm64. The selected RID is $(_SpRid)." />
+           Text="SharpiteWebView2RuntimePath requires a Windows executable project targeting win-x86, win-x64 or win-arm64. The selected RID is $(_SpRid)." />
     <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2ContainsProject)' == 'true'"
            Text="SharpiteWebView2RuntimePath must point to a dedicated extracted WebView2 folder, outside the project root or in a subdirectory." />
     <Error Code="SHARPITE014" Condition="'$(_SpFixedWebView2Files)' == ''"

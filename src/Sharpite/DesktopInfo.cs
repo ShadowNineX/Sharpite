@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Sharpite;
@@ -141,8 +142,9 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         internal int X, Y, Width, Height, WorkX, WorkY, WorkWidth, WorkHeight, Scale, Primary, Current;
     }
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
-    private static partial int sp_displays(int id, nint context, delegate* unmanaged<nint, byte*, MonitorInfo*, void> callback);
+    private static partial int sp_displays(int id, nint context, delegate* unmanaged[Cdecl]<nint, byte*, MonitorInfo*, void> callback);
 
     internal static DisplayInfo[] Displays(int id)
     {
@@ -159,7 +161,7 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         finally { handle.Free(); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnDisplay(nint context, byte* name, MonitorInfo* info)
     {
         var result = (List<DisplayInfo>)GCHandle.FromIntPtr(context).Target!;

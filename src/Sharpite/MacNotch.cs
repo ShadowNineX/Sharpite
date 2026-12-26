@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Sharpite;
@@ -49,7 +50,9 @@ public sealed partial class WindowOptions
 
 internal static partial class Native
 {
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial int sp_notch_prepare(int id, int width, int height, uint display, int animated, double duration);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_notch_cancel(int id);
 }
 

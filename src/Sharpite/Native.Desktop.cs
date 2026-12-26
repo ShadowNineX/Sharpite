@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
@@ -33,41 +34,53 @@ internal struct NativeWindowInfo
 // The native dialog and clipboard callbacks pass borrowed buffers via C function pointers.
 internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_control(int id, WindowControl command, int a, int b, string text);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_set_size_constraints(int id, int minWidth, int minHeight, int maxWidth, int maxHeight);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_placement_geometry(int id, int relativeToTray, out PlacementGeometry geometry);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, EntryPoint = "sp_inspect")]
     private static partial int sp_inspect_native(int id, out NativeWindowInfo info);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     private static partial void sp_dialog_ex(int id, DialogKind kind, string title, string text,
         string? directory, string? extensions, nint context,
-        delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
+        delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, int, void> reply);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
-    private static partial void sp_clipboard_read(nint context, delegate* unmanaged<nint, int, byte*, byte*, int, void> reply);
+    private static partial void sp_clipboard_read(nint context, delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, int, void> reply);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_clipboard_write(string? text);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_clipboard_write_formats(string text, string? html, int sensitive);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_url(string url);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_path(string path);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sp_open_regular_file(string path, int access, int create);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     private static partial int sp_write_append(SafeFileHandle file, byte* bytes, int length);
 
@@ -116,6 +129,7 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         ((FileAttributes)info.dwFileAttributes & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) == 0;
 
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_reveal_paths(int count, [MarshalUsing(typeof(Utf8StringMarshaller), ElementIndirectionDepth = 1)] string[] paths);
 
@@ -154,7 +168,7 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         finally { handle.Free(); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnText(nint context, int status, byte* mime, byte* data, int length)
     {
         var result = (Reply)GCHandle.FromIntPtr(context).Target!;

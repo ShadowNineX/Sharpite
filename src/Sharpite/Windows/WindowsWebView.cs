@@ -27,12 +27,13 @@ internal static class WindowsWebView
                 throw new BadImageFormatException("Expected a Windows executable.");
             var machine = RuntimeInformation.ProcessArchitecture switch
             {
+                Architecture.X86 => Machine.I386,
                 Architecture.X64 => Machine.Amd64,
                 Architecture.Arm64 => Machine.Arm64,
                 _ => Machine.Unknown,
             };
             if (machine == Machine.Unknown || headers.CoffHeader.Machine != machine)
-                throw new InvalidOperationException("The fixed WebView2 runtime must match the application's x64 or ARM64 architecture.");
+                throw new InvalidOperationException("The fixed WebView2 runtime must match the application's x86, x64 or ARM64 architecture.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
