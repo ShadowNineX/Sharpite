@@ -2,7 +2,19 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Services at 3914251
+
+The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382336/job/160391682111) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382336/job/160391682339) Ubuntu jobs passed real PostgreSQL and MySQL migrations, scoped commands, large results and insert IDs. They used runner-local sockets and a disposable MySQL container. Both also passed Openbox window-state restarts and AppImage playback of silent PCM. The [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382390/job/160391682721) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51878382390/job/160391682665) jobs passed owner and remembered-selection checks. Apple Silicon also passed the 600 KiB WKWebView transfer and a signed app reading login-item status. No login item was registered. The universal app and Windows installer jobs still failed at this revision.
+
 ## Selected workflow results at 749deca
+
+| Native system webview | x64 | ARM64 |
+| --- | --- | --- |
+| WebView2 | [Windows](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498537/job/160385562792) | [Windows](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498537/job/160385562799) |
+| WebKitGTK | [Linux](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498537/job/160385562919) | [Linux](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498537/job/160385562795) |
+| WKWebView | [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498535/job/160385563031) | [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498535/job/160385563003) |
+
+These six jobs exercised scoped file access, WebSocket and HTTP transfers, opener restrictions, restart, initial and forwarded activation, logging, window positioning, clipboard formats and named sidecars. Windows and Linux x64 also ran Chromium for the transfer, filesystem, opener, restart, activation, logging and positioning checks. Windows x64 ran Chromium clipboard checks. X11 did not provide a tray rectangle. This revision predates the new shell profiles, input toggles and file metadata.
 
 The [Apple Silicon job](https://github.com/ShadowNineX/Sharpite/actions/runs/51876498535/job/160385563003) passed the WebKit app checks, including the three window-state launches, SQLite migrations, and the [ad-hoc hardened app and disk image](../../eng/macos/test-sign.sh). A local signature does not establish a Developer ID identity or notarization.
 
