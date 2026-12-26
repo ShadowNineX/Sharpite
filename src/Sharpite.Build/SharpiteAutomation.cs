@@ -1,4 +1,5 @@
 // Compiled into an app only for desktop Debug builds with SharpiteAutomation=true.
+#if SHARPITE_AUTOMATION
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -144,3 +145,4 @@ internal static class SharpiteAutomationSession
         }
     }
 }
+#endif
