@@ -27,7 +27,9 @@ async function check(owner: string, guest: string) {
   const expect = (value: number, step: string) => until(() =>
     display() === String(value) && events() === String(value),
     label + ' to display ' + value + ' and receive exactly ' + value + ' events after ' + step,
-    () => 'display=' + display() + ', events=' + events());
+    () => 'display=' + display() + ', events=' + events() +
+      ', toggle=' + document.querySelector(selector + ' .toggle')?.textContent?.trim() +
+      ', roots=' + document.querySelector(selector + ' .surface')?.childElementCount);
   await expect(0, 'mount');
   const initial = button()!;
   initial.click();

@@ -55,7 +55,10 @@ public sealed partial class Window
         this.app = app;
         Id = id;
         Options = options;
-        razor = new(app.Dispatch, message => document?.Send(message));
+        // Renderer continuations can switch between pool and UI threads. Post
+        // both so a new interop call cannot overtake the queued render batch
+        // that creates its target element.
+        razor = new(app.Post, message => document?.Send(message));
         this.components = options.Remote is null && !options.DisplayOnly && !options.IsUpdateWindow ? components : null;
         // A browser can preload framework scripts before Committed creates the document's renderer.
         if (this.components is not null) componentAssets = Services.GetService<IComponentAssets>();

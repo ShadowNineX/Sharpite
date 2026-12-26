@@ -115,6 +115,21 @@ public sealed class LifetimeTests
         Assert.Equal("new page", message.Data?.GetString());
     }
 
+    /// <summary>Render batches precede calls targeting their new elements even across a thread switch.</summary>
+    [Fact]
+    public async Task RendererPostsInteropAfterPendingRenderBatch()
+    {
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var delivered = new List<Envelope>();
+        await using var host = new Renderer();
+        var channel = new ComponentChannel(queue.Enqueue, delivered.Add) { Host = host };
+        await Task.Run(() => channel.Send(host, "razor", "render"), TestContext.Current.CancellationToken);
+        channel.Send(host, "razor", "mount");
+        Assert.Empty(delivered);
+        while (queue.TryDequeue(out var callback)) callback();
+        Assert.Equal(["render", "mount"], delivered.Select(item => item.Data?.GetString()));
+    }
+
     /// <summary>A failed window must release its name and any acquired native window.</summary>
     /// <param name="created">Whether creation succeeded before the menu failed.</param>
     [Theory]
