@@ -14,6 +14,8 @@ public sealed record JsonStoreOptions
     public bool StartFromDefaults { get; init; }
     /// <summary>Gets the delay after the last edit before saving. Null disables saving during the session unless requested.</summary>
     public TimeSpan? AutoSaveDelay { get; init; } = TimeSpan.FromMilliseconds(100);
+    /// <summary>Gets the optional trusted codec used for file bytes. Null uses JSON directly.</summary>
+    public StoreCodec? Codec { get; init; }
 
     internal JsonStoreOptions Snapshot()
     {
@@ -142,7 +144,7 @@ public sealed class JsonStore
         lock (gate)
         {
             var current = Current();
-            Persist(pending ?? JsonStoreFile.Encode(current));
+            Persist(pending ?? JsonStoreFile.Encode(current, options.Codec));
         }
     }
 
@@ -153,11 +155,11 @@ public sealed class JsonStore
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(closed, this);
-            var disk = JsonStoreFile.Load(path);
+            var disk = JsonStoreFile.Load(path, options.Codec);
             var next = disk ?? new(StringComparer.Ordinal);
             if (!replace)
                 next = values is { } current ? Merge(new(current, StringComparer.Ordinal), disk) : Initial(disk);
-            var encoded = JsonStoreFile.Encode(next);
+            var encoded = JsonStoreFile.Encode(next, options.Codec);
             values = next;
             if (replace) pending = null;
             else if (pending is not null) pending = encoded;
@@ -168,7 +170,7 @@ public sealed class JsonStore
     {
         ObjectDisposedException.ThrowIf(closed, this);
         if (values is not null) return values;
-        var next = options.StartFromDefaults ? Defaults() : Initial(JsonStoreFile.Load(path));
+        var next = options.StartFromDefaults ? Defaults() : Initial(JsonStoreFile.Load(path, options.Codec));
         _ = JsonStoreFile.Encode(next);
         return values = next;
     }
@@ -196,7 +198,7 @@ public sealed class JsonStore
         var removed = current.Keys.Where(key => !next.ContainsKey(key)).ToArray();
         if (updated.Count == 0 && removed.Length == 0) return;
 
-        pending = JsonStoreFile.Encode(next);
+        pending = JsonStoreFile.Encode(next, options.Codec);
         values = next;
         if (options.AutoSaveDelay is { } delay)
         {
