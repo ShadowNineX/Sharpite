@@ -62,6 +62,21 @@ public sealed class DatabaseOptions
     public DatabaseOptions Execute(string name, string sql, params DatabaseParameter[] parameters) =>
         AddStatement(name, sql, DatabaseAccess.Execute, parameters);
 
+    /// <summary>Registers an execute statement with an application-supplied provider insert ID reader.</summary>
+    /// <param name="name">A unique statement name.</param>
+    /// <param name="sql">App-owned SQL text using named @parameter placeholders.</param>
+    /// <param name="readLastInsertId">Reads an integer ID or null from the executed command and its open connection.</param>
+    /// <param name="parameters">The input parameters supplied as named JSON values.</param>
+    /// <returns>These options.</returns>
+    /// <remarks>The callback runs only for executeWithResult after a successful execute. It must not dispose the command or connection.
+    /// The write may already have committed if the callback fails or cancellation occurs.</remarks>
+    public DatabaseOptions ExecuteWithLastInsertId(string name, string sql,
+        Func<DbCommand, CancellationToken, ValueTask<object?>> readLastInsertId, params DatabaseParameter[] parameters)
+    {
+        ArgumentNullException.ThrowIfNull(readLastInsertId);
+        return AddStatement(name, sql, DatabaseAccess.Execute, parameters, readLastInsertId);
+    }
+
     /// <summary>Selects the dialect used by the migration runner.</summary>
     /// <param name="dialect">The dialect of the database opened by the connection factory.</param>
     /// <returns>These options.</returns>
@@ -100,7 +115,8 @@ public sealed class DatabaseOptions
         return new(name, createConnection, new(statements, StringComparer.Ordinal), dialect, [.. migrations.OrderBy(item => item.Version)]);
     }
 
-    private DatabaseOptions AddStatement(string name, string sql, DatabaseAccess access, DatabaseParameter[] parameters)
+    private DatabaseOptions AddStatement(string name, string sql, DatabaseAccess access, DatabaseParameter[] parameters,
+        Func<DbCommand, CancellationToken, ValueTask<object?>>? readLastInsertId = null)
     {
         ValidateName(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
@@ -118,7 +134,7 @@ public sealed class DatabaseOptions
                 throw new ArgumentException("Use a supported scalar database parameter type.", nameof(parameters));
         }
 
-        if (!statements.TryAdd(name, new(access, sql, [.. parameters])))
+        if (!statements.TryAdd(name, new(access, sql, [.. parameters], readLastInsertId)))
             throw new ArgumentException("Database statement names must be unique.", nameof(name));
         return this;
     }
@@ -146,7 +162,8 @@ public sealed partial class SharpiteBuilder
     }
 }
 
-internal sealed record DatabaseStatement(DatabaseAccess Access, string Sql, DatabaseParameter[] Parameters);
+internal sealed record DatabaseStatement(DatabaseAccess Access, string Sql, DatabaseParameter[] Parameters,
+    Func<DbCommand, CancellationToken, ValueTask<object?>>? ReadLastInsertId = null);
 
 internal sealed record DatabaseMigration(int Version, string Sql);
 
@@ -166,7 +183,8 @@ internal sealed class DesktopDatabase(string name, Func<DbConnection> createConn
     internal bool Contains(string statement, DatabaseAccess access) =>
         statements.TryGetValue(statement, out var item) && item.Access == access;
 
-    internal async Task<JsonElement> RunAsync(string statement, DatabaseAccess access, JsonElement values, CancellationToken token)
+    internal async Task<JsonElement> RunAsync(string statement, DatabaseAccess access, JsonElement values, CancellationToken token,
+        bool includeResult = false)
     {
         token.ThrowIfCancellationRequested();
         if (!statements.TryGetValue(statement, out var operation) || operation.Access != access)
@@ -194,9 +212,35 @@ internal sealed class DesktopDatabase(string name, Func<DbConnection> createConn
             token.ThrowIfCancellationRequested();
             if (access == DatabaseAccess.Select) return await ReadRowsAsync(command, token).ConfigureAwait(false);
             int affected = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            if (includeResult)
+            {
+                token.ThrowIfCancellationRequested();
+                var id = operation.ReadLastInsertId is null ? null : await operation.ReadLastInsertId(command, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return ExecuteResult(affected, id);
+            }
             return JsonSerializer.SerializeToElement(affected, DesktopJson.Default.Int32);
         }
         catch (Exception error) { throw PublicFailure(error, token); }
+    }
+
+    private static JsonElement ExecuteResult(int affected, object? id)
+    {
+        var buffer = new DatabaseBuffer();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("rowsAffected", affected);
+            writer.WritePropertyName("lastInsertId");
+            if (id is null or DBNull) writer.WriteNullValue();
+            else if (id is BigInteger integer && integer.GetByteCount() > MaximumJsonBytes / 2) throw new DatabaseLimitException();
+            else if (id is byte or sbyte or short or ushort or int or uint or long or ulong or BigInteger)
+                WriteResultText(writer, ((IFormattable)id).ToString(null, CultureInfo.InvariantCulture)!);
+            else throw new InvalidOperationException("The insert ID reader must return an integer or null.");
+            writer.WriteEndObject();
+        }
+        using var json = JsonDocument.Parse(buffer.WrittenMemory);
+        return json.RootElement.Clone();
     }
 
     internal async Task InitializeAsync(CancellationToken token)

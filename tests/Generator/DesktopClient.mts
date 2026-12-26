@@ -47,6 +47,7 @@ const examples = {
   sql: {
     select: [['library', 'entries', {}], [{ id: '1', name: 'Notebook' }]],
     execute: [['library', 'insert', { title: 'Notebook' }], 1],
+    executeWithResult: [['library', 'insert', { title: 'Notebook' }], { rowsAffected: 1, lastInsertId: '9007199254740993' }],
   },
   screen: {
     getDisplays: [[], [{ name: 'Display', bounds, workArea: { ...bounds, height: 960 },

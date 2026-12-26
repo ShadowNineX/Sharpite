@@ -76,7 +76,8 @@ public sealed partial class Window
                 return registered;
             }).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            return await database.RunAsync(statement, access, args[2], token).ConfigureAwait(false);
+            return await database.RunAsync(statement, access, args[2], token,
+                includeResult: method.Name == DesktopMethod.SqlExecuteWithResult).ConfigureAwait(false);
         }
     }
 }

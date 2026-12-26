@@ -22,7 +22,8 @@ const string initial = """
         score INTEGER NOT NULL,
         details TEXT,
         content BLOB NOT NULL
-    )
+    );
+    CREATE TABLE insert_probe (id INTEGER PRIMARY KEY)
     """;
 const string addTag = "ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT 'updated'";
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.fixture.sql", "Sharpite SQL probe")
@@ -38,7 +39,18 @@ var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.fixture.sql
                 """)
             .Execute("insert", "INSERT INTO notes(title, score, details, content) VALUES (@title, @score, @details, @content)",
                 new("title", DbType.String), new("score", DbType.Int64), new("details", DbType.String, AllowNull: true),
-                new("content", DbType.Binary));
+                new("content", DbType.Binary))
+            .Execute("no-op", "UPDATE notes SET title = title WHERE id = -1")
+            .ExecuteWithLastInsertId("insert-large", "INSERT INTO insert_probe(id) VALUES (@id)", (command, _) =>
+            {
+                Interlocked.Increment(ref SqlProbe.IdReads);
+                var connection = (SqliteConnection)command.Connection!;
+                return ValueTask.FromResult<object?>(SQLitePCL.raw.sqlite3_last_insert_rowid(connection.Handle!));
+            }, new DatabaseParameter("id", DbType.Int64))
+            .ExecuteWithLastInsertId("invalid-id", "UPDATE notes SET title = title WHERE id = -1",
+                (_, _) => ValueTask.FromResult<object?>(1.5))
+            .ExecuteWithLastInsertId("failing-id", "UPDATE notes SET title = title WHERE id = -1",
+                (_, _) => throw new InvalidOperationException("private provider detail"));
         if (phase != "erased") database.AddMigration(1, phase == "drift" ? initial + " " : initial);
         if (phase is not ("base" or "erased"))
             database.AddMigration(2, addTag).Select("tag", "SELECT tag FROM notes WHERE id = 1");
@@ -104,11 +116,16 @@ public static class SqlProbe
 {
     internal static SmokeTest Watch = null!;
     internal static string CurrentPhase = "";
+    internal static int IdReads;
     private static readonly ConcurrentDictionary<string, byte> Passed = new(StringComparer.Ordinal);
 
     /// <summary>Returns the schema phase the page should check.</summary>
     [JsFunction]
     public static string SqlPhase() => CurrentPhase;
+
+    /// <summary>Returns the number of application insert ID callbacks.</summary>
+    [JsFunction]
+    public static int SqlIdReads() => Volatile.Read(ref IdReads);
 
     /// <summary>Reports one local window's SQL assertions.</summary>
     [JsFunction]

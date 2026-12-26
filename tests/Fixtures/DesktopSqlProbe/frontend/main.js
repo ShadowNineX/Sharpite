@@ -1,4 +1,4 @@
-import { desktop, sqlFinish, sqlPhase } from './sharpite/bindings.js';
+import { desktop, sqlFinish, sqlPhase, sqlIdReads } from './sharpite/bindings.js';
 
 const role = new URLSearchParams(location.search).get('role') ?? 'main';
 const { sql } = desktop;
@@ -14,15 +14,28 @@ try {
   if (role === 'denied') {
     await expectError(sql.select('library', 'entries'), 'forbidden');
     await expectError(sql.execute('library', 'insert', note), 'forbidden');
+    await expectError(sql.executeWithResult('library', 'insert-large', {id: '9007199254740993'}), 'forbidden');
   } else if (role === 'reader') {
     require(Array.isArray(await sql.select('library', 'entries')), 'missing reader rows');
     await expectError(sql.select('library', 'only-main'), 'forbidden');
     await expectError(sql.execute('library', 'insert', note), 'forbidden');
+    await expectError(sql.executeWithResult('library', 'insert-large', {id: '9007199254740993'}), 'forbidden');
   } else {
     const phase = await sqlPhase();
     if (phase === 'base') {
       require((await sql.select('library', 'entries')).length === 0, 'new database was not empty');
       require(await sql.execute('library', 'insert', note) === 1, 'insert did not affect one row');
+      require(await sql.execute('library', 'insert-large', {id: '9007199254740992'}) === 1,
+        'legacy execute failed for a statement with an ID reader');
+      require(await sqlIdReads() === 0, 'legacy execute invoked the insert ID callback');
+      const result = await sql.executeWithResult('library', 'insert-large', {id: '9007199254740993'});
+      require(result.rowsAffected === 1 && result.lastInsertId === '9007199254740993' && await sqlIdReads() === 1,
+        'insert ID did not preserve the provider value');
+      const noId = await sql.executeWithResult('library', 'no-op');
+      require(noId.rowsAffected === 0 && noId.lastInsertId === null, 'unconfigured insert ID was not null');
+      require(await sql.execute('library', 'no-op') === 0, 'legacy execute result changed');
+      await expectError(sql.executeWithResult('library', 'invalid-id'), 'call_failed');
+      await expectError(sql.executeWithResult('library', 'failing-id'), 'call_failed');
     } else {
       require((await sql.select('library', 'tag'))[0]?.tag === 'updated', 'second migration did not run');
     }
@@ -43,6 +56,9 @@ try {
       () => false, error => error.name === 'AbortError');
     require(aborted && (await sql.select('library', 'entries')).length === 1,
       'aborted or invalid executions changed the database');
+    const abortedResult = await sql.executeWithResult('library', 'insert-large', {id: '2'}, controller.signal).then(
+      () => false, error => error.name === 'AbortError');
+    require(abortedResult && await sqlIdReads() === (phase === 'base' ? 1 : 0), 'aborted call invoked insert ID reader');
   }
   await sqlFinish(role, null);
 } catch (error) {
