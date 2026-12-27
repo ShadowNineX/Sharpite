@@ -618,6 +618,12 @@ Use `SetMinimizableAsync`, `SetMaximizableAsync` and `SetClosableAsync` to chang
 
 Grant `AllowWindowCaptionButtonChanges()` to give a local page access to the matching `desktop.window` getters and setters for its own window. A custom title bar can use these getters to reflect the native policy. The host can still minimize, maximize or close a window programmatically.
 
+### Keep a Windows window behind ordinary windows
+
+Use `await window.SetAlwaysOnBottomAsync(true)` to keep a Windows window at the bottom of the window stack. Pass `false` to release the request. Setting always-on-top switches the window out of bottom placement. `GetAlwaysOnBottomAsync()` reads the current policy.
+
+Grant `AllowWindowBottomPlacementChanges()` if a local page should read or change its own window's bottom placement with `desktop.window.getAlwaysOnBottom()` and `desktop.window.setAlwaysOnBottom(enabled)`.
+
 ### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.

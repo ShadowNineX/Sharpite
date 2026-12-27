@@ -296,6 +296,20 @@ public sealed partial class Window
     public void Focus() => app.Dispatch(() => Control(WindowControl.Focus));
     /// <summary>Requests placement above ordinary windows.</summary>
     public void SetAlwaysOnTop(bool enabled) => app.Dispatch(() => Control(WindowControl.Topmost, enabled ? 1 : 0));
+    /// <summary>Reads whether the Windows window has requested bottommost placement.</summary>
+    /// <returns>The policy, or null if the window or platform is unavailable.</returns>
+    public Task<bool?> GetAlwaysOnBottomAsync() => app.OnUiAsync(ReadAlwaysOnBottom);
+
+    /// <summary>Requests placement below ordinary Windows windows, or restores ordinary stacking.</summary>
+    /// <param name="enabled">Whether to keep this window at the bottom of the window stack.</param>
+    /// <returns>Whether the frame accepted the request.</returns>
+    public Task<bool> SetAlwaysOnBottomAsync(bool enabled) => app.OnUiAsync(() => ApplyAlwaysOnBottom(enabled));
+
+    private bool? ReadAlwaysOnBottom() => Native.Windows ? WindowsHost.Find(Id)?.IsAlwaysOnBottom : null;
+
+    private bool ApplyAlwaysOnBottom(bool enabled) =>
+        Native.Windows && WindowsHost.Find(Id)?.SetAlwaysOnBottom(enabled) == true;
+
     /// <summary>Requests visibility on all desktop workspaces, or restores ordinary workspace placement.</summary>
     /// <param name="visible">Whether the window should appear on all workspaces.</param>
     /// <returns>Whether the native adapter accepted the request. X11 window managers may override it.</returns>

@@ -12,6 +12,7 @@
     <_SpMsiWebView2Arm64>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/sharpite_msi_webview2.dll</_SpMsiWebView2Arm64>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Sharpite.Tests" />
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
     <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
     <Compile Include="../Sharpite/DevelopmentRestart.cs" Link="DevelopmentRestart.cs" />

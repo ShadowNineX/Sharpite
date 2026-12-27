@@ -79,6 +79,8 @@ public sealed partial class Window
         "window" when name is "window.getMinimizable" or "window.setMinimizable" or
             "window.getMaximizable" or "window.setMaximizable" or "window.getClosable" or "window.setClosable" =>
             IsLocalDesktopPage && Options.WindowCaptionButtonChanges,
+        "window" when name is "window.getAlwaysOnBottom" or "window.setAlwaysOnBottom" =>
+            IsLocalDesktopPage && Options.WindowBottomPlacementChanges,
         _ => Permits(Capability(group, name))
     };
 
@@ -219,6 +221,8 @@ public sealed partial class Window
             case "window.toggleMaximize": ToggleMaximize(); break;
             case "window.close": Close(); break;
             case "window.setAlwaysOnTop": SetAlwaysOnTop(Flag()); break;
+            case "window.getAlwaysOnBottom": return OptionalBoolean(ReadAlwaysOnBottom());
+            case "window.setAlwaysOnBottom": return Boolean(ApplyAlwaysOnBottom(Flag()));
             case "window.setResizable": SetResizable(Flag()); break;
             case "window.setFullscreen": SetFullscreen(Flag()); break;
             case "window.setDecorations": SetDecorations(Flag()); break;

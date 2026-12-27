@@ -78,6 +78,7 @@ internal static class WindowsWindow
                     0, 0, noSize | noZOrder | noActivate);
             case WindowControl.Focus: return PInvoke.SetForegroundWindow(hwnd);
             case WindowControl.Topmost:
+                if (WindowsHost.Find(id) is { } frame) return frame.SetTopmost(a != 0);
                 return PInvoke.SetWindowPos(hwnd, a != 0 ? HWND.HWND_TOPMOST : HWND.HWND_NOTOPMOST, 0, 0, 0, 0, noMove | noSize | noActivate);
             default: return false;
         }

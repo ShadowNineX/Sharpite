@@ -105,6 +105,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.minimize"), new("window.maximize"), new("window.restore"),
         new("window.toggleMaximize"), new("window.close"),
         new("window.setAlwaysOnTop", "enabled: boolean"),
+        new("window.getAlwaysOnBottom", Result: "boolean | null"),
+        new("window.setAlwaysOnBottom", "enabled: boolean", "boolean"),
         new("window.setResizable", "enabled: boolean"),
         new("window.setFullscreen", "enabled: boolean"),
         new("window.setDecorations", "enabled: boolean"),

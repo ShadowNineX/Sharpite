@@ -13,8 +13,11 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const string WebView2Installer = "webview2-evergreen.exe";
     private const string HeaderImage = "installer-header.bmp";
     private const string SidebarImage = "installer-sidebar.bmp";
+    private const string LicenseFile = "installer-license.txt";
     private const int BitmapByteLimit = 16 * 1024 * 1024;
     private const int BitmapDimensionLimit = 4096;
+    private const int LicenseByteLimit = 1024 * 1024;
+    private static readonly UTF8Encoding LicenseEncoding = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -26,13 +29,15 @@ internal sealed class NsisBundle(ProcessRunner processes)
             throw new InvalidDataException($"The NSIS installer reserves '{Uninstaller}' at the top level of the publish directory.");
         string destination = files.ResolveDestination(output, ".exe", "-setup");
         string working = Directory.CreateDirectory(Path.Combine(files.StagingDirectory, "nsis")).FullName;
-        if (files.Manifest.Nsis is { } artwork)
+        if (files.Manifest.Nsis is { } nsis)
         {
             string manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
-            if (artwork.HeaderImage is { } header)
+            if (nsis.HeaderImage is { } header)
                 StageBitmap(header, manifestDirectory, Path.Combine(working, HeaderImage), "nsis.headerImage");
-            if (artwork.SidebarImage is { } sidebar)
+            if (nsis.SidebarImage is { } sidebar)
                 StageBitmap(sidebar, manifestDirectory, Path.Combine(working, SidebarImage), "nsis.sidebarImage");
+            if (nsis.LicenseFile is { } license)
+                StageLicense(license, manifestDirectory, working);
         }
         var sources = Directory.CreateDirectory(Path.Combine(working, "payload"));
         for (int i = 0; i < files.RelativeFiles.Count; i++)
@@ -59,16 +64,54 @@ internal sealed class NsisBundle(ProcessRunner processes)
         return 0;
     }
 
-    private static void StageBitmap(string value, string directory, string destination, string setting)
+    internal static void StageLicense(string value, string directory, string working)
     {
-        if (string.IsNullOrWhiteSpace(value)) throw new ArgumentException($"Set {setting} to a BMP file path.");
+        var path = ResolveRegularAsset(value, directory, ".txt", "nsis.licenseFile", "TXT");
+        using var source = File.OpenRead(path);
+        long length = source.Length;
+        if (length > LicenseByteLimit)
+            throw new InvalidDataException("nsis.licenseFile must be no larger than 1 MiB.");
+        var bytes = new byte[(int)length];
+        source.ReadExactly(bytes);
+        if (source.ReadByte() != -1)
+            throw new InvalidDataException("nsis.licenseFile changed while it was being read.");
+
+        ReadOnlySpan<byte> content = bytes;
+        if (content.StartsWith(LicenseEncoding.Preamble)) content = content[LicenseEncoding.Preamble.Length..];
+        string license;
+        try
+        {
+            license = LicenseEncoding.GetString(content);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new InvalidDataException("nsis.licenseFile must be UTF-8 text.", ex);
+        }
+        // The compiler detects RTF by its content after the BOM, regardless of filename.
+        if (string.IsNullOrWhiteSpace(license) || license.Contains('\0') || license.StartsWith(@"{\rtf", StringComparison.Ordinal))
+            throw new InvalidDataException("nsis.licenseFile must be nonempty plain text without null characters.");
+        // NSIS expects CRLF and uses the build machine code page if text lacks a BOM.
+        license = license.ReplaceLineEndings("\r\n");
+        if (LicenseEncoding.GetByteCount(license) + LicenseEncoding.Preamble.Length > LicenseByteLimit)
+            throw new InvalidDataException("nsis.licenseFile must be no larger than 1 MiB after Windows line-ending and BOM conversion.");
+        File.WriteAllText(Path.Combine(working, LicenseFile), license, LicenseEncoding);
+    }
+
+    private static string ResolveRegularAsset(string value, string directory, string extension, string setting, string format)
+    {
+        if (string.IsNullOrWhiteSpace(value)) throw new ArgumentException($"Set {setting} to a {format} file path.");
         var path = Path.GetFullPath(value, directory);
-        if (!Path.GetExtension(path).Equals(".bmp", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException($"Set {setting} to a regular BMP file.");
+        if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Set {setting} to a regular {format} file.");
         path = Path.Combine(BundleFiles.ResolveDirectory(Path.GetDirectoryName(path)!), Path.GetFileName(path));
         if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-            throw new ArgumentException($"Set {setting} to a regular BMP file.");
+            throw new ArgumentException($"Set {setting} to a regular {format} file.");
+        return path;
+    }
 
+    private static void StageBitmap(string value, string directory, string destination, string setting)
+    {
+        var path = ResolveRegularAsset(value, directory, ".bmp", setting, "BMP");
         using var source = File.OpenRead(path);
         ValidateBitmap(source, setting);
         source.Position = 0;
@@ -160,7 +203,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
 
     private static string FileId(string path) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
 
-    private static string Generate(WindowsInstallerFiles files, CancellationToken token)
+    internal static string Generate(WindowsInstallerFiles files, CancellationToken token)
     {
         var app = files.Manifest;
         bool machine = app.Scope == "perMachine";
@@ -210,8 +253,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
             nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
         if (app.Nsis?.SidebarImage is not null)
             nsi.AppendLine($"!define MUI_WELCOMEFINISHPAGE_BITMAP \"{SidebarImage}\"");
+        nsi.AppendLine("!insertmacro MUI_PAGE_WELCOME");
+        if (app.Nsis?.LicenseFile is not null)
+            nsi.AppendLine($"!insertmacro MUI_PAGE_LICENSE \"{LicenseFile}\"");
         nsi.AppendLine($$"""
-            !insertmacro MUI_PAGE_WELCOME
             !insertmacro MUI_PAGE_INSTFILES
             !insertmacro MUI_PAGE_FINISH
             !insertmacro MUI_UNPAGE_CONFIRM

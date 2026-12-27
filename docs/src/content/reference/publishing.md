@@ -115,18 +115,21 @@ Use the published apphost filename for `executable`. The bundler reads the archi
 
 In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
 
-To customize the NSIS setup artwork, add an `nsis` object to the installer manifest. Either field can be omitted. Relative paths resolve from the manifest directory.
+To customize the NSIS setup pages, add an `nsis` object to the installer manifest. Each field is optional. Relative paths resolve from the manifest directory.
 
 ```json
 {
   "nsis": {
     "headerImage": "art/setup-header.bmp",
-    "sidebarImage": "art/setup-sidebar.bmp"
+    "sidebarImage": "art/setup-sidebar.bmp",
+    "licenseFile": "legal/license.txt"
   }
 }
 ```
 
 For the standard Modern UI layout, use a 150 × 57 pixel header and a 164 × 314 pixel welcome sidebar. Both images must be BMP files, at most 4096 pixels per side and 16 MiB per file. [NSIS Modern UI documentation](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).
+
+Use an optional UTF-8 `licenseFile` to show a license page after the welcome page in interactive NSIS setup. Supply a nonempty plain-text `.txt` file. Both the source and the staged Windows text are limited to 1 MiB. [NSIS license data documentation](https://nsis.sourceforge.io/Reference/LicenseData).
 
 Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
 

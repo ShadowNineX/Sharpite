@@ -72,6 +72,7 @@ const examples = {
     getMinimizable: [[], null], setMinimizable: [[false], false],
     getMaximizable: [[], null], setMaximizable: [[false], false],
     getClosable: [[], null], setClosable: [[true], false],
+    getAlwaysOnBottom: [[], null], setAlwaysOnBottom: [[true], false],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     onChanged: ['window.changed', state],
   },

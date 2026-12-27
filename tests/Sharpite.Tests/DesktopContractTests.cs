@@ -114,7 +114,8 @@ public sealed class DesktopContractTests
                     "window.setTaskbarVisible" or "window.getInputEnabled" or "window.setInputEnabled" or
                     "window.getContentProtected" or "window.setContentProtected" or "window.getMinimizable" or
                     "window.setMinimizable" or "window.getMaximizable" or "window.setMaximizable" or
-                    "window.getClosable" or "window.setClosable")).Select(m => m.WireName).ToArray(),
+                    "window.getClosable" or "window.setClosable" or "window.getAlwaysOnBottom" or
+                    "window.setAlwaysOnBottom")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
@@ -210,6 +211,7 @@ public sealed class DesktopContractTests
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
             .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
             .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
+            .AllowWindowBottomPlacementChanges()
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

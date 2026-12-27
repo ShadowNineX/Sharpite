@@ -126,6 +126,15 @@ public sealed partial class WindowOptions
     internal bool WindowEnabledChanges;
     internal bool WindowContentProtectionChanges;
     internal bool WindowCaptionButtonChanges;
+    internal bool WindowBottomPlacementChanges;
+
+    /// <summary>Allows a local page to read and change its window's always-on-bottom policy.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowBottomPlacementChanges()
+    {
+        WindowBottomPlacementChanges = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to read and change its native window button policy.</summary>
     /// <returns>This configuration.</returns>
