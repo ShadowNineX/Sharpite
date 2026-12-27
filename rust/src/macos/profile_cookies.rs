@@ -92,12 +92,7 @@ unsafe fn read_cookie(cookie: Obj) -> Cookie {
     let secure: Bool = msg_send![cookie, isSecure];
     let http_only: Bool = msg_send![cookie, isHTTPOnly];
     let same_site: Obj = msg_send![cookie, sameSitePolicy];
-    let same_site = match copy(utf8(same_site)).as_deref() {
-        Some("None") => 1,
-        Some("Lax") => 2,
-        Some("Strict") => 3,
-        _ => 0,
-    };
+    let same_site = copy(utf8(same_site)).as_deref().map_or(0, same_site_policy);
     Cookie {
         name: utf8(name),
         value: utf8(value),
@@ -107,6 +102,18 @@ unsafe fn read_cookie(cookie: Obj) -> Cookie {
         secure: secure.as_bool() as i32,
         http_only: http_only.as_bool() as i32,
         same_site,
+    }
+}
+
+fn same_site_policy(value: &str) -> i32 {
+    if value.eq_ignore_ascii_case("none") {
+        1
+    } else if value.eq_ignore_ascii_case("lax") {
+        2
+    } else if value.eq_ignore_ascii_case("strict") {
+        3
+    } else {
+        0
     }
 }
 
@@ -235,8 +242,17 @@ unsafe fn make_cookie(input: &Cookie) -> Option<Obj> {
         || !same_site_matches
         || copy(actual.name).as_deref() != Some(&name)
         || copy(actual.value).as_deref() != Some(&value)
+        || !copy(actual.domain).is_some_and(|actual| actual.eq_ignore_ascii_case(&domain))
         || copy(actual.path).as_deref() != Some(&path)
     {
+        #[cfg(test)]
+        eprintln!(
+            "Foundation cookie flags: secure={}, HttpOnly={}, SameSite={}, persistent={}",
+            actual.secure,
+            actual.http_only,
+            actual.same_site,
+            actual.expires != i64::MIN
+        );
         return None;
     }
     Some(cookie)
@@ -321,7 +337,7 @@ pub unsafe extern "C" fn sp_webview_cookies(
 
 #[cfg(test)]
 mod tests {
-    use super::{domain_matches, make_cookie, path_matches, Cookie};
+    use super::{domain_matches, make_cookie, path_matches, same_site_policy, Cookie};
     use objc2::rc::autoreleasepool;
 
     #[test]
@@ -334,6 +350,14 @@ mod tests {
         assert!(path_matches("/one/sub", "/one/"));
         assert!(!path_matches("/one-other", "/one"));
         assert!(!path_matches("/one%2Fsub", "/one"));
+    }
+
+    #[test]
+    fn foundation_policy_names_allow_ascii_case_variation() {
+        assert_eq!(same_site_policy("none"), 1);
+        assert_eq!(same_site_policy("Lax"), 2);
+        assert_eq!(same_site_policy("strict"), 3);
+        assert_eq!(same_site_policy(""), 0);
     }
 
     #[test]

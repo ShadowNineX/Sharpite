@@ -11,8 +11,11 @@ internal static class WindowsIcons
     // Both handles are owned here. Native windows and the tray only borrow them;
     // callers must stop using old handles before replacing or releasing them.
     private static HICON small, large;
+    private static HICON runtimeSmall, runtimeLarge;
     internal static nint Small => (nint)small;
     internal static nint Large => (nint)large;
+    internal static nint CurrentSmall => (nint)runtimeSmall != 0 ? (nint)runtimeSmall : Small;
+    internal static nint CurrentLarge => (nint)runtimeLarge != 0 ? (nint)runtimeLarge : Large;
 
     internal static void Load(string entry)
     {
@@ -47,7 +50,30 @@ internal static class WindowsIcons
         return false;
     }
 
-    internal static void Release() => Replace(default, default);
+    internal static bool SetRuntime(string? path, Action refreshWindows)
+    {
+        HICON nextLarge = default, nextSmall = default;
+        if (path is not null && !TryLoadFile(path, out nextLarge, out nextSmall)) return false;
+        var oldLarge = runtimeLarge;
+        var oldSmall = runtimeSmall;
+        runtimeLarge = nextLarge;
+        runtimeSmall = nextSmall;
+        try { refreshWindows(); }
+        finally
+        {
+            if ((nint)oldLarge != 0) PInvoke.DestroyIcon(oldLarge);
+            if ((nint)oldSmall != 0) PInvoke.DestroyIcon(oldSmall);
+        }
+        return true;
+    }
+
+    internal static void Release()
+    {
+        if ((nint)runtimeLarge != 0) PInvoke.DestroyIcon(runtimeLarge);
+        if ((nint)runtimeSmall != 0) PInvoke.DestroyIcon(runtimeSmall);
+        runtimeLarge = runtimeSmall = default;
+        Replace(default, default);
+    }
 
     private static void Replace(HICON newLarge, HICON newSmall)
     {

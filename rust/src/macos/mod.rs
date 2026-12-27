@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 mod app;
+mod app_icon;
 mod assets;
 mod browser_downloads;
 mod content_protection;

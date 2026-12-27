@@ -3,6 +3,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
 
 mod assets;
+mod app_icon;
 mod clipboard;
 mod downloads;
 mod fullscreen_target;

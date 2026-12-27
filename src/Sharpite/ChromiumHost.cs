@@ -298,7 +298,7 @@ internal sealed class ChromiumHost : IDisposable
         if (!sizes.Remove(id)) return;
         if (deferredQuit)
         {
-            if (sizes.Count == 0) app.Quit();
+            if (sizes.Count == 0) app.CompleteDeferredQuit();
         }
         else app.Post(() => Native.sp_close(id));
     }
@@ -307,7 +307,7 @@ internal sealed class ChromiumHost : IDisposable
     {
         if (!success) sizes.Remove(id);
         if (opening.Remove(id, out var timer)) timer.Dispose();
-        if (deferredQuit && opening.Count == 0) app.Quit();
+        if (deferredQuit && opening.Count == 0) app.CompleteDeferredQuit();
         else if (deferredClose.Remove(id)) app.Post(() => Native.sp_close(id));
     }
 

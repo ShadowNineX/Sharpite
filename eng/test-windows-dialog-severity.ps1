@@ -1,11 +1,16 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [switch] $Chromium, [ValidateSet('win-x86', 'win-x64', 'win-arm64')] [string] $RuntimeIdentifier)
+param(
+    [switch] $BuildOnly, [switch] $Chromium, [switch] $WithLocalProfile,
+    [ValidateSet('win-x86', 'win-x64', 'win-arm64')] [string] $RuntimeIdentifier
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
-    throw 'Run this probe on a disposable GitHub-hosted Windows desktop, or use -BuildOnly on Windows.'
+if (!$IsWindows -or (!$BuildOnly -and !$WithLocalProfile -and
+    ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
+    throw 'This Windows probe requires -BuildOnly, -WithLocalProfile or a disposable hosted desktop.'
 }
+if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profile.' }
 
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
@@ -116,21 +121,25 @@ internal static partial class Probe
         nint ok = GetDlgItem(dialog, Ok), cancel = GetDlgItem(dialog, Cancel);
         bool okVisible = ok != 0 && IsWindowVisible(ok) != 0;
         bool cancelVisible = cancel != 0 && IsWindowVisible(cancel) != 0;
+        bool okEnabled = okVisible && IsWindowEnabled(ok) != 0;
+        bool cancelEnabled = cancelVisible && IsWindowEnabled(cancel) != 0;
         try
         {
-            // Some system dialog templates include hidden controls. Assert the buttons
-            // presented to the user, including their enabled state, rather than HWND existence.
-            if (!okVisible || IsWindowEnabled(ok) == 0 || cancelVisible != confirm ||
-                (cancelVisible && IsWindowEnabled(cancel) == 0))
+            // Some native single-button templates expose the only control as IDCANCEL.
+            // Confirmations still need two separate, enabled controls.
+            bool expected = confirm
+                ? okEnabled && cancelEnabled
+                : okVisible != cancelVisible && (okEnabled || cancelEnabled);
+            if (!expected)
                 throw new InvalidOperationException($"Unexpected buttons for {title}: " +
-                    $"OK present={ok != 0}, visible={okVisible}, enabled={okVisible && IsWindowEnabled(ok) != 0}, style=0x{(ok != 0 ? GetWindowLongW(ok, WindowStyle) : 0):X8}; " +
-                    $"Cancel present={cancel != 0}, visible={cancelVisible}, enabled={cancelVisible && IsWindowEnabled(cancel) != 0}, style=0x{(cancel != 0 ? GetWindowLongW(cancel, WindowStyle) : 0):X8}.");
+                    $"OK present={ok != 0}, visible={okVisible}, enabled={okEnabled}, style=0x{(ok != 0 ? GetWindowLongW(ok, WindowStyle) : 0):X8}; " +
+                    $"Cancel present={cancel != 0}, visible={cancelVisible}, enabled={cancelEnabled}, style=0x{(cancel != 0 ? GetWindowLongW(cancel, WindowStyle) : 0):X8}.");
             if (HasIcon(dialog) != icon) throw new InvalidOperationException($"Unexpected severity icon presence for {title}.");
         }
         finally
         {
             // BN_CLICKED is zero. Notify only the fixture dialog and leave foreground input alone.
-            bool chooseCancel = button == Cancel && cancelVisible && IsWindowEnabled(cancel) != 0;
+            bool chooseCancel = cancelEnabled && (button == Cancel || !okEnabled);
             if (PostMessageW(dialog, Command, (nuint)(chooseCancel ? Cancel : Ok), chooseCancel ? cancel : ok) == 0)
                 throw new InvalidOperationException($"Could not dismiss {title}.");
         }

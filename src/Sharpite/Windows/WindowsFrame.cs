@@ -87,8 +87,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         fixed (char* cls = "SharpiteWindow", caption = title)
             Handle = PInvoke.CreateWindowEx(0, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, owner, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
         if ((nint)Handle == 0) return false;
-        if (WindowsIcons.Large != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)1, (LPARAM)WindowsIcons.Large);
-        if (WindowsIcons.Small != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)0, (LPARAM)WindowsIcons.Small);
+        if (WindowsIcons.CurrentLarge != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)1, (LPARAM)WindowsIcons.CurrentLarge);
+        if (WindowsIcons.CurrentSmall != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)0, (LPARAM)WindowsIcons.CurrentSmall);
         if (!Decorated)
         {
             MONITORINFO m = new() { cbSize = (uint)sizeof(MONITORINFO) };

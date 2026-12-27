@@ -451,8 +451,6 @@ If the frontend sets its own Content Security Policy, allow the asset origin in 
 
 Use a stable ID for profile storage, activation, saved placement and the optional sign-in startup entry. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
 
-`desktop.paths.get()` includes `resource`, the packaged resource directory. On Windows and Linux it uses the application base directory. In a macOS application bundle it uses `Contents/Resources`. Use `app.ResolveResource(relativePath)` in C# or `desktop.paths.resolveResource(relativePath)` in a local window with the Paths grant. Both resolve relative paths lexically and reject paths outside the resource directory. Resolution performs no file access and follows no symbolic links.
-
 ```csharp
 using Sharpite;
 
@@ -519,6 +517,16 @@ await app.MainWindow.SetProgressAsync(50, TaskbarProgressState.Paused);
 await app.MainWindow.SetIndeterminateProgressAsync();
 await app.MainWindow.ClearProgressAsync();
 ```
+
+### Change the running application's icon
+
+Call `await app.SetIconAsync(path)` from trusted C# after startup. Supply an ICO on Windows or a PNG on Linux and macOS. Relative paths start at the application base directory. Call `await app.SetIconAsync()` to restore the original icon. An invalid image leaves the previous icon in use and returns `false`.
+
+Windows updates top-level windows that use the shared application icon. Windows with an explicit icon keep that icon until reset. Linux updates the GTK window icon, including for newly opened windows. macOS updates the application and Dock icon. [Wails application icon](https://wails.io/reference/application/).
+
+### Resolve packaged resources
+
+`desktop.paths.get()` includes `resource`, the packaged resource directory. On Windows and Linux it uses the application base directory. In a macOS application bundle it uses `Contents/Resources`. Use `app.ResolveResource(relativePath)` in C# or `desktop.paths.resolveResource(relativePath)` in a local window with the Paths grant. Both resolve relative paths lexically and reject paths outside the resource directory. Resolution performs no file access and follows no symbolic links.
 
 ### Show progress and a numeric badge on Linux
 
@@ -681,6 +689,20 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 ```
 
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
+
+### Observe and guard application shutdown
+
+Use `ShouldQuit` for a synchronous last-chance save or confirmation decision. Return `false` to keep the application running; a later quit request can try again. `OnShutdown` runs once after an ordinary or forced quit is accepted, and `PostShutdown` runs once after application cleanup completes.
+
+```csharp
+var app = SharpiteApp.CreateBuilder(args)
+    .ShouldQuit(() => !editor.HasUnsavedChanges)
+    .OnShutdown(() => editor.FlushRecoveryState())
+    .PostShutdown(() => Console.WriteLine("Sharpite stopped"))
+    .Build();
+```
+
+Callbacks run synchronously on the shutdown path, so keep them short and do not call back into the app after `PostShutdown` starts. A `ShouldQuit` exception is reported and treated as a veto; exceptions from `OnShutdown` and `PostShutdown` are reported but do not prevent native teardown. Fatal host or renderer failures, and operating-system shutdown, bypass `ShouldQuit` so teardown cannot be blocked by application policy. Closing the final normal window also uses this forced path after the native window is already gone; use an explicit `Quit()` or `Exit()` request when a vetoable save decision is required.
 
 ### Keep the app running without windows
 

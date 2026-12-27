@@ -126,14 +126,14 @@ public sealed partial class SharpiteApp
                         if (window.LoadFailed)
                         {
                             Environment.ExitCode = 1;
-                            Quit();
+                            ForceQuit();
                         }
                         else if (!runWithoutWindows)
                         {
                             // A window can be opened or recreated before the queued shutdown runs.
                             Post(() =>
                             {
-                                if (windows.IsEmpty && restarting.Count == 0) QuitOnUiThread();
+                                if (windows.IsEmpty && restarting.Count == 0) ForceQuit();
                             });
                         }
                     }
@@ -143,7 +143,7 @@ public sealed partial class SharpiteApp
                 window.EndDocument();
                 Report(new("native", value, window.Name));
                 Environment.ExitCode = 1;
-                Quit();
+                ForceQuit();
                 break;
         }
         return 0;

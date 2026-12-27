@@ -76,7 +76,7 @@ public sealed partial class SharpiteApp
             throw new InvalidOperationException("An application exit or restart is already scheduled.");
         restart = prepared.CreateRestart();
         pendingUpdate = prepared;
-        Quit();
+        ForceQuit();
     }
 
     private async Task<string> ApplyPreparedUpdateAsync(PreparedAppUpdate prepared, CancellationToken token)

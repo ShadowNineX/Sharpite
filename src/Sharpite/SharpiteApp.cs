@@ -211,7 +211,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
             if (TryGetWindow("main", out var main)) main.RestoreDeferredPlacementVisibility();
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
-            using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(Quit);
+            using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(ForceQuit);
             if (builder.Definitions.Count == 0) AcknowledgeUpdate();
             if (Updater is { } updater && builder.UpdateCheckInterval is { } interval)
                 Retire(CheckForUpdatesPeriodicallyAsync(updater, interval, stopped.Token));
@@ -267,11 +267,21 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Posts a request to stop the host and close its windows.</summary>
-    public void Quit() => Post(QuitOnUiThread);
+    public void Quit() => Post(() => QuitOnUiThread(forced: false));
 
-    private void QuitOnUiThread()
+    internal void ForceQuit() => Post(() => QuitOnUiThread(forced: true));
+
+    private void QuitOnUiThread(bool forced, int? exitCode = null)
     {
-        if (quitting || Chromium?.DeferQuit() == true) return;
+        if (quitting) return;
+        if (!AcceptQuit(forced)) return;
+        if (exitCode is { } code) requestedExitCode = code;
+        CompleteDeferredQuit();
+    }
+
+    internal void CompleteDeferredQuit()
+    {
+        if (!QuitApproved || quitting || Chromium?.DeferQuit() == true) return;
         quitting = true;
         CancelAssetRequests();
         StopWork();
@@ -290,8 +300,10 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     internal void RequestExit(int code)
     {
         if (quitting || restart is not null || requestedExitCode.HasValue) return;
-        requestedExitCode = code;
-        Quit();
+        Post(() =>
+        {
+            if (restart is null && !requestedExitCode.HasValue) QuitOnUiThread(forced: false, exitCode: code);
+        });
     }
 
     private void StopWork()
@@ -364,7 +376,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             using var store = assets;
             await Task.WhenAll(disposals).ConfigureAwait(false);
         }
-        finally { CloseStores(); }
+        finally
+        {
+            CloseStores();
+            RunPostShutdownCallbacks();
+        }
     }
     /// <summary>Disposes retired document scopes, assets, and the root service provider.</summary>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();

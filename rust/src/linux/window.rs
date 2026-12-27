@@ -49,6 +49,7 @@ unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
         g_object_unref(TRAY.cast());
         TRAY = null_mut();
     }
+    app_icon::cleanup();
     if !APP_ICON.is_null() {
         g_object_unref(APP_ICON.cast());
         APP_ICON = null_mut();
@@ -1568,8 +1569,9 @@ unsafe fn create_window(
     let w = g_malloc0(std::mem::size_of::<SharpiteWindow>() as gsize) as *mut SharpiteWindow;
     (*w).id = id;
     (*w).window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    if !APP_ICON.is_null() {
-        gtk_window_set_icon((*w).window.cast(), APP_ICON);
+    let icon = app_icon::current();
+    if !icon.is_null() {
+        gtk_window_set_icon((*w).window.cast(), icon);
     }
     if borderless != 0 {
         gtk_window_set_decorated((*w).window.cast(), 0);

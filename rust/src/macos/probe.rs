@@ -1,7 +1,7 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
-    content_protection, delegate, download_policy, entry, first_mouse, fullscreen_target, inactive_scheduling,
-    link_preview, notch, web_inspector, webview, window, window_background,
+    app_icon, content_protection, delegate, download_policy, entry, first_mouse, fullscreen_target,
+    inactive_scheduling, link_preview, notch, web_inspector, webview, window, window_background,
 };
 use crate::abi::*;
 use objc2::{
@@ -18,6 +18,53 @@ use std::{
     time::{Duration, Instant},
 };
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+unsafe fn app_icon_probe() {
+    use std::{ffi::CString, io::Write};
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let initial: *mut AnyObject = msg_send![app, applicationIconImage];
+    assert!(!initial.is_null(), "application has no startup icon");
+    let _: *mut AnyObject = msg_send![initial, retain];
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("artifacts");
+    std::fs::create_dir_all(&artifacts).expect("create icon fixture directory");
+    let path = artifacts.join(format!("macos-app-icon-probe-{}.png", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("create private icon fixture");
+    file.write_all(include_bytes!("../../../src/Sharpite.Build/sharpite.png"))
+        .expect("write private icon fixture");
+    drop(file);
+    let path_bytes = CString::new(path.to_str().expect("UTF-8 fixture path")).unwrap();
+    assert_eq!(app_icon::sp_runtime_app_icon_file(path_bytes.as_ptr()), 1);
+    let replacement: *mut AnyObject = msg_send![app, applicationIconImage];
+    assert!(
+        !replacement.is_null() && replacement != initial,
+        "replacement icon was not applied"
+    );
+    assert_eq!(
+        app_icon::sp_runtime_app_icon_file(c"/missing-sharpite-icon-probe.png".as_ptr()),
+        0
+    );
+    let after_failure: *mut AnyObject = msg_send![app, applicationIconImage];
+    assert_eq!(
+        after_failure, replacement,
+        "failed load changed the current icon"
+    );
+    assert_eq!(app_icon::sp_runtime_app_icon_file(ptr::null()), 1);
+    let restored: *mut AnyObject = msg_send![app, applicationIconImage];
+    assert_eq!(
+        restored, initial,
+        "startup application icon was not restored"
+    );
+    let _: () = msg_send![initial, release];
+    std::fs::remove_file(path).expect("remove private icon fixture");
+    println!("PASS: macOS application icon replacement, failure retention and exact restore");
+}
 
 unsafe fn first_mouse_event(window: *mut AnyObject) -> *mut AnyObject {
     let number: isize = msg_send![window, windowNumber];
@@ -258,6 +305,7 @@ pub(super) unsafe fn run() {
     assert!(main.as_bool());
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+    app_icon_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;

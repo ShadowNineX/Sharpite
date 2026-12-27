@@ -19,7 +19,7 @@ public sealed partial class SharpiteApp
         restart = developmentRestart is { } path
             ? () => { using var request = new FileStream(path, FileMode.CreateNew); }
             : CreateReplacement();
-        Quit();
+        ForceQuit();
     }
 
     private Action CreateReplacement()

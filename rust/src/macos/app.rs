@@ -211,6 +211,7 @@ pub unsafe extern "C" fn sp_quit() {
     }
     set_mouse(null_mut());
     dock::shutdown();
+    app_icon::cleanup();
     let windows = WINDOWS.with_borrow(|windows| windows.values().cloned().collect::<Vec<_>>());
     for w in windows {
         if entry(w.id).is_some() {

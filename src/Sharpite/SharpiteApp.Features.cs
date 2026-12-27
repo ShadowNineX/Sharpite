@@ -155,7 +155,7 @@ public sealed partial class SharpiteApp
         if (!CanRecover(window.Name))
         {
             Environment.ExitCode = 1;
-            Quit();
+            ForceQuit();
             return;
         }
         restarting.Add(window.Id);
@@ -170,7 +170,7 @@ public sealed partial class SharpiteApp
         {
             Report(new("recovery", ex.Message, options.Name, ex));
             Environment.ExitCode = 1;
-            Quit();
+            ForceQuit();
         }
     }
 
