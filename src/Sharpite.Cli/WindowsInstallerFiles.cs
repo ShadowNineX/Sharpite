@@ -10,7 +10,8 @@ internal sealed record WindowsInstallManifest(string Id, string Name, string Pub
     string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null,
     WindowsNsisOptions? Nsis = null);
 
-internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null);
+internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null,
+    string[]? Languages = null, bool DisplayLanguageSelector = false);
 
 internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
     string? MinimumVersion = null);

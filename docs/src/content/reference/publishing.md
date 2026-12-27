@@ -122,7 +122,9 @@ To customize the NSIS setup pages, add an `nsis` object to the installer manifes
   "nsis": {
     "headerImage": "art/setup-header.bmp",
     "sidebarImage": "art/setup-sidebar.bmp",
-    "licenseFile": "legal/license.txt"
+    "licenseFile": "legal/license.txt",
+    "languages": ["English", "German"],
+    "displayLanguageSelector": true
   }
 }
 ```
@@ -130,6 +132,8 @@ To customize the NSIS setup pages, add an `nsis` object to the installer manifes
 For the standard Modern UI layout, use a 150 × 57 pixel header and a 164 × 314 pixel welcome sidebar. Both images must be BMP files, at most 4096 pixels per side and 16 MiB per file. [NSIS Modern UI documentation](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).
 
 Use an optional UTF-8 `licenseFile` to show a license page after the welcome page in interactive NSIS setup. Supply a nonempty plain-text `.txt` file. Both the source and the staged Windows text are limited to 1 MiB. [NSIS license data documentation](https://nsis.sourceforge.io/Reference/LicenseData).
+
+Use `languages` to choose built-in NSIS language identifiers in fallback order. The default is English. NSIS picks the closest supported system language and uses the first language when it has no match. Set `displayLanguageSelector` with at least two languages to show a choice on each interactive setup run. Setup preselects the installed language when it is still supported. [NSIS language selection](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html#language-selection-dialog).
 
 Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
 

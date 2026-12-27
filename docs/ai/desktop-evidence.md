@@ -2,6 +2,16 @@
 
 These runs support the [capability matrix](feature-parity.md). Each revision identifies the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Windows local unit checkpoints
+
+| Revision | Windows changes | Local checks |
+| --- | --- | --- |
+| `d7afdff` | Input enablement, capture affinity, InPrivate controller options and single-file Open filename hints | 678 .NET tests. 14 Windows adapter unit tests passed on x64 and 14 on x86. |
+| `b74d11e` | Native caption button policies and named Open and Save extension filters | 681 .NET tests. An additional focused run of 89 tests passed after wiring the named Save default extension. |
+| `d1ef5ea` | Bottommost window ordering and optional NSIS license page | 692 .NET tests. An isolated Windows frame check covered bottom placement state, position flags and rollback without creating a window. |
+
+These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
+
 ## GTK 4 and WebKitGTK 6 qualification
 
 The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust probe exercises a real native window, one local `sharpite://` page, an unregistered asset rejection and a JavaScript reply through the WebKitGTK 6 API. The CI workflow checks X11 and Wayland on x64 and ARM64. The Ubuntu 24.04 [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286610) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286721) jobs passed on both `GdkX11Display` and `GdkWaylandDisplay` with WebKit sandboxing enabled. Sharpite packages continue to use GTK 3 and WebKitGTK 4.1. The probe does not qualify GTK 4 window controls, service APIs or packaging. [Wails platform requirements](https://v3.wails.io/status/) · [Probe source](../../rust/gtk4/probe.rs) · [Qualification workflow](../../.github/workflows/qualify-gtk4.yml).

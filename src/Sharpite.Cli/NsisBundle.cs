@@ -18,6 +18,18 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const int BitmapDimensionLimit = 4096;
     private const int LicenseByteLimit = 1024 * 1024;
     private static readonly UTF8Encoding LicenseEncoding = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+    // Stock NSIS 3.13 ships both a base and a Modern UI language file for each identifier below.
+    private static readonly string[] BuiltInLanguages =
+    [
+        "Afrikaans", "Albanian", "Arabic", "Armenian", "Asturian", "Basque", "Belarusian", "Bosnian", "Breton",
+        "Bulgarian", "Catalan", "Corsican", "Croatian", "Czech", "Danish", "Dutch", "English", "Esperanto", "Estonian",
+        "Farsi", "Finnish", "French", "Galician", "Georgian", "German", "Greek", "Hebrew", "Hindi", "Hungarian",
+        "Icelandic", "Indonesian", "Irish", "Italian", "Japanese", "Korean", "Kurdish", "Latvian", "Lithuanian",
+        "Luxembourgish", "Macedonian", "Malay", "Mongolian", "Norwegian", "NorwegianNynorsk", "Pashto", "Polish",
+        "Portuguese", "PortugueseBR", "Romanian", "Russian", "ScotsGaelic", "Serbian", "SerbianLatin", "SimpChinese",
+        "Slovak", "Slovenian", "Spanish", "SpanishInternational", "Swedish", "Tatar", "Thai", "TradChinese", "Turkish",
+        "Ukrainian", "Uzbek", "Vietnamese", "Welsh"
+    ];
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -203,9 +215,36 @@ internal sealed class NsisBundle(ProcessRunner processes)
 
     private static string FileId(string path) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
 
+    private static string[] GetLanguages(WindowsNsisOptions? options)
+    {
+        string[] requested = options?.Languages ?? ["English"];
+        if (requested.Length == 0 || requested.Length > BuiltInLanguages.Length)
+            throw new ArgumentException($"Set nsis.languages to between 1 and {BuiltInLanguages.Length} built-in NSIS language identifiers.");
+        if (options?.DisplayLanguageSelector == true && requested.Length < 2)
+            throw new ArgumentException("Set at least two nsis.languages to enable nsis.displayLanguageSelector.");
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var languages = new string[requested.Length];
+        for (int i = 0; i < requested.Length; i++)
+        {
+            string? identifier = requested[i];
+            string? language = identifier is not null && identifier.All(char.IsAsciiLetter)
+                ? Array.Find(BuiltInLanguages, name => name.Equals(identifier, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (language is null)
+                throw new ArgumentException($"nsis.languages[{i}] must be a built-in NSIS language identifier such as English or German.");
+            if (!seen.Add(language))
+                throw new ArgumentException($"nsis.languages[{i}] duplicates {language}.");
+            languages[i] = language;
+        }
+        return languages;
+    }
+
     internal static string Generate(WindowsInstallerFiles files, CancellationToken token)
     {
         var app = files.Manifest;
+        var languages = GetLanguages(app.Nsis);
+        bool languageSelector = app.Nsis?.DisplayLanguageSelector == true;
         bool machine = app.Scope == "perMachine";
         bool x86 = files.Target == "x86";
         string install = Destination(machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs", app.Id);
@@ -253,16 +292,25 @@ internal sealed class NsisBundle(ProcessRunner processes)
             nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
         if (app.Nsis?.SidebarImage is not null)
             nsi.AppendLine($"!define MUI_WELCOMEFINISHPAGE_BITMAP \"{SidebarImage}\"");
+        if (languageSelector)
+            nsi.AppendLine("""
+                !define MUI_LANGDLL_REGISTRY_ROOT ${ROOT}
+                !define MUI_LANGDLL_REGISTRY_KEY "${OWNER}"
+                !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
+                """);
         nsi.AppendLine("!insertmacro MUI_PAGE_WELCOME");
         if (app.Nsis?.LicenseFile is not null)
             nsi.AppendLine($"!insertmacro MUI_PAGE_LICENSE \"{LicenseFile}\"");
-        nsi.AppendLine($$"""
+        nsi.AppendLine("""
             !insertmacro MUI_PAGE_INSTFILES
             !insertmacro MUI_PAGE_FINISH
             !insertmacro MUI_UNPAGE_CONFIRM
             !insertmacro MUI_UNPAGE_INSTFILES
-            !insertmacro MUI_LANGUAGE "English"
-
+            """);
+        foreach (string language in languages) nsi.AppendLine($"!insertmacro MUI_LANGUAGE \"{language}\"");
+        if (languageSelector) nsi.AppendLine("!insertmacro MUI_RESERVEFILE_LANGDLL");
+        nsi.AppendLine();
+        nsi.AppendLine($$"""
             Function .onInit
                 ${IfNot} ${AtLeastWin10}
             {{architectureCheck}}
@@ -281,6 +329,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     Abort
                 ${EndIf}
                 ReadRegStr $OldBuild ${ROOT} "${OWNER}" "Build"
+            """);
+        if (languageSelector)
+            nsi.AppendLine("""
+                    !define MUI_LANGDLL_ALWAYSSHOW
+                    !insertmacro MUI_LANGDLL_DISPLAY
+                    !undef MUI_LANGDLL_ALWAYSSHOW
+                """);
+        nsi.AppendLine($$"""
             FunctionEnd
 
             Function un.onInit
@@ -307,8 +363,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     ${EndIf}
                     StrCpy $Pruning 1
                 ${EndIf}
-            FunctionEnd
             """);
+        if (languageSelector)
+            nsi.AppendLine("""
+                    ${If} $Pruning == 0
+                        !insertmacro MUI_UNGETLANGUAGE
+                    ${EndIf}
+                """);
+        nsi.AppendLine("FunctionEnd");
         AppendPathCheck(nsi, "");
         AppendPathCheck(nsi, "un.");
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
@@ -746,6 +808,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     DeleteRegValue ${ROOT} "${OWNER}" "Identity"
                     DeleteRegValue ${ROOT} "${OWNER}" "Build"
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                    DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Files"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Shortcuts"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}"
