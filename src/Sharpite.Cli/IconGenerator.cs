@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 
 namespace Sharpite.Cli;
 
@@ -20,11 +21,7 @@ internal static class IconGenerator
         output = Path.GetFullPath(output);
         if (Directory.Exists(output) || File.Exists(output))
             throw new IOException("Icon output must be a new directory; choose a different --output.");
-        using var source = File.OpenRead(input);
-        if (source.Length > 96 * 1024 * 1024) throw new InvalidDataException("Icon source exceeds 96 MiB.");
-        var bytes = new byte[(int)source.Length];
-        source.ReadExactly(bytes);
-        var image = ReadPng(bytes, fit);
+        var image = ReadPng(ReadSource(input, allowManifest: true), fit);
         if (sizes.Length != 0)
         {
             Directory.CreateDirectory(output);
@@ -46,6 +43,39 @@ internal static class IconGenerator
         }
         Console.WriteLine($"Generated desktop icons in {output}");
         return 0;
+    }
+
+    private static byte[] ReadSource(string path, bool allowManifest)
+    {
+        using var source = File.OpenRead(path);
+        bool manifest = allowManifest && Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase);
+        if (manifest && source.Length >= Signature.Length)
+        {
+            Span<byte> signature = stackalloc byte[Signature.Length];
+            source.ReadExactly(signature);
+            manifest = !signature.SequenceEqual(Signature);
+            source.Position = 0;
+        }
+
+        if (!manifest)
+        {
+            if (source.Length > 96 * 1024 * 1024) throw new InvalidDataException("Icon source exceeds 96 MiB.");
+            var bytes = new byte[(int)source.Length];
+            source.ReadExactly(bytes);
+            return bytes;
+        }
+
+        if (source.Length > 64 * 1024) throw new InvalidDataException("Icon manifest exceeds 64 KiB.");
+        using var document = JsonDocument.Parse(source);
+        string? defaultPath = document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("default", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(defaultPath))
+            throw new InvalidDataException("Icon manifest requires a non-empty 'default' PNG path.");
+
+        var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        return ReadSource(Path.GetFullPath(defaultPath, manifestDirectory), allowManifest: false);
     }
 
     private static (int Size, byte[] Pixels) ReadPng(byte[] bytes, string? fit)

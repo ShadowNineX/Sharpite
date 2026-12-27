@@ -69,6 +69,8 @@ try {
         if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
             Invoke-DesktopCheck 'webview2-downloads' { pwsh -NoProfile -File ./eng/test-windows-webview-downloads.ps1 }
+            Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
+            Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }
         }

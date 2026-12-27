@@ -98,13 +98,13 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
 
     private static Command Icons()
     {
-        var input = new Argument<string>("input") { Description = "8-bit RGB or RGBA PNG source." };
+        var input = new Argument<string>("input") { Description = "8-bit RGB or RGBA PNG source, or a JSON icon manifest." };
         var output = new Option<string>("--output", "-o") { Required = true, Description = "New output directory." };
         var name = new Option<string>("--name") { Description = "Linux icon name (default: app)." };
         var fit = new Option<string>("--fit") { Description = "Fit a non-square source using contain or cover." };
         fit.AcceptOnlyFromAmong("contain", "cover");
         var png = new Option<int[]>("--png", "-p") { Description = "Generate only these PNG sizes (1–1024 pixels). Repeat for each size." };
-        var command = new Command("icons", "Generate Windows, macOS and Linux icons from a PNG.") { input, output, name, fit, png };
+        var command = new Command("icons", "Generate Windows, macOS and Linux icons.") { input, output, name, fit, png };
         command.SetAction(result => IconGenerator.Generate(result.GetRequiredValue(input), result.GetRequiredValue(output),
             result.GetValue(name) ?? "app", result.GetValue(fit), result.GetValue(png) ?? []));
         return command;

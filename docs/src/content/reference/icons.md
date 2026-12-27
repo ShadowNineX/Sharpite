@@ -10,6 +10,18 @@ Choose a new output directory. The command accepts a non-interlaced, 8-bit RGB o
 
 Use a square source or choose how to fit a rectangle. `--fit contain` centers the full image with transparent padding. `--fit cover` fills the square with a centered crop.
 
+For a repository that shares icon configuration, pass a JSON manifest of up to 64 KiB. Set `default` to the PNG source. Relative paths start at the manifest directory, so the same command works from another working directory. Desktop generation uses the `default` field and ignores mobile-specific fields.
+
+```json
+{
+  "default": "artwork/app-icon.png"
+}
+```
+
+```sh
+sharpite icons icons.json --output generated-icons
+```
+
 | Output | Sizes in pixels |
 | --- | --- |
 | `icon.ico` | 16, 24, 32, 48, 64, 128, 256 |

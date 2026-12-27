@@ -15,11 +15,17 @@ These are local build and unit results. They do not establish native UI, install
 
 The Windows dialog severity, taskbar attention, and WebView2 zoom controls passed 722 local .NET tests with a warning-free solution build. [Dialog tests](../../tests/Sharpite.Tests/DialogMessageTests.cs) check the fixed Windows button and icon flags, [attention tests](../../tests/Sharpite.Tests/Windows/WindowsTaskbarAttentionTests.cs) check attention flags and foreground handling, and [WebView2 option tests](../../tests/Sharpite.Tests/WebViewPermissionTests.cs) check per-window flags and profile sharing. The Rust adapter passed its 14 locked unit tests on both Windows x64 and x86. Visual shell behavior and live WebView2 keyboard handling need separate results.
 
+The [Windows dialog probe](../../eng/test-windows-dialog-severity.ps1) checks fixture ownership, native icons and buttons, and the managed response to OK and Cancel. The [WebView2 zoom probe](../../eng/test-windows-webview-zoom.ps1) verifies a trusted keyboard event in each fixture window and compares browser shortcut behavior before checking host zoom. Both passed local build-only checks. Live execution is for disposable hosted Windows runners.
+
 The [InPrivate smoke](../../eng/test-windows-inprivate.ps1) checks storage separation and restart behavior on hosted Windows. The [window policy smoke](../../eng/test-windows-window-policies.ps1) reads the fixture's native caption, input, and stacking states, and checks capture affinity requests when composition is available. Both fixtures built locally, and the InPrivate fixture also published a self-contained x86 apphost. The [installer check](../../eng/test-windows-installers.ps1) exercises silent NSIS setup, upgrade and removal when the license and language chooser are configured. Live results for these added checks remain pending.
 
 The [MSI updater build-only fixture](../../eng/test-windows-msi-update.ps1) created and inspected two packages for each of Windows x64 and x86. In each pair, the two releases have a shared UpgradeCode and different ProductCodes. The live installed upgrade and relaunch remain separate checks.
 
 The Windows [installed guide test](../../eng/test-doc-examples.ps1) built a generated 0.1.6 app from a fresh local package with `dotnet.exe` absent from PATH. Binding generation and asset assembly used the SDK host. A source build also passed with `DOTNET_HOST_PATH` unset and `dotnet` available on PATH. [.NET host selection](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-environment-variables#dotnet_host_path).
+
+## Windows icon inputs
+
+On Windows x64 build 26300, `pwsh -NoProfile -File ./eng/test-icons.ps1` passed using the source CLI on .NET 11 x64 and x86 under WOW64. The working tree was based on `742c474`. The fixture compared the ICO digest from a direct input and a JSON manifest, verified exact RGBA pixels from a relative source path with transparent padding, and rejected malformed manifests, missing images and manifest chains. It also checked that a PNG with a `.json` extension still works. This CLI test uses no webview. ARM64 and the installed-tool run remain open.
 
 ## GTK 4 and WebKitGTK 6 qualification
 

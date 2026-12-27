@@ -83,4 +83,38 @@ Check-Png ([IO.File]::ReadAllBytes((Join-Path $covered '2x2.png'))) 2 ('0000FF00
 if ($LASTEXITCODE -eq 0 -or (Test-Path (Join-Path $work 'no-fit'))) { throw 'Rectangle was accepted without a fit.' }
 & dotnet $Cli icons $rectangle --output (Join-Path $work 'bad-size') --fit cover --png 1025 2>$null
 if ($LASTEXITCODE -eq 0 -or (Test-Path (Join-Path $work 'bad-size'))) { throw 'Unsupported PNG size was accepted.' }
+
+$manifestDirectory = Join-Path $work 'icon sources'
+New-Item -ItemType Directory -Path $manifestDirectory | Out-Null
+$manifest = Join-Path $manifestDirectory 'icons.json'
+Set-Content -LiteralPath $manifest -Value '{"default":"../rectangle.png","android_fg":"unused.png"}' -Encoding utf8
+$manifestOutput = Join-Path $work 'manifest-icons'
+& dotnet $Cli icons $manifest --output $manifestOutput --fit contain --png 4
+if ($LASTEXITCODE -ne 0) { throw 'Icon manifest generation failed.' }
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $manifestOutput '4x4.png'))) 4 ($emptyRow + $colorRow + $colorRow + $emptyRow)
+
+$defaultManifest = Join-Path $work 'desktop.json'
+Copy-Item -LiteralPath (Join-Path $root 'src/Sharpite.Build/sharpite.png') -Destination (Join-Path $work 'default.png')
+Set-Content -LiteralPath $defaultManifest -Value '{"default":"default.png"}' -Encoding utf8BOM
+$defaultOutput = Join-Path $work 'desktop-manifest'
+& dotnet $Cli icons $defaultManifest --output $defaultOutput
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $defaultOutput 'icon.ico')).Hash -cne
+    (Get-FileHash (Join-Path $output 'icon.ico')).Hash) { throw 'Manifest ICO did not match direct PNG generation.' }
+
+$namedPng = Join-Path $manifestDirectory 'png-content.json'
+Copy-Item -LiteralPath (Join-Path $root 'src/Sharpite.Build/sharpite.png') -Destination $namedPng
+$namedPngOutput = Join-Path $work 'named-png'
+& dotnet $Cli icons $namedPng --output $namedPngOutput
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $namedPngOutput 'icon.ico')).Hash -cne
+    (Get-FileHash (Join-Path $output 'icon.ico')).Hash) { throw 'PNG input with a JSON extension changed behavior.' }
+
+foreach ($invalid in '{', '{}', '{"default":42}', '{"default":" "}', '{"default":"missing.png"}',
+    '{"default":"icons.json"}') {
+    Set-Content -LiteralPath $manifest -Value $invalid -Encoding utf8
+    $invalidOutput = Join-Path $work 'invalid-manifest'
+    & dotnet $Cli icons $manifest --output $invalidOutput 2>$null
+    if ($LASTEXITCODE -eq 0 -or (Test-Path $invalidOutput)) {
+        throw "Invalid manifest was accepted: $invalid"
+    }
+}
 Write-Host "Icon checks passed: $work"
