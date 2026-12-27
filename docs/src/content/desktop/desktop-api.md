@@ -114,6 +114,12 @@ Call `DisableWebView2BrowserAcceleratorKeys()` on a window's options to disable 
 
 This setting requires the Windows system webview and a WebView2 runtime that supports `ICoreWebView2Settings3`. Sharpite applies and checks it before the first navigation; an unsupported runtime or adapter reports a startup error. See [Microsoft's accelerator-key documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings3?view=webview2-1.0.3719.77).
 
+## Set macOS inactive webview scheduling
+
+Use `UseMacInactiveSchedulingPolicy(MacInactiveSchedulingPolicy.Throttle)` on a window's options to select how WKWebView schedules work while it is idle and detached from the view hierarchy. The choices are `Suspend`, `Throttle` and `None` (normal scheduling). Pass `null` to leave WebKit's default unchanged. The setting is per window and requires the macOS 14 or later system webview.
+
+WebKit decides when a view qualifies as detached and idle. Media playback and capture are among the exemptions. Actual timing depends on the view's activity and the system power state. [Apple's inactive scheduling documentation](https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy-swift.property).
+
 ## Accept the first click in a macOS webview
 
 Call `AcceptMacFirstMouse()` on a window's options to let the initial click on an inactive window also reach its webview. Pass `false` to restore the normal WKWebView behavior in the window configuration. Other windows keep their own settings.

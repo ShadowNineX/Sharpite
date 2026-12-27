@@ -1,7 +1,7 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
-    content_protection, delegate, download_policy, entry, first_mouse, link_preview, notch,
-    webview, window,
+    content_protection, delegate, download_policy, entry, first_mouse, inactive_scheduling,
+    link_preview, notch, webview, window,
 };
 use crate::abi::*;
 use objc2::{
@@ -331,6 +331,58 @@ pub(super) unsafe fn run() {
     assert!(normal_ui.is_null());
     create(703, 240, 160, 0);
     let permission_window = entry(703).expect("permission window");
+    assert_eq!(
+        inactive_scheduling::sp_mac_inactive_scheduling_prepare(0, 0),
+        0
+    );
+    assert_eq!(
+        inactive_scheduling::sp_mac_inactive_scheduling_prepare(706, -1),
+        0
+    );
+    assert_eq!(
+        inactive_scheduling::sp_mac_inactive_scheduling_prepare(706, 3),
+        0
+    );
+    assert_eq!(
+        inactive_scheduling::sp_mac_inactive_scheduling_prepare(703, 0),
+        0
+    );
+    let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+    let scheduling_supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: objc2_foundation::NSOperatingSystemVersion { majorVersion: 14, minorVersion: 0, patchVersion: 0 }];
+    let scheduling_prepared = inactive_scheduling::sp_mac_inactive_scheduling_prepare(706, 0);
+    if scheduling_supported.as_bool() {
+        assert_eq!(scheduling_prepared, 1);
+        assert_eq!(
+            inactive_scheduling::sp_mac_inactive_scheduling_prepare(706, 1),
+            0
+        );
+        let peer_config: *mut AnyObject = msg_send![permission_window.view, configuration];
+        let peer_preferences: *mut AnyObject = msg_send![peer_config, preferences];
+        let peer_before: isize = msg_send![peer_preferences, inactiveSchedulingPolicy];
+        for (id, policy) in [(706, 0), (707, 1), (708, 2)] {
+            if id != 706 {
+                assert_eq!(
+                    inactive_scheduling::sp_mac_inactive_scheduling_prepare(id, policy),
+                    1
+                );
+            }
+            create(id, 240, 160, 0);
+            inactive_scheduling::sp_mac_inactive_scheduling_cancel(id);
+            assert!(inactive_scheduling::requested(id).is_none());
+            let configured = entry(id).expect("inactive scheduling window");
+            let config: *mut AnyObject = msg_send![configured.view, configuration];
+            let preferences: *mut AnyObject = msg_send![config, preferences];
+            let actual: isize = msg_send![preferences, inactiveSchedulingPolicy];
+            let peer_after: isize = msg_send![peer_preferences, inactiveSchedulingPolicy];
+            assert_eq!(actual, policy as isize);
+            assert_eq!(peer_after, peer_before);
+            webview::sp_close(id);
+        }
+        println!("PASS: macOS inactive scheduling policies are per window; timing not asserted");
+    } else {
+        assert_eq!(scheduling_prepared, 0);
+        println!("SKIP: macOS inactive scheduling requires macOS 14 or later");
+    }
     let response_selector = sel!(webView:decidePolicyForNavigationResponse:decisionHandler:);
     let action_download_selector = sel!(webView:navigationAction:didBecomeDownload:);
     let ordinary_response: Bool =

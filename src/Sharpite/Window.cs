@@ -80,6 +80,7 @@ public sealed partial class Window
             webView2Options |= WebView2StartOptions.DisableDownloads;
         macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
         macAcceptFirstMouse = options.MacAcceptFirstMouse;
+        macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
     }
@@ -111,6 +112,7 @@ public sealed partial class Window
         {
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
+            PrepareMacInactiveScheduling();
             browserDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
@@ -124,6 +126,7 @@ public sealed partial class Window
         finally
         {
             if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();
+            CancelMacInactiveScheduling();
             CancelMacFirstMouse();
             CancelMacLinkPreview();
             CancelMacNotch();

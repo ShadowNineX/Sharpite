@@ -14,6 +14,7 @@ mod delegate;
 mod dock;
 mod download_policy;
 mod first_mouse;
+mod inactive_scheduling;
 mod link_preview;
 mod notch;
 #[cfg(feature = "native-probes")]

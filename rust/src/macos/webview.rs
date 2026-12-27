@@ -182,6 +182,12 @@ unsafe fn create_window(
     if config.is_null() {
         return 0;
     }
+    if inactive_scheduling::requested(id)
+        .is_some_and(|policy| !inactive_scheduling::apply(config, policy))
+    {
+        let _: () = msg_send![config, release];
+        return 0;
+    }
     if disable_javascript && !disable_page_scripts(config) {
         let _: () = msg_send![config, release];
         return 0;
