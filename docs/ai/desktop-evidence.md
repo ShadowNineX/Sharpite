@@ -48,7 +48,11 @@ The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on W
 
 ## WebKitGTK downloads
 
-The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed on Ubuntu 26.04 WSLg x64 with WebKitGTK 2.52.6. Two windows shared the same profile and both requested attachments from a private loopback origin. The ordinary window wrote the expected 30 bytes to the private download directory verified by GLib. The blocked window left no file. The `-VerifyAllowBoth` control saved both files with blocking disabled. Native Linux ARM64 remains open.
+The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed on Ubuntu 26.04 WSLg x64 with WebKitGTK 2.52.6 on XWayland and with the native Wayland backend and X11 display unset. Two windows shared the same profile and both requested attachments from a private loopback origin. The ordinary window wrote the expected 30 bytes to the private download directory verified by GLib. The blocked window left no file. The `-VerifyAllowBoth` control saved both files with blocking disabled. Native Linux ARM64 remains open.
+
+## WKWebView downloads
+
+The [opt-in native delegate probe](../../rust/src/macos/probe.rs) compiled with locked dependencies for Intel and Apple Silicon. It checks selector isolation, navigation action classification, displayable inline responses, and attachment and non-displayable responses. The [loopback app fixture](../../eng/test-macos-webview-downloads.ps1) compiled in build-only mode. Verify native attachment cancellation and ordinary peer startup on both macOS architectures.
 
 ## Desktop browser profile clearing
 

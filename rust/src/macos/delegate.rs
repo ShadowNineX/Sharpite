@@ -320,6 +320,9 @@ unsafe extern "C-unwind" fn decide(
         if is_quitting() || w.view != view {
             return false;
         }
+        if w.block_downloads && download_policy::is_download_action(action) {
+            return false;
+        }
         let frame: Obj = msg_send![action, targetFrame];
         if frame.is_null() {
             return false;

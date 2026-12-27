@@ -106,12 +106,12 @@ public sealed partial class Window
         if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
-        bool linuxDownloadPolicyPrepared = false;
+        bool browserDownloadPolicyPrepared = false;
         try
         {
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
-            linuxDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
+            browserDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
@@ -123,7 +123,7 @@ public sealed partial class Window
         }
         finally
         {
-            if (linuxDownloadPolicyPrepared) Native.sp_linux_block_downloads_cancel(Id);
+            if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();
             CancelMacFirstMouse();
             CancelMacLinkPreview();
             CancelMacNotch();

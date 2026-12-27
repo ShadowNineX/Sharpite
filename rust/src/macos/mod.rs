@@ -12,6 +12,7 @@ mod assets;
 mod content_protection;
 mod delegate;
 mod dock;
+mod download_policy;
 mod first_mouse;
 mod link_preview;
 mod notch;
@@ -38,6 +39,7 @@ struct WindowEntry {
     focusable: Cell<bool>,
     accepts_files: Cell<bool>,
     accept_first_mouse: bool,
+    block_downloads: bool,
     backdrop: Cell<*mut AnyObject>,
     notch: bool,
 }

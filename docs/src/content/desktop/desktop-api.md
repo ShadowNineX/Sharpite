@@ -94,7 +94,9 @@ InPrivate mode requires the Windows system webview and a runtime that supports I
 
 ## Block browser downloads
 
-Set `DisableBrowserDownloads()` in the window options to cancel downloads started by that webview on Windows WebView2 or Linux WebKitGTK. Sharpite registers the policy before navigation. Other windows can download through the same browser profile. App-owned HTTP transfers use their own permissions. [WebKitGTK download event](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebContext.download-started.html).
+Set `DisableBrowserDownloads()` in the window options to cancel downloads started by a system webview. Sharpite registers the policy before navigation. Each window has its own setting, including when it shares a browser profile with another window. App-owned HTTP transfers use their own permissions. [WebKitGTK download event](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebContext.download-started.html).
+
+On macOS 11.3 and later, WKWebView cancels actions marked as downloads, attachment responses and navigation responses it cannot display. Pages can still fetch data through their normal web APIs. [Apple WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate).
 
 ### Block browser downloads in WebView2
 

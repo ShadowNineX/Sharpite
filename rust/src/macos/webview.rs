@@ -203,7 +203,12 @@ unsafe fn create_window(
         return 0;
     }
     let _: () = msg_send![win,setReleasedWhenClosed:Bool::NO];
-    let handler: Obj = msg_send![delegate::delegate_class(), new];
+    let handler_class = if download_policy::prepared(id) {
+        download_policy::delegate_class()
+    } else {
+        delegate::delegate_class()
+    };
+    let handler: Obj = msg_send![handler_class, new];
     if !store.is_null() {
         let _: () = msg_send![config,setWebsiteDataStore:store];
     }
@@ -248,6 +253,7 @@ unsafe fn create_window(
         focusable: Cell::new(true),
         accepts_files: Cell::new(false),
         accept_first_mouse: first_mouse::enabled(id),
+        block_downloads: download_policy::prepared(id),
         backdrop: Cell::new(null_mut()),
         notch: panel,
     });

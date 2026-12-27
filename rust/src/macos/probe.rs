@@ -1,11 +1,13 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
-    content_protection, delegate, entry, first_mouse, link_preview, notch, webview, window,
+    content_protection, delegate, download_policy, entry, first_mouse, link_preview, notch,
+    webview, window,
 };
 use crate::abi::*;
 use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
+    sel,
 };
 use objc2_app_kit::NSWindowCollectionBehavior;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -329,6 +331,34 @@ pub(super) unsafe fn run() {
     assert!(normal_ui.is_null());
     create(703, 240, 160, 0);
     let permission_window = entry(703).expect("permission window");
+    let response_selector = sel!(webView:decidePolicyForNavigationResponse:decisionHandler:);
+    let action_download_selector = sel!(webView:navigationAction:didBecomeDownload:);
+    let ordinary_response: Bool =
+        msg_send![permission_window.delegate, respondsToSelector: response_selector];
+    let ordinary_download: Bool =
+        msg_send![permission_window.delegate, respondsToSelector: action_download_selector];
+    assert!(!ordinary_response.as_bool() && !ordinary_download.as_bool());
+    assert_eq!(download_policy::sp_mac_block_downloads_prepare(0), 0);
+    assert_eq!(download_policy::sp_mac_block_downloads_prepare(703), 0);
+    if download_policy::sp_mac_block_downloads_prepare(705) == 1 {
+        download_policy::probe_decisions();
+        assert_eq!(download_policy::sp_mac_block_downloads_prepare(705), 0);
+        create(705, 240, 160, 0);
+        download_policy::sp_mac_block_downloads_cancel(705);
+        assert!(!download_policy::prepared(705));
+        let blocked = entry(705).expect("download-blocked window");
+        assert!(blocked.block_downloads && !permission_window.block_downloads);
+        let blocked_response: Bool =
+            msg_send![blocked.delegate, respondsToSelector: response_selector];
+        let blocked_download: Bool =
+            msg_send![blocked.delegate, respondsToSelector: action_download_selector];
+        assert!(blocked_response.as_bool() && blocked_download.as_bool());
+        webview::sp_close(705);
+        drop(blocked);
+        println!("PASS: macOS download policy is isolated to the opted-in delegate");
+    } else {
+        println!("SKIP: macOS download policy requires WebKit 11.3 or later");
+    }
     let default_preview: Bool = msg_send![permission_window.view, allowsLinkPreview];
     assert!(default_preview.as_bool());
     assert_eq!(link_preview::sp_mac_link_preview_prepare(0), 0);

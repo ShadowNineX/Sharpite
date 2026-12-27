@@ -1,10 +1,12 @@
 # A blocked native loop cannot process the demo's own Quit request.
 # Allow time for the dev launcher, startup, interactions and browser teardown.
-function Invoke-SharpiteSmoke([string] $File, [string[]] $Options, [switch] $TraceChromium, [int] $TimeoutSeconds = 90) {
+function Invoke-SharpiteSmoke([string] $File, [string[]] $Options, [switch] $TraceChromium, [int] $TimeoutSeconds = 90,
+    [hashtable] $Environment = @{}) {
     $start = [Diagnostics.ProcessStartInfo]::new($File)
     $start.WorkingDirectory = $PWD.Path
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
+    foreach ($entry in $Environment.GetEnumerator()) { $start.Environment[$entry.Key] = $entry.Value }
     if ($TraceChromium) { $start.Environment['SHARPITE_TRACE'] = '1' }
     foreach ($arg in $Options) { $start.ArgumentList.Add($arg) }
     $label = "$File $($Options -join ' ')"
