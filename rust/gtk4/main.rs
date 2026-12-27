@@ -23,6 +23,9 @@ mod gtk {
 mod probe;
 
 #[cfg(target_os = "linux")]
+mod webview;
+
+#[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     probe::run()
 }

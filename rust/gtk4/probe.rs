@@ -1,8 +1,14 @@
 //! Standalone GTK 4 and WebKitGTK 6 smoke probe.
-use crate::{abi::sp_asset_stream, gtk::*, webkit_asset_response::response};
+use crate::{
+    abi::sp_asset_stream,
+    gtk::*,
+    webkit_asset_response::response,
+    webview::{Context, Session, View},
+};
 use std::{
     cell::Cell,
     ffi::{c_char, c_void, CStr},
+    os::unix::ffi::OsStrExt,
     ptr::{null, null_mut},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -187,6 +193,61 @@ unsafe extern "C" fn destroy_probe(data: gpointer) {
     drop(Box::from_raw(data.cast::<Probe>()));
 }
 
+unsafe fn profiles() -> Result<(Context, View), &'static str> {
+    let exe = std::env::current_exe().map_err(|_| "could not find the probe's output directory")?;
+    let directory = exe
+        .parent()
+        .ok_or("could not find the probe's output directory")?;
+    let data = directory.join("profile-data");
+    let cache = directory.join("profile-cache");
+    let context = Context::new()?;
+    let persistent = Session::persistent(&data, &cache)?;
+    let ephemeral = Session::ephemeral()?;
+    let default = Session::default_profile()?;
+    let view = View::new(&context, &persistent)?;
+    let peer = View::new(&context, &persistent)?;
+    let private = View::new(&context, &ephemeral)?;
+    let ordinary = View::new(&context, &default)?;
+    for (view, session) in [
+        (&view, &persistent),
+        (&peer, &persistent),
+        (&private, &ephemeral),
+        (&ordinary, &default),
+    ] {
+        if webkit_web_view_get_context(view.as_ptr()) != context.as_ptr()
+            || webkit_web_view_get_network_session(view.as_ptr()) != session.as_ptr()
+        {
+            return Err("WebKit did not bind the requested context and profile to its view");
+        }
+    }
+
+    if default.as_ptr() == persistent.as_ptr()
+        || webkit_network_session_is_ephemeral(ephemeral.as_ptr()) == 0
+        || webkit_network_session_is_ephemeral(persistent.as_ptr()) != 0
+        || webkit_network_session_is_ephemeral(default.as_ptr()) != 0
+    {
+        return Err("WebKit did not isolate the requested profiles");
+    }
+    let store = webkit_network_session_get_website_data_manager(persistent.as_ptr());
+    for (actual, expected) in [
+        (
+            webkit_website_data_manager_get_base_data_directory(store),
+            data,
+        ),
+        (
+            webkit_website_data_manager_get_base_cache_directory(store),
+            cache,
+        ),
+    ] {
+        if actual.is_null() || CStr::from_ptr(actual).to_bytes() != expected.as_os_str().as_bytes()
+        {
+            return Err("WebKit did not use the requested profile storage directory");
+        }
+    }
+    println!("PASS: GTK 4 default, ephemeral and shared persistent profiles");
+    Ok((context, view))
+}
+
 unsafe fn smoke() -> Result<(), &'static str> {
     if gtk_init_check() == 0 {
         return Err("GTK 4 could not open the display");
@@ -204,17 +265,8 @@ unsafe fn smoke() -> Result<(), &'static str> {
         _ => {}
     }
 
-    let context = webkit_web_context_get_default();
-    let session = webkit_network_session_new_ephemeral();
-    let view: *mut WebKitWebView = g_object_new(
-        webkit_web_view_get_type(),
-        c"network-session".as_ptr(),
-        session,
-        null::<c_char>(),
-    )
-    .cast();
-    g_object_unref(session.cast());
-    g_object_ref_sink(view.cast());
+    let (context, browser) = profiles()?;
+    let view = browser.as_ptr();
     let manager = webkit_web_view_get_user_content_manager(view);
     let main_loop = g_main_loop_new(null_mut(), 0);
     let data = Box::into_raw(Box::new(Probe {
@@ -255,20 +307,19 @@ unsafe fn smoke() -> Result<(), &'static str> {
         destroy_probe(data);
         gtk_window_destroy(window);
         g_object_unref(window.cast());
-        g_object_unref(view.cast());
         g_main_loop_unref(main_loop);
         return Err("could not register WebKit's script message handler");
     }
     webkit_security_manager_register_uri_scheme_as_secure(
-        webkit_web_context_get_security_manager(context),
+        webkit_web_context_get_security_manager(context.as_ptr()),
         c"sharpite".as_ptr(),
     );
     webkit_security_manager_register_uri_scheme_as_cors_enabled(
-        webkit_web_context_get_security_manager(context),
+        webkit_web_context_get_security_manager(context.as_ptr()),
         c"sharpite".as_ptr(),
     );
     webkit_web_context_register_uri_scheme(
-        context,
+        context.as_ptr(),
         c"sharpite".as_ptr(),
         Some(asset),
         data,
@@ -290,7 +341,6 @@ unsafe fn smoke() -> Result<(), &'static str> {
     g_signal_handler_disconnect(manager.cast(), handler);
     gtk_window_destroy(window);
     g_object_unref(window.cast());
-    g_object_unref(view.cast());
     g_main_loop_unref(main_loop);
     if timed_out {
         return Err("timed out waiting for the local asset, stream close and script message");
