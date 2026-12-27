@@ -5,6 +5,9 @@ use std::ptr::{null, null_mut};
 #[path = "private_sessions.rs"]
 mod private_sessions;
 
+#[path = "status_notifier.rs"]
+mod status_notifier;
+
 #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
 #[path = "webdriver.rs"]
 mod webdriver;
@@ -53,6 +56,7 @@ unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
         TRAY = null_mut();
     }
     TRAY_ACTIVATION = false;
+    status_notifier::shutdown();
     app_icon::cleanup();
     if !APP_ICON.is_null() {
         g_object_unref(APP_ICON.cast());
@@ -2287,6 +2291,7 @@ pub unsafe extern "C" fn sp_tray_activation(enabled: i32) -> i32 {
         return 0;
     }
     TRAY_ACTIVATION = enabled != 0;
+    status_notifier::set_activation(enabled != 0);
     1
 }
 
@@ -2320,7 +2325,20 @@ pub unsafe extern "C" fn sp_tray(
         gdk_wayland_display_get_type(),
     ) != 0
     {
-        return 0;
+        let text = |value: *const c_char| {
+            if value.is_null() {
+                c""
+            } else {
+                std::ffi::CStr::from_ptr(value)
+            }
+        };
+        return status_notifier::update(
+            text(tooltip),
+            text(icon_path),
+            app_icon::current(),
+            text(menu),
+            TRAY_ACTIVATION,
+        );
     }
     if TRAY.is_null() {
         TRAY = gtk_status_icon_new();

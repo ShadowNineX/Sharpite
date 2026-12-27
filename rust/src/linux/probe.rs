@@ -153,7 +153,7 @@ pub(super) unsafe fn run() {
             b"\0".as_ptr().cast(),
             b"Open\nQuit\0".as_ptr().cast()
         ),
-        0
+        SP_TRAY_PENDING
     );
     assert_ne!(
         sp_create_window(

@@ -2,6 +2,7 @@
 param(
     [switch] $BuildOnly,
     [switch] $ExpectClassic,
+    [switch] $NativeRendererOnly,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 
@@ -10,6 +11,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 if (!$IsWindows) { throw 'This probe requires Windows.' }
+if ($ExpectClassic -and $NativeRendererOnly) { throw 'Choose the classic tray or the WinUI renderer.' }
 if (!$BuildOnly -and !$ExpectClassic -and [Environment]::OSVersion.Version.Build -lt 22000) {
     throw 'The WinUI probe requires Windows 11. Use -ExpectClassic to test the fallback.'
 }
@@ -25,6 +27,7 @@ Set-Content $project ($template.Replace('<TargetFramework>net11.0</TargetFramewo
     "<TargetFramework>net11.0-windows</TargetFramework>`n    <UseWPF>true</UseWPF>"))
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>WinUI tray probe</title>'
 Set-Content "$probe/Program.cs" @'
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -32,6 +35,7 @@ using Sharpite;
 using Sharpite.Samples;
 
 var suffix = Guid.NewGuid().ToString("N");
+bool rendererOnly = args.Contains("--native-renderer-only");
 string? expectedRid = args.FirstOrDefault(arg => arg.StartsWith("--expect-rid=", StringComparison.Ordinal))?[13..];
 if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedRid)
     throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
@@ -62,7 +66,8 @@ using var smoke = new SmokeTest(TimeProvider.System, 45, error =>
 {
     if (error is null)
     {
-        Console.WriteLine(args.Contains("--expect-classic")
+        Console.WriteLine(rendererOnly ? "PASS: WinUI 3 renderer opened repeatedly and verified commands, checkbox, submenu and dismissal" :
+            args.Contains("--expect-classic")
             ? "PASS: classic Windows tray popup opened and dismissed after direct pointer and keyboard activation"
             : "PASS: WinUI 3 tray opened repeatedly and verified direct activation, commands, checkbox, submenu and dismissal");
         Environment.ExitCode = 0;
@@ -80,13 +85,27 @@ app.WindowReady += window =>
         {
             labels.Verify(smoke, args.Contains("--expect-classic"), () => Volatile.Read(ref actions),
                 () => Volatile.Read(ref toggles), () => Volatile.Read(ref nestedActions),
-                () => (Volatile.Read(ref pointerActivations), Volatile.Read(ref keyboardActivations), Volatile.Read(ref otherActivations)));
+                () => (Volatile.Read(ref pointerActivations), Volatile.Read(ref keyboardActivations), Volatile.Read(ref otherActivations)),
+                rendererOnly ? OpenRenderer : null);
             smoke.Pass();
         }
         catch (Exception error) { smoke.Fail(error.ToString()); }
     });
 };
 app.Run();
+
+// Disposable runners can reject icon registration while still hosting a real
+// WinUI flyout. Exercise the same managed host and native renderer separately.
+void OpenRenderer() => app.Dispatch(() =>
+{
+    const BindingFlags appAccess = BindingFlags.Instance | BindingFlags.NonPublic;
+    const BindingFlags hostAccess = BindingFlags.Static | BindingFlags.NonPublic;
+    var menu = typeof(SharpiteApp).GetMethod("CurrentMenu", appAccess)!.Invoke(app, [0]);
+    var commands = typeof(MenuBuilder).GetProperty("Labels", appAccess)!.GetValue(menu);
+    var host = typeof(SharpiteApp).Assembly.GetType("Sharpite.WindowsHost", throwOnError: true)!;
+    host.GetMethod("ReplaceTrayMenu", hostAccess)!.Invoke(null, [commands]);
+    host.GetMethod("ShowTray", hostAccess)!.Invoke(null, null);
+});
 
 internal sealed class TrayFixture(string suffix)
 {
@@ -97,22 +116,27 @@ internal sealed class TrayFixture(string suffix)
     internal string Nested => "Run nested command " + suffix;
     private const uint TrayCallback = 0x8002, CancelMode = 0x001f;
     private const uint ContextMenu = 0x007b, KeyDown = 0x0100, KeyUp = 0x0101;
-    private const uint LeftButtonUp = 0x0202, KeyboardSelect = 0x0401;
+    private const uint LeftButtonUp = 0x0202, PointerSelect = 0x0400, KeyboardSelect = 0x0401;
     private const uint Escape = 0x1b;
 
     internal void Verify(SmokeTest smoke, bool classic, Func<int> actions, Func<int> toggles, Func<int> nestedActions,
-        Func<(int Pointer, int Keyboard, int Other)> activations)
+        Func<(int Pointer, int Keyboard, int Other)> activations, Action? openRenderer)
     {
         nint dispatcher = Windows().Single(window =>
-            ClassName(window) == "SharpiteWindow" && IsWindowVisible(window) == 0);
+            ClassName(window) == "SharpiteWindow" && IsWindowVisible(window) == 0 && GetWindowTextLengthW(window) == 0);
+        Action open = openRenderer ?? (() => Open(dispatcher));
         try
         {
-            smoke.WaitingFor("direct tray activation");
-            Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | LeftButtonUp));
-            Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | KeyboardSelect));
-            WaitFor(() => activations() == (1, 1, 0), "pointer and keyboard activation callbacks");
+            if (openRenderer is null)
+            {
+                smoke.WaitingFor("direct tray activation");
+                Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | LeftButtonUp));
+                Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | PointerSelect));
+                Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | KeyboardSelect));
+                WaitFor(() => activations() == (1, 1, 0), "pointer and keyboard activation callbacks");
+            }
             smoke.WaitingFor(classic ? "classic tray menu" : "native WinUI menu");
-            Open(dispatcher);
+            open();
             if (classic)
             {
                 WaitFor(() => VisibleWindows().Any(window => ClassName(window) == "#32768"), "classic tray menu");
@@ -137,14 +161,14 @@ internal sealed class TrayFixture(string suffix)
             WaitFor(() => actions() == 1, "tray command callback");
             WaitForDismissal("command dismissal");
 
-            Open(dispatcher);
+            open();
             checkbox = Find(Checked, "ToggleMenuFlyoutItem");
             Pattern<TogglePattern>(checkbox, TogglePattern.Pattern).Toggle();
             WaitFor(() => toggles() == 1, "checkbox callback");
             WaitForDismissal("toggle dismissal");
 
             smoke.WaitingFor("updated checkbox and submenu command");
-            Open(dispatcher);
+            open();
             checkbox = Find(Checked, "ToggleMenuFlyoutItem");
             if (Pattern<TogglePattern>(checkbox, TogglePattern.Pattern).Current.ToggleState != ToggleState.Off)
                 throw new InvalidOperationException("The checkbox remained checked after reopening.");
@@ -156,7 +180,7 @@ internal sealed class TrayFixture(string suffix)
             WaitForDismissal("submenu dismissal");
 
             smoke.WaitingFor("keyboard dismissal");
-            Open(dispatcher);
+            open();
             command = Find(Command, "MenuFlyoutItem");
             command.SetFocus();
             var input = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
@@ -168,7 +192,7 @@ internal sealed class TrayFixture(string suffix)
             WaitForDismissal("Escape dismissal");
             if (actions() != 1 || toggles() != 1 || nestedActions() != 1)
                 throw new InvalidOperationException("Menu dismissal generated an extra callback.");
-            if (activations() != (1, 1, 0))
+            if (openRenderer is null && activations() != (1, 1, 0))
                 throw new InvalidOperationException("The WinUI context menu raised a primary activation.");
         }
         finally
@@ -277,6 +301,7 @@ internal sealed class TrayFixture(string suffix)
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int maximum);
     [DllImport("user32.dll")] private static extern int IsWindowVisible(nint window);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLengthW(nint window);
     [DllImport("user32.dll")] private static extern int GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern int GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern int PostMessageW(nint window, uint message, nuint wParam, nint lParam);
@@ -285,6 +310,7 @@ internal sealed class TrayFixture(string suffix)
 
 $arguments = @()
 if ($ExpectClassic) { $arguments += '--expect-classic' }
+if ($NativeRendererOnly) { $arguments += '--native-renderer-only' }
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q

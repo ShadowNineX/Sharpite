@@ -138,12 +138,18 @@ jobs:
           $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-arm64.exe'
           Invoke-WebRequest 'https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-arm64.exe' -OutFile $installer
           $signature = Get-AuthenticodeSignature -LiteralPath $installer
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
               throw 'The Windows App Runtime installer signature is invalid.'
           }
           $installation = Start-Process -FilePath $installer -ArgumentList '--quiet' -NoNewWindow -Wait -PassThru
           if ($installation.ExitCode -ne 0) { throw "Windows App Runtime install failed ($($installation.ExitCode))." }
-          ./eng/test-windows-winui-tray.ps1
+          $shell = Start-Process -FilePath "$PWD/artifacts/native-tests/win-arm64/tray-shell.exe" -NoNewWindow -Wait -PassThru
+          if ($shell.ExitCode -eq 0) { ./eng/test-windows-winui-tray.ps1 }
+          elseif ($shell.ExitCode -eq 2) {
+            Write-Host 'The runner refused notification icon registration. Exercising the WinUI renderer directly.'
+            ./eng/test-windows-winui-tray.ps1 -NativeRendererOnly
+          }
+          else { throw "Native shell availability probe failed ($($shell.ExitCode))." }
       - name: Exercise WebView2 account opt-in with a local page
         if: runner.os == 'Windows'
         shell: pwsh

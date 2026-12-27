@@ -617,7 +617,6 @@ pub(super) unsafe fn run() {
     assert_eq!(window::sp_control(1, SP_FULLSCREEN, 0, 0, c"".as_ptr()), 1);
     assert_eq!(owner.fullscreen_pending.get(), Some(false));
     let _: () = msg_send![owner.delegate, windowDidFailToEnterFullScreen: win];
-    pump(0.1);
     assert!(owner.fullscreen_pending.get().is_none());
     assert!(!owner.fullscreen_transition.get());
     let before: NSRect = msg_send![win, frame];

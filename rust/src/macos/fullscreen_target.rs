@@ -69,7 +69,12 @@ pub(super) unsafe fn request(w: &WindowEntry, enabled: bool) {
 }
 
 pub(super) fn resume_pending(w: &WindowEntry) {
-    if w.fullscreen_pending.get().is_none() {
+    let Some(enabled) = w.fullscreen_pending.get() else {
+        return;
+    };
+    let style: usize = unsafe { msg_send![w.window, styleMask] };
+    if (style & FULLSCREEN != 0) == enabled {
+        w.fullscreen_pending.set(None);
         return;
     }
     let id = w.id;

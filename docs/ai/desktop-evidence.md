@@ -28,7 +28,11 @@ The Windows [installed guide test](../../eng/test-doc-examples.ps1) built a gene
 
 ## Windows 11 WinUI tray
 
-The [WinUI tray fixture](../../eng/test-windows-winui-tray.ps1) identified native XAML menu items on Windows 11 build 26300 with Windows App Runtime 2.7.2. Four consecutive x64 runs passed command invocation, checked and disabled state, submenu activation, repeated opening and Escape dismissal. A separate local capture checked the dark theme. The x86 smoke passed some runs. In a failed diagnostic run both native popup windows opened and dismissed when another process gained foreground focus. Isolated x86 repeatability, ARM64 and the classic fallback need live results.
+The [WinUI tray fixture](../../eng/test-windows-winui-tray.ps1) identified native XAML menu items on Windows 11 build 26300 with Windows App Runtime 2.7.2. Four consecutive x64 runs passed command invocation, checked and disabled state, submenu activation, repeated opening and Escape dismissal. A separate local capture checked the dark theme. The x86 smoke passed some runs. In a failed diagnostic run both native popup windows opened and dismissed when another process gained foreground focus. Isolated x86 repeatability and ARM64 need live results.
+
+A network-disabled Windows Sandbox guest on build 26100 ran the self-contained x64 fixture with `--expect-classic --expect-rid=win-x64` and a locally mapped Microsoft Fixed Version WebView2 runtime. The guest had no registered x64 Windows App Runtime 2. The native classic popup opened and dismissed, and its pointer and keyboard activation callbacks both arrived. Reproduce the fallback with the PowerShell probe's `-ExpectClassic` option on an eligible Windows desktop.
+
+The [ARM64 job at `2d81de6`](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557) installed Windows App Runtime 2.7.2 and timed out waiting for the popup. The independent Windows SDK shell probe had confirmed that the runner refused tray registration. The revised fixture can exercise the WinUI renderer directly on such a host. That mode passed locally on Windows x64. ARM64 tray integration still requires a functioning Explorer notification area.
 
 ## Windows icon inputs
 
@@ -56,7 +60,9 @@ The [native GTK fixture](../../rust/src/linux/app_icon.rs) passed on Ubuntu x64 
 
 At `42e7a73`, the native Mac probe failed its AppKit pointer-identity check immediately after the icon setter returned success on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272). The revised probe opens a window and compares the image returned by AppKit before replacement, after replacement, after a failed load and after restoration. Hosted runs also collect native desktop probe failures so the separate WKWebView checks can execute.
 
-On [Apple Silicon at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369), replacement and failed-load retention passed and the restored image differed from the initial image. The updated adapter resets AppKit's default with a null image and keeps any explicit Sharpite startup image for restore. The native probe compares rendered pixels through both restore paths. The selected-display workflow in the same run entered fullscreen before a second request to leave returned an error during AppKit's transition. The updated adapter defers the latest fullscreen state request until that transition ends. Live confirmation of both fixes remains open.
+On [Apple Silicon at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369), replacement and failed-load retention passed and the restored image differed from the initial image. The updated adapter resets AppKit's default with a null image and keeps any explicit Sharpite startup image for restore. The selected-display workflow in the same run entered fullscreen before a request to leave returned an error during AppKit's transition. The updated adapter defers the latest fullscreen state request until that transition ends.
+
+The [Apple Silicon job at `f318fb0`](https://github.com/ShadowNineX/Sharpite/actions/runs/52078622968/job/161029797268) passed native pixel comparison after restoring the default and explicit startup icons. The separate browser fixture entered and left fullscreen on the selected display and rejected invalid coordinates and an ungranted peer. The simulated native fullscreen failure checkpoint expected a main-queue task to execute during its run-loop pump. The revised native check verifies that an already satisfied state clears immediately.
 
 ## WebView2 downloads
 
@@ -72,9 +78,9 @@ The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selecto
 
 ## Host-directed browser download destinations
 
-The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The same fixture passed at `42e7a73` on [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011347611). The WKWebView adapter type-checked with locked dependencies for both Apple architectures and its [combined fixture](../../eng/test-macos-webview-downloads.ps1) built. Live WKDownload delivery remains open.
+The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The same fixture passed at `42e7a73` on [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011347611).
 
-The [Apple Silicon job at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) passed opt-out, an ordinary peer download, host-selected destination and an independently declined download.
+The [combined WKWebView fixture](../../eng/test-macos-webview-downloads.ps1) at `c4f182a` confirmed per-window opt-out, an ordinary peer download, host-selected destination and an independently declined download on [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) and [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298735).
 
 ## System webview background changes
 
@@ -132,7 +138,7 @@ On [Intel macOS at `af02eb5`](https://github.com/ShadowNineX/Sharpite/actions/ru
 
 The Foundation parsing and URL filter tests passed natively on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272) at `42e7a73`. Both jobs stopped at the independent Mac icon probe before the WKWebView application-level cookie fixture.
 
-The WKWebView fixture at [`c4f182a` on Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) enumerated native cookies, filtered them by URL, deleted an exact identity by path and verified sharing and isolation across profiles.
+The WKWebView fixture at `c4f182a` enumerated native cookies, filtered them by URL, deleted an exact identity by path and verified sharing and isolation across profiles on [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) and [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298735). Both jobs also separately cleared cookies, localStorage and IndexedDB only in the selected shared profile.
 
 ## Linux window attention
 
@@ -286,15 +292,19 @@ Use the [primary workflow](../../.github/workflows/desktop.yml) and [additional 
 
 On Windows 11 build 26300 the [private browser fixture](../../eng/test-private-webview.ps1) checked cookie, localStorage and IndexedDB isolation across concurrent private windows, a reopened window and a regular named profile. It passed on x64 and self-contained x86 under WOW64. The `-WithSharedWebView2Folder` run on each architecture confirmed that distinct InPrivate controller profiles remained isolated when WebView2 used one user data folder.
 
-On Ubuntu x64 with WebKitGTK 2.52.6, the [native regression](../../rust/src/linux/private_sessions.rs) passed on isolated X11 and Weston Wayland. It checked independent ephemeral contexts, named persistent profile reuse, scheme registration, cancel, creation failure and reuse of the cancelled ID. Both macOS implementations compiled for their native targets. Live WKWebView evidence remains open.
+On Ubuntu x64 with WebKitGTK 2.52.6, the [native regression](../../rust/src/linux/private_sessions.rs) passed on isolated X11 and Weston Wayland. It checked independent ephemeral contexts, named persistent profile reuse, scheme registration, cancel, creation failure and reuse of the cancelled ID.
 
 The managed fixture also passed on Ubuntu x64 WebKitGTK 2.52.6 under isolated X11 and native Weston Wayland. Both self-contained executions exercised cookies, localStorage and IndexedDB across concurrent private windows and verified the retained regular profile after reopening.
+
+At `2d81de6`, the managed fixture passed all five phases on [Apple Silicon WKWebView](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026627), [Linux ARM64 WebKitGTK](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026490), and [Windows ARM64 WebView2](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557). The Intel WKWebView job is tracked against the same revision.
 
 ## Direct tray activation
 
 The [tray fixture](../../eng/test-windows-winui-tray.ps1) passed targeted pointer and keyboard notification callback delivery on Windows 11 x64 and self-contained x86 under WOW64. Context-menu commands, submenu activation and dismissal did not trigger a primary activation. Physical Explorer input needs a separate check.
 
-On Ubuntu x64, a private X11 XEmbed tray host and XTEST input exercised primary pointer activation, Enter, Space, independent context-menu invocation and Escape, menu replacement, opt-out, host loss and shutdown. An isolated Weston session continued to report the tray as unavailable. Both AppKit targets compiled the opt-in status-button action and the native test that invokes it through an actual status item. Physical AppKit input and native Wayland tray availability remain open.
+On Ubuntu x64, a private X11 XEmbed tray host and XTEST input exercised primary pointer activation, Enter, Space, independent context-menu invocation and Escape, menu replacement, opt-out, host loss and shutdown. The [Apple Silicon job at `f318fb0`](https://github.com/ShadowNineX/Sharpite/actions/runs/52078622968/job/161029797268) passed default tray menu setup, opt-in action through the native status button, replacement menu selection and cleanup. Physical AppKit input remains open.
+
+The [native Wayland tray fixture](../../rust/src/linux/status_notifier_fixture.rs) passed on Ubuntu x64 with private headless Weston and a separate D-Bus watcher. It checked the exported icon and tooltip, disabled items, checkboxes, submenu invocation, stale command rejection, primary activation delivery, host loss and recovery, and removal on quit. It also checked that a watcher reporting a host without a live icon or menu consumer keeps the tray pending, and that losing the last consumer restores the lost state while the watcher remains online. [The Wayland runner](../../eng/test-wayland.sh) repeats the isolated fixture. Rendering and activation through a desktop panel and the Linux ARM64 result remain open.
 
 ## Distribution limits
 
