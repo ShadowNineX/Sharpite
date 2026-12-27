@@ -128,6 +128,12 @@ async function checkRoundTrip() {
   for (const key of ["appSpecificData", "appConfig", "appLocalData", "appCache"]) {
     if (paths[key] && !/[/\\]Sharpite[/\\][\da-f]{32}$/i.test(paths[key])) throw new Error("Invalid application path");
   }
+  const resolvedResource = await desktop.paths.resolveResource("nested/../help.txt");
+  if (typeof paths.resource !== "string" ||
+      resolvedResource !== paths.resource.replace(/[/\\]$/, "") + (windows ? "\\" : "/") + "help.txt")
+    throw new Error("Invalid packaged resource path");
+  const escaped = await desktop.paths.resolveResource("../outside").then(() => true, () => false);
+  if (escaped) throw new Error("Resource path escaped the application directory");
   try {
     await greet(" ");
     throw new Error("Expected a declared error");

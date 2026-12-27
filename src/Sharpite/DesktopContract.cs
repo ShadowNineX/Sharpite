@@ -90,6 +90,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("windows.focus", "name: string", "boolean"),
         new("windows.close", "name: string", "boolean"),
         new("paths.get", Result: "DesktopPaths"),
+        new("paths.resolveResource", "path: string", "string"),
         new("screen.getDisplays", Result: "DisplayInfo[]"),
         new("window.getState", Result: "WindowState"),
         new("window.setTitle", "title: string"),

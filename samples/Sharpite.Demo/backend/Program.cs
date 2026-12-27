@@ -277,6 +277,18 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
 
     private async Task CheckDesktopAsync(SmokeTest smoke, string[] args)
     {
+        if (args.Contains("--test-packaged-activation"))
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                if ((await File.ReadAllTextAsync(app.ResolveResource("help.txt"), app.Stopping)).TrimEnd() != "A bundled resource")
+                    throw new InvalidOperationException("The fixture resource did not resolve from the macOS bundle.");
+            }
+            else if (Environment.ProcessPath is not { } executable ||
+                app.ResolveResource(Path.GetFileName(executable)) != executable)
+                throw new InvalidOperationException("The installed app did not resolve resources from its executable directory.");
+            Console.WriteLine("OK: packaged app resource directory and resolution");
+        }
         if (OperatingSystem.IsWindows() && args.Contains("--test-notification"))
         {
             smoke.WaitingFor("notification submission");

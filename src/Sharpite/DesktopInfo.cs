@@ -128,6 +128,10 @@ public sealed record DesktopPaths(string? Home, string? Desktop, string? Documen
 
     /// <summary>Application log directory, if available.</summary>
     public string? AppLog { get; init; }
+
+    /// <summary>Trusted packaged application resources directory.</summary>
+    /// <remarks>This is the macOS bundle Resources directory and the application base directory elsewhere.</remarks>
+    public string Resource { get; init; } = "";
 }
 
 public sealed partial class SharpiteApp
@@ -143,6 +147,12 @@ public sealed partial class SharpiteApp
 
     /// <summary>Gets the current user's standard directories without creating them.</summary>
     public DesktopPaths Paths => GetPaths();
+
+    /// <summary>Resolves a relative path from the packaged application resource directory.</summary>
+    /// <param name="relativePath">A path within the application resource directory.</param>
+    /// <returns>The absolute resource path.</returns>
+    /// <remarks>Resolution is lexical. This method does not open files or follow links.</remarks>
+    public string ResolveResource(string relativePath) => ResourcePaths.Resolve(relativePath);
 
     private DesktopPaths GetPaths()
     {
@@ -169,6 +179,7 @@ public sealed partial class SharpiteApp
             AppLocalData = roots.AppLocalData,
             AppCache = roots.AppCache,
             AppLog = roots.AppLog,
+            Resource = ResourcePaths.Directory,
         };
     }
 

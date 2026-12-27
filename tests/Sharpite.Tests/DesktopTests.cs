@@ -264,7 +264,7 @@ public sealed class DesktopTests
     [Fact]
     public void MissingFoldersAreExplicitlyNull()
     {
-        var paths = new DesktopPaths(null, null, null, null, null, null, "tmp");
+        var paths = new DesktopPaths(null, null, null, null, null, null, "tmp") { Resource = "tmp" };
         var json = JsonSerializer.SerializeToElement(paths, DesktopJson.Default.DesktopPaths);
         Assert.Equal(JsonValueKind.Null, json.GetProperty("documents").ValueKind);
         Assert.Equal(JsonValueKind.Null, json.GetProperty("downloads").ValueKind);

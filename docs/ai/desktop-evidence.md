@@ -54,7 +54,7 @@ The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed 
 
 ## WKWebView downloads
 
-The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selector isolation, navigation action classification, displayable inline responses, and attachment and non-displayable responses. On [hosted Intel macOS at `1fe57c8`](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969111042), that probe and the [loopback app fixture](../../eng/test-macos-webview-downloads.ps1) passed. The ordinary peer loaded and the blocked page survived the attachment navigation without a download file. Apple Silicon awaits its native run.
+The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selector isolation, navigation action classification, displayable inline responses, and attachment and non-displayable responses. On [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969111042) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969110536) macOS at `1fe57c8`, that probe and the [loopback app fixture](../../eng/test-macos-webview-downloads.ps1) passed. The ordinary peer loaded and the blocked page survived the attachment navigation without a download file.
 
 ## System webview background changes
 
@@ -97,6 +97,8 @@ The dedicated grant also passed with a self-contained Windows x86 apphost under 
 ## Browser profile cookie operations
 
 The [cookie fixture](../../eng/test-webview-profile-cookies.ps1) passed in isolated WebView2 profiles on Windows x64 and x86 under WOW64 and in WebKitGTK under private Weston Wayland and Xvfb/Openbox X11 on Ubuntu 26.04 WSL x64. It verified session and persistent cookies, Secure, HTTP-only and SameSite attributes, per-URL and whole-profile reading, updates, and exact name/domain/path removal. Same-profile windows shared updates and a separate profile saw none of the fixture cookies. It used synthetic domains and did not connect to them. Linux exact deletion uses the cookie returned by WebKit to avoid successful no-op deletion of a fabricated cookie.
+
+The same native cookie fixture passed under X11 on [Ubuntu 24.04 ARM64 at `af02eb5`](https://github.com/ShadowNineX/Sharpite/actions/runs/52067303604/job/160993794363), including URL filtering, exact deletion and profile sharing and isolation.
 
 Both Apple architectures passed locked Rust checks for the WKHTTPCookieStore adapter, URL filter tests and Foundation parsing test. Those checks compile the tests. Native Apple execution and native ARM64 Windows and Linux remain open.
 
@@ -159,6 +161,8 @@ The source jobs run package construction without `-SmokeSystem`. The [installed 
 ## Native Linux Vite launcher
 
 On Ubuntu 26.04 x64, `pwsh -NoProfile -File ./eng/test-asset-middleware.ps1 -ViteDevelopment` passed from a source snapshot of `619ecb9` on WebKitGTK over private Weston and Xvfb/Openbox. The Sharpite launcher started Vite 8 on Linux with Node 24 and Bun 1.4.5. Both runs exercised the Vite HTTP fallback, SPA routing, redirects and a live module update, as well as binary POST, CSP, streaming and cancellation. The test used private XDG profiles and a Linux loopback server.
+
+The [packaged Chromium variant](../../eng/test-asset-middleware.ps1) passed on the same Linux x64 source snapshot under both private X11 and Wayland. It exercised binary requests, incremental response streaming, CSP, browser-initiated cancellation, and Chromium helper shutdown. It used the existing CEF stage and checked Ubuntu NSS and NSPR runtime libraries in a private library directory.
 
 ## Rust desktop adapters
 

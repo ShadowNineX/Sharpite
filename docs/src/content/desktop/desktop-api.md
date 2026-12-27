@@ -445,6 +445,8 @@ If the frontend sets its own Content Security Policy, allow the asset origin in 
 
 Use a stable ID for profile storage, activation, saved placement and the optional sign-in startup entry. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
 
+`desktop.paths.get()` includes `resource`, the packaged resource directory. On Windows and Linux it uses the application base directory. In a macOS application bundle it uses `Contents/Resources`. Use `app.ResolveResource(relativePath)` in C# or `desktop.paths.resolveResource(relativePath)` in a local window with the Paths grant. Both resolve relative paths lexically and reject paths outside the resource directory. Resolution performs no file access and follows no symbolic links.
+
 ```csharp
 using Sharpite;
 

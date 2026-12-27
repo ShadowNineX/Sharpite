@@ -42,7 +42,8 @@ const examples = {
   paths: {
     get: [[], { home: '/example', desktop: null, documents: '/example/docs', pictures: null,
       downloads: '/example/downloads', music: null, videos: null,
-      appData: '/example/data', localAppData: null, temp: '/example/tmp' }],
+      appData: '/example/data', localAppData: null, temp: '/example/tmp', resource: '/example/resources' }],
+    resolveResource: [['icon.png'], '/example/resources/icon.png'],
   },
   sql: {
     select: [['library', 'entries', {}], [{ id: '1', name: 'Notebook' }]],

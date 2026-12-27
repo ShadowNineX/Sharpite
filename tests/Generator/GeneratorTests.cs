@@ -237,6 +237,7 @@ public sealed partial class GeneratorTests
             const selected: Promise<string | null> = desktop.dialogs.pickFolder();
             const scale: number = (await desktop.screen.getDisplays())[0].scalePercent;
             const path: string | null = (await desktop.paths.get()).desktop;
+            const resourcePath: string = await desktop.paths.resolveResource('assets/icon.png');
             // @ts-expect-error Dimensions are numbers.
             desktop.window.setSize('wide', 500);
             // @ts-expect-error Reading requires a separate capability, and takes no new text.

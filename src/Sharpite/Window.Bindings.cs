@@ -248,6 +248,7 @@ public sealed partial class Window
             case "windows.focus": return Boolean(app.FocusWindow(Text()));
             case "windows.close": return Boolean(app.CloseWindow(Text()));
             case "paths.get": return JsonSerializer.SerializeToElement(app.Paths, DesktopJson.Default.DesktopPaths);
+            case "paths.resolveResource": return StringResult(app.ResolveResource(Text()));
             case "screen.getDisplays": return JsonSerializer.SerializeToElement(Native.Displays(Id), DesktopJson.Default.DisplayInfoArray);
             case "window.getState": return JsonSerializer.SerializeToElement(Inspect(), BridgeJson.Default.WindowState);
             case "window.setTitle": SetTitle(Text()); break;
