@@ -81,11 +81,23 @@ function Invoke-ShellProbe([string] $Target, [string] $ProgId) {
     $null = Invoke-InstallerProcess $hostPath $options 'Shell activation helper' 75
 }
 
+function Invoke-MsiPackage([string] $Package, [string] $Action, [string] $Phase) {
+    $logName = "msi-$Phase.log"
+    $log = Join-Path $msiLogDirectory $logName
+    $timeout = if ($CiInputDirectory) { 60 } else { 150 }
+    try {
+        $null = Invoke-InstallerProcess "$env:SystemRoot/System32/msiexec.exe" "$Action `"$Package`" /qn /norestart /l*v `"$log`"" "msi $Phase" $timeout
+    } finally {
+        if ($msiLogDirectory -ne $resultDirectory -and (Test-Path -LiteralPath $log -PathType Leaf)) {
+            Copy-Item -LiteralPath $log -Destination (Join-Path $resultDirectory $logName)
+        }
+    }
+}
+
 function Install-Package($Case, [string] $Phase) {
-    $package = Join-Path $inputDirectory $Case.$Phase
+    $package = Join-Path $packageDirectory $Case.$Phase
     if ($Case.format -eq 'msi') {
-        $log = Join-Path $resultDirectory "$($Case.format)-$Phase.log"
-        $null = Invoke-InstallerProcess "$env:SystemRoot/System32/msiexec.exe" "/i `"$package`" /qn /norestart /l*v `"$log`"" "$($Case.format) $Phase install"
+        Invoke-MsiPackage $package '/i' $Phase
     } else {
         $null = Invoke-InstallerProcess $package '/S' "$($Case.format) $Phase install"
     }
@@ -305,9 +317,7 @@ function Test-Installer($Case) {
 
     Write-Phase "Starting $($Case.format) uninstall."
     if ($Case.format -eq 'msi') {
-        $package = Join-Path $inputDirectory $Case.second
-        $log = Join-Path $resultDirectory "$($Case.format)-uninstall.log"
-        $null = Invoke-InstallerProcess "$env:SystemRoot/System32/msiexec.exe" "/x `"$package`" /qn /norestart /l*v `"$log`"" "$($Case.format) uninstall"
+        Invoke-MsiPackage (Join-Path $packageDirectory $Case.second) '/x' 'uninstall'
     } else {
         $uninstaller = Join-Path $appDirectory 'uninstall.exe'
         if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'NSIS did not install its uninstaller.' }
@@ -344,7 +354,8 @@ function Test-Installer($Case) {
 
 try {
     Initialize-ShellProbe
-    $cases = @(Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json)
+    # Windows PowerShell emits the entire JSON array as one pipeline item.
+    $cases = Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json
     if ($CiInputDirectory) {
         if ($cases.Count -ne 2 -or @($cases.format | Sort-Object -Unique).Count -ne 2) { throw 'Expected the two generated installer cases.' }
         foreach ($case in $cases) {
@@ -384,6 +395,22 @@ try {
         if (!$valid) { throw 'Invalid installer shell activation target.' }
         [SharpiteInstallerShellProbe]::Open($ShellTarget, $ShellProgId)
         exit 0
+    }
+    $packageDirectory = $inputDirectory
+    $msiLogDirectory = $resultDirectory
+    if (!$CiInputDirectory) {
+        $packageDirectory = Join-Path ([IO.Path]::GetTempPath()) "sharpite-installers-$([Guid]::NewGuid().ToString('N'))"
+        $msiLogDirectory = $packageDirectory
+        New-Item -ItemType Directory -Path $packageDirectory | Out-Null
+        foreach ($name in 'nsis-first.exe', 'nsis-second.exe', 'msi-first.msi', 'msi-second.msi') {
+            Copy-Item -LiteralPath (Join-Path $inputDirectory $name) -Destination $packageDirectory
+        }
+        if (Test-Path -LiteralPath (Join-Path $inputDirectory 'webview2/msedgewebview2.exe') -PathType Leaf) {
+            Write-Phase 'Staging the Fixed Version WebView2 Runtime in Windows Sandbox.'
+            . (Join-Path $inputDirectory 'windows-sandbox-webview2.ps1')
+            Install-SandboxWebView2 $inputDirectory $packageDirectory
+            Write-Phase 'Finished staging the Fixed Version WebView2 Runtime.'
+        }
     }
     $failures = foreach ($case in $cases) {
         try { Test-Installer $case }

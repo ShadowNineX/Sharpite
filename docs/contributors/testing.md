@@ -34,9 +34,21 @@ Candidate `0.1.0-desktopcheck.3` used the runtime from `4f5c2c0` and the starter
 
 Launch the generated Vite, React, Vue and Svelte starters in Release and use **Say hello** with the default name. Each window should display **Hello, Tails!** after submission. All four passed on WebView2 Evergreen 159.0.4402.72 with Windows UI Automation and a separate disposable browser profile for each app.
 
+### Cross-publish build hooks
+
+With an installed HTML starter and its parent `NuGet.Config` pointing to the local candidate feed and dependency sources, run the focused cross-publish check from a Linux x64 build host:
+
+```powershell
+pwsh ./eng/test-installed-build-hooks.ps1 -Project /path/to/consumer/App -Version 0.1.6 -CrossRuntime win-x64 -CrossPublishOnly
+```
+
+The probe copies the consumer, publishes it as a framework-dependent Windows x64 app, checks that the hook receives the target RID and Release configuration, verifies the x64 PE apphost, and confirms that a failing hook stops publication. It does not execute the foreign app. Omit `-CrossPublishOnly` to also run the existing host build and watched-development checks.
+
+The focused probe passed from Ubuntu 26.04 WSL x64 with .NET SDK 11.0.101 and a workspace-local `Sharpite` 0.1.6 package. The combined cross-publish and watched-development probe also passed from the Linux filesystem; its file-watch restart timed out on the mounted Windows filesystem. Other cross-build hosts and CLI entry points remain unqualified.
+
 ## Windows installer qualification
 
-Run `pwsh -NoProfile -File eng/test-windows-installers.ps1 -PublishedDirectory artifacts/demo-aot` with a Windows demo publish and both compilers on `PATH`. This builds two versions of each current-user installer. Set `-Scope perMachine` for the per-machine build. Add `-WithSandbox` to exercise the installation lifecycle in a disposable guest using `wsb.exe`, available with the newer Windows Sandbox on Windows 11 version 24H2 and later. [Windows installer probe](../../eng/test-windows-installers.ps1) · [Windows Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli).
+Run `pwsh -NoProfile -File eng/test-windows-installers.ps1 -PublishedDirectory artifacts/demo-aot` with a Windows demo publish and both compilers on `PATH`. This builds two versions of each current-user installer. Set `-Scope perMachine` for the per-machine build. Add `-WithSandbox` to exercise the installation lifecycle in a disposable guest using `wsb.exe`, available with the newer Windows Sandbox on Windows 11 version 24H2 and later. Supply `-SandboxWebView2Runtime <extracted-runtime-directory>` to use Microsoft's Fixed Version runtime in the guest. Close any previous Windows Sandbox before running the probe. [Windows installer probe](../../eng/test-windows-installers.ps1) · [Windows Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) · [Fixed Version WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-distribution-mode).
 
 WiX 5.0.2 built x64 and ARM64 MSI fixtures for both scopes. Database inspection checked the shell registrations, installer icon, Start menu shortcut and preservation of literal filenames. Validation passed, with ICE91 warnings for the intentionally per-user install paths. [Windows Installer ICE91](https://learn.microsoft.com/en-us/windows/win32/msi/ice91).
 
@@ -44,7 +56,7 @@ NSIS 3.13 built x64 setup packages for both scopes with warnings treated as erro
 
 The integrated fixture used bundler commit `2e5a2ef` to build versions 1.0.0 and 1.1.0 in both formats and both scopes from a self-contained Windows x64 `Sharpite.Demo` publish with NSIS 3.13 and WiX 5.0.2. The demo MSIs also passed WiX validation. Inspection with 7-Zip confirmed the Unicode NSIS format, embedded apphost and correct version-specific payload markers in both current-user setups. The apphost extracted from one NSIS setup matched the published SHA-256 digest and passed the WebView2 smoke with a private profile.
 
-Windows Sandbox rejected a second guest with `0x800401F6` while another session was active. Setup execution, installed launch, upgrade, shell activation and uninstall remain pending.
+The [local Windows x64 Sandbox runs](../ai/desktop-evidence.md#installer-and-universal-app-checks) passed setup, installed launch, upgrade, shell activation and uninstall in separate current-user and per-machine guests. The hosted runs also passed both scopes on x64, x86 under WOW64 and native ARM64.
 
 Publish two versions of a disposable Windows app with the same installer ID, scope and MSI upgrade code. Build the [NSIS and MSI packages](../src/content/reference/publishing.md#package-for-windows-with-nsis-or-msi), install the first version and launch its Start menu entry. Compare the installed payload with the publish folder. Open a registered URL and a registered document whose path contains spaces. Upgrade and repeat activation on the newer version. Then uninstall, check that the launcher and owned registrations are removed, and check that user data survives. Use a disposable Windows installation for the per-machine case.
 

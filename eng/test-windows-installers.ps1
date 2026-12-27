@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $PublishedDirectory,
     [ValidateSet('currentUser', 'perMachine')] [string] $Scope = 'currentUser',
     [switch] $WithSandbox,
+    [string] $SandboxWebView2Runtime,
     [switch] $WithCiGuest
 )
 
@@ -11,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw 'Windows installer verification requires Windows.' }
 if ($WithSandbox -and $WithCiGuest) { throw 'Choose either Windows Sandbox or the disposable CI runner.' }
+if ($SandboxWebView2Runtime -and !$WithSandbox) { throw 'The Fixed Version WebView2 Runtime requires -WithSandbox.' }
 if ($WithCiGuest) {
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or
         $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
@@ -199,6 +201,10 @@ if ($WithCiGuest) {
 
 $wsb = (Get-Command wsb.exe -CommandType Application).Source
 Copy-Item -LiteralPath "$PSScriptRoot/windows-installer-guest.ps1" -Destination $inputDirectory
+if ($SandboxWebView2Runtime) {
+    . "$PSScriptRoot/windows-sandbox-webview2.ps1"
+    Publish-SandboxWebView2 $SandboxWebView2Runtime $inputDirectory
+}
 $inputXml = [Security.SecurityElement]::Escape($inputDirectory)
 $resultXml = [Security.SecurityElement]::Escape($resultDirectory)
 $config = @"
@@ -217,7 +223,8 @@ $started = $false
 try {
     & $wsb start --id $id --config $config --raw
     $started = $true
-    $deadline = [DateTime]::UtcNow.AddMinutes(6)
+    & $wsb connect --id $id --raw
+    $deadline = [DateTime]::UtcNow.AddMinutes(9)
     $result = Join-Path $resultDirectory 'result.txt'
     while (!(Test-Path -LiteralPath $result -PathType Leaf) -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Seconds 2

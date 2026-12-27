@@ -10,6 +10,7 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 | `b74d11e` | Native caption button policies and named Open and Save extension filters | 681 .NET tests. An additional focused run of 89 tests passed after wiring the named Save default extension. |
 | `d1ef5ea` | Bottommost window ordering and optional NSIS license page | 692 .NET tests. An isolated Windows frame check covered bottom placement state, position flags and rollback without creating a window. |
 | `cb32e50` | Built-in NSIS language selection | 707 .NET tests. The final focused license and language run passed 26 tests. NSIS 3.13 compiled a UTF-8 license and three language tables in both installer scopes. Archive extraction confirmed the expected artwork bytes. |
+| `c4df6ef` | Dedicated frontend permission for clearing an entire browser profile | The Windows x64 workspace suite passed 711 desktop tests and 25 generator tests. The complete grant fixture includes the new opt-in and still checks denial for remote documents. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
 
@@ -45,7 +46,9 @@ The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows 
 
 The [profile clearing fixture](../../eng/test-webview-clear-all.ps1) passed on Windows x64 WebView2, with a self-contained x86 app and x86 native adapter under WOW64, and on Ubuntu 26.04 x64 WebKitGTK over WSLg. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. The Linux probe used a private HTTP loopback origin and the desktop .NET 11.0.101 SDK.
 
-The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin` and `x86_64-apple-darwin`. Native macOS execution and the Windows and Linux ARM64 profile checks remain open.
+The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin` and `x86_64-apple-darwin`. Native macOS and Windows ARM64 profile checks remain open.
+
+The [native Linux ARM64 run at `7405084`](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986657/job/160948168653) passed completion and profile isolation under WebKitGTK. The fixture at `10bb609` additionally denied the legacy-only permission on Windows x64 and Linux x64 and passed clearing with the separate opt-in.
 
 ## Linux WebDriver
 
@@ -105,9 +108,13 @@ The earlier GTK and WKWebView switch at d9a1a14 passed the [Apple Silicon](https
 
 ## Installer and universal app checks
 
+At `7405084`, [Windows x86 under WOW64](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986663/job/160948168579), [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986663/job/160948168691) and [native Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986663/job/160948168726) each passed the NSIS artwork fixture and the installer lifecycle in both scopes and formats. The lifecycle checked silent setup with the license page and language selector configured, the literal dollar sign in the custom NSIS Start menu folder, shell activation, payload replacement, app data preservation, WebView2 startup and removal. All three passed the [in-app MSI updater](../../eng/test-windows-msi-update.ps1) using a signed loopback feed, verifying shutdown and relaunch with the original arguments, working directory and profile. The installer packages were unsigned.
+
 At f402700 all three [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430372787), [x86 under WOW64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430373068) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430373122) jobs passed with the Rust helpers. Each ran the [portable updater](../../eng/test-windows-update-helper.ps1) through mismatch rejection, rollback on failed readiness and successful replacement. The [installer guest](../../eng/windows-installer-guest.ps1) checked per-user and machine-wide installation, Start menu shortcuts, shell delivery of documents and custom URLs, upgrades, WebView2 launch and complete removal for NSIS and MSI. These are unsigned packages. The installer guest invokes setup directly. A signed feed driving MSI through the running app is a separate check.
 
 At d9a1a14, the [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134349/job/160410241788) and [Windows x86](https://github.com/ShadowNineX/Sharpite/actions/runs/51884134349/job/160410242120) jobs installed NSIS and MSI packages in both scopes on disposable desktops, checked Start menu, protocol and document delivery, upgraded and uninstalled. The ARM64 NSIS upgrade failed writing the uninstaller. These jobs used the previous Windows helpers.
+
+The local Windows x64 Sandbox runs at `c4df6ef` passed NSIS 3.13 and WiX 5.0.2 installation, WebView2 launch, shell protocol and explicit document delivery, payload replacement, app-owned data preservation and uninstall in both scopes. NSIS also passed custom Start menu folder placement. The guests ran with networking disabled and Microsoft Fixed Version WebView2 159.0.4402.72 on the guest disk. The first MSI install took 123 seconds in each guest, exceeding the original 60-second cutoff. Use the [installer fixture](../../eng/test-windows-installers.ps1) with `-WithSandbox -SandboxWebView2Runtime <extracted-runtime-directory>` to repeat the run. The separate offline Evergreen installer returned `0x80040902` inside the guest. [Microsoft Fixed Version instructions](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-distribution-mode).
 
 At 3c6a5ab, the [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296610) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296659) jobs passed the [universal app check](../../eng/macos/test-universal.sh) with ad-hoc signing. This checks local native launch on each Mac. Developer ID, notarization and store submission require separate evidence.
 
