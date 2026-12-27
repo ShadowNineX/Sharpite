@@ -166,6 +166,7 @@ public sealed partial class GeneratorTests
             assert.equal(client.desktop.files.onDropped(() => {})[0], 'desktop:files.dropped');
             assert.equal(client.desktop.activation.onDeepLink(() => {})[0], 'desktop:activation.deepLink');
             assert.deepEqual(client.desktop.storage.clear('cookies'), ['desktop:storage.clear', ['cookies']]);
+            assert.deepEqual(client.desktop.storage.clearAll(), ['desktop:storage.clearAll', []]);
             assert.deepEqual(client.desktop.taskbar.setBadge('3'), ['desktop:taskbar.setBadge', ['3']]);
             assert.deepEqual(client.greet('Alex'), ['greet', ['Alex']]);
             assert.deepEqual(client.themeSettings.theme(), ['themeSettings.theme', []]);
@@ -223,6 +224,7 @@ public sealed partial class GeneratorTests
             const requested: boolean = await desktop.taskbar.requestUserAttention('critical');
             await desktop.taskbar.requestUserAttention('informational');
             await desktop.taskbar.requestUserAttention(null);
+            await desktop.storage.clearAll();
             // @ts-expect-error unknown attention level
             desktop.taskbar.requestUserAttention('urgent');
             // @ts-expect-error invalid removal category

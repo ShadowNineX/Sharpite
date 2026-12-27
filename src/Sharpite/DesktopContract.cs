@@ -233,6 +233,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.setTitleBarTheme", "theme: TitleBarTheme"),
         new("storage.getProfile", Result: "string | null"),
         new("storage.clear", "data: 'cache' | 'cookies' | 'both'"),
+        new("storage.clearAll"),
         new("devTools.open"),
         new("startup.isEnabled", Result: "boolean"),
         new("startup.setEnabled", "enabled: boolean", "boolean"),

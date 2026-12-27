@@ -107,6 +107,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             // Modal UI and user-approved portal requests may take longer than the ordinary bridge deadline.
             var timeout = name.StartsWith("desktop:dialogs.", StringComparison.Ordinal) ||
                 name is "desktop:webView.print" or "desktop:menus.popup" or DesktopMethod.Prefix + DesktopMethod.UpdateDownload
+                    or "desktop:storage.clearAll"
                     or DesktopMethod.Prefix + DesktopMethod.ShortcutRegister or DesktopMethod.Prefix + DesktopMethod.ShortcutRegisterMany
                 ? Timeout.InfiniteTimeSpan : CallTimeout;
             deadline = clock.CreateTimer(static state => ((Invocation)state!).Cancel(), this, timeout, Timeout.InfiniteTimeSpan);

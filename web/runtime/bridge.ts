@@ -391,7 +391,8 @@ interface StreamRead {
       const id = ++nextId;
       const noDeadline = name.startsWith("desktop:dialogs.") || name === "desktop:webView.print" ||
         name === 'desktop:menus.popup' || name === 'desktop:updater.download' ||
-        name === 'desktop:shortcuts.register' || name === 'desktop:shortcuts.registerMany';
+        name === 'desktop:shortcuts.register' || name === 'desktop:shortcuts.registerMany' ||
+        name === 'desktop:storage.clearAll';
       const cancel = (error: Error) => {
         if (pending.get(id) !== call) return;
         call.binary?.abort();

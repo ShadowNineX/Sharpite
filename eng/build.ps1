@@ -68,6 +68,7 @@ try {
         Invoke-DesktopCheck 'user-agent' { pwsh -NoProfile -File ./eng/test-user-agent.ps1 }
         if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
+            Invoke-DesktopCheck 'webview2-clear-all' { pwsh -NoProfile -File ./eng/test-windows-webview-clear-all.ps1 }
             Invoke-DesktopCheck 'webview2-downloads' { pwsh -NoProfile -File ./eng/test-windows-webview-downloads.ps1 }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }

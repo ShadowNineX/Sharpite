@@ -447,7 +447,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `Settings` | `settings.read(key)`, `write(key, value)`, `remove(key)`, `clear()` | `app.Settings` stores app-local JSON values. Grant only to trusted pages that need access to all settings. |
 | `Window` | `window.setBackdrop(kind)` | `w.Backdrop(WindowBackdrop.Mica)` requests transparency. `window.SetBackdropAsync` changes the background at runtime. On [Windows 11 build 22621 and later](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type), blur and Acrylic both request Desktop Acrylic. Mica requests the main window material. OS settings determine the visible effect. |
 | `WindowState` | `windowState.save()`, `windowState.restore()`, `windowState.reset()` | `window.SaveStateAsync()`, `RestoreStateAsync(parts?)`, `ResetStateAsync()`. See [Choose which window state to restore](#choose-which-window-state-to-restore). |
-| `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`. Acceptance starts asynchronous profile-wide clearing. Clearing cookies can sign out other windows in the same profile. |
+| `WebViewData` | `storage.getProfile()`, `storage.clear('cache' \| 'cookies' \| 'both')`, `storage.clearAll()` | `window.Profile`, `window.ClearWebViewDataAsync(WebViewData.Cache)`, `window.ClearAllWebViewDataAsync()`. The full profile operation currently uses Windows WebView2. |
 | `DevTools` | `devTools.open()` | `w.OpenDevTools()` on first load, or `window.OpenDevToolsAsync()`. Windows and Linux only. |
 | `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Use a stable installed application. See [Start when the user signs in](#start-when-the-user-signs-in). |
 
@@ -464,6 +464,12 @@ await app.MainWindow.ClearProgressAsync();
 ```
 
 Named profiles use an app ID and profile name. The unnamed profile keeps the engine default. On macOS named profiles require macOS 14 or later. Treat a shared profile as shared browser storage. Persistent placement is stored under the local application data directory in `Sharpite`, keyed by app ID and window name. An unavailable display falls back to centering. Wayland may ignore positioning requests.
+
+### Clear a browsing profile
+
+On Windows WebView2, await `window.ClearAllWebViewDataAsync()` in the host or `desktop.storage.clearAll()` in a trusted local page with `DesktopAccess.WebViewData`. The call completes after WebView2 reports that it cleared the profile. It affects cookies, caches and site storage such as localStorage and IndexedDB across windows that share the profile. Use a named profile for a workflow that needs independent clearing. Reload the page if it still displays information held in memory.
+
+Closing the window or stopping the app cancels the caller's wait. A timeout ends the wait if WebView2 does not report completion within two minutes. An accepted clearing request can still finish after its caller stops waiting. Use the existing `storage.clear('cache' | 'cookies' | 'both')` operation to request the selected kinds only.
 
 ### Register global shortcuts
 

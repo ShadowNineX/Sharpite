@@ -287,6 +287,21 @@ it.each(['desktop:shortcuts.register', 'desktop:shortcuts.registerMany'])(
     } finally { vi.useRealTimers(); }
   });
 
+it('waits for profile clearing beyond the ordinary bridge deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, postMessage, receive, reply, result } = createBridge();
+    receive(JSON.stringify({ ...reply, data: 'hello' }));
+    await result;
+    const clearing = client.invoke('desktop:storage.clearAll', []);
+    const call = JSON.parse(postMessage.mock.lastCall![0]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toEqual(call);
+    receive(JSON.stringify({ ...reply, name: call.name, id: call.id, data: null }));
+    await expect(clearing).resolves.toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
 it('counts active streams and unary calls against the same document limit', async () => {
   const { client, postMessage, receive, reply, result } = createBridge();
   const streams = Array.from({ length: 255 }, () => client.stream('read', []));

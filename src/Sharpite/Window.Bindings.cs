@@ -157,11 +157,18 @@ public sealed partial class Window
                     return RegisterShortcuts(args, token);
                 if (method.Name is "notifications.getPermission" or "notifications.requestPermission")
                     return ReadNotificationPermission(token);
+                if (method.Name == "storage.clearAll") return ClearAllStorage(token);
                 return ValueTask.FromResult(method.Group == "stores"
                     ? ExecuteStore(method.Name, args, count)
                     : Execute(method.Name, args, count, sender));
             }).ConfigureAwait(false);
             return await result.ConfigureAwait(false);
+        }
+
+        async ValueTask<JsonElement> ClearAllStorage(CancellationToken token)
+        {
+            await ClearAllWebViewDataAsync().WaitAsync(token).ConfigureAwait(false);
+            return JsonElement.Parse("null");
         }
 
         async ValueTask<JsonElement> RegisterShortcuts(JsonElement args, CancellationToken token)

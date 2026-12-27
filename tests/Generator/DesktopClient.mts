@@ -159,7 +159,7 @@ const examples = {
     reload: [['preferences', true], null],
     onChanged: ['stores.changed', { store: 'preferences', updated: { theme: 'light' }, removed: ['obsolete'] }],
   },
-  storage: { getProfile: [[], 'profile-A'], clear: [['cookies'], null] },
+  storage: { getProfile: [[], 'profile-A'], clear: [['cookies'], null], clearAll: noArgs },
   devTools: { open: noArgs },
   startup: { isEnabled: [[], false], setEnabled: [[false], true] },
   windowState: { save: noArgs, restore: [[], true], reset: noArgs },

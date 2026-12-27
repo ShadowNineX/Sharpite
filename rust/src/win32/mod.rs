@@ -280,6 +280,29 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const c_char) 
     }
 }
 
+// Optional ABI 19 extension. The callback reports WebView2 completion, not submission.
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_clear_all(
+    id: i32,
+    ticket: i64,
+    callback: Option<unsafe extern "C" fn(i64, i32)>,
+) -> i32 {
+    let Some(callback) = callback else { return 0 };
+    let Some(web) = window(id).and_then(|w| w.web()) else { return 0 };
+    web.cast::<ICoreWebView2_13>()
+        .and_then(|w| w.Profile())
+        .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+        .and_then(|p| {
+            p.ClearBrowsingDataAll(&wv::ClearBrowsingDataCompletedHandler::create(Box::new(
+                move |result| {
+                    callback(ticket, result.err().map_or(0, |error| error.code().0));
+                    Ok(())
+                },
+            )))
+        })
+        .is_ok() as i32
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_send(id: i32, m: *const c_char) {
     if let Some(web) = window(id).and_then(|w| w.web()) {
