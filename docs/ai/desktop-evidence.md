@@ -56,6 +56,8 @@ The [native GTK fixture](../../rust/src/linux/app_icon.rs) passed on Ubuntu x64 
 
 At `42e7a73`, the native Mac probe failed its AppKit pointer-identity check immediately after the icon setter returned success on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272). The revised probe opens a window and compares the image returned by AppKit before replacement, after replacement, after a failed load and after restoration. Hosted runs also collect native desktop probe failures so the separate WKWebView checks can execute.
 
+On [Apple Silicon at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369), replacement and failed-load retention passed and the restored image differed from the initial image. The updated adapter resets AppKit's default with a null image and keeps any explicit Sharpite startup image for restore. The native probe compares rendered pixels through both restore paths. The selected-display workflow in the same run entered fullscreen before a second request to leave returned an error during AppKit's transition. The updated adapter defers the latest fullscreen state request until that transition ends. Live confirmation of both fixes remains open.
+
 ## WebView2 downloads
 
 The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The profile is prepared in a separate process that waits for the setup browser to release it before the app starts. Run the fixture on Windows with `-WithLocalProfile`. The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52058689080/job/160966402542) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52058689080/job/160966402518) hosted jobs also passed the download step before failing in the separate keyboard zoom check. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
@@ -71,6 +73,8 @@ The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selecto
 ## Host-directed browser download destinations
 
 The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The same fixture passed at `42e7a73` on [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011347611). The WKWebView adapter type-checked with locked dependencies for both Apple architectures and its [combined fixture](../../eng/test-macos-webview-downloads.ps1) built. Live WKDownload delivery remains open.
+
+The [Apple Silicon job at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) passed opt-out, an ordinary peer download, host-selected destination and an independently declined download.
 
 ## System webview background changes
 
@@ -127,6 +131,8 @@ The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52069117285/job/1
 On [Intel macOS at `af02eb5`](https://github.com/ShadowNineX/Sharpite/actions/runs/52067303604/job/160993794106), the Foundation unit test failed before the app-level cookie probe. The adapter now accepts the lowercase same-site values returned by Foundation and verifies the parsed cookie's domain before writing. Both Apple architecture checks compiled. Rerun the Foundation unit test and WKWebView profile fixture on native Mac hosts. [Apple SameSite policy values](https://developer.apple.com/documentation/foundation/httpcookiestringpolicy).
 
 The Foundation parsing and URL filter tests passed natively on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272) at `42e7a73`. Both jobs stopped at the independent Mac icon probe before the WKWebView application-level cookie fixture.
+
+The WKWebView fixture at [`c4f182a` on Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273492/job/161022298369) enumerated native cookies, filtered them by URL, deleted an exact identity by path and verified sharing and isolation across profiles.
 
 ## Linux window attention
 
@@ -281,6 +287,14 @@ Use the [primary workflow](../../.github/workflows/desktop.yml) and [additional 
 On Windows 11 build 26300 the [private browser fixture](../../eng/test-private-webview.ps1) checked cookie, localStorage and IndexedDB isolation across concurrent private windows, a reopened window and a regular named profile. It passed on x64 and self-contained x86 under WOW64. The `-WithSharedWebView2Folder` run on each architecture confirmed that distinct InPrivate controller profiles remained isolated when WebView2 used one user data folder.
 
 On Ubuntu x64 with WebKitGTK 2.52.6, the [native regression](../../rust/src/linux/private_sessions.rs) passed on isolated X11 and Weston Wayland. It checked independent ephemeral contexts, named persistent profile reuse, scheme registration, cancel, creation failure and reuse of the cancelled ID. Both macOS implementations compiled for their native targets. Live WKWebView evidence remains open.
+
+The managed fixture also passed on Ubuntu x64 WebKitGTK 2.52.6 under isolated X11 and native Weston Wayland. Both self-contained executions exercised cookies, localStorage and IndexedDB across concurrent private windows and verified the retained regular profile after reopening.
+
+## Direct tray activation
+
+The [tray fixture](../../eng/test-windows-winui-tray.ps1) passed targeted pointer and keyboard notification callback delivery on Windows 11 x64 and self-contained x86 under WOW64. Context-menu commands, submenu activation and dismissal did not trigger a primary activation. Physical Explorer input needs a separate check.
+
+On Ubuntu x64, a private X11 XEmbed tray host and XTEST input exercised primary pointer activation, Enter, Space, independent context-menu invocation and Escape, menu replacement, opt-out, host loss and shutdown. An isolated Weston session continued to report the tray as unavailable. Both AppKit targets compiled the opt-in status-button action and the native test that invokes it through an actual status item. Physical AppKit input and native Wayland tray availability remain open.
 
 ## Distribution limits
 

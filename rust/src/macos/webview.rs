@@ -335,6 +335,7 @@ unsafe fn create_window(
         title_bar_theme: Cell::new(theme),
         decorated: Cell::new(borderless == 0),
         fullscreen_transition: Cell::new(false),
+        fullscreen_pending: Cell::new(None),
         fullscreen_request: Cell::new(None),
         fullscreen_original_origin: Cell::new(None),
         focusable: Cell::new(true),

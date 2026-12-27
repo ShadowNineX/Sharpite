@@ -3,6 +3,17 @@ namespace Sharpite;
 // Pending means GTK installed the menu but no shell is displaying it yet.
 internal enum TrayStatus { Unavailable, Active, Pending }
 
+/// <summary>Identifies the input that activated a desktop tray icon when the platform reports it.</summary>
+public enum TrayActivationSource
+{
+    /// <summary>The platform reported an activation without the originating input.</summary>
+    Unknown,
+    /// <summary>The user activated the icon with a pointer.</summary>
+    Pointer,
+    /// <summary>The user activated the icon with the keyboard.</summary>
+    Keyboard
+}
+
 /// <summary>Configures the tray icon, close behavior, and menu.</summary>
 public sealed class TrayOptions
 {
@@ -10,6 +21,7 @@ public sealed class TrayOptions
     internal string IconPath = "";
     internal bool CloseToTray = true;
     internal MenuBuilder Items = new MenuBuilder().Open().Quit();
+    internal Action<SharpiteApp, TrayActivationSource>? Activated;
     /// <summary>Sets the tray tooltip.</summary>
     /// <param name="text">Tooltip text.</param>
     /// <returns>This configuration.</returns>
@@ -22,6 +34,16 @@ public sealed class TrayOptions
     /// <param name="enabled">Whether to hide instead of destroy; defaults to <see langword="true"/>.</param>
     /// <returns>This configuration.</returns>
     public TrayOptions HideOnClose(bool enabled = true) { CloseToTray = enabled; return this; }
+    /// <summary>Runs a callback when the user activates the tray icon directly.</summary>
+    /// <param name="callback">The action to run on the UI thread, receiving the app and reported input source.</param>
+    /// <returns>This configuration.</returns>
+    public TrayOptions OnActivated(Action<SharpiteApp, TrayActivationSource> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        Activated = callback;
+        return this;
+    }
+
     /// <summary>Replace the entire menu. No default items are added to the result.</summary>
     /// <param name="configure">Builds the replacement menu; an empty menu removes both defaults.</param>
     /// <returns>This configuration.</returns>

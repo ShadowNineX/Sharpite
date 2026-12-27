@@ -61,6 +61,7 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
         {
             fullscreen_target::restore_origin(&w);
         }
+        fullscreen_target::resume_pending(&w);
     }
     emit(w.id, SP_WINDOW_CHANGED, null(), null());
 }

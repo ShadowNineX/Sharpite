@@ -5,6 +5,29 @@ namespace Sharpite;
 
 internal static partial class Native
 {
+    internal const int TrayActivatedEvent = 29;
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, EntryPoint = "sp_tray_activation")]
+    private static partial int SetNativeTrayActivation(int enabled);
+
+    internal static void EnableTrayActivation()
+    {
+        if (Windows) WindowsHost.EnableTrayActivation();
+        else
+        {
+            try
+            {
+                if (SetNativeTrayActivation(1) == 0)
+                    throw new InvalidOperationException("Could not configure native tray icon activation.");
+            }
+            catch (EntryPointNotFoundException ex)
+            {
+                throw new PlatformNotSupportedException("The native desktop adapter does not support tray icon activation.", ex);
+            }
+        }
+    }
+
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial int sp_winui_show(nint owner, nint anchor, nint menu, nint generation);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

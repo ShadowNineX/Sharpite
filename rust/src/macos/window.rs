@@ -1,5 +1,5 @@
 //! Window inspection and display geometry, in AppKit desktop points.
-use super::{app, emit, entry, is_quitting, services};
+use super::{app, emit, entry, fullscreen_target, is_quitting, services};
 use crate::abi::*;
 use block2::RcBlock;
 use objc2::{
@@ -229,15 +229,7 @@ pub unsafe extern "C" fn sp_control(
             }
         }
         SP_DECORATIONS_QUERY => return if w.decorated.get() { 1 } else { 2 },
-        SP_FULLSCREEN => {
-            if w.fullscreen_transition.get() {
-                return 0;
-            }
-            let style: usize = msg_send![win, styleMask];
-            if (style & FULLSCREEN != 0) != (a != 0) {
-                let _: () = msg_send![win, toggleFullScreen: ptr::null::<AnyObject>()];
-            }
-        }
+        SP_FULLSCREEN => fullscreen_target::request(&w, a != 0),
         SP_MIN_SIZE => {
             let _: () = msg_send![win, setContentMinSize: NSSize::new(a as f64, b as f64)];
         }

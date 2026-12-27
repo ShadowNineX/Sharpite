@@ -208,7 +208,10 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             foreach (var options in builder.Definitions.Values) Create(options);
             InstallAppActions();
             if (builder.Tray is { } tray)
+            {
+                if (tray.Activated is not null) Native.EnableTrayActivation();
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
+            }
             if (TryGetWindow("main", out var main)) main.RestoreDeferredPlacementVisibility();
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
             using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(ForceQuit);

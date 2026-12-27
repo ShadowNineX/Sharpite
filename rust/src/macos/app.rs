@@ -245,7 +245,7 @@ pub unsafe extern "C" fn sp_app_icon(_: *const c_char, image: *const c_void, len
     let icon: Obj = msg_send![class!(NSImage), alloc];
     let icon: Obj = msg_send![icon,initWithData:data];
     if !icon.is_null() {
-        let _: () = msg_send![application(),setApplicationIconImage:icon];
+        app_icon::set_startup(icon);
         let _: () = msg_send![icon, release];
     }
 }
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn sp_app_icon_file(path: *const c_char) -> i32 {
     }
     let valid: Bool = msg_send![icon, isValid];
     if valid.as_bool() {
-        let _: () = msg_send![application(),setApplicationIconImage:icon];
+        app_icon::set_startup(icon);
     }
     let _: () = msg_send![icon, release];
     valid.as_bool() as i32

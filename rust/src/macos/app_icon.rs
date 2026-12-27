@@ -3,8 +3,17 @@ use objc2::{class, msg_send, runtime::Bool};
 use objc2_foundation::NSString;
 
 thread_local! {
-    static BASE_ICON: Cell<*mut AnyObject> = const { Cell::new(null_mut()) };
-    static CAPTURED: Cell<bool> = const { Cell::new(false) };
+    static STARTUP_ICON: Cell<*mut AnyObject> = const { Cell::new(null_mut()) };
+    static REPLACED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) unsafe fn set_startup(icon: *mut AnyObject) {
+    let _: *mut AnyObject = msg_send![icon, retain];
+    let previous = STARTUP_ICON.replace(icon);
+    let _: () = msg_send![app::application(), setApplicationIconImage:icon];
+    if !previous.is_null() {
+        let _: () = msg_send![previous, release];
+    }
 }
 
 #[no_mangle]
@@ -39,31 +48,23 @@ pub unsafe extern "C" fn sp_runtime_app_icon_file(path: *const c_char) -> i32 {
         let _: () = msg_send![icon, release];
         return 0;
     }
-    let app = app::application();
-    if !CAPTURED.get() {
-        let initial: *mut AnyObject = msg_send![app, applicationIconImage];
-        if !initial.is_null() {
-            let _: *mut AnyObject = msg_send![initial, retain];
-        }
-        BASE_ICON.set(initial);
-        CAPTURED.set(true);
-    }
-    let _: () = msg_send![app, setApplicationIconImage:icon];
+    REPLACED.set(true);
+    let _: () = msg_send![app::application(), setApplicationIconImage:icon];
     let _: () = msg_send![icon, release];
     1
 }
 
 unsafe fn restore() {
-    if !CAPTURED.replace(false) {
-        return;
-    }
-    let initial = BASE_ICON.replace(null_mut());
-    let _: () = msg_send![app::application(), setApplicationIconImage:initial];
-    if !initial.is_null() {
-        let _: () = msg_send![initial, release];
+    if REPLACED.replace(false) {
+        // A nil override lets AppKit restore the bundle's own icon or its fallback.
+        let _: () = msg_send![app::application(), setApplicationIconImage:STARTUP_ICON.get()];
     }
 }
 
 pub(super) unsafe fn cleanup() {
     restore();
+    let startup = STARTUP_ICON.replace(null_mut());
+    if !startup.is_null() {
+        let _: () = msg_send![startup, release];
+    }
 }

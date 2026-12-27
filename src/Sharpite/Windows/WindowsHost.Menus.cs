@@ -10,11 +10,13 @@ internal static partial class WindowsHost
     private static WindowsTray? tray;
     private static readonly WindowsTrayMenu trayMenu = new();
     private static bool opening, tracking, startedWinUi;
+    private static bool trayActivation;
     private static HWND anchor;
 
     private static WindowsTray Tray => tray ??= new(dispatcher, WindowsIcons.Small);
 
     internal static NotificationResult Notify(string title, string body) => Tray.Notify(title, body);
+    internal static void EnableTrayActivation() => trayActivation = true;
 
     internal static bool TryGetTrayBounds(out RECT bounds)
     {
@@ -48,6 +50,7 @@ internal static partial class WindowsHost
 
     private static void CloseTray()
     {
+        trayActivation = false;
         ReplaceTrayMenu(null);
         if (startedWinUi)
         {
@@ -150,6 +153,8 @@ internal static partial class WindowsHost
                 {
                     uint callback = currentTray.CallbackEvent((nint)lp);
                     if (currentTray.OpensMenu(callback)) ShowTray();
+                    else if (trayActivation && currentTray.ActivationInput(callback) is { } input)
+                        Emit(0, Native.TrayActivatedEvent, input);
                     else if (callback is PInvoke.NIN_BALLOONHIDE or PInvoke.NIN_BALLOONTIMEOUT or PInvoke.NIN_BALLOONUSERCLICK)
                         currentTray.Expire();
                 }

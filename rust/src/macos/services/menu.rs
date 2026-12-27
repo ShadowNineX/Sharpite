@@ -1,9 +1,11 @@
 use crate::abi::*;
 use objc2::{
     class, msg_send,
+    rc::Retained,
     runtime::{AnyClass, AnyObject, Bool},
     sel,
 };
+use objc2_app_kit::{NSEventMask, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{NSPoint, NSSize, NSString};
 use std::{
     cell::RefCell,
@@ -40,9 +42,18 @@ extern "C" {
 static WINDOW_KEY: u8 = 1;
 static KIND_KEY: u8 = 2;
 static TARGET_KEY: u8 = 3;
+
+#[derive(Default)]
+struct TrayActivation {
+    enabled: bool,
+    menu: Option<Retained<AnyObject>>,
+    tracking: Option<Retained<AnyObject>>,
+}
+
 thread_local! {
     static MENUS: RefCell<HashMap<i32, *mut AnyObject>> = RefCell::new(HashMap::new());
     static TRAY: RefCell<*mut AnyObject> = const { RefCell::new(ptr::null_mut()) };
+    static TRAY_ACTIVATION: RefCell<TrayActivation> = RefCell::new(TrayActivation::default());
 }
 unsafe extern "C" fn clicked(target: *mut AnyObject, _: objc2::runtime::Sel, item: *mut AnyObject) {
     let id: *mut AnyObject = objc_getAssociatedObject(target, (&WINDOW_KEY as *const u8).cast());
@@ -63,6 +74,12 @@ unsafe fn target_class() -> *const AnyClass {
             cls,
             sel!(click:),
             clicked as *const c_void,
+            c"v@:@".as_ptr()
+        ));
+        assert!(class_addMethod(
+            cls,
+            sel!(activateTray:),
+            tray_activated as *const c_void,
             c"v@:@".as_ptr()
         ));
         objc_registerClassPair(cls);
@@ -224,17 +241,112 @@ pub(super) unsafe fn window_closed(id: i32) {
     }
 }
 #[no_mangle]
+pub unsafe extern "C" fn sp_tray_activation(enabled: i32) -> i32 {
+    if objc2::MainThreadMarker::new().is_none()
+        || !super::super::is_initialized()
+        || super::super::is_quitting()
+    {
+        return 0;
+    }
+    let enabled = enabled != 0;
+    TRAY_ACTIVATION.with_borrow_mut(|activation| {
+        if activation.enabled != enabled && TRAY.with_borrow(|item| !item.is_null()) {
+            return 0;
+        }
+        activation.enabled = enabled;
+        1
+    })
+}
+
+unsafe fn configure_tray_button(item: *mut AnyObject, button: *mut AnyObject) {
+    let target: *mut AnyObject = msg_send![target_class(), new];
+    objc_setAssociatedObject(item, (&TARGET_KEY as *const u8).cast(), target, 1);
+    let _: () = msg_send![target, release];
+    let _: () = msg_send![button, setTarget: target];
+    let _: () = msg_send![button, setAction: Some(sel!(activateTray:))];
+    let mask = NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp;
+    let _: isize = msg_send![button, sendActionOn: mask];
+}
+
+unsafe extern "C" fn tray_activated(
+    _: *mut AnyObject,
+    _: objc2::runtime::Sel,
+    button: *mut AnyObject,
+) {
+    let item = TRAY.with_borrow(|item| Retained::retain(*item));
+    let Some(item) = item else { return };
+    let current_button: *mut AnyObject = msg_send![&*item, button];
+    if button.is_null() || button != current_button || super::super::is_quitting() {
+        return;
+    }
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let event: *mut AnyObject = msg_send![app, currentEvent];
+    if event.is_null() {
+        super::super::emit(0, SP_TRAY_ACTIVATED, c"unknown".as_ptr(), ptr::null());
+        return;
+    }
+    let kind: NSEventType = msg_send![event, type];
+    let modifiers: NSEventModifierFlags = msg_send![event, modifierFlags];
+    let window: *mut AnyObject = msg_send![button, window];
+    let event_window: *mut AnyObject = msg_send![event, window];
+    let targets_button = !window.is_null() && event_window == window;
+    let left = matches!(kind, NSEventType::LeftMouseDown | NSEventType::LeftMouseUp);
+    let right = matches!(kind, NSEventType::RightMouseDown | NSEventType::RightMouseUp);
+    if targets_button && (right || (left && modifiers.contains(NSEventModifierFlags::Control))) {
+        show_tray_menu(&item);
+        return;
+    }
+    let source = if left && targets_button {
+        c"pointer"
+    } else if targets_button && matches!(kind, NSEventType::KeyDown | NSEventType::KeyUp) {
+        c"keyboard"
+    } else {
+        // AppKit can invoke the action without a corresponding input event.
+        c"unknown"
+    };
+    super::super::emit(0, SP_TRAY_ACTIVATED, source.as_ptr(), ptr::null());
+}
+
+unsafe fn show_tray_menu(item: &AnyObject) {
+    let menu = TRAY_ACTIVATION.with_borrow_mut(|activation| {
+        if activation.tracking.is_some() {
+            return None;
+        }
+        let menu = activation.menu.clone()?;
+        activation.tracking = Some(menu.clone());
+        Some(menu)
+    });
+    let Some(menu) = menu else { return };
+    // Let AppKit anchor and track the menu for the status item. Tracking can
+    // dispatch an action that replaces the menu or quits the app.
+    let _: () = msg_send![item, popUpStatusItemMenu: &*menu];
+    TRAY_ACTIVATION.with_borrow_mut(|activation| activation.tracking = None);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sp_tray(
     tooltip: *const c_char,
     icon: *const c_char,
     menu: *const c_char,
 ) -> i32 {
+    if super::super::is_quitting() {
+        return 0;
+    }
+    let activation = TRAY_ACTIVATION.with_borrow(|activation| activation.enabled);
     let mut item = TRAY.with(|slot| *slot.borrow());
     if item.is_null() {
         let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
         item = msg_send![bar, statusItemWithLength: -1.0f64];
         if item.is_null() {
             return 0;
+        }
+        if activation {
+            let button: *mut AnyObject = msg_send![item, button];
+            if button.is_null() {
+                let _: () = msg_send![bar, removeStatusItem: item];
+                return 0;
+            }
+            configure_tray_button(item, button);
         }
         let owned: *mut AnyObject = msg_send![item, retain];
         TRAY.with(|slot| *slot.borrow_mut() = owned);
@@ -270,14 +382,36 @@ pub unsafe extern "C" fn sp_tray(
         let _: () = msg_send![image, release];
     }
     let menu = build_menu(0, menu, SP_MENU);
-    let _: () = msg_send![item, setMenu: menu];
-    let _: () = msg_send![menu, release];
+    if activation {
+        let (old, tracking) = TRAY_ACTIVATION.with_borrow_mut(|activation| {
+            let old = std::mem::replace(&mut activation.menu, Retained::from_raw(menu));
+            (old, activation.tracking.clone())
+        });
+        drop(old);
+        // Item tags belong to this version of the managed menu. Dismiss an
+        // older popup before a selection could address the replacement.
+        if let Some(tracking) = tracking {
+            let _: () = msg_send![&*tracking, cancelTracking];
+        }
+    } else {
+        let _: () = msg_send![item, setMenu: menu];
+        let _: () = msg_send![menu, release];
+    }
     let _: () = msg_send![item, release];
     1
 }
 pub(super) unsafe fn remove_tray() {
     let item = TRAY.with(|slot| slot.replace(ptr::null_mut()));
+    let activation = TRAY_ACTIVATION.with_borrow_mut(std::mem::take);
     if !item.is_null() {
+        if activation.enabled {
+            let button: *mut AnyObject = msg_send![item, button];
+            let _: () = msg_send![button, setTarget: ptr::null_mut::<AnyObject>()];
+            let _: () = msg_send![button, setAction: None::<objc2::runtime::Sel>];
+            if let Some(menu) = &activation.tracking {
+                let _: () = msg_send![&**menu, cancelTracking];
+            }
+        }
         let bar: *mut AnyObject = msg_send![class!(NSStatusBar), systemStatusBar];
         let _: () = msg_send![bar, removeStatusItem: item];
         let _: () = msg_send![item, release];
@@ -326,4 +460,112 @@ pub(super) unsafe fn tray_button() -> *mut AnyObject {
         }
         msg_send![item, button]
     })
+}
+
+#[cfg(feature = "native-probes")]
+pub(in crate::macos) unsafe fn tray_activation_probe() {
+    use super::super::EVENTS;
+    use std::sync::atomic::Ordering;
+
+    thread_local! {
+        static OBSERVED: RefCell<Vec<(i32, i32, CString, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "C" fn capture(
+        id: i32,
+        kind: i32,
+        value: *const c_char,
+        source: *const c_char,
+    ) -> i32 {
+        if matches!(kind, SP_TRAY_ACTIVATED | SP_MENU) && !value.is_null() {
+            OBSERVED.with_borrow_mut(|events| {
+                events.push((id, kind, CStr::from_ptr(value).to_owned(), source.is_null()));
+            });
+        }
+        0
+    }
+
+    struct RestoreEvents(*mut ());
+    impl Drop for RestoreEvents {
+        fn drop(&mut self) {
+            EVENTS.store(self.0, Ordering::Release);
+        }
+    }
+
+    let _events = RestoreEvents(EVENTS.swap(capture as *mut (), Ordering::AcqRel));
+    let tray = || TRAY.with_borrow(|item| Retained::retain(*item)).expect("native status item");
+    let label = c"Sharpite tray activation probe";
+    assert_eq!(sp_tray(label.as_ptr(), ptr::null(), c"Default".as_ptr()), 1);
+    {
+        let item = tray();
+        let menu: *mut AnyObject = msg_send![&*item, menu];
+        assert!(!menu.is_null(), "default AppKit menu is missing");
+        assert_eq!(sp_tray_activation(1), 0);
+    }
+    remove_tray();
+
+    assert_eq!(sp_tray_activation(1), 1);
+    assert_eq!(sp_tray(label.as_ptr(), ptr::null(), c"Original".as_ptr()), 1);
+    let item = tray();
+    let menu: *mut AnyObject = msg_send![&*item, menu];
+    assert!(menu.is_null(), "opt-in assigned a default AppKit menu");
+    let button: *mut AnyObject = msg_send![&*item, button];
+    let button = Retained::retain(button).expect("native status button");
+    let action: Option<objc2::runtime::Sel> = msg_send![&*button, action];
+    let target: *mut AnyObject = msg_send![&*button, target];
+    assert_eq!(action, Some(sel!(activateTray:)));
+    assert!(!target.is_null());
+
+    // Seed AppKit's current event with an app-local event so the native
+    // target/action call has the same source information as an assistive
+    // invocation without a corresponding input event.
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let fixture_event: *mut AnyObject = msg_send![class!(NSEvent),
+        otherEventWithType: NSEventType::ApplicationDefined,
+        location: NSPoint::new(0.0, 0.0), modifierFlags: NSEventModifierFlags::empty(),
+        timestamp: 0.0f64, windowNumber: 0isize, context: ptr::null_mut::<AnyObject>(),
+        subtype: 0i16, data1: 44isize, data2: 0isize
+    ];
+    assert!(!fixture_event.is_null());
+    let _: () = msg_send![app, postEvent: fixture_event, atStart: Bool::YES];
+    let deadline: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 1.0f64];
+    let dequeued: *mut AnyObject = msg_send![app,
+        nextEventMatchingMask: NSEventMask::ApplicationDefined, untilDate: deadline,
+        inMode: objc2_foundation::NSDefaultRunLoopMode, dequeue: Bool::YES
+    ];
+    assert!(!dequeued.is_null(), "AppKit did not dequeue the fixture event");
+    let data: isize = msg_send![dequeued, data1];
+    assert_eq!(data, 44);
+    let delivered: Bool = msg_send![&*button, sendAction: action, to: target];
+    assert!(delivered.as_bool());
+
+    assert_eq!(
+        sp_tray(label.as_ptr(), ptr::null(), c"Replacement\nSecond item".as_ptr()),
+        1
+    );
+    assert_eq!(&*tray() as *const AnyObject, &*item as *const AnyObject);
+    let current_action: Option<objc2::runtime::Sel> = msg_send![&*button, action];
+    assert_eq!(current_action, action);
+    let replacement = TRAY_ACTIVATION.with_borrow(|activation| {
+        activation.menu.clone().expect("replacement tray menu")
+    });
+    let count: isize = msg_send![&*replacement, numberOfItems];
+    assert_eq!(count, 2);
+    let _: () = msg_send![&*replacement, performActionForItemAtIndex: 1isize];
+    assert_eq!(
+        OBSERVED.with_borrow_mut(std::mem::take),
+        [
+            (0, SP_TRAY_ACTIVATED, c"unknown".to_owned(), true),
+            (0, SP_MENU, c"1".to_owned(), true)
+        ]
+    );
+
+    remove_tray();
+    let action: Option<objc2::runtime::Sel> = msg_send![&*button, action];
+    let target: *mut AnyObject = msg_send![&*button, target];
+    assert!(action.is_none());
+    assert!(target.is_null());
+    assert!(TRAY.with_borrow(|item| item.is_null()));
+    assert!(!TRAY_ACTIVATION.with_borrow(|activation| activation.enabled));
+    println!("PASS: macOS default tray menu, native opt-in action, updated menu selection and tray cleanup");
 }

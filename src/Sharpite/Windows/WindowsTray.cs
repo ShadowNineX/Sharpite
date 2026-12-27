@@ -10,6 +10,7 @@ namespace Sharpite;
 internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDisposable // sonda-ignore: cs/unsafe-code -- Win32 icon and timer APIs use native pointers.
 {
     private const uint CallbackMessage = 0x8002;
+    private const uint KeyboardSelect = 0x0401; // NIN_KEYSELECT in shellapi.h.
     private const nuint TimerId = 42;
     private const NOTIFY_ICON_DATA_FLAGS BaseFlags = NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE | NOTIFY_ICON_DATA_FLAGS.NIF_ICON |
         NOTIFY_ICON_DATA_FLAGS.NIF_TIP | NOTIFY_ICON_DATA_FLAGS.NIF_SHOWTIP;
@@ -73,6 +74,13 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
 
     internal bool OpensMenu(uint callback) => !temporary &&
         callback == (versionFour ? PInvoke.WM_CONTEXTMENU : PInvoke.WM_RBUTTONUP);
+
+    internal string? ActivationInput(uint callback) => !registered || temporary ? null : callback switch
+    {
+        PInvoke.WM_LBUTTONUP => "pointer",
+        KeyboardSelect when versionFour => "keyboard",
+        _ => null
+    };
 
     private void SetCallbackVersion()
     {

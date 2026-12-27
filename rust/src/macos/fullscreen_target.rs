@@ -56,6 +56,35 @@ pub(super) unsafe fn restore_origin(w: &WindowEntry) {
     let _: () = msg_send![w.window, setFrameOrigin: origin];
 }
 
+pub(super) unsafe fn request(w: &WindowEntry, enabled: bool) {
+    if w.fullscreen_transition.get() {
+        w.fullscreen_pending.set(Some(enabled));
+        return;
+    }
+    w.fullscreen_pending.set(None);
+    let style: usize = msg_send![w.window, styleMask];
+    if (style & FULLSCREEN != 0) != enabled {
+        let _: () = msg_send![w.window, toggleFullScreen: ptr::null::<AnyObject>()];
+    }
+}
+
+pub(super) fn resume_pending(w: &WindowEntry) {
+    if w.fullscreen_pending.get().is_none() {
+        return;
+    }
+    let id = w.id;
+    let window = w.window as usize;
+    // Let AppKit return from its transition delegate before reversing direction.
+    DispatchQueue::main().exec_async(move || unsafe {
+        let Some(w) = entry(id) else { return };
+        if !is_quitting() && w.window as usize == window && !w.fullscreen_transition.get() {
+            if let Some(enabled) = w.fullscreen_pending.take() {
+                request(&w, enabled);
+            }
+        }
+    });
+}
+
 // Runs on the main queue. A will-enter delegate callback clears the token, so a
 // transition that AppKit has actually started is never cancelled by this timer.
 pub(super) unsafe fn expire_request(id: i32, token: u64) {
@@ -72,6 +101,7 @@ pub(super) unsafe fn expire_request(id: i32, token: u64) {
     if style & FULLSCREEN == 0 {
         restore_origin(&w);
     }
+    resume_pending(&w);
     super::emit(id, crate::abi::SP_WINDOW_CHANGED, ptr::null(), ptr::null());
 }
 
@@ -158,6 +188,7 @@ pub unsafe extern "C" fn sp_window_fullscreen_on_monitor(id: i32, x: i32, y: i32
             return 0;
         }
     }
+    w.fullscreen_pending.set(None);
     let _: () = msg_send![w.window, toggleFullScreen: ptr::null::<AnyObject>()];
     1
 }

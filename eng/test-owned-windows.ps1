@@ -40,11 +40,14 @@ void Check()
 app.WindowReady += window =>
 {
     if (!ready.Add(window.Name)) return;
+    Console.WriteLine("Owned windows ready: " + window.Name);
     if (ready.Count == 2)
     {
         if (app.GetWindow("panel").Owner != app.MainWindow) { smoke.Fail("Missing initial owner."); return; }
+        smoke.PageLoaded("the nested editor webview after main and panel");
         app.OpenWindow("editor", w => w.Size(250, 190).OwnedBy("panel"));
     }
+    else if (ready.Count == 1) smoke.PageLoaded("the other startup webview after " + window.Name);
     else if (ready.Count == 3)
     {
         smoke.Begin("owner close and cancellation");

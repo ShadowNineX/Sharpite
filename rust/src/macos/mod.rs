@@ -43,6 +43,7 @@ struct WindowEntry {
     title_bar_theme: Cell<i32>,
     decorated: Cell<bool>,
     fullscreen_transition: Cell<bool>,
+    fullscreen_pending: Cell<Option<bool>>,
     fullscreen_request: Cell<Option<u64>>,
     fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,
     focusable: Cell<bool>,

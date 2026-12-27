@@ -38,11 +38,19 @@ if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedR
 Console.WriteLine($"Windows {Environment.OSVersion.Version}; {RuntimeInformation.ProcessArchitecture}.");
 
 int actions = 0, toggles = 0, nestedActions = 0;
+int pointerActivations = 0, keyboardActivations = 0, otherActivations = 0;
 var labels = new TrayFixture(suffix[..8]);
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity($"org.sharpite.probe.winui-tray.{suffix}", "WinUI tray probe")
     .MainWindow(window => window.Title("WinUI tray probe " + suffix))
-    .UseTray(tray => tray.Tooltip("WinUI tray probe " + suffix).Menu(menu => menu
+    .UseTray(tray => tray.Tooltip("WinUI tray probe " + suffix)
+        .OnActivated((_, input) =>
+        {
+            if (input == TrayActivationSource.Pointer) Interlocked.Increment(ref pointerActivations);
+            else if (input == TrayActivationSource.Keyboard) Interlocked.Increment(ref keyboardActivations);
+            else Interlocked.Increment(ref otherActivations);
+        })
+        .Menu(menu => menu
         .Item(labels.Command, () => Interlocked.Increment(ref actions))
         .Disabled(labels.Disabled)
         .Checkbox(labels.Checked, true, value => Interlocked.Add(ref toggles, value ? 10 : 1))
@@ -55,8 +63,8 @@ using var smoke = new SmokeTest(TimeProvider.System, 45, error =>
     if (error is null)
     {
         Console.WriteLine(args.Contains("--expect-classic")
-            ? "PASS: classic Windows tray popup opened and dismissed"
-            : "PASS: WinUI 3 tray opened repeatedly with accessible commands, checkbox, disabled state, submenu and dismissal");
+            ? "PASS: classic Windows tray popup opened and dismissed after direct pointer and keyboard activation"
+            : "PASS: WinUI 3 tray opened repeatedly and verified direct activation, commands, checkbox, submenu and dismissal");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -71,7 +79,8 @@ app.WindowReady += window =>
         try
         {
             labels.Verify(smoke, args.Contains("--expect-classic"), () => Volatile.Read(ref actions),
-                () => Volatile.Read(ref toggles), () => Volatile.Read(ref nestedActions));
+                () => Volatile.Read(ref toggles), () => Volatile.Read(ref nestedActions),
+                () => (Volatile.Read(ref pointerActivations), Volatile.Read(ref keyboardActivations), Volatile.Read(ref otherActivations)));
             smoke.Pass();
         }
         catch (Exception error) { smoke.Fail(error.ToString()); }
@@ -88,14 +97,20 @@ internal sealed class TrayFixture(string suffix)
     internal string Nested => "Run nested command " + suffix;
     private const uint TrayCallback = 0x8002, CancelMode = 0x001f;
     private const uint ContextMenu = 0x007b, KeyDown = 0x0100, KeyUp = 0x0101;
+    private const uint LeftButtonUp = 0x0202, KeyboardSelect = 0x0401;
     private const uint Escape = 0x1b;
 
-    internal void Verify(SmokeTest smoke, bool classic, Func<int> actions, Func<int> toggles, Func<int> nestedActions)
+    internal void Verify(SmokeTest smoke, bool classic, Func<int> actions, Func<int> toggles, Func<int> nestedActions,
+        Func<(int Pointer, int Keyboard, int Other)> activations)
     {
         nint dispatcher = Windows().Single(window =>
             ClassName(window) == "SharpiteWindow" && IsWindowVisible(window) == 0);
         try
         {
+            smoke.WaitingFor("direct tray activation");
+            Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | LeftButtonUp));
+            Send(dispatcher, TrayCallback, 0, (nint)((1 << 16) | KeyboardSelect));
+            WaitFor(() => activations() == (1, 1, 0), "pointer and keyboard activation callbacks");
             smoke.WaitingFor(classic ? "classic tray menu" : "native WinUI menu");
             Open(dispatcher);
             if (classic)
@@ -103,6 +118,8 @@ internal sealed class TrayFixture(string suffix)
                 WaitFor(() => VisibleWindows().Any(window => ClassName(window) == "#32768"), "classic tray menu");
                 Send(dispatcher, CancelMode, 0, 0);
                 WaitFor(() => VisibleWindows().All(window => ClassName(window) != "#32768"), "classic dismissal");
+                if (activations() != (1, 1, 0))
+                    throw new InvalidOperationException("The classic context menu raised a primary activation.");
                 return;
             }
 
@@ -151,6 +168,8 @@ internal sealed class TrayFixture(string suffix)
             WaitForDismissal("Escape dismissal");
             if (actions() != 1 || toggles() != 1 || nestedActions() != 1)
                 throw new InvalidOperationException("Menu dismissal generated an extra callback.");
+            if (activations() != (1, 1, 0))
+                throw new InvalidOperationException("The WinUI context menu raised a primary activation.");
         }
         finally
         {

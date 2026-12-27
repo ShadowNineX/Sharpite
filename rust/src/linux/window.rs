@@ -52,6 +52,7 @@ unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
         g_object_unref(TRAY.cast());
         TRAY = null_mut();
     }
+    TRAY_ACTIVATION = false;
     app_icon::cleanup();
     if !APP_ICON.is_null() {
         g_object_unref(APP_ICON.cast());
@@ -2277,6 +2278,37 @@ unsafe extern "C" fn tray_changed(icon: *mut GtkStatusIcon, _: *mut GParamSpec, 
         );
     }
 }
+
+static mut TRAY_ACTIVATION: bool = false;
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_tray_activation(enabled: i32) -> i32 {
+    if matches!(EVENTS, None) || QUITTING != 0 {
+        return 0;
+    }
+    TRAY_ACTIVATION = enabled != 0;
+    1
+}
+
+unsafe extern "C" fn tray_activated(icon: *mut GtkStatusIcon, _: gpointer) {
+    if !TRAY_ACTIVATION || QUITTING != 0 || icon != TRAY || gtk_status_icon_is_embedded(icon) == 0 {
+        return;
+    }
+    let event = gtk_get_current_event();
+    let source = if event.is_null() {
+        c"unknown"
+    } else {
+        let kind = gdk_event_get_event_type(event);
+        gdk_event_free(event);
+        match kind {
+            GDK_BUTTON_PRESS | GDK_BUTTON_RELEASE => c"pointer",
+            GDK_KEY_PRESS | GDK_KEY_RELEASE => c"keyboard",
+            _ => c"unknown",
+        }
+    };
+    emit(0, SP_TRAY_ACTIVATED, source.as_ptr(), c"".as_ptr());
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_tray(
     tooltip: *const std::ffi::c_char,
@@ -2299,6 +2331,7 @@ pub unsafe extern "C" fn sp_tray(
             null_mut::<c_void>(),
             0
         );
+        connect!(TRAY, b"activate\0", tray_activated, null_mut::<c_void>(), 0);
     }
     if !icon_path.is_null() && *icon_path != 0 {
         gtk_status_icon_set_from_file(TRAY, icon_path);

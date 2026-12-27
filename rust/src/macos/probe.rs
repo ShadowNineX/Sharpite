@@ -19,23 +19,59 @@ use std::{
 };
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
 
+unsafe fn app_icon_pixels() -> Vec<u8> {
+    use objc2_app_kit::NSImage;
+    use objc2_core_graphics::{
+        kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo,
+        CGImageByteOrderInfo,
+    };
+
+    const SIZE: usize = 64;
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let icon: *mut NSImage = msg_send![app, applicationIconImage];
+    let icon = icon
+        .as_ref()
+        .expect("AppKit did not return an application icon");
+    let bounds = NSRect::new(NSPoint::new(0., 0.), NSSize::new(SIZE as f64, SIZE as f64));
+    let mut proposed = bounds;
+    let image = icon
+        .CGImageForProposedRect_context_hints(&mut proposed, None, None)
+        .expect("AppKit did not render the application icon");
+    let color_space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).expect("create sRGB space");
+    let mut pixels = vec![0_u8; SIZE * SIZE * 4];
+    let context = CGBitmapContextCreate(
+        pixels.as_mut_ptr().cast(),
+        SIZE,
+        SIZE,
+        8,
+        SIZE * 4,
+        Some(&color_space),
+        CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
+    )
+    .expect("create application icon pixel buffer");
+    CGContext::draw_image(Some(&context), bounds, Some(&image));
+    CGContext::flush(Some(&context));
+    drop(context);
+    assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
+    pixels
+}
+
 unsafe fn app_icon_probe() {
     use std::{ffi::CString, io::Write};
-    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-    let image_data = || {
-        let icon: *mut AnyObject = msg_send![app, applicationIconImage];
-        let data: *mut AnyObject = msg_send![icon, TIFFRepresentation];
-        objc2::rc::Retained::retain(data).expect("AppKit did not return icon image data")
-    };
-    let same_data = |left: &AnyObject, right: &AnyObject| {
-        let same: Bool = msg_send![left, isEqualToData: right];
-        same.as_bool()
-    };
-    let initial = image_data();
-    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    // Opaque 2x2 RGBA PNG with a saturated color distinct from either startup icon.
+    const TEST_ICON: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72,
+        0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x1d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x01, 0x01, 0x12,
+        0x00, 0xed, 0xff, 0x00, 0xee, 0x00, 0xae, 0xff, 0xee, 0x00, 0xae, 0xff, 0x00, 0xee, 0x00,
+        0xae, 0xff, 0xee, 0x00, 0xae, 0xff, 0x5c, 0x1c, 0x0a, 0x6d, 0x3b, 0x47, 0x7a, 0xc3, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let initial = app_icon_pixels();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .unwrap()
-        .join("artifacts");
+        .unwrap();
+    let artifacts = root.join("artifacts");
     std::fs::create_dir_all(&artifacts).expect("create icon fixture directory");
     let path = artifacts.join(format!("macos-app-icon-probe-{}.png", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
@@ -43,7 +79,7 @@ unsafe fn app_icon_probe() {
         .create_new(true)
         .open(&path)
         .expect("create private icon fixture");
-    file.write_all(include_bytes!("../../../src/Sharpite.Build/sharpite.png"))
+    file.write_all(TEST_ICON)
         .expect("write private icon fixture");
     drop(file);
     let path_bytes = CString::new(path.to_str().expect("UTF-8 fixture path")).unwrap();
@@ -51,24 +87,47 @@ unsafe fn app_icon_probe() {
     let missing = CString::new(missing_path.to_str().expect("UTF-8 fixture path")).unwrap();
     assert_eq!(app_icon::sp_runtime_app_icon_file(path_bytes.as_ptr()), 1);
     pump(0.1);
-    let replacement = image_data();
+    let replacement = app_icon_pixels();
     assert!(
-        !same_data(&replacement, &initial),
+        replacement != initial,
         "application icon image did not change"
     );
-    assert_eq!(
-        app_icon::sp_runtime_app_icon_file(missing.as_ptr()),
-        0
+    assert_eq!(app_icon::sp_runtime_app_icon_file(missing.as_ptr()), 0);
+    assert!(
+        app_icon_pixels() == replacement,
+        "failed load changed the current icon"
     );
-    assert!(same_data(&image_data(), &replacement), "failed load changed the current icon");
     assert_eq!(app_icon::sp_runtime_app_icon_file(ptr::null()), 1);
     pump(0.1);
     assert!(
-        same_data(&image_data(), &initial),
-        "startup application icon was not restored"
+        app_icon_pixels() == initial,
+        "AppKit default application icon was not restored"
+    );
+
+    let startup_path = root.join("src/Sharpite.Build/sharpite.png");
+    let startup_file =
+        CString::new(startup_path.to_str().expect("UTF-8 startup icon path")).unwrap();
+    assert_eq!(super::app::sp_app_icon_file(startup_file.as_ptr()), 1);
+    pump(0.1);
+    let startup = app_icon_pixels();
+    assert!(
+        startup != initial && startup != replacement,
+        "explicit startup icon was not installed"
+    );
+    assert_eq!(app_icon::sp_runtime_app_icon_file(path_bytes.as_ptr()), 1);
+    pump(0.1);
+    assert!(
+        app_icon_pixels() == replacement,
+        "explicit startup icon was not replaced"
+    );
+    assert_eq!(app_icon::sp_runtime_app_icon_file(ptr::null()), 1);
+    pump(0.1);
+    assert!(
+        app_icon_pixels() == startup,
+        "explicit startup application icon was not restored"
     );
     std::fs::remove_file(path).expect("remove private icon fixture");
-    println!("PASS: macOS application icon replacement, failure retention and exact restore");
+    println!("PASS: macOS application icon replacement, failure retention and pixel restore of default and explicit startup icons");
 }
 
 unsafe fn first_mouse_event(window: *mut AnyObject) -> *mut AnyObject {
@@ -310,6 +369,7 @@ pub(super) unsafe fn run() {
     assert!(main.as_bool());
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+    super::services::tray_activation_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;
@@ -552,7 +612,14 @@ pub(super) unsafe fn run() {
     assert_eq!(fullscreen_target::sp_window_fullscreen_on_monitor(-1, 0, 0), 0);
     owner.fullscreen_transition.set(true);
     assert_eq!(fullscreen_target::sp_window_fullscreen_on_monitor(1, 0, 0), 0);
-    owner.fullscreen_transition.set(false);
+    assert_eq!(window::sp_control(1, SP_FULLSCREEN, 1, 0, c"".as_ptr()), 1);
+    assert_eq!(owner.fullscreen_pending.get(), Some(true));
+    assert_eq!(window::sp_control(1, SP_FULLSCREEN, 0, 0, c"".as_ptr()), 1);
+    assert_eq!(owner.fullscreen_pending.get(), Some(false));
+    let _: () = msg_send![owner.delegate, windowDidFailToEnterFullScreen: win];
+    pump(0.1);
+    assert!(owner.fullscreen_pending.get().is_none());
+    assert!(!owner.fullscreen_transition.get());
     let before: NSRect = msg_send![win, frame];
     owner.fullscreen_original_origin.set(Some(before.origin));
     let moved = NSPoint::new(before.origin.x + 10.0, before.origin.y + 10.0);

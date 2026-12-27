@@ -43,6 +43,20 @@ public sealed partial class SharpiteApp
             if (CurrentMenu(id) is { } menu) Post(() => InvokeMenu(id, menu, index));
             return 0;
         }
+        if (kind == Native.TrayActivatedEvent && id == 0)
+        {
+            if (trayActive && builder.Tray?.Activated is { } callback)
+            {
+                var input = value switch
+                {
+                    "pointer" => TrayActivationSource.Pointer,
+                    "keyboard" => TrayActivationSource.Keyboard,
+                    _ => TrayActivationSource.Unknown
+                };
+                Post(() => { if (trayActive && builder.Tray?.Activated == callback) callback(this, input); });
+            }
+            return 0;
+        }
         if (kind == 21) return ReceiveOpenUrl(value) ? 1 : 0;
         if (kind == 22 && id == 0) { Post(() => InvokeAppAction(value)); return 0; }
         if (kind == 16 && value is "dark" or "light")

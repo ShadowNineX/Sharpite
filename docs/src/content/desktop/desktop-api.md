@@ -804,6 +804,8 @@ For framework-dependent deployments, provide the matching x64, x86 or ARM64 runt
 
 Assign an ID to a menu item when it needs later updates. `UpdateMenuItemAsync` and `UpdateTrayMenuItemAsync` change the label, enabled state or checkbox state while retaining the callback. `SetMenuAsync` and `SetTrayMenuAsync` replace the whole menu.
 
+Use `OnActivated` to run a managed callback when the user activates the icon itself. For example, restore the main window with `builder.UseTray(tray => tray.OnActivated((app, _) => app.FocusWindow("main")))`. The callback runs on the UI thread and receives the pointer or keyboard source when the platform provides it. On Linux, this requires an X11 tray host. Secondary activation opens the tray menu.
+
 ```csharp
 builder.UseTray(tray => tray.Menu(menu => menu
     .Checkbox("Sync", true, enabled => Console.WriteLine(enabled)).Id("sync")
