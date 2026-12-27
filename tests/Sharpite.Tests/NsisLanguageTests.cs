@@ -54,13 +54,13 @@ public sealed class NsisLanguageTests : IDisposable
             !define MUI_LANGDLL_REGISTRY_KEY "${OWNER}"
             !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
             !insertmacro MUI_PAGE_WELCOME
-            """, script, StringComparison.Ordinal);
+            """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
         Assert.Contains("""
             !insertmacro MUI_UNPAGE_INSTFILES
             !insertmacro MUI_LANGUAGE "English"
             !insertmacro MUI_LANGUAGE "French"
             !insertmacro MUI_RESERVEFILE_LANGDLL
-            """, script, StringComparison.Ordinal);
+            """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
         int readBuild = script.IndexOf("ReadRegStr $OldBuild ${ROOT} \"${OWNER}\" \"Build\"", StringComparison.Ordinal);
         int readFolder = script.IndexOf("ReadRegStr $1 ${ROOT} \"${OWNER}\" \"StartMenuFolder\"", StringComparison.Ordinal);
         int showChooser = script.IndexOf("!insertmacro MUI_LANGDLL_DISPLAY", StringComparison.Ordinal);
@@ -70,13 +70,13 @@ public sealed class NsisLanguageTests : IDisposable
                 !insertmacro MUI_LANGDLL_DISPLAY
                 !undef MUI_LANGDLL_ALWAYSSHOW
             FunctionEnd
-            """, script, StringComparison.Ordinal);
+            """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
         Assert.Contains("""
                 ${If} $Pruning == 0
                     !insertmacro MUI_UNGETLANGUAGE
                 ${EndIf}
             FunctionEnd
-            """, script, StringComparison.Ordinal);
+            """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
         Assert.Contains("""
                 ${If} $Pruning == 0
                     DeleteRegKey ${ROOT} "${ARP}"
@@ -85,7 +85,7 @@ public sealed class NsisLanguageTests : IDisposable
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
                     DeleteRegValue ${ROOT} "${OWNER}" "StartMenuFolder"
                     DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
-            """, script, StringComparison.Ordinal);
+            """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
     }
 
     /// <summary>Rejects unsafe script inputs and nonsensical language selection settings.</summary>
