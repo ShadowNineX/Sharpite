@@ -128,3 +128,6 @@ Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
 if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
 Write-Output 'PASS: both NSIS scopes compiled custom artwork, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
+# GitHub Actions uses the last native exit code as the PowerShell step result.
+# The final compiler rejection above is expected and has already been checked.
+$global:LASTEXITCODE = 0
