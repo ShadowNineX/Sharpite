@@ -25,6 +25,7 @@ try {
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
         ./eng/test-windows-inprivate.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-zoom.ps1 -RuntimeIdentifier win-x86
+        ./eng/test-windows-webview-accelerators.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-dialog-severity.ps1 -RuntimeIdentifier win-x86
     }
     ./eng/test-resource-schemes.ps1 -RuntimeIdentifier win-x86

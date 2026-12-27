@@ -102,6 +102,12 @@ Call `DisableMacLinkPreviews()` on a window's options to disable WKWebView link 
 
 This setting requires the macOS system webview. Sharpite applies it before the initial navigation and reports a startup error if the native adapter cannot apply it. [Apple's WKWebView documentation](https://developer.apple.com/documentation/webkit/wkwebview/allowslinkpreview?changes=l_7&language=objc) describes the default behavior.
 
+## Disable browser accelerator keys in WebView2
+
+Call `DisableWebView2BrowserAcceleratorKeys()` on a window's options to disable browser-specific shortcuts such as reload, find, print and developer tools. WebView2 keeps movement and text-editing shortcuts enabled. Other windows keep the default behavior, and this option does not change the selected browser profile. Pass `false` to restore the default in the window configuration.
+
+This setting requires the Windows system webview and a WebView2 runtime that supports `ICoreWebView2Settings3`. Sharpite applies and checks it before the first navigation; an unsupported runtime or adapter reports a startup error. See [Microsoft's accelerator-key documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings3?view=webview2-1.0.3719.77).
+
 ## Disable browser zoom shortcuts in WebView2
 
 ```csharp

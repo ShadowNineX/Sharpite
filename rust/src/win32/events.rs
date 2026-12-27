@@ -124,6 +124,22 @@ pub(super) unsafe fn install(
             return Err("WebView2 browser zoom controls are still enabled");
         }
     }
+    if w.disable_browser_accelerator_keys {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+            .map_err(|_| "WebView2 browser accelerator controls are unavailable")?;
+        settings
+            .SetAreBrowserAcceleratorKeysEnabled(false)
+            .map_err(|_| "WebView2 could not disable browser accelerator keys")?;
+        let mut enabled = BOOL(1);
+        settings
+            .AreBrowserAcceleratorKeysEnabled(&mut enabled)
+            .map_err(|_| "WebView2 could not verify browser accelerator keys")?;
+        if enabled.as_bool() {
+            return Err("WebView2 browser accelerator keys are still enabled");
+        }
+    }
     let mut handlers = Handlers::default();
     if w.disable_downloads {
         let web4 = web

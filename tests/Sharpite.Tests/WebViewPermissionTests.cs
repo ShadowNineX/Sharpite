@@ -212,4 +212,30 @@ public sealed class WebViewPermissionTests
         options.DisableWebView2ZoomControls(false);
         Assert.Throws<PlatformNotSupportedException>(() => window.CreateShell());
     }
+
+    /// <summary>Browser accelerator control composes per window without changing profile selection.</summary>
+    [Fact]
+    public async Task BrowserAcceleratorKeysArePerWindowAndKeepTheConfiguredProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var standard = new WindowOptions("standard").Profile("shared").DisableWebView2ZoomControls();
+        var configured = new WindowOptions("configured").Profile("shared").DisableWebView2ZoomControls();
+        Assert.Same(configured, configured.DisableWebView2BrowserAcceleratorKeys());
+        Assert.Equal(WebView2StartOptions.DisableZoomControls | WebView2StartOptions.DisableBrowserAcceleratorKeys, configured.WebView2Options);
+        Assert.Equal(WebView2StartOptions.DisableZoomControls, standard.WebView2Options);
+        Assert.Equal(new Window(app, 1, standard, null, null).ProfileKey, new Window(app, 2, configured, null, null).ProfileKey);
+        Assert.Same(configured, configured.DisableWebView2BrowserAcceleratorKeys(false));
+        Assert.Equal(WebView2StartOptions.DisableZoomControls, configured.WebView2Options);
+    }
+
+    /// <summary>The accelerator setting requires the Windows system webview and is snapshotted for the window.</summary>
+    [Fact]
+    public async Task BrowserAcceleratorKeysRequireTheWindowsSystemWebview()
+    {
+        await using var app = SharpiteApp.CreateBuilder().UseBackend(WebViewBackend.Chromium).Build();
+        var options = new WindowOptions("accelerators").DisableWebView2BrowserAcceleratorKeys();
+        var window = new Window(app, 1, options, null, null);
+        options.DisableWebView2BrowserAcceleratorKeys(false);
+        Assert.Throws<PlatformNotSupportedException>(() => window.CreateShell());
+    }
 }

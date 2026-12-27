@@ -54,6 +54,8 @@ The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin`
 
 The [native Linux ARM64 run at `7405084`](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986657/job/160948168653) passed completion and profile isolation under WebKitGTK. The fixture at `10bb609` checked denial with the legacy-only permission and allowed clearing with the separate opt-in on Windows and Linux x64. At `c4df6ef`, the updated profile fixture also passed on [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52055054310/job/160954810019) and [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52055054270/job/160954810387). The latter job later failed in the separate WebView2 download fixture.
 
+The dedicated grant also passed with a self-contained Windows x86 apphost under WOW64 at `556675e`.
+
 ## Linux window attention
 
 The [GTK 3 native probe](../../rust/src/linux/probe.rs) passed on Ubuntu 26.04.1 x64 WSLg using the Wayland backend with scale 2. Informational and critical requests set the GTK urgency hint, and cancellation cleared it without changing native focus state. Visible compositor or taskbar presentation still needs desktop-shell evidence.

@@ -179,6 +179,17 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Disables browser-specific accelerator keys in the Windows system webview.</summary>
+    /// <param name="disabled">Whether to disable browser-specific keyboard shortcuts.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Movement and text editing shortcuts remain enabled. This setting is specific to this window.</remarks>
+    public WindowOptions DisableWebView2BrowserAcceleratorKeys(bool disabled = true)
+    {
+        if (disabled) WebView2Options |= WebView2StartOptions.DisableBrowserAcceleratorKeys;
+        else WebView2Options &= ~WebView2StartOptions.DisableBrowserAcceleratorKeys;
+        return this;
+    }
+
     /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 
