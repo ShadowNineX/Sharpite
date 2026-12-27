@@ -54,8 +54,10 @@ New-Item -ItemType Directory -Path $payload, $artwork | Out-Null
 Copy-Item -LiteralPath (Join-Path $PublishedDirectory $Executable) -Destination $payload
 $header = Join-Path $artwork 'header.bmp'
 $sidebar = Join-Path $artwork 'side bar.bmp'
+$license = Join-Path $artwork 'license terms.txt'
 New-TestBitmap $header 150 57 143
 New-TestBitmap $sidebar 164 314 189
+[IO.File]::WriteAllText($license, "Sharpite qualification fixture`nEssai de fenêtre — 日本語`n", [Text.UTF8Encoding]::new($false))
 
 $build = Join-Path $probe 'cli'
 dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $build -p:UseSharedCompilation=false -warnaserror -v:q
@@ -70,6 +72,9 @@ $manifest = @{
     nsis = @{
         headerImage = Join-Path $artworkFolder 'header.bmp'
         sidebarImage = Join-Path $artworkFolder 'side bar.bmp'
+        licenseFile = Join-Path $artworkFolder 'license terms.txt'
+        languages = @('English', 'French', 'Japanese')
+        displayLanguageSelector = $true
     }
 }
 foreach ($scope in 'currentUser', 'perMachine') {
@@ -122,4 +127,4 @@ try {
 Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
 if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
-Write-Output 'PASS: both NSIS scopes compiled custom artwork and invalid BMP inputs were rejected.'
+Write-Output 'PASS: both NSIS scopes compiled custom artwork, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'

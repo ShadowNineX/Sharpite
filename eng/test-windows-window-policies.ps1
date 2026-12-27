@@ -1,0 +1,239 @@
+#Requires -Version 7.3
+param([switch] $BuildOnly, [switch] $Chromium)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
+    throw 'Run this probe on a disposable GitHub-hosted Windows desktop, or use -BuildOnly on Windows.'
+}
+
+. "$PSScriptRoot/smoke.ps1"
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root "artifacts/window-policies-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
+$project = "$probe/WindowPoliciesProbe.csproj"
+Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
+using Sharpite;
+using Sharpite.Samples;
+
+using var app = SharpiteApp.CreateBuilder(args)
+    .Identity("org.sharpite.probe.window-policies." + Guid.NewGuid().ToString("N"), "Windows window policies probe")
+    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
+    .MainWindow(window => window.Title(Probe.MainTitle).Size(440, 290).AllowDesktop(DesktopAccess.Window)
+        .AllowWindowCaptionButtonChanges().AllowWindowEnabledChanges().AllowWindowBottomPlacementChanges()
+        .AllowWindowContentProtectionChanges())
+    .Window("peer", window => window.Title(Probe.PeerTitle).Size(440, 290).Navigate("/?peer")
+        .AllowDesktop(DesktopAccess.Window))
+    .CaptureFrontendErrors().Build();
+Environment.ExitCode = 1;
+using var smoke = new SmokeTest(TimeProvider.System, 35, error =>
+{
+    if (error is null)
+    {
+        Console.WriteLine("PASS: native caption buttons, input gate, bottom placement, scoped denials and host close");
+        Environment.ExitCode = 0;
+    }
+    else Console.Error.WriteLine(error);
+    app.Quit();
+});
+Probe.App = app;
+Probe.Smoke = smoke;
+smoke.Begin("Windows window policies");
+app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
+app.Run();
+
+/// <summary>Reads or sends commands to the two HWNDs owned by this disposable fixture.</summary>
+public static partial class Probe
+{
+    internal static readonly string MainTitle = "Window policies " + Guid.NewGuid().ToString("N");
+    internal static readonly string PeerTitle = "Window policies peer " + Guid.NewGuid().ToString("N");
+    internal static SharpiteApp App = null!;
+    internal static SmokeTest Smoke = null!;
+    private static readonly TaskCompletionSource peerPassed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Reads min, max, close, input, topmost and resize state directly from Windows.</summary>
+    [JsFunction]
+    public static Task<bool[]> ReadNative(bool peer) => OnUi(() =>
+    {
+        nint window = WindowHandle(peer);
+        nint menu = GetSystemMenu(window, 0);
+        uint close = menu == 0 ? uint.MaxValue : GetMenuState(menu, 0xf060, 0);
+        if (close == uint.MaxValue) throw new InvalidOperationException("The native Close system-menu entry was unavailable.");
+        int style = GetWindowLongW(window, -16);
+        return new bool[] {
+            (style & 0x20000) != 0, (style & 0x10000) != 0, (close & 3) == 0,
+            IsWindowEnabled(window) != 0, (GetWindowLongW(window, -20) & 8) != 0, (style & 0x40000) != 0
+        };
+    });
+
+    /// <summary>Checks that an ordinary Close system command is blocked on the fixture window.</summary>
+    [JsFunction]
+    public static Task<bool> SystemCloseBlocked() => OnUi(() =>
+    {
+        nint window = WindowHandle(false);
+        SendMessageW(window, 0x0112, 0xf060, 0);
+        return IsWindow(window) != 0 && App.TryGetWindow("main", out _);
+    });
+
+    /// <summary>Requests a local raise and checks the relative ordering of two test-owned windows.</summary>
+    [JsFunction]
+    public static Task<bool> IsBelowPeerAfterRaise() => OnUi(() =>
+    {
+        nint main = WindowHandle(false), peer = WindowHandle(true);
+        // HWND_TOP with NOMOVE | NOSIZE | NOACTIVATE. Only reorder the fixture's main window.
+        if (SetWindowPos(main, 0, 0, 0, 0, 0, 0x0013) == 0) return false;
+        nint window = GetWindow(peer, 2);
+        for (int step = 0; step < 4096 && window != 0 && window != peer; step++)
+        {
+            if (window == main) return true;
+            window = GetWindow(window, 2);
+        }
+        return false;
+    });
+
+    /// <summary>Records the no-grant peer's positive and negative checks.</summary>
+    [JsFunction] public static void PeerVerified() => peerPassed.TrySetResult();
+
+    /// <summary>Waits for the peer assertions before changing the main window.</summary>
+    [JsFunction] public static Task WaitForPeer() => peerPassed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+    /// <summary>Reports whether the desktop compositor can accept a window capture affinity.</summary>
+    [JsFunction] public static bool HasDesktopComposition() =>
+        DwmIsCompositionEnabled(out int enabled) == 0 && enabled != 0;
+
+    /// <summary>Verifies that host close works even while the native Close command is disabled.</summary>
+    [JsFunction]
+    public static void Finish() => App.Dispatch(() =>
+    {
+        var window = App.MainWindow;
+        window.Closed += () =>
+        {
+            if (App.TryGetWindow("main", out _) || !App.TryGetWindow("peer", out _))
+                Smoke.Fail("Host Close did not retire only the main window.");
+            else Smoke.Pass();
+        };
+        window.Close();
+    });
+
+    /// <summary>Fails the fixture with the frontend's diagnostic.</summary>
+    [JsFunction] public static void Failed(string message) => Smoke.Fail(message);
+
+    private static nint WindowHandle(bool peer)
+    {
+        nint result = FindWindowW("SharpiteWindow", peer ? PeerTitle : MainTitle);
+        if (result == 0) throw new InvalidOperationException("The expected fixture HWND was not found.");
+        return result;
+    }
+
+    private static Task<T> OnUi<T>(Func<T> read)
+    {
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.Dispatch(() =>
+        {
+            try { result.SetResult(read()); }
+            catch (Exception error) { result.SetException(error); }
+        });
+        return result.Task;
+    }
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint FindWindowW(string className, string title);
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowLongW(nint window, int index);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetSystemMenu(nint window, int revert);
+    [LibraryImport("user32.dll")]
+    private static partial uint GetMenuState(nint menu, uint id, uint flags);
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindowEnabled(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindow(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial nint SendMessageW(nint window, uint message, nuint wParam, nint lParam);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint window, uint command);
+    [LibraryImport("user32.dll")]
+    private static partial int SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmIsCompositionEnabled(out int enabled);
+}
+'@
+Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Windows window policies probe</title><script type="module" src="./check.js"></script>'
+Set-Content "$probe/frontend/check.js" @'
+import {desktop, failed, finish, hasDesktopComposition, isBelowPeerAfterRaise, peerVerified, readNative, systemCloseBlocked, waitForPeer}
+  from './sharpite/bindings.js';
+const w = desktop.window;
+function verify(condition, message) { if (!condition) throw new Error(message); }
+async function checkNative(expected, peer = false) {
+  const values = await readNative(peer);
+  verify(values.length === expected.length && values.every((actual, index) => actual === expected[index]),
+    'unexpected native window state ' + values.join(',') + ', wanted ' + expected.join(','));
+}
+async function deny(command) {
+  try { await command(); } catch (error) {
+    if (error.message === 'forbidden') return;
+    throw error;
+  }
+  throw new Error('an ungranted window policy call succeeded');
+}
+try {
+  if (location.search === '?peer') {
+    for (const get of [w.getMinimizable, w.getMaximizable, w.getClosable, w.getInputEnabled, w.getAlwaysOnBottom, w.getContentProtected]) {
+      await deny(() => get());
+    }
+    for (const set of [w.setMinimizable, w.setMaximizable, w.setClosable, w.setInputEnabled, w.setAlwaysOnBottom, w.setContentProtected]) {
+      await deny(() => set(false));
+    }
+    await checkNative([true, true, true, true, false, true], true);
+    await peerVerified();
+  } else {
+    await waitForPeer();
+    await checkNative([true, true, true, true, false, true]);
+    for (const [get, set] of [[w.getMinimizable, w.setMinimizable], [w.getMaximizable, w.setMaximizable],
+                              [w.getClosable, w.setClosable], [w.getInputEnabled, w.setInputEnabled]]) {
+      verify(await get() === true, 'unexpected default policy');
+      verify(await set(false) === true && await get() === false, 'native policy did not accept disable');
+    }
+    await checkNative([false, false, false, false, false, true]);
+    verify(await systemCloseBlocked(), 'native system close did not respect the disabled menu item');
+
+    verify(await w.setInputEnabled(true) && await w.getInputEnabled() === true, 'input was not restored');
+    await w.setFullscreen(true);
+    await w.setResizable(false);
+    await w.setResizable(true);
+    await w.setFullscreen(false);
+    await checkNative([false, false, false, true, false, true]);
+
+    for (const [get, set] of [[w.getMinimizable, w.setMinimizable], [w.getMaximizable, w.setMaximizable],
+                              [w.getClosable, w.setClosable]]) {
+      verify(await set(true) === true && await get() === true, 'caption policy did not restore');
+    }
+    await checkNative([true, true, true, true, false, true]);
+
+    verify(await w.getAlwaysOnBottom() === false && await w.setAlwaysOnBottom(true) &&
+      await w.getAlwaysOnBottom() === true, 'bottom policy was not applied');
+    verify(await isBelowPeerAfterRaise(), 'the bottom window escaped its native z-order');
+    await w.setAlwaysOnTop(true);
+    verify(await w.getAlwaysOnBottom() === false && await w.setAlwaysOnBottom(false), 'topmost did not supersede bottom');
+    await checkNative([true, true, true, true, true, true]);
+    await w.setAlwaysOnTop(false);
+
+    if (await hasDesktopComposition()) {
+      verify(await w.setContentProtected(true) && await w.getContentProtected() !== false, 'capture protection was rejected');
+      verify(await w.setContentProtected(false) && await w.getContentProtected() !== true, 'capture protection was not cleared');
+    }
+
+    verify(await w.setClosable(false), 'could not disable native close again');
+    await finish();
+  }
+} catch (error) { await failed(String(error)); }
+'@
+
+$options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
+$program = "$probe/bin/Release/net11.0/WindowPoliciesProbe.exe"
+if ($BuildOnly) { $program; return }
+$flags = @(if ($Chromium) { '--chromium' })
+Invoke-SharpiteSmoke $program $flags -TimeoutSeconds 75

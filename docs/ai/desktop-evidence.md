@@ -9,8 +9,11 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 | `d7afdff` | Input enablement, capture affinity, InPrivate controller options and single-file Open filename hints | 678 .NET tests. 14 Windows adapter unit tests passed on x64 and 14 on x86. |
 | `b74d11e` | Native caption button policies and named Open and Save extension filters | 681 .NET tests. An additional focused run of 89 tests passed after wiring the named Save default extension. |
 | `d1ef5ea` | Bottommost window ordering and optional NSIS license page | 692 .NET tests. An isolated Windows frame check covered bottom placement state, position flags and rollback without creating a window. |
+| `cb32e50` | Built-in NSIS language selection | 707 .NET tests. The final focused license and language run passed 26 tests. NSIS 3.13 compiled a UTF-8 license and three language tables in both installer scopes. Archive extraction confirmed the expected artwork bytes. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
+
+The [InPrivate smoke](../../eng/test-windows-inprivate.ps1) checks storage separation and restart behavior on hosted Windows. The [window policy smoke](../../eng/test-windows-window-policies.ps1) reads the fixture's native caption, input, and stacking states, and checks capture affinity requests when composition is available. Both fixtures built locally, and the InPrivate fixture also published a self-contained x86 apphost. The [installer check](../../eng/test-windows-installers.ps1) exercises silent NSIS setup, upgrade and removal when the license and language chooser are configured. Live results for these added checks remain pending.
 
 ## GTK 4 and WebKitGTK 6 qualification
 

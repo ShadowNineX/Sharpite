@@ -66,6 +66,10 @@ try {
         Invoke-DesktopCheck 'workspaces' { pwsh -NoProfile -File ./eng/test-workspaces.ps1 }
         Invoke-DesktopCheck 'static-webview' { pwsh -NoProfile -File ./eng/test-static-webview.ps1 }
         Invoke-DesktopCheck 'user-agent' { pwsh -NoProfile -File ./eng/test-user-agent.ps1 }
+        if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+            Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
+            Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
+        }
         if (!$IsLinux -or $env:GDK_BACKEND -eq 'x11') {
             Invoke-DesktopCheck 'window-input' { pwsh -NoProfile -File ./eng/test-window-input.ps1 }
         }

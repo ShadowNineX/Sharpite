@@ -197,7 +197,7 @@ public sealed partial class Window
         : WebView2ProfileKey;
 
     private string WebView2ProfileKey => (webView2Options & WebView2StartOptions.InPrivate) != 0
-        ? SharpiteApp.StorageKey(app.Info.Id + " webview2-in-private " + ScrollbarProfileKey)
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-in-private\0" + ScrollbarProfileKey)
         : ScrollbarProfileKey;
 
     private string ScrollbarProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0

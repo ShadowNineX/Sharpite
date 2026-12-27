@@ -94,6 +94,8 @@ Get-ChildItem -LiteralPath $published | Copy-Item -Destination $payload -Recurse
 $oldFile = Join-Path $payload 'only-first-version.txt'
 $newFile = Join-Path $payload 'only-second-version.txt'
 Set-Content -LiteralPath $oldFile -Value 'first'
+$licenseFile = 'nsis license.txt'
+[IO.File]::WriteAllText((Join-Path $fixture $licenseFile), "Sharpite installation and upgrade fixture`nConditions de l’essai`n", [Text.UTF8Encoding]::new($false))
 $formats = foreach ($format in 'nsis', 'msi') {
     $ext = if ($format -eq 'nsis') { 'exe' } else { 'msi' }
     @{
@@ -128,6 +130,13 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
         $manifest.Remove('first')
         $manifest.Remove('second')
         $manifest.version = $phase.version
+        if ($case.format -eq 'nsis') {
+            $manifest.nsis = @{
+                licenseFile = $licenseFile
+                languages = @('English', 'French')
+                displayLanguageSelector = $true
+            }
+        }
         $manifestPath = Join-Path $fixture "$($case.format)-$($phase.key).json"
         $manifest | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $manifestPath -Encoding utf8
         $output = Join-Path $inputDirectory $case[$phase.key]
@@ -150,7 +159,7 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
         }
     }
 }
-Write-Host "PASS: built and checked two NSIS and two MSI packages from the $Scope app publish at $fixture."
+Write-Host "PASS: built and checked two NSIS packages with a license page and language chooser, and two MSI packages from the $Scope app publish at $fixture."
 if (!$WithSandbox -and !$WithCiGuest) { return }
 
 ConvertTo-Json -InputObject @($formats) -Depth 7 |
@@ -181,6 +190,7 @@ if ($WithCiGuest) {
         }
         throw "Disposable CI installer probe failed. Check $resultDirectory."
     }
+    Write-Host 'PASS: NSIS setup, upgrade and removal completed with /S with a license page and language chooser configured.'
     return
 }
 
@@ -213,6 +223,7 @@ try {
     $report = Get-Content -LiteralPath $result -Raw
     Write-Host $report
     if ($report -notmatch '^PASS:') { throw "Windows Sandbox installer probe failed. Check $resultDirectory." }
+    Write-Host 'PASS: NSIS setup, upgrade and removal completed with /S with a license page and language chooser configured.'
 } finally {
     if ($started) { & $wsb stop --id $id --raw }
 }
