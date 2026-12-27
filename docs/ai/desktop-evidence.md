@@ -16,7 +16,7 @@ The installed packages passed both hostname permission cases and compared platfo
 | WebKitGTK | [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357907) | [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357945) |
 | WKWebView | [Intel Mac](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357896) | [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357843) |
 
-The source probes passed HTTP request and file transfer checks on Windows and Linux x64 and ARM64, both macOS architectures, and both x64 Chromium hosts. The macOS jobs passed the separate native PNG metadata and exact RGBA round trip. Apple Silicon later timed out in the shell test during the first attempt. [Desktop source runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366) · [Additional system webview runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309).
+The source probes passed HTTP request and file transfer checks on Windows and Linux x64 and ARM64, both macOS architectures, and both x64 Chromium hosts. Those same runners passed frontend logging, structured metadata, live delivery, detach and local persistence. The macOS jobs passed the separate native PNG metadata and exact RGBA round trip. The Apple Silicon shell test timed out on the first attempt and passed in the [rerun](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309/job/160885222165). [Desktop source runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366) · [Additional system webview runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309).
 
 ## Rust desktop runs at df5ff75
 
