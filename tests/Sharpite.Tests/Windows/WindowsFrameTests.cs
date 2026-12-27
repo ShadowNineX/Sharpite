@@ -17,6 +17,16 @@ public sealed class WindowsDesktopHostCollection;
 [Collection("Windows desktop host")]
 public sealed class WindowsFrameTests
 {
+    /// <summary>A missing native window has no input state and cannot accept changes.</summary>
+    [Fact]
+    public void MissingWindowInputIsUnavailable()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+        Assert.Null(WindowsWindow.GetInputEnabled(int.MaxValue));
+        Assert.False(WindowsWindow.SetInputEnabled(int.MaxValue, false));
+        Assert.False(WindowsWindow.SetInputEnabled(int.MaxValue, true));
+    }
+
     /// <summary>System and fixed themes respond independently to settings messages.</summary>
     [Fact]
     public void TitleBarThemesFollowSystemOrPinnedMode()

@@ -31,6 +31,25 @@ public sealed record FileDialogOptions : FolderDialogOptions
     /// <summary>File extensions to show, such as zip or jpg. An empty list shows all files.</summary>
     public string[]? Extensions { get; init; }
 
+    /// <summary>Optional file name to prefill in a single-file Open dialog on Windows.</summary>
+    /// <remarks>Use <see cref="FolderDialogOptions.InitialDirectory"/> for the folder.
+    /// The suggestion does not select a file or grant filesystem access.</remarks>
+    public string? SuggestedName { get; init; }
+
+    internal string? ValidateSuggestedName(DialogKind kind)
+    {
+        if (SuggestedName is not { } value) return null;
+        if (kind != DialogKind.OpenFile)
+            throw new ArgumentException("Only a single-file Open dialog accepts this suggested name.", nameof(SuggestedName));
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Open file suggestions require Windows.");
+        var name = DesktopInput.FileName(value);
+        if (name.Length is 0 or > 255 || name.Trim() != name)
+            throw new ArgumentException("Supply a file name of up to 255 characters without surrounding whitespace.", nameof(SuggestedName));
+        // Validate the Windows path component without looking at the filesystem.
+        _ = DesktopOpener.Normalize(@"C:\" + name);
+        return name;
+    }
+
     internal string? Filter(DialogKind kind)
     {
         if (Extensions is not { Length: > 0 }) return null;
@@ -56,7 +75,7 @@ public sealed partial class Window
     public Task<string?> PickFileAsync() => PickFileAsync(new FileDialogOptions());
 
     /// <summary>Returns a single file path or null on cancellation.</summary>
-    /// <param name="options">Dialog title, starting directory and extension filter.</param>
+    /// <param name="options">Dialog title, starting directory, extension filter and optional Windows initial name.</param>
     public Task<string?> PickFileAsync(FileDialogOptions options) =>
         app.OnUiAsync(() => Native.Dialog(Id, DialogKind.OpenFile, "Open file", "", options).SingleOrDefault());
 

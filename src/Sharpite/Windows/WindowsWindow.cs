@@ -16,6 +16,23 @@ internal static class WindowsWindow
     internal static bool SetTaskbarVisible(int id, bool visible) =>
         WindowsHost.Find(id)?.SetTaskbarVisible(visible) == true;
 
+    internal static bool? GetInputEnabled(int id)
+    {
+        HWND hwnd = Handle(id);
+        return hwnd.IsNull ? null : (bool)PInvoke.IsWindowEnabled(hwnd);
+    }
+
+    internal static bool SetInputEnabled(int id, bool enabled)
+    {
+        if (WindowsHost.Find(id) is not { } frame || frame.Handle.IsNull) return false;
+        HWND hwnd = frame.Handle;
+        if ((bool)PInvoke.IsWindowEnabled(hwnd) != enabled)
+            PInvoke.EnableWindow(hwnd, enabled);
+        // EnableWindow sends messages synchronously and returns the previous disabled state.
+        return ReferenceEquals(WindowsHost.Find(id), frame) && frame.Handle == hwnd &&
+            (bool)PInvoke.IsWindowEnabled(hwnd) == enabled;
+    }
+
     internal static bool Inspect(int id, ref NativeWindowInfo info)
     {
         HWND hwnd = Handle(id);

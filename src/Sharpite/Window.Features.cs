@@ -137,6 +137,17 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Starts this window in a Windows WebView2 InPrivate session.</summary>
+    /// <param name="enabled">Whether to use InPrivate browsing.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>InPrivate windows use a separate WebView2 user data folder and do not request Windows account sign-in.</remarks>
+    public WindowOptions UseWebView2InPrivateMode(bool enabled = true)
+    {
+        if (enabled) WebView2Options |= WebView2StartOptions.InPrivate;
+        else WebView2Options &= ~WebView2StartOptions.InPrivate;
+        return this;
+    }
+
     /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 
@@ -178,14 +189,18 @@ public sealed partial class Window
     private int taskbarProgressValue = -1;
     private string taskbarBadge = "";
 
-    /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
+    /// <summary>Gets the configured browsing profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
     internal string ProfileKey => Native.Windows && webViewUserAgent is { } userAgent
         ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-user-agent\0" + userAgent + "\0" + WebView2ProfileKey)
         : WebView2ProfileKey;
 
-    private string WebView2ProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0
+    private string WebView2ProfileKey => (webView2Options & WebView2StartOptions.InPrivate) != 0
+        ? SharpiteApp.StorageKey(app.Info.Id + " webview2-in-private " + ScrollbarProfileKey)
+        : ScrollbarProfileKey;
+
+    private string ScrollbarProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0
         ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-overlay-scrollbars\0" + AutofillProfileKey)
         : AutofillProfileKey;
 

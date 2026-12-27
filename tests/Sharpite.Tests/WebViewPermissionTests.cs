@@ -152,4 +152,23 @@ public sealed class WebViewPermissionTests
         options.UseWebView2OverlayScrollbars();
         Assert.Equal(combined, new Window(app, 5, options, null, null).ProfileKey);
     }
+
+    /// <summary>InPrivate settings are isolated from persistent browsing and captured at window creation.</summary>
+    [Fact]
+    public async Task InPrivateModeUsesASeparateProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("main").Profile("shared").UseWebView2OverlayScrollbars();
+        var persistent = new Window(app, 1, options, null, null);
+        Assert.Same(options, options.UseWebView2InPrivateMode());
+        var privateWindow = new Window(app, 2, options, null, null);
+
+        Assert.NotEqual(persistent.ProfileKey, privateWindow.ProfileKey);
+        Assert.Equal(privateWindow.ProfileKey, new Window(app, 3, options, null, null).ProfileKey);
+        options.UseWebView2InPrivateMode(false);
+        Assert.Equal(persistent.ProfileKey, new Window(app, 4, options, null, null).ProfileKey);
+        Assert.NotEqual(persistent.ProfileKey, privateWindow.ProfileKey);
+        if (!OperatingSystem.IsWindows())
+            Assert.Throws<PlatformNotSupportedException>(() => privateWindow.CreateShell());
+    }
 }

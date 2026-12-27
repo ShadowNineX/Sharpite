@@ -317,6 +317,32 @@ public sealed partial class Window
         ? WindowsWindow.SetTaskbarVisible(Id, visible)
         : OperatingSystem.IsLinux() && Native.sp_extra(Id, Feature.TaskbarVisibility, visible ? 1 : 0, "") != 0;
 
+    /// <summary>Reads whether the open window accepts keyboard and pointer input.</summary>
+    /// <returns>The current state, or null if the window or platform does not support this operation.</returns>
+    public Task<bool?> GetInputEnabledAsync() => app.OnUiAsync(ReadInputEnabled);
+
+    /// <summary>Changes whether this window accepts keyboard and pointer input.</summary>
+    /// <param name="enabled">Whether to accept input.</param>
+    /// <returns>Whether the native adapter confirmed the state.</returns>
+    public Task<bool> SetInputEnabledAsync(bool enabled) => app.OnUiAsync(() => ApplyInputEnabled(enabled));
+
+    private bool? ReadInputEnabled() => Native.Windows ? WindowsWindow.GetInputEnabled(Id) : null;
+
+    private bool ApplyInputEnabled(bool enabled) => Native.Windows && WindowsWindow.SetInputEnabled(Id, enabled);
+
+    /// <summary>Reads the window's native capture protection state when Windows reports one.</summary>
+    /// <returns>The native state, or null if Windows cannot report it for this window.</returns>
+    public Task<bool?> GetContentProtectedAsync() => app.OnUiAsync(ReadContentProtected);
+
+    /// <summary>Asks Windows to exclude this window from supported screen captures.</summary>
+    /// <param name="enabled">Whether to request exclusion.</param>
+    /// <returns>Whether Windows accepted the setting.</returns>
+    public Task<bool> SetContentProtectedAsync(bool enabled) => app.OnUiAsync(() => ApplyContentProtected(enabled));
+
+    private bool? ReadContentProtected() => Native.Windows ? WindowsContentProtection.Get(Id) : null;
+
+    private bool ApplyContentProtected(bool enabled) => Native.Windows && WindowsContentProtection.Set(Id, enabled);
+
     /// <summary>Enables or disables interactive resizing.</summary>
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>

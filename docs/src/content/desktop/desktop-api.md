@@ -84,6 +84,14 @@ builder.MainWindow(w => w.UseWebView2OverlayScrollbars());
 
 Fluent scrollbars overlay the page and leave its full layout width available. Page CSS can change their appearance. WebView2 runtime version 125.0.2535.41 or later supports this style. Older runtimes can retain their default scrollbars. Sharpite separates the browsing profile by scrollbar choice, so two windows with different choices can run side by side. [WebView2 environment option](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environmentoptions8) · [Tauri scrollbar configuration](https://v2.tauri.app/reference/config/#scrollbarstyle).
 
+## Open a window in WebView2 InPrivate mode
+
+```csharp
+builder.Window("private", w => w.UseWebView2InPrivateMode());
+```
+
+InPrivate mode requires the Windows system webview and a runtime that supports InPrivate controller options. Sharpite verifies the setting before loading the page. It uses a separate WebView2 user data folder, which WebView2 may create on disk. A window sharing the same private profile can share the browsing session. Sharpite omits Windows account sign-in for InPrivate windows. [WebView2 profile documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/multi-profile-support).
+
 ## Display a page without JavaScript
 
 Disable page scripts before opening a window. This supports static HTML and CSS, including pages rendered by the operating system webview and by the optional Chromium backend.
@@ -310,7 +318,9 @@ const archive = await desktop.dialogs.pickFile({
 if (archive !== null) console.log(archive);
 ```
 
-`pickFiles` and `saveFile` take the same options. Pass a filename first when saving, for example `desktop.dialogs.saveFile('backup.zip', { extensions: ['zip'] })`. Use `pickFolder()` or `PickFolderAsync()` for one directory, and `pickFolders()` or `PickFoldersAsync()` for several. Both folder pickers accept a title and an initial directory.
+`pickFiles` and `saveFile` also accept the title, starting directory and extensions. Pass a filename first when saving, for example `desktop.dialogs.saveFile('backup.zip', { extensions: ['zip'] })`. Use `pickFolder()` or `PickFolderAsync()` for one directory, and `pickFolders()` or `PickFoldersAsync()` for several. Both folder pickers accept a title and an initial directory.
+
+On Windows, pass `SuggestedName` in C# or `suggestedName` in JavaScript to prefill the filename in a single-file Open dialog. Give the basename only, such as `backup.zip`, and select the starting folder with `InitialDirectory`. The user still chooses a file before Sharpite returns a result or grants access.
 
 Use an absolute local path for the starting folder. Pass extensions such as `['jpg', 'png']`, without wildcards, or omit the list to show all files. The picker groups the extensions into one filter. Check the selected file and its contents before importing it. Native filters guide selection and users may still enter a filename manually.
 
@@ -587,6 +597,18 @@ Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.
 Use `await window.SetTaskbarVisibleAsync(false)` for a secondary window that users open through your app, such as a tool palette. Pass `true` to restore its taskbar entry. The window stays open.
 
 Grant `AllowWindowTaskbarChanges()` to let a trusted local page call `await desktop.window.setTaskbarVisible(false)` on its own window. Keep a way to reach the window, such as a menu command. The method reports whether the platform accepted the request. Windows and X11 window managers with taskbar hint support can accept it. macOS and native Wayland return `false`.
+
+### Disable input to a Windows window
+
+Use `await window.SetInputEnabledAsync(false)` to suspend keyboard and pointer input to a window and its child controls. Restore input with `await window.SetInputEnabledAsync(true)` from the host or another window. `await window.GetInputEnabledAsync()` reads the native state and returns `null` if the window or platform is unavailable.
+
+Grant `AllowWindowEnabledChanges()` to let a trusted local page use `desktop.window.setInputEnabled(enabled)` and `desktop.window.getInputEnabled()` on its own window. The setter returns whether Windows applied the state. Keep a host-side recovery action when allowing a page to disable its own input.
+
+### Request Windows capture protection
+
+Use `await window.SetContentProtectedAsync(true)` to ask Windows to exclude the window from supported screen captures. Pass `false` to restore ordinary capture. `await window.GetContentProtectedAsync()` returns the reported capture affinity or `null` when Windows cannot read it.
+
+Grant `AllowWindowContentProtectionChanges()` to make the equivalent local-page methods available for their own window. Windows versions before Windows 10 version 2004 fall back to displaying the window's content only on a monitor. Windows enforces this policy for supported capture APIs. [Microsoft capture affinity documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
 
 ### Close to the tray
 

@@ -136,10 +136,12 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     internal static string[] Dialog(int id, DialogKind kind, string title, string text, FolderDialogOptions? options = null)
     {
         var directory = options?.ValidateDirectory();
-        var extensions = (options as FileDialogOptions)?.Filter(kind);
+        var fileOptions = options as FileDialogOptions;
+        var extensions = fileOptions?.Filter(kind);
+        var suggestedName = fileOptions?.ValidateSuggestedName(kind);
         if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000))
         {
-            try { return WindowsDialogs.Show(id, kind, DesktopInput.Text(options?.Title ?? title), DesktopInput.Text(text), directory, extensions); }
+            try { return WindowsDialogs.Show(id, kind, DesktopInput.Text(options?.Title ?? title), DesktopInput.Text(suggestedName ?? text), directory, extensions); }
             catch (COMException ex) { throw new InvalidOperationException("The desktop operation failed.", ex); }
         }
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();

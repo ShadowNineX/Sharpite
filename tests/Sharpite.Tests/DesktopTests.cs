@@ -125,11 +125,14 @@ public sealed class DesktopTests
         var overlay = Create("overlay", w => w.AllowWindowInputChanges());
         var workspace = Create("workspace", w => w.AllowWindowWorkspaceChanges());
         var taskbar = Create("taskbar", w => w.AllowWindowTaskbarChanges());
+        var input = Create("input", w => w.AllowWindowEnabledChanges());
+        var capture = Create("capture", w => w.AllowWindowContentProtectionChanges());
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
-            .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
+            .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
+            .AllowWindowContentProtectionChanges()
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -141,6 +144,8 @@ public sealed class DesktopTests
                     method.Name is "window.setIgnoreCursorEvents" or "window.setFocusable" ? window == overlay :
                     method.Name == "window.setVisibleOnAllWorkspaces" ? window == workspace :
                     method.Name == "window.setTaskbarVisible" ? window == taskbar :
+                    method.Name is "window.getInputEnabled" or "window.setInputEnabled" ? window == input :
+                    method.Name is "window.getContentProtected" or "window.setContentProtected" ? window == capture :
                     window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }

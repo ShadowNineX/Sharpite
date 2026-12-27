@@ -123,6 +123,24 @@ public sealed partial class WindowOptions
     internal bool WindowInputChanges;
     internal bool WindowWorkspaceChanges;
     internal bool WindowTaskbarChanges;
+    internal bool WindowEnabledChanges;
+    internal bool WindowContentProtectionChanges;
+
+    /// <summary>Allows a local page to read and set capture protection for its own window.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowContentProtectionChanges()
+    {
+        WindowContentProtectionChanges = true;
+        return this;
+    }
+
+    /// <summary>Allows a local page to read and change whether its window accepts user input.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowEnabledChanges()
+    {
+        WindowEnabledChanges = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to change whether its window appears in the taskbar.</summary>
     /// <returns>This configuration.</returns>

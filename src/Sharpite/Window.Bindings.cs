@@ -72,6 +72,10 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowWorkspaceChanges,
         "window" when name == "window.setTaskbarVisible" =>
             IsLocalDesktopPage && Options.WindowTaskbarChanges,
+        "window" when name is "window.getInputEnabled" or "window.setInputEnabled" =>
+            IsLocalDesktopPage && Options.WindowEnabledChanges,
+        "window" when name is "window.getContentProtected" or "window.setContentProtected" =>
+            IsLocalDesktopPage && Options.WindowContentProtectionChanges,
         _ => Permits(Capability(group, name))
     };
 
@@ -218,6 +222,12 @@ public sealed partial class Window
             case "window.setFocusable": SetFocusable(Flag()); break;
             case "window.setVisibleOnAllWorkspaces": return Boolean(ApplyWorkspaceVisibility(Flag()));
             case "window.setTaskbarVisible": return Boolean(ApplyTaskbarVisibility(Flag()));
+            case "window.getInputEnabled":
+                return ReadInputEnabled() is { } enabled ? Boolean(enabled) : JsonElement.Parse("null");
+            case "window.setInputEnabled": return Boolean(ApplyInputEnabled(Flag()));
+            case "window.getContentProtected":
+                return ReadContentProtected() is { } protectedContent ? Boolean(protectedContent) : JsonElement.Parse("null");
+            case "window.setContentProtected": return Boolean(ApplyContentProtected(Flag()));
             case "window.toggleFullscreen": ToggleFullscreen(); break;
             case "webView.setZoom": SetZoom(Number()); break;
             case "webView.zoomIn": ZoomIn(); break;

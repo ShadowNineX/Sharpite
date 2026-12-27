@@ -12,6 +12,7 @@ internal enum WebView2StartOptions
     DisableGeneralAutofill = 2,
     FluentOverlayScrollbars = 4,
     DisableJavaScript = 8,
+    InPrivate = 16,
 }
 
 internal static partial class Native

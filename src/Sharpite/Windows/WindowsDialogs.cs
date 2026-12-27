@@ -75,6 +75,7 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
                     dialog->SetFileTypes(1, &filter);
                 }
             }
+            if (kind == DialogKind.OpenFile && text.Length != 0) dialog->SetFileName(text);
             try { dialog->Show((HWND)owner); }
             catch (Exception ex) when (ex.HResult == Cancelled) { return []; }
             if (!kind.IsMultiple())

@@ -41,6 +41,7 @@ DwmExtendFrameIntoClientArea
 DwmGetWindowAttribute
 DwmSetWindowAttribute
 EmptyClipboard
+EnableWindow
 EndMenu
 EnumDisplayMonitors
 EnumerableObjectCollection
@@ -121,6 +122,7 @@ ITaskbarList3
 IntersectRect
 IsChild
 IsIconic
+IsWindowEnabled
 IsWindowVisible
 IsZoomed
 KNOWN_FOLDER_FLAG

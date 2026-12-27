@@ -46,6 +46,7 @@ struct Window {
     borderless: bool,
     disable_general_autofill: bool,
     disable_javascript: bool,
+    in_private: bool,
     drops: Cell<bool>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -294,10 +295,26 @@ const ATTACH_SSO: i32 = 1 << 0;
 const ATTACH_DISABLE_GENERAL_AUTOFILL: i32 = 1 << 1;
 const ATTACH_FLUENT_OVERLAY_SCROLLBARS: i32 = 1 << 2;
 const ATTACH_DISABLE_JAVASCRIPT: i32 = 1 << 3;
+const ATTACH_IN_PRIVATE: i32 = 1 << 4;
 const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_GENERAL_AUTOFILL
     | ATTACH_FLUENT_OVERLAY_SCROLLBARS
-    | ATTACH_DISABLE_JAVASCRIPT;
+    | ATTACH_DISABLE_JAVASCRIPT
+    | ATTACH_IN_PRIVATE;
+
+fn valid_attach_flags(flags: i32) -> bool {
+    let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
+    flags & !ATTACH_KNOWN_FLAGS == 0 && flags & incompatible != incompatible
+}
+
+#[test]
+fn private_webview_options_exclude_primary_account_sso() {
+    assert!(valid_attach_flags(0));
+    assert!(valid_attach_flags(ATTACH_SSO));
+    assert!(valid_attach_flags(ATTACH_KNOWN_FLAGS & !ATTACH_SSO));
+    assert!(!valid_attach_flags(ATTACH_SSO | ATTACH_IN_PRIVATE));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 5)));
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_webview_attach(
@@ -509,7 +526,7 @@ unsafe fn attach(
     user_agent: HSTRING,
 ) -> i32 {
     let fixed = !runtime.is_null();
-    if flags & !ATTACH_KNOWN_FLAGS != 0
+    if !valid_attach_flags(flags)
         || id <= 0
         || parent == 0
         || url.is_null()
@@ -544,6 +561,7 @@ unsafe fn attach(
         borderless: borderless != 0,
         disable_general_autofill: flags & ATTACH_DISABLE_GENERAL_AUTOFILL != 0,
         disable_javascript: flags & ATTACH_DISABLE_JAVASCRIPT != 0,
+        in_private: flags & ATTACH_IN_PRIVATE != 0,
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,
@@ -586,15 +604,33 @@ unsafe fn attach(
                         }
                         (r, _) => target.init_error(
                             fixed,
-                            "WebView2 controller failed",
+                            if target.in_private {
+                                "WebView2 InPrivate controller failed"
+                            } else {
+                                "WebView2 controller failed"
+                            },
                             r.err().map_or(E_UNEXPECTED, |e| e.code()),
                         ),
                     }
                     Ok(())
                 },
             ));
-            if let Err(e) = env.CreateCoreWebView2Controller(w.hwnd, &on_ready) {
-                w.init_error(fixed, "WebView2 controller creation failed", e.code());
+            let creation = if w.in_private {
+                env.cast::<ICoreWebView2Environment10>().and_then(|env| {
+                    let options = env.CreateCoreWebView2ControllerOptions()?;
+                    options.SetIsInPrivateModeEnabled(true)?;
+                    env.CreateCoreWebView2ControllerWithOptions(w.hwnd, &options, &on_ready)
+                })
+            } else {
+                env.CreateCoreWebView2Controller(w.hwnd, &on_ready)
+            };
+            if let Err(e) = creation {
+                let message = if w.in_private {
+                    "WebView2 InPrivate controller creation failed"
+                } else {
+                    "WebView2 controller creation failed"
+                };
+                w.init_error(fixed, message, e.code());
             }
             Ok(())
         }));

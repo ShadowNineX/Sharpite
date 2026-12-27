@@ -192,6 +192,10 @@ public sealed partial class GeneratorTests
             await desktop.window.setFocusable(true);
             await desktop.window.setVisibleOnAllWorkspaces(true);
             await desktop.window.setTaskbarVisible(false);
+            await desktop.window.setInputEnabled(false);
+            const inputEnabled: boolean | null = await desktop.window.getInputEnabled();
+            await desktop.window.setContentProtected(true);
+            const contentProtected: boolean | null = await desktop.window.getContentProtected();
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());
             const args: string[] = await desktop.activation.getInitialArguments();
