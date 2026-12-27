@@ -76,6 +76,8 @@ public sealed partial class Window
         webPermissions = options.WebPermissions;
         webView2Options = options.WebView2Options;
         browserDownloadsDisabled = options.BrowserDownloadsDisabled;
+        browserDownloadDestination = options.BrowserDownloadDestination;
+        browserDownloadCompleted = options.BrowserDownloadCompleted;
         if (browserDownloadsDisabled && Native.Windows)
             webView2Options |= WebView2StartOptions.DisableDownloads;
         macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
@@ -128,23 +130,28 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
         bool browserDownloadPolicyPrepared = false;
+        bool hostDownloadsPrepared = false, shellCreated = false;
         try
         {
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
             PrepareMacInactiveScheduling();
             browserDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
+            hostDownloadsPrepared = PrepareHostBrowserDownloads();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
                 webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
+            shellCreated = true;
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
         }
         finally
         {
+            if (hostDownloadsPrepared) Native.CancelHostBrowserDownloads(Id);
+            if (!shellCreated) ReleaseHostBrowserDownloads();
             if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();
             CancelMacInactiveScheduling();
             CancelMacFirstMouse();

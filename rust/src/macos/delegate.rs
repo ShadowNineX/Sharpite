@@ -14,14 +14,14 @@ use std::sync::OnceLock;
 
 type Obj = *mut AnyObject;
 
-unsafe fn text(obj: Obj) -> *const c_char {
+pub(super) unsafe fn text(obj: Obj) -> *const c_char {
     if obj.is_null() {
         null()
     } else {
         msg_send![obj, UTF8String]
     }
 }
-unsafe fn url(obj: Obj) -> Obj {
+pub(super) unsafe fn url(obj: Obj) -> Obj {
     if obj.is_null() {
         return null_mut();
     }
@@ -98,6 +98,9 @@ pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
 unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
     WINDOWS.with_borrow_mut(|v| v.remove(&w.id));
+    if let Some(downloads) = &w.browser_downloads {
+        downloads.close();
+    }
     services::abort_dialog(w.id);
     services::window_closed(w.id);
     notch::closed(w.id);
@@ -323,26 +326,36 @@ unsafe extern "C-unwind" fn decide(
     action: Obj,
     handler: &DynBlock<dyn Fn(isize)>,
 ) {
-    let allowed = owner(this).is_some_and(|w| {
-        if is_quitting() || w.view != view {
-            return false;
+    let policy = owner(this).map_or(0, |w| {
+        if is_quitting() || w.view != view || action.is_null() {
+            return 0;
         }
-        if w.block_downloads && download_policy::is_download_action(action) {
-            return false;
+        let download = (w.block_downloads || w.browser_downloads.is_some())
+            && download_policy::is_download_action(action);
+        if w.block_downloads && download {
+            return 0;
         }
         let frame: Obj = msg_send![action, targetFrame];
         if frame.is_null() {
-            return false;
+            return 0;
         }
         let main: Bool = msg_send![frame, isMainFrame];
-        if !main.as_bool() {
-            return true;
+        if main.as_bool() {
+            let request: Obj = msg_send![action, request];
+            let target = text(url(request));
+            if target.is_null() || emit(w.id, SP_NAVIGATING, target, null()) != 0 {
+                return 0;
+            }
         }
-        let request: Obj = msg_send![action, request];
-        let target = text(url(request));
-        !target.is_null() && emit(w.id, SP_NAVIGATING, target, null()) == 0
+        if download && entry(w.id).is_some_and(|current| Rc::ptr_eq(&current, &w)) {
+            2
+        } else if download {
+            0
+        } else {
+            1
+        }
     });
-    handler.call((allowed as isize,));
+    handler.call((policy,));
 }
 
 unsafe extern "C-unwind" fn nav(this: Obj, selector: Sel, view: Obj, _: Obj) {

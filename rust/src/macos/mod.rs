@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 mod app;
 mod assets;
+mod browser_downloads;
 mod content_protection;
 mod delegate;
 mod dock;
@@ -47,6 +48,7 @@ struct WindowEntry {
     accepts_files: Cell<bool>,
     accept_first_mouse: bool,
     block_downloads: bool,
+    browser_downloads: Option<browser_downloads::State>,
     backdrop: Cell<*mut AnyObject>,
     notch: bool,
 }

@@ -102,6 +102,12 @@ On macOS 11.3 and later, WKWebView cancels actions marked as downloads, attachme
 
 The Windows-specific `DisableWebView2Downloads()` option uses the same WebView2 policy. Existing apps can continue using it. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
 
+## Choose destinations for browser downloads
+
+Use the trusted C# window option `HandleBrowserDownloads(chooseDestination, completed)` with WebView2, WebKitGTK, or WKWebView on macOS 11.3 and later. The first callback receives the source URL and suggested file name before the download starts. Return an unused absolute path in an existing directory controlled by your app to accept the download, or return `null` to cancel. Choose the file name from your own rules. A page or server can supply the suggested name.
+
+The optional completion callback receives the accepted path and the result reported by the webview. WebView2 can resume an interrupted transfer after reporting the interruption. Both callbacks run on the UI thread, and the window must still be open to receive them. Choose either this policy or `DisableBrowserDownloads()` for a window. [WebView2 DownloadStarting](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting) · [WebKitGTK Download](https://webkitgtk.org/reference/webkit2gtk/stable/class.Download.html) · [Apple WKDownloadDelegate](https://developer.apple.com/documentation/webkit/wkdownloaddelegate).
+
 ## Change the system webview background
 
 After the window is ready, call `await window.SetWebViewBackgroundColorAsync(31, 77, 149)` from C# to set the color beneath page content in WebView2 on Windows or WebKitGTK on Linux. An opaque CSS background covers this color. Windows uses opaque color for any nonzero alpha. Linux retains the supplied alpha, with visible transparency depending on the window and compositor. Use `TransparentBackground()` in the window options before setting the alpha to zero. [WebView2 background color](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller2#put_defaultbackgroundcolor) · [WebKitGTK background color](https://webkitgtk.org/reference/webkit2gtk/stable/method.WebView.set_background_color.html).

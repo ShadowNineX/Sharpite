@@ -57,7 +57,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: ordinary peer loaded and the opted-out page survived the attachment response");
+        Console.WriteLine("PASS: ordinary peer loaded, opted-out page survived, and the host routed and declined independent downloads");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -65,6 +65,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 });
 Probe.App = app;
 Probe.Smoke = smoke;
+Probe.Destination = Path.Combine(isolatedHome, "routed payload.txt");
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 smoke.Begin("ordinary loopback page");
 try { app.Run(); }
@@ -80,12 +81,17 @@ static async Task Serve(HttpListener server, CancellationToken token)
         catch (HttpListenerException) when (token.IsCancellationRequested) { break; }
         catch (ObjectDisposedException) when (token.IsCancellationRequested) { break; }
         var path = context.Request.Url?.AbsolutePath;
-        if (path is "/anchor.txt" or "/attachment.txt")
+        if (path is "/anchor.txt" or "/attachment.txt" or "/routed.txt" or "/declined.txt")
         {
             if (path == "/anchor.txt") Interlocked.Increment(ref Probe.AnchorRequests);
-            else Interlocked.Increment(ref Probe.AttachmentRequests);
+            if (path == "/attachment.txt") Interlocked.Increment(ref Probe.AttachmentRequests);
             context.Response.ContentType = "text/plain";
-            context.Response.Headers["Content-Disposition"] = "attachment; filename=blocked.txt";
+            context.Response.Headers["Content-Disposition"] = path switch
+            {
+                "/routed.txt" => "attachment; filename=server-proposal.txt",
+                "/declined.txt" => "attachment; filename=declined.txt",
+                _ => "attachment; filename=blocked.txt"
+            };
             context.Response.Headers["Cache-Control"] = "no-store";
             await Reply(context, "attachment sentinel");
         }
@@ -105,6 +111,13 @@ static async Task Serve(HttpListener server, CancellationToken token)
                   setTimeout(() => { location.href = '/attachment.txt'; }, 300);
                   setTimeout(() => { void globalThis.__sharpite.invoke('seen', ['attachment-survived']); }, 2000);
                 }
+                if (phase === 'routed') {
+                  const link = document.createElement('a');
+                  link.href = '/declined.txt';
+                  link.download = 'declined.txt';
+                  document.body.append(link); link.click();
+                  setTimeout(() => { location.href = '/routed.txt'; }, 1200);
+                }
                 </script>
                 """);
         }
@@ -122,14 +135,16 @@ static async Task Reply(HttpListenerContext context, string body)
     finally { context.Response.Close(); }
 }
 
-/// <summary>Checks page readiness and server observations without creating a download destination.</summary>
+/// <summary>Checks page readiness, server observations and per-window download routing.</summary>
 public static class Probe
 {
     internal static SharpiteApp App = null!;
     internal static SmokeTest Smoke = null!;
     internal static int AnchorRequests;
     internal static int AttachmentRequests;
+    internal static string Destination = null!;
     private static string expected = "peer";
+    private static bool declined;
 
     /// <summary>Advances the test after each frontend checkpoint.</summary>
     [JsFunction]
@@ -150,11 +165,45 @@ public static class Probe
                 break;
             case "attachment-survived":
                 if (Volatile.Read(ref AnchorRequests) != 0 || Volatile.Read(ref AttachmentRequests) != 1)
+                {
                     Smoke.Fail($"Unexpected requests: anchor {AnchorRequests}, attachment {AttachmentRequests}.");
-                else Smoke.Pass();
+                    return;
+                }
+                expected = "routed";
+                Smoke.WaitingFor("host-directed destination and completion");
+                App.OpenWindow("routed", w => w.Profile("shared").Navigate("/?routed")
+                    .HandleBrowserDownloads(ChooseDestination, Complete));
+                break;
+            case "routed":
+                expected = "settled";
                 break;
         }
     });
+
+    private static string? ChooseDestination(BrowserDownloadRequest request)
+    {
+        string path = new Uri(request.Url).AbsolutePath;
+        if (path == "/declined.txt" && request.SuggestedName == "declined.txt")
+        {
+            declined = true;
+            return null;
+        }
+        if (path == "/routed.txt" && request.SuggestedName == "server-proposal.txt") return Destination;
+        Smoke.Fail($"Unexpected download decision for {path} with name {request.SuggestedName}.");
+        return null;
+    }
+
+    private static void Complete(BrowserDownloadResult result)
+    {
+        if (!declined || !result.Succeeded || new Uri(result.Url).AbsolutePath != "/routed.txt" ||
+            result.Destination != Destination || !File.Exists(Destination) ||
+            File.ReadAllText(Destination) != "attachment sentinel")
+        {
+            Smoke.Fail("Host did not receive the accepted download's completion and expected bytes.");
+            return;
+        }
+        Smoke.Pass();
+    }
 }
 '@).Replace('PROBE_ID', $id))
 Set-Content "$probe/frontend/index.html" '<!doctype html><title>macOS download probe</title>'

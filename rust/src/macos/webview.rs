@@ -209,7 +209,11 @@ unsafe fn create_window(
         return 0;
     }
     let _: () = msg_send![win,setReleasedWhenClosed:Bool::NO];
-    let handler_class = if download_policy::prepared(id) {
+    let block_downloads = download_policy::prepared(id);
+    let browser_downloads = browser_downloads::take(id).filter(|_| !block_downloads);
+    let handler_class = if browser_downloads.is_some() {
+        browser_downloads::delegate_class()
+    } else if block_downloads {
         download_policy::delegate_class()
     } else {
         delegate::delegate_class()
@@ -261,7 +265,8 @@ unsafe fn create_window(
         focusable: Cell::new(true),
         accepts_files: Cell::new(false),
         accept_first_mouse: first_mouse::enabled(id),
-        block_downloads: download_policy::prepared(id),
+        block_downloads,
+        browser_downloads,
         backdrop: Cell::new(null_mut()),
         notch: panel,
     });

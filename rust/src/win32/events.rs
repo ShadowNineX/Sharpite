@@ -141,16 +141,19 @@ pub(super) unsafe fn install(
         }
     }
     let mut handlers = Handlers::default();
-    if w.disable_downloads {
+    if w.disable_downloads || w.download_policy.is_some() {
         let web4 = web
             .cast::<ICoreWebView2_4>()
             .map_err(|_| "WebView2 download controls are unavailable")?;
         let mut token = 0;
+        let weak = Rc::downgrade(w);
         web4.add_DownloadStarting(
-            &wv::DownloadStartingEventHandler::create(Box::new(|_, args| {
-                args.ok_or(E_POINTER)?.SetCancel(true)
-            })),
-            &mut token,
+            &wv::DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let args = args.ok_or(E_POINTER)?;
+                let Some(w) = weak.upgrade().filter(|w| w.active()) else { return args.SetCancel(true) };
+                if w.disable_downloads { args.SetCancel(true) }
+                else { downloads::start(&w, &args) }
+            })), &mut token,
         )
         .map_err(|_| "WebView2 could not register the download blocker")?;
         handlers.download = Some(token);

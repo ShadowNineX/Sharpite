@@ -17,18 +17,19 @@ thread_local! {
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_mac_block_downloads_prepare(id: i32) -> i32 {
-    if id <= 0 || entry(id).is_some() {
+    if id <= 0 || entry(id).is_some() || !supported() {
         return 0;
     }
+    BLOCKED.with_borrow_mut(|ids| ids.insert(id) as i32)
+}
+
+pub(super) unsafe fn supported() -> bool {
     let process: Obj = msg_send![class!(NSProcessInfo), processInfo];
     let supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: NSOperatingSystemVersion {
         majorVersion: 11, minorVersion: 3, patchVersion: 0
     }];
     let selector: Bool = msg_send![class!(WKNavigationAction), instancesRespondToSelector: sel!(shouldPerformDownload)];
-    if !supported.as_bool() || !selector.as_bool() {
-        return 0;
-    }
-    BLOCKED.with_borrow_mut(|ids| ids.insert(id) as i32)
+    supported.as_bool() && selector.as_bool()
 }
 
 #[no_mangle]
@@ -63,32 +64,36 @@ fn is_attachment(value: &str) -> bool {
         .eq_ignore_ascii_case("attachment")
 }
 
-unsafe fn allow_response(response: Obj) -> bool {
+pub(super) unsafe fn displayable_response(response: Obj) -> Option<bool> {
     if response.is_null() {
-        return false;
+        return None;
     }
     let can_show: Bool = msg_send![response, canShowMIMEType];
     if !can_show.as_bool() {
-        return false;
+        return Some(false);
     }
     let metadata: Obj = msg_send![response, response];
     if metadata.is_null() {
-        return false;
+        return None;
     }
     let http: Bool = msg_send![metadata, isKindOfClass: class!(NSHTTPURLResponse)];
     if !http.as_bool() {
-        return true;
+        return Some(true);
     }
     let name = NSString::from_str("Content-Disposition");
     let header: Obj = msg_send![metadata, valueForHTTPHeaderField: &*name];
     if header.is_null() {
-        return true;
+        return Some(true);
     }
     let value: *const std::ffi::c_char = msg_send![header, UTF8String];
-    !value.is_null()
-        && CStr::from_ptr(value)
-            .to_str()
-            .is_ok_and(|value| !is_attachment(value))
+    if value.is_null() {
+        return None;
+    }
+    Some(!is_attachment(CStr::from_ptr(value).to_str().ok()?))
+}
+
+unsafe fn allow_response(response: Obj) -> bool {
+    displayable_response(response) == Some(true)
 }
 
 unsafe extern "C-unwind" fn response_policy(
@@ -106,6 +111,10 @@ unsafe extern "C-unwind" fn response_policy(
 
 unsafe extern "C-unwind" fn cancel_download(_: Obj, _: Sel, _: Obj, _: Obj, download: Obj) {
     // This delegate class is only used for opted-in windows, including stale callbacks.
+    cancel(download);
+}
+
+pub(super) unsafe fn cancel(download: Obj) {
     if download.is_null() {
         return;
     }

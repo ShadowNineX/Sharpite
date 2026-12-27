@@ -11,6 +11,7 @@ use windows::Win32::Foundation::*;
 
 mod assets;
 mod events;
+mod downloads;
 mod profile_cookies;
 mod stream;
 
@@ -49,6 +50,7 @@ struct Window {
     disable_javascript: bool,
     in_private: bool,
     disable_downloads: bool,
+    download_policy: Option<downloads::Policy>,
     disable_zoom_controls: bool,
     disable_browser_accelerator_keys: bool,
     drops: Cell<bool>,
@@ -629,6 +631,7 @@ unsafe fn attach(
         disable_javascript: flags & ATTACH_DISABLE_JAVASCRIPT != 0,
         in_private: flags & ATTACH_IN_PRIVATE != 0,
         disable_downloads: flags & ATTACH_DISABLE_DOWNLOADS != 0,
+        download_policy: downloads::take(id),
         disable_zoom_controls: flags & ATTACH_DISABLE_ZOOM_CONTROLS != 0,
         disable_browser_accelerator_keys: flags & ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS != 0,
         bounds: Cell::new(RECT {

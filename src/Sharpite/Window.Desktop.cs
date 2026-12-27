@@ -52,7 +52,11 @@ public sealed partial class Window
         return args.Cancel;
     }
 
-    internal void RaiseClosed() => Closed?.Invoke();
+    internal void RaiseClosed()
+    {
+        ReleaseHostBrowserDownloads();
+        Closed?.Invoke();
+    }
 
     internal void ApplyOptions()
     {

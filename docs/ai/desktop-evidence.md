@@ -56,6 +56,10 @@ The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed 
 
 The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selector isolation, navigation action classification, displayable inline responses, and attachment and non-displayable responses. On [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969111042) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969110536) macOS at `1fe57c8`, that probe and the [loopback app fixture](../../eng/test-macos-webview-downloads.ps1) passed. The ordinary peer loaded and the blocked page survived the attachment navigation without a download file.
 
+## Host-directed browser download destinations
+
+The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The WKWebView adapter type-checked with locked dependencies for both Apple architectures and its [combined fixture](../../eng/test-macos-webview-downloads.ps1) built. Verify live WKDownload delivery and the Windows and Linux ARM64 fixtures.
+
 ## System webview background changes
 
 The [WebView2 fixture](../../eng/test-windows-webview-background.ps1) passed in isolated same-profile windows on Windows x64 and a self-contained Windows x86 app under WOW64. The controller readback matched opaque colors, Windows alpha normalization and zero alpha in the transparent window. An opaque window rejected the zero-alpha request.

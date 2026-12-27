@@ -74,6 +74,7 @@ try {
         }
         if ($IsLinux -and ($env:DISPLAY -or $env:WAYLAND_DISPLAY)) {
             Invoke-DesktopCheck 'webkitgtk-downloads' { pwsh -NoProfile -File ./eng/test-linux-webview-downloads.ps1 }
+            Invoke-DesktopCheck 'webkitgtk-download-destinations' { pwsh -NoProfile -File ./eng/test-browser-download-destination.ps1 }
             Invoke-DesktopCheck 'linux-launcher' { bash ./eng/test-linux-launcher.sh }
         }
         if ($IsMacOS -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
@@ -83,6 +84,7 @@ try {
         if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
             Invoke-DesktopCheck 'webview2-downloads' { pwsh -NoProfile -File ./eng/test-windows-webview-downloads.ps1 }
+            Invoke-DesktopCheck 'webview2-download-destinations' { pwsh -NoProfile -File ./eng/test-browser-download-destination.ps1 }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }
