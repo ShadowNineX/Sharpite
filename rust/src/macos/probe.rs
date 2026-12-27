@@ -1,7 +1,7 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
     content_protection, delegate, download_policy, entry, first_mouse, inactive_scheduling,
-    link_preview, notch, webview, window,
+    link_preview, notch, web_inspector, webview, window,
 };
 use crate::abi::*;
 use objc2::{
@@ -455,6 +455,24 @@ pub(super) unsafe fn run() {
     println!("PASS: macOS legacy window sharing policy; capture behavior not asserted");
     let permission_ui: *mut AnyObject = msg_send![permission_window.view, UIDelegate];
     let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+    let inspectable: Bool = msg_send![process, isOperatingSystemAtLeastVersion:
+        objc2_foundation::NSOperatingSystemVersion { majorVersion: 13, minorVersion: 3, patchVersion: 0 }];
+    assert_eq!(web_inspector::sp_mac_web_inspector_get(-1), -1);
+    if inspectable.as_bool() {
+        let original = web_inspector::sp_mac_web_inspector_get(1);
+        let peer = web_inspector::sp_mac_web_inspector_get(703);
+        assert!(matches!(original, 0 | 1) && matches!(peer, 0 | 1));
+        assert_eq!(web_inspector::sp_mac_web_inspector_set(1, 2), 0);
+        for enabled in [1, 0, original] {
+            assert_eq!(web_inspector::sp_mac_web_inspector_set(1, enabled), 1);
+            assert_eq!(web_inspector::sp_mac_web_inspector_get(1), enabled);
+            assert_eq!(web_inspector::sp_mac_web_inspector_get(703), peer);
+        }
+        println!("PASS: macOS Safari Web Inspector setting applies per window");
+    } else {
+        assert_eq!(web_inspector::sp_mac_web_inspector_get(1), -1);
+        assert_eq!(web_inspector::sp_mac_web_inspector_set(1, 1), 0);
+    }
     let supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: objc2_foundation::NSOperatingSystemVersion { majorVersion: 12, minorVersion: 0, patchVersion: 0 }];
     if supported.as_bool() {
         assert_eq!(permission_ui, permission_window.delegate);

@@ -120,6 +120,10 @@ Use `UseMacInactiveSchedulingPolicy(MacInactiveSchedulingPolicy.Throttle)` on a 
 
 WebKit decides when a view qualifies as detached and idle. Media playback and capture are among the exemptions. Actual timing depends on the view's activity and the system power state. [Apple's inactive scheduling documentation](https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy-swift.property).
 
+## Inspect a macOS webview in Safari
+
+On macOS 13.3 and later, call `await window.SetMacWebInspectorAllowedAsync(true)` from your running app's C# host. Select the app's webview in Safari's **Develop** menu to attach Web Inspector. Call `GetMacWebInspectorAllowedAsync()` to read the setting or pass `false` to revoke access and close an attached inspector. The setting is per window and independent of the page's desktop grants. [Apple WKWebView inspection](https://developer.apple.com/documentation/webkit/wkwebview/isinspectable).
+
 ## Accept the first click in a macOS webview
 
 Call `AcceptMacFirstMouse()` on a window's options to let the initial click on an inactive window also reach its webview. Pass `false` to restore the normal WKWebView behavior in the window configuration. Other windows keep their own settings.

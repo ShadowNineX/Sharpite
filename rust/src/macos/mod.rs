@@ -20,6 +20,7 @@ mod notch;
 #[cfg(feature = "native-probes")]
 mod probe;
 mod services;
+mod web_inspector;
 mod webview;
 mod window;
 #[cfg(feature = "native-probes")]
