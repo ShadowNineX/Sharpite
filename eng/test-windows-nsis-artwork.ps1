@@ -83,11 +83,29 @@ $sidebar = Join-Path $artwork 'side bar.bmp'
 $license = Join-Path $artwork 'license terms.txt'
 $installerIcon = Join-Path $artwork 'installer.ico'
 $uninstallerIcon = Join-Path $artwork 'uninstaller.ico'
+$hooks = Join-Path $artwork 'installer hooks.nsh'
 New-TestBitmap $header 150 57 143
 New-TestBitmap $sidebar 164 314 189
 New-TestIcon $installerIcon 220 40 40
 New-TestIcon $uninstallerIcon 40 80 220
 [IO.File]::WriteAllText($license, "Sharpite qualification fixture`nEssai de fenêtre — 日本語`n", [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($hooks, @'
+!macro NSIS_HOOK_PREINSTALL
+  DetailPrint "Sharpite qualification hook: preinstall"
+!macroend
+!macro NSIS_HOOK_POSTINSTALL
+  DetailPrint "Sharpite qualification hook: postinstall"
+!macroend
+!macro NSIS_HOOK_PREUNINSTALL
+  DetailPrint "Sharpite qualification hook: preuninstall"
+!macroend
+!macro NSIS_HOOK_POSTUNINSTALL
+  DetailPrint "Sharpite qualification hook: postuninstall"
+!macroend
+!macro NSIS_HOOK_PREFINISHPAGE
+  !define MUI_FINISHPAGE_NOAUTOCLOSE
+!macroend
+'@, [Text.UTF8Encoding]::new($false))
 
 $build = Join-Path $probe 'cli'
 dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $build -p:UseSharedCompilation=false -warnaserror -v:q
@@ -107,6 +125,7 @@ $manifest = @{
         displayLanguageSelector = $true
         installerIcon = Join-Path $artworkFolder 'installer.ico'
         uninstallerIcon = Join-Path $artworkFolder 'uninstaller.ico'
+        installerHooks = Join-Path $artworkFolder 'installer hooks.nsh'
     }
 }
 foreach ($scope in 'currentUser', 'perMachine') {

@@ -148,6 +148,38 @@ public sealed class NsisLanguageTests : IDisposable
             script.IndexOf("CreateDirectory \"$SMPROGRAMS\\Acme\"", StringComparison.Ordinal));
     }
 
+    /// <summary>Includes configured hook source and invokes each hook at its documented lifecycle boundary.</summary>
+    [Fact]
+    public void IncludesInstallerHooksAtLifecycleBoundaries()
+    {
+        string script = Generate("{\"installerHooks\":\"hooks.nsh\"}");
+
+        Assert.Contains("!include \"installer-hooks.nsh\"", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("!include \"hooks.nsh\"", script, StringComparison.Ordinal);
+        Assert.True(script.IndexOf("!ifmacrodef NSIS_HOOK_PREFINISHPAGE", StringComparison.Ordinal) <
+            script.IndexOf("!insertmacro MUI_PAGE_FINISH", StringComparison.Ordinal));
+        Assert.True(script.IndexOf("!insertmacro NSIS_HOOK_PREINSTALL", StringComparison.Ordinal) <
+            script.IndexOf("WriteRegStr ${ROOT} \"${OWNER}\" \"Identity\"", StringComparison.Ordinal));
+        Assert.True(script.IndexOf("!insertmacro NSIS_HOOK_POSTINSTALL", StringComparison.Ordinal) >
+            script.IndexOf("DeleteRegValue ${ROOT} \"${OWNER}\" \"PendingBuild\"", StringComparison.Ordinal));
+        int uninstallSection = script.IndexOf("Section \"Uninstall\"", StringComparison.Ordinal);
+        int preUninstall = script.IndexOf("!insertmacro NSIS_HOOK_PREUNINSTALL", uninstallSection, StringComparison.Ordinal);
+        int uninstallFileRead = script.IndexOf("ReadRegStr $0 ${ROOT} \"${OWNER}\\Files\"", uninstallSection, StringComparison.Ordinal);
+        Assert.True(uninstallSection >= 0 && preUninstall < uninstallFileRead);
+        Assert.True(script.IndexOf("!insertmacro NSIS_HOOK_POSTUNINSTALL", StringComparison.Ordinal) >
+            script.IndexOf("DeleteRegKey /ifempty ${ROOT} \"${OWNER}\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>Leaves generated scripts unchanged when no hook asset is configured.</summary>
+    [Fact]
+    public void OmitsInstallerHooksByDefault()
+    {
+        string script = Generate("{}");
+
+        Assert.DoesNotContain("installer-hooks.nsh", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("NSIS_HOOK_", script, StringComparison.Ordinal);
+    }
+
     /// <summary>Start menu folders cannot escape the Programs directory or use device names.</summary>
     [Theory]
     [InlineData("")]

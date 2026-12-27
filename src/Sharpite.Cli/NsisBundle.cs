@@ -16,6 +16,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const string InstallerIcon = "installer.ico";
     private const string UninstallerIcon = "uninstaller.ico";
     private const string LicenseFile = "installer-license.txt";
+    private const string InstallerHooks = "installer-hooks.nsh";
     private const int BitmapByteLimit = 16 * 1024 * 1024;
     private const int BitmapDimensionLimit = 4096;
     private const int LicenseByteLimit = 1024 * 1024;
@@ -61,6 +62,11 @@ internal sealed class NsisBundle(ProcessRunner processes)
             {
                 var uninstallerIconPath = ResolveRegularAsset(uninstallerIcon, manifestDirectory, ".ico", "nsis.uninstallerIcon", "ICO");
                 File.Copy(uninstallerIconPath, Path.Combine(working, UninstallerIcon));
+            }
+            if (nsis.InstallerHooks is { } installerHooks)
+            {
+                var installerHooksPath = ResolveRegularAsset(installerHooks, manifestDirectory, ".nsh", "nsis.installerHooks", "NSIS hook script");
+                File.Copy(installerHooksPath, Path.Combine(working, InstallerHooks));
             }
         }
         var sources = Directory.CreateDirectory(Path.Combine(working, "payload"));
@@ -295,6 +301,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             !include "x64.nsh"
             !include "WinVer.nsh"
             !include "FileFunc.nsh"
+            {{(app.Nsis?.InstallerHooks is not null ? $"!include \"{InstallerHooks}\"" : "")}}
             !define ROOT {{(machine ? "HKLM" : "HKCU")}}
             !define OWNER "Software\Sharpite\NSIS\{{app.Id}}"
             !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Sharpite.NSIS.{{app.Id}}"
@@ -327,12 +334,16 @@ internal sealed class NsisBundle(ProcessRunner processes)
         nsi.AppendLine("!insertmacro MUI_PAGE_WELCOME");
         if (app.Nsis?.LicenseFile is not null)
             nsi.AppendLine($"!insertmacro MUI_PAGE_LICENSE \"{LicenseFile}\"");
-        nsi.AppendLine("""
-            !insertmacro MUI_PAGE_INSTFILES
-            !insertmacro MUI_PAGE_FINISH
-            !insertmacro MUI_UNPAGE_CONFIRM
-            !insertmacro MUI_UNPAGE_INSTFILES
-            """);
+        nsi.AppendLine("!insertmacro MUI_PAGE_INSTFILES");
+        if (app.Nsis?.InstallerHooks is not null)
+        {
+            nsi.AppendLine("!ifmacrodef NSIS_HOOK_PREFINISHPAGE");
+            nsi.AppendLine("    !insertmacro NSIS_HOOK_PREFINISHPAGE");
+            nsi.AppendLine("!endif");
+        }
+        nsi.AppendLine("!insertmacro MUI_PAGE_FINISH");
+        nsi.AppendLine("!insertmacro MUI_UNPAGE_CONFIRM");
+        nsi.AppendLine("!insertmacro MUI_UNPAGE_INSTFILES");
         foreach (string language in languages) nsi.AppendLine($"!insertmacro MUI_LANGUAGE \"{language}\"");
         if (languageSelector) nsi.AppendLine("!insertmacro MUI_RESERVEFILE_LANGDLL");
         nsi.AppendLine();
@@ -696,6 +707,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
         AppendProtocolPreflight(nsi, app);
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
             nsi.AppendLine("    Call EnsureWebView2Runtime");
+        if (files.Manifest.Nsis?.InstallerHooks is not null)
+        {
+            nsi.AppendLine("    !ifmacrodef NSIS_HOOK_PREINSTALL");
+            nsi.AppendLine("        !insertmacro NSIS_HOOK_PREINSTALL");
+            nsi.AppendLine("    !endif");
+        }
         nsi.AppendLine($$"""
                 StrCpy $FailureStage 40
                 ClearErrors
@@ -778,6 +795,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 StrCpy $FailureStage 50
                 DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
                 IfErrors failed
+                {{(files.Manifest.Nsis?.InstallerHooks is not null ? "!ifmacrodef NSIS_HOOK_POSTINSTALL\n                    !insertmacro NSIS_HOOK_POSTINSTALL\n                !endif" : "")}}
                 Goto done
             unowned:
                 MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
@@ -810,6 +828,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
     {
         nsi.AppendLine("\nSection \"Uninstall\"");
         AppendSafetyChecks(nsi, files.Manifest, paths, folders, shortcut, startMenu, "un.");
+        if (files.Manifest.Nsis?.InstallerHooks is not null)
+        {
+            nsi.AppendLine("    !ifmacrodef NSIS_HOOK_PREUNINSTALL");
+            nsi.AppendLine("        !insertmacro NSIS_HOOK_PREUNINSTALL");
+            nsi.AppendLine("    !endif");
+        }
         for (int i = 0; i < paths.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -856,6 +880,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     Delete "$INSTDIR\{{Uninstaller}}"
                     RMDir "$INSTDIR"
                 ${EndIf}
+                {{(files.Manifest.Nsis?.InstallerHooks is not null ? "!ifmacrodef NSIS_HOOK_POSTUNINSTALL\n                    !insertmacro NSIS_HOOK_POSTUNINSTALL\n                !endif" : "")}}
                 SetErrorLevel 0
                 Goto done
             failed:
