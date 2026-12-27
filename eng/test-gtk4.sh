@@ -5,7 +5,10 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 pkg-config --print-errors --exists gtk4 webkitgtk-6.0 javascriptcoregtk-6.0 gio-2.0 gobject-2.0 glib-2.0
 mkdir -p "$root/artifacts"
 out=$(mktemp -d "$root/artifacts/gtk4-probe.XXXXXXXX")
-rustc --edition 2021 -D warnings "$root/rust/gtk4/probe.rs" -o "$out/probe"
+target_dir=${CARGO_TARGET_DIR:-"$root/artifacts/rust-native"}
+host=$(rustc -vV | sed -n 's/^host: //p')
+cargo build --manifest-path "$root/rust/gtk4/Cargo.toml" --locked --release --target "$host" --target-dir "$target_dir"
+cp "$target_dir/$host/release/sharpite-gtk4-probe" "$out/probe"
 
 # Ubuntu restricts new user namespaces. Give only this disposable test
 # executable permission to start WebKit's own sandbox.

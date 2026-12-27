@@ -436,6 +436,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharpite_gtk4_probe"
+version = "0.1.0"
+dependencies = [
+ "bindgen",
+ "pkg-config",
+]
+
+[[package]]
 name = "sharpite_msi"
 version = "0.1.0"
 dependencies = [

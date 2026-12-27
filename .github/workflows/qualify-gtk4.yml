@@ -6,6 +6,10 @@ on:
       - .github/workflows/qualify-gtk4.yml
       - eng/test-gtk4.sh
       - rust/gtk4/**
+      - rust/src/abi.rs
+      - rust/src/gio_asset_stream.rs
+      - rust/Cargo.lock
+      - rust/Cargo.toml
 permissions:
   contents: read
 
@@ -30,7 +34,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth weston dbus-x11 apparmor
+          sudo apt-get install -y --no-install-recommends libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth weston dbus-x11 apparmor
       - name: Exercise the probe on X11
         env:
           GDK_BACKEND: x11

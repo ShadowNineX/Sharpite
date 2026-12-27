@@ -1,5 +1,5 @@
 [workspace]
-members = ["windows/msi", "windows/update", "windows/tray", "windows/probes"]
+members = ["gtk4", "windows/msi", "windows/update", "windows/tray", "windows/probes"]
 default-members = ["."]
 resolver = "2"
 

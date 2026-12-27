@@ -1,0 +1,13 @@
+[package]
+name = "sharpite_gtk4_probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "sharpite-gtk4-probe"
+path = "main.rs"
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+bindgen = { version = "0.72", features = ["prettyplease"] }
+pkg-config = "0.3"
