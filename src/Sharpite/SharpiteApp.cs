@@ -36,6 +36,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     private Timer? reload;
     private bool trayActive;
     private readonly bool webView2SingleSignOn;
+    private readonly bool runWithoutWindows;
     private volatile bool quitting;
     private volatile bool running;
     private int nextWindow;
@@ -59,6 +60,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         this.builder = builder;
         Backend = builder.Backend;
         webView2SingleSignOn = builder.WebView2SingleSignOn;
+        runWithoutWindows = builder.RunWithoutWindows;
         if (webView2SingleSignOn && (!Native.Windows || Backend != WebViewBackend.System))
             throw new InvalidOperationException("Windows account single sign-on requires the Windows system webview backend.");
         Info = GetInfo(builder);
@@ -264,7 +266,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Posts a request to stop the host and close its windows.</summary>
-    public void Quit() => Post(() =>
+    public void Quit() => Post(QuitOnUiThread);
+
+    private void QuitOnUiThread()
     {
         if (quitting || Chromium?.DeferQuit() == true) return;
         quitting = true;
@@ -273,7 +277,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         foreach (var window in windows.Values) window.PersistOnClose();
         ClearShortcuts();
         Native.sp_quit();
-    });
+    }
 
     /// <summary>Requests graceful shutdown with a process exit code.</summary>
     /// <param name="code">The exit code. Use values from 0 to 255 for portable results.</param>

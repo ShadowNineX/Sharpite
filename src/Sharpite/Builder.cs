@@ -16,6 +16,7 @@ public sealed partial class SharpiteBuilder : IHostApplicationBuilder
         ["main"] = new("main")
     };
     internal TrayOptions? Tray;
+    internal bool RunWithoutWindows { get; private set; }
     internal Func<Window, IComponentHost>? ComponentFactory;
     /// <summary>Gets the app service registrations. Registration alone does not expose a service to JavaScript.</summary>
     public IServiceCollection Services => Host.Services;
@@ -111,6 +112,16 @@ public sealed partial class SharpiteBuilder : IHostApplicationBuilder
     {
         Tray = new();
         configure?.Invoke(Tray);
+        return this;
+    }
+    /// <summary>Keeps the desktop host running after its last window closes normally.</summary>
+    /// <param name="enabled">Whether the event loop and hosted services should continue without open windows.</param>
+    /// <returns>This builder.</returns>
+    /// <remarks>Open a window from the tray, an activation handler, or <see cref="SharpiteApp.OpenWindowAsync"/>.
+    /// You can still stop the app with <see cref="SharpiteApp.Quit"/> or <see cref="SharpiteApp.Exit"/>.</remarks>
+    public SharpiteBuilder KeepRunningWithoutWindows(bool enabled = true)
+    {
+        RunWithoutWindows = enabled;
         return this;
     }
     /// <summary>Builds the app and its root service provider.</summary>

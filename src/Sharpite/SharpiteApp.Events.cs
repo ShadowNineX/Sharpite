@@ -123,8 +123,19 @@ public sealed partial class SharpiteApp
                     if (restarting.Remove(id)) Post(() => Recreate(wasDetached ? window.Options.WithoutOwner() : window.Options));
                     else if (windows.IsEmpty && !quitting)
                     {
-                        if (window.LoadFailed) Environment.ExitCode = 1;
-                        Quit();
+                        if (window.LoadFailed)
+                        {
+                            Environment.ExitCode = 1;
+                            Quit();
+                        }
+                        else if (!runWithoutWindows)
+                        {
+                            // A window can be opened or recreated before the queued shutdown runs.
+                            Post(() =>
+                            {
+                                if (windows.IsEmpty && restarting.Count == 0) QuitOnUiThread();
+                            });
+                        }
                     }
                 }
                 break;

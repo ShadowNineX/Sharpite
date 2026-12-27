@@ -540,6 +540,12 @@ editor.Closed += () => Console.WriteLine("Editor closed");
 
 A canceled close also prevents hiding to the tray. Explicit app shutdown and fatal loads bypass the veto. A `Closed` handler can synchronously open a replacement window before the host checks whether to quit. State callbacks are coalesced, so read the initial state separately. Reloading, navigating and closing can retire the calling document before a promise resolves.
 
+### Keep the app running without windows
+
+Call `builder.KeepRunningWithoutWindows()` before building the app. Closing the final window releases its document and window resources while the app continues to run its hosted services and receive activation events. Use `OpenWindow` on the UI thread or `OpenWindowAsync` elsewhere to open a fresh window in response to an app action, activation or a tray item. The app can reuse the previous window name.
+
+Users need a way to reopen a window or exit. For example, expose both actions in a tray menu. `Quit()`, `Exit(code)` and restart still shut down the running instance. If you also use `UseTray()`, its default hide-on-close behavior for the main window takes precedence. Choose `HideOnClose(false)` when the window should close and release its document.
+
 ### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.

@@ -62,6 +62,7 @@ try {
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
         Invoke-DesktopCheck 'webview-navigation' { pwsh -NoProfile -File ./eng/test-webview-navigation.ps1 }
+        Invoke-DesktopCheck 'resident-app' { pwsh -NoProfile -File ./eng/test-resident-app.ps1 }
         if (!$IsLinux -or $env:GDK_BACKEND -eq 'x11') {
             Invoke-DesktopCheck 'window-input' { pwsh -NoProfile -File ./eng/test-window-input.ps1 }
         }
