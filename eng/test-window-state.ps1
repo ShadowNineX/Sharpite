@@ -52,7 +52,13 @@ Probe.SummaryFile = Path.Combine(AppContext.BaseDirectory, key + ".normal");
 Probe.PlacementDirectory = Path.Combine(app.Paths.LocalAppData!, "Sharpite",
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prefix)))[..32]);
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-app.WindowReady += window => { if (window.Name == "main") smoke.Begin("native window state transitions"); };
+app.WindowReady += window =>
+{
+    Console.WriteLine($"Window state probe {phase}: {window.Name} ready");
+    if (window.Name == "main") smoke.Begin("native window state transitions");
+    else smoke.PageLoaded($"the main window after {window.Name} became ready");
+};
+Console.WriteLine($"Window state probe starting {phase}");
 app.Run();
 
 /// <summary>Fixture control from the packaged frontend.</summary>
