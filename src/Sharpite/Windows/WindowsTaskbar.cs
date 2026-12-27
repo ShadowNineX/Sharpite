@@ -53,6 +53,32 @@ internal static unsafe class WindowsTaskbar // sonda-ignore: cs/unsafe-code
         }
     }
 
+    internal static bool RequestUserAttention(nint handle, WindowAttention? attention)
+    {
+        if (handle == 0) return false;
+        HWND hwnd = (HWND)handle;
+        bool focused = attention is not null && hwnd == PInvoke.GetForegroundWindow() && !PInvoke.IsIconic(hwnd);
+        if (CreateAttentionFlash(hwnd, attention, focused) is FLASHWINFO flash)
+        {
+            // The return value describes the prior caption state.
+            PInvoke.FlashWindowEx(&flash);
+        }
+        return true;
+    }
+
+    internal static FLASHWINFO? CreateAttentionFlash(HWND hwnd, WindowAttention? attention, bool focused)
+    {
+        if (focused && attention is not null) return null;
+        var (flags, count) = attention switch
+        {
+            null => (FLASHWINFO_FLAGS.FLASHW_STOP, 0u),
+            WindowAttention.Critical => (FLASHWINFO_FLAGS.FLASHW_ALL | FLASHWINFO_FLAGS.FLASHW_TIMERNOFG, uint.MaxValue),
+            WindowAttention.Informational => (FLASHWINFO_FLAGS.FLASHW_TRAY, 4u),
+            _ => throw new ArgumentOutOfRangeException(nameof(attention))
+        };
+        return new FLASHWINFO { cbSize = (uint)sizeof(FLASHWINFO), hwnd = hwnd, dwFlags = flags, uCount = count };
+    }
+
     internal static bool Apply(nint handle, Feature feature, int value, string text)
     {
         if (handle == 0) return false;

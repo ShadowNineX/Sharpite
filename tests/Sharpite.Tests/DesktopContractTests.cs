@@ -19,6 +19,12 @@ public sealed class DesktopContractTests
         Assert.Throws<ArgumentException>(() => progress.SuppliedCount(2, "0"));
         var open = DesktopMethod.All.Single(m => m.Name == "dialogs.pickFile");
         Assert.Equal(0, open.SuppliedCount(1, "1"));
+        foreach (var dialog in DesktopMethod.All.Where(m => m.Name is "dialogs.alert" or "dialogs.confirm"))
+        {
+            Assert.Equal(2, dialog.SuppliedCount(2, null));
+            Assert.Equal(2, dialog.SuppliedCount(3, "001"));
+            Assert.Equal(3, dialog.SuppliedCount(3, null));
+        }
     }
 
     /// <summary>Invalid batch entries are rejected before reaching the native shortcut registrar.</summary>

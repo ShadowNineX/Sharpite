@@ -109,6 +109,21 @@ pub(super) unsafe fn install(
             return Err("WebView2 general autofill is still enabled");
         }
     }
+    if w.disable_zoom_controls {
+        let settings = web
+            .Settings()
+            .map_err(|_| "WebView2 zoom controls are unavailable")?;
+        settings
+            .SetIsZoomControlEnabled(false)
+            .map_err(|_| "WebView2 could not disable browser zoom controls")?;
+        let mut enabled = BOOL(1);
+        settings
+            .IsZoomControlEnabled(&mut enabled)
+            .map_err(|_| "WebView2 could not verify browser zoom controls")?;
+        if enabled.as_bool() {
+            return Err("WebView2 browser zoom controls are still enabled");
+        }
+    }
     let mut handlers = Handlers::default();
     if w.disable_downloads {
         let web4 = web

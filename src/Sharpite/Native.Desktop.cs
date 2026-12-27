@@ -133,6 +133,12 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [LibraryImport(Library)]
     internal static partial int sp_reveal_paths(int count, [MarshalUsing(typeof(Utf8StringMarshaller), ElementIndirectionDepth = 1)] string[] paths);
 
+    internal static bool MessageWithSeverity(int id, string title, string text, bool confirm, DialogMessageKind severity)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000)) throw new PlatformNotSupportedException("Message dialog severity requires Windows.");
+        return WindowsDialogs.ShowMessage(sp_win32_window(id), DesktopInput.Text(title), DesktopInput.Text(text), confirm, severity);
+    }
+
     internal static string[] Dialog(int id, DialogKind kind, string title, string text, FolderDialogOptions? options = null)
     {
         var directory = options?.ValidateDirectory();

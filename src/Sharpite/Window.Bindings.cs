@@ -200,6 +200,13 @@ public sealed partial class Window
         bool Flag() => args[0].GetBoolean();
         FileDialogOptions? FileOptions(int index = 0) => count <= index ? null
             : args[index].Deserialize(DesktopJson.Default.FileDialogOptions);
+        DialogMessageKind Severity() => Text(2) switch
+        {
+            "info" => DialogMessageKind.Info,
+            "warning" => DialogMessageKind.Warning,
+            "error" => DialogMessageKind.Error,
+            _ => throw new ArgumentException("Unknown message dialog severity.")
+        };
         static JsonElement Boolean(bool value) => JsonSerializer.SerializeToElement(value, BridgeJson.Default.Boolean);
         static JsonElement OptionalBoolean(bool? value) => value is { } state ? Boolean(state) : JsonElement.Parse("null");
         static JsonElement StringResult(string? value) => value is null ? JsonElement.Parse("null")
@@ -276,10 +283,13 @@ public sealed partial class Window
             case "webView.goForward": GoForward(); break;
             case "webView.reload": Reload(); break;
             case "webView.print": Print(); break;
-            case "dialogs.alert": Native.sp_alert(Id, Text(), Text(1)); break;
+            case "dialogs.alert":
+                if (count < 3) Native.sp_alert(Id, Text(), Text(1));
+                else Native.MessageWithSeverity(Id, Text(), Text(1), false, Severity());
+                break;
             case "dialogs.confirm":
-                return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.Confirm, Text(), Text(1)).Length != 0,
-                    BridgeJson.Default.Boolean);
+                return Boolean(count < 3 ? Native.Dialog(Id, DialogKind.Confirm, Text(), Text(1)).Length != 0
+                    : Native.MessageWithSeverity(Id, Text(), Text(1), true, Severity()));
             case "dialogs.pickFile": return StringResult(Native.Dialog(Id, DialogKind.OpenFile, "Open file", "", FileOptions()).SingleOrDefault());
             case "dialogs.pickFiles":
                 return JsonSerializer.SerializeToElement(Native.Dialog(Id, DialogKind.OpenFiles, "Open files", "", FileOptions()),

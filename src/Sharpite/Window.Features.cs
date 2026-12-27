@@ -11,6 +11,15 @@ public enum TitleBarTheme
     Dark
 }
 
+/// <summary>How Windows signals that a window needs attention.</summary>
+public enum WindowAttention
+{
+    /// <summary>Flashes the caption and taskbar button until the window receives focus.</summary>
+    Critical = 1,
+    /// <summary>Flashes the taskbar button up to four times.</summary>
+    Informational = 2
+}
+
 /// <summary>Requested native surface behind a transparent page. Availability depends on the compositor.</summary>
 public enum WindowBackdrop
 {
@@ -156,6 +165,17 @@ public sealed partial class WindowOptions
     {
         if (disabled) WebView2Options |= WebView2StartOptions.DisableDownloads;
         else WebView2Options &= ~WebView2StartOptions.DisableDownloads;
+        return this;
+    }
+
+    /// <summary>Disables browser zoom shortcuts in the Windows system webview.</summary>
+    /// <param name="disabled">Whether to block zoom hotkeys and Ctrl+mouse wheel.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Programmatic page zoom remains available. The setting is specific to this window.</remarks>
+    public WindowOptions DisableWebView2ZoomControls(bool disabled = true)
+    {
+        if (disabled) WebView2Options |= WebView2StartOptions.DisableZoomControls;
+        else WebView2Options &= ~WebView2StartOptions.DisableZoomControls;
         return this;
     }
 
@@ -352,6 +372,18 @@ public sealed partial class Window
 
     /// <summary>Requests or cancels desktop attention.</summary>
     public Task FlashAsync(bool enabled = true) => app.DispatchAsync(() => Extra(Feature.Flash, enabled ? 1 : 0));
+
+    /// <summary>Requests Windows attention for this window without bringing it to the foreground.</summary>
+    /// <param name="attention">The requested attention level, or null to stop flashing.</param>
+    /// <returns>Whether a Windows window handled the request. An already focused window needs no new flash.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The attention level is undefined.</exception>
+    /// <exception cref="InvalidOperationException">The app is not running.</exception>
+    public Task<bool> RequestUserAttentionAsync(WindowAttention? attention)
+    {
+        if (attention is { } level && !Enum.IsDefined(level)) throw new ArgumentOutOfRangeException(nameof(attention));
+        return app.OnUiAsync(() => Native.Windows &&
+            WindowsTaskbar.RequestUserAttention(Native.sp_win32_window(Id), attention));
+    }
 
     /// <summary>Changes the native backdrop. Use a transparent window to see through the web content.</summary>
     public Task SetBackdropAsync(WindowBackdrop backdrop) => app.DispatchAsync(() => Extra(Feature.Backdrop, (int)backdrop));

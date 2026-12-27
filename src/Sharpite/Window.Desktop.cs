@@ -454,4 +454,18 @@ public sealed partial class Window
     /// <summary>Shows a native confirmation dialog. Cancellation returns false.</summary>
     public Task<bool> ConfirmAsync(string title, string message) =>
         app.OnUiAsync(() => Native.Dialog(Id, DialogKind.Confirm, title, message).Length != 0);
+
+    /// <summary>Shows a native Windows message dialog with the requested severity icon.</summary>
+    public Task AlertAsync(string title, string message, DialogMessageKind severity)
+    {
+        if (!Enum.IsDefined(severity)) throw new ArgumentOutOfRangeException(nameof(severity));
+        return app.OnUiAsync(() => Native.MessageWithSeverity(Id, title, message, false, severity));
+    }
+
+    /// <summary>Shows a native Windows confirmation with the requested severity icon. Cancellation returns false.</summary>
+    public Task<bool> ConfirmAsync(string title, string message, DialogMessageKind severity)
+    {
+        if (!Enum.IsDefined(severity)) throw new ArgumentOutOfRangeException(nameof(severity));
+        return app.OnUiAsync(() => Native.MessageWithSeverity(Id, title, message, true, severity));
+    }
 }

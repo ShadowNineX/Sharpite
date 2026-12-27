@@ -66,6 +66,7 @@ internal sealed class ClientEmitter
             export type WindowBackdrop = 'none' | 'blur' | 'mica' | 'acrylic';
             export type NotificationResult = 'submitted' | 'bannerMayBeHidden' | 'unavailable';
             export type FolderDialogOptions = { title?: string; initialDirectory?: string | null };
+            export type DialogMessageKind = 'info' | 'warning' | 'error';
             export type FileDialogFilter = { name: string; extensions: readonly string[] };
             export type FileDialogOptions = FolderDialogOptions & { extensions?: readonly string[]; suggestedName?: string | null; filters?: readonly FileDialogFilter[] | null };
             export type ScopedFolderDialogOptions = FolderDialogOptions & { recursive?: boolean };

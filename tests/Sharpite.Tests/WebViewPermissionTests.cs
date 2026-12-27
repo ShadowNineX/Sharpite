@@ -185,4 +185,31 @@ public sealed class WebViewPermissionTests
         Assert.Same(options, options.DisableWebView2Downloads(false));
         Assert.Equal(WebView2StartOptions.InPrivate, options.WebView2Options);
     }
+
+    /// <summary>Browser zoom is opt-in to disable and composes without changing the configured profile.</summary>
+    [Fact]
+    public async Task ZoomControlsArePerWindowAndKeepTheConfiguredProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var standard = new WindowOptions("standard").Profile("shared").DisableWebView2Downloads();
+        var configured = new WindowOptions("configured").Profile("shared").DisableWebView2Downloads();
+        Assert.Equal(WebView2StartOptions.DisableDownloads, configured.WebView2Options);
+        Assert.Same(configured, configured.DisableWebView2ZoomControls());
+        Assert.Equal(WebView2StartOptions.DisableDownloads | WebView2StartOptions.DisableZoomControls, configured.WebView2Options);
+        Assert.Equal(WebView2StartOptions.DisableDownloads, standard.WebView2Options);
+        Assert.Equal(new Window(app, 1, standard, null, null).ProfileKey, new Window(app, 2, configured, null, null).ProfileKey);
+        Assert.Same(configured, configured.DisableWebView2ZoomControls(false));
+        Assert.Equal(WebView2StartOptions.DisableDownloads, configured.WebView2Options);
+    }
+
+    /// <summary>The Windows zoom setting is rejected before creating a shell with a different browser backend.</summary>
+    [Fact]
+    public async Task ZoomControlsRequireTheWindowsSystemWebview()
+    {
+        await using var app = SharpiteApp.CreateBuilder().UseBackend(WebViewBackend.Chromium).Build();
+        var options = new WindowOptions("zoom").DisableWebView2ZoomControls();
+        var window = new Window(app, 1, options, null, null);
+        options.DisableWebView2ZoomControls(false);
+        Assert.Throws<PlatformNotSupportedException>(() => window.CreateShell());
+    }
 }

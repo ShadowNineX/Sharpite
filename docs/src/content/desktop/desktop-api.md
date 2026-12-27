@@ -96,6 +96,14 @@ InPrivate mode requires the Windows system webview and a runtime that supports I
 
 Set `DisableWebView2Downloads()` in the window options to cancel downloads started by the page. Sharpite installs the policy before the page loads and reports a startup error if the runtime cannot register it. The setting is per window. App-owned HTTP transfers use their own permissions. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
 
+## Disable browser zoom shortcuts in WebView2
+
+```csharp
+builder.MainWindow(w => w.DisableWebView2ZoomControls());
+```
+
+In the Windows system webview, this blocks Ctrl+plus, Ctrl+minus, and Ctrl+mouse wheel. Apps can still change page zoom with `SetZoom`. The setting applies to this window, and windows can share the same browsing profile regardless of their zoom controls. Sharpite checks the setting before loading the page. [WebView2 zoom controls](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings#get_iszoomcontrolenabled).
+
 ## Display a page without JavaScript
 
 Disable page scripts before opening a window. This supports static HTML and CSS, including pages rendered by the operating system webview and by the optional Chromium backend.
@@ -212,7 +220,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `Window` | `window.setFullscreen(enabled)`, `window.toggleFullscreen()` | `SetFullscreen`, `ToggleFullscreen` |
 | `WebView` | `webView.setZoom(percent)`, `webView.zoomIn()`, `webView.zoomOut()`, `webView.resetZoom()` | `SetZoom`, `ZoomIn`, `ZoomOut`, `ResetZoom`. Use 25–500 percent. |
 | `WebView` | `webView.goBack()`, `webView.goForward()`, `webView.reload()`, `webView.print()` | `GoBack`, `GoForward`, `Reload`, `Print` |
-| `Dialogs` | `dialogs.alert(title, message)`, `dialogs.confirm(title, message)` | `Alert`, `ConfirmAsync`. Cancel returns false. |
+| `Dialogs` | `dialogs.alert(title, message, severity?)`, `dialogs.confirm(title, message, severity?)` | `Alert`, `ConfirmAsync`. Cancel returns false. |
 | `Dialogs` | `dialogs.pickFile(options?)`, `dialogs.pickFiles(options?)`, `dialogs.pickFolder(options?)`, `dialogs.pickFolders(options?)` | `PickFileAsync`, `PickFilesAsync`, `PickFolderAsync`, `PickFoldersAsync`. Cancel returns null for a single path or an empty array for multiple paths. |
 | `Dialogs` | `dialogs.saveFile(suggestedName, options?)` | `SaveFileAsync` returns a destination or null. Pass a filename without a directory. Saving the contents is up to the app. |
 | `Dialogs` with file picker grants | `dialogs.pickFileWithAccess(options?)`, `dialogs.pickFilesWithAccess(options?)`, `dialogs.pickFolderWithAccess(options?)`, `dialogs.pickFoldersWithAccess(options?)`, `dialogs.saveFileWithAccess(suggestedName, options?)` | Enable `AllowPickedFiles`, `AllowPickedFolders`, or `AllowSaveFiles` for the relevant picker. The result carries a document-scoped `desktop.fs` grant. |
@@ -242,6 +250,10 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `WindowManagement` | `windows.list()`, `windows.focus(name)`, `windows.close(name)` | `app.ListWindowNames()`, `app.FocusWindow(name)`, `app.CloseWindow(name)` address local windows only. |
 | `WindowManagement` | `windows.open(name, page, title, width, height)` | `app.OpenLocalWindow(...)` on the UI thread or `await app.OpenLocalWindowAsync(...)` from any thread opens a [display-only viewer](#managing-local-windows). |
 | `Paths` | `paths.get()` | `app.Paths` returns home, desktop, documents, downloads, music, pictures, videos, application data, local application data and temporary directories. Unconfigured folders can be null. |
+
+### Choose a Windows message dialog icon
+
+On Windows, pass `'info'`, `'warning'`, or `'error'` as the third argument to `desktop.dialogs.alert` or `desktop.dialogs.confirm`. The page needs the `Dialogs` grant. In C#, use `await window.AlertAsync(title, message, DialogMessageKind.Warning)` or pass the same enum to `ConfirmAsync`. Leave severity unset for the existing behavior on any supported desktop platform.
 
 ### Copy HTML and sensitive text
 
@@ -601,6 +613,10 @@ Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.
 ### Set a Windows taskbar overlay icon
 
 Use `window.SetTaskbarOverlayIconAsync("icons/busy.ico")` to set an overlay, or pass `null` to clear it. To let a local page select an app-owned icon, configure `AllowTaskbarOverlayIcon("busy", "icons/busy.ico")` and call `desktop.taskbar.setOverlayIcon("busy")`. A page can only select registered names or clear its own overlay. Icons and text badges share the shell overlay slot, so the latest successful update takes precedence.
+
+### Request Windows window attention
+
+Call `await window.RequestUserAttentionAsync(WindowAttention.Informational)` from your C# host to flash the taskbar button up to four times. Use `WindowAttention.Critical` to flash the caption and taskbar until the window receives focus. Pass `null` to stop flashing. Requests leave foreground focus where it is. The method returns `false` when a Windows window is unavailable.
 
 ### Hide a window from the taskbar
 

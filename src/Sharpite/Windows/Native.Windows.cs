@@ -14,6 +14,7 @@ internal enum WebView2StartOptions
     DisableJavaScript = 8,
     InPrivate = 16,
     DisableDownloads = 32,
+    DisableZoomControls = 64,
 }
 
 internal static partial class Native

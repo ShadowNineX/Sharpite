@@ -225,6 +225,8 @@ public sealed partial class GeneratorTests
             // @ts-expect-error missing menu command id
             desktop.menus.popup([{label: 'Broken'}]);
             const confirm: Promise<boolean> = desktop.dialogs.confirm('Editor', 'Close?');
+            const confirmWarning: Promise<boolean> = desktop.dialogs.confirm('Editor', 'Close?', 'warning');
+            const alertError: Promise<void> = desktop.dialogs.alert('Editor', 'Save failed', 'error');
             const selected: Promise<string | null> = desktop.dialogs.pickFolder();
             const scale: number = (await desktop.screen.getDisplays())[0].scalePercent;
             const path: string | null = (await desktop.paths.get()).desktop;

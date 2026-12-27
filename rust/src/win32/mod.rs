@@ -48,6 +48,7 @@ struct Window {
     disable_javascript: bool,
     in_private: bool,
     disable_downloads: bool,
+    disable_zoom_controls: bool,
     drops: Cell<bool>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -298,12 +299,14 @@ const ATTACH_FLUENT_OVERLAY_SCROLLBARS: i32 = 1 << 2;
 const ATTACH_DISABLE_JAVASCRIPT: i32 = 1 << 3;
 const ATTACH_IN_PRIVATE: i32 = 1 << 4;
 const ATTACH_DISABLE_DOWNLOADS: i32 = 1 << 5;
+const ATTACH_DISABLE_ZOOM_CONTROLS: i32 = 1 << 6;
 const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_GENERAL_AUTOFILL
     | ATTACH_FLUENT_OVERLAY_SCROLLBARS
     | ATTACH_DISABLE_JAVASCRIPT
     | ATTACH_IN_PRIVATE
-    | ATTACH_DISABLE_DOWNLOADS;
+    | ATTACH_DISABLE_DOWNLOADS
+    | ATTACH_DISABLE_ZOOM_CONTROLS;
 
 fn valid_attach_flags(flags: i32) -> bool {
     let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
@@ -318,7 +321,8 @@ fn private_webview_options_exclude_primary_account_sso() {
     assert!(!valid_attach_flags(ATTACH_SSO | ATTACH_IN_PRIVATE));
     assert!(valid_attach_flags(1 << 5));
     assert!(valid_attach_flags(ATTACH_SSO | ATTACH_DISABLE_DOWNLOADS));
-    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 6)));
+    assert!(valid_attach_flags(1 << 6));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 7)));
 }
 
 #[no_mangle]
@@ -568,6 +572,7 @@ unsafe fn attach(
         disable_javascript: flags & ATTACH_DISABLE_JAVASCRIPT != 0,
         in_private: flags & ATTACH_IN_PRIVATE != 0,
         disable_downloads: flags & ATTACH_DISABLE_DOWNLOADS != 0,
+        disable_zoom_controls: flags & ATTACH_DISABLE_ZOOM_CONTROLS != 0,
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,

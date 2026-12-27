@@ -21,21 +21,38 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         PInvoke.MessageBox((HWND)owner, DesktopInput.Text(text), DesktopInput.Text(title), MESSAGEBOX_STYLE.MB_OK);
     }
 
+    internal static bool ShowMessage(nint owner, string title, string text, bool confirm, DialogMessageKind? severity)
+    {
+        if (owner == 0) throw new InvalidOperationException("The desktop operation failed.");
+        return PInvoke.MessageBox((HWND)owner, text, title, MessageStyle(confirm, severity)) switch
+        {
+            MESSAGEBOX_RESULT.IDOK => true,
+            MESSAGEBOX_RESULT.IDCANCEL when confirm => false,
+            _ => throw new InvalidOperationException("The desktop operation failed.")
+        };
+    }
+
+    internal static MESSAGEBOX_STYLE MessageStyle(bool confirm, DialogMessageKind? severity)
+    {
+        var buttons = confirm ? MESSAGEBOX_STYLE.MB_OKCANCEL : MESSAGEBOX_STYLE.MB_OK;
+        var icon = severity switch
+        {
+            DialogMessageKind.Info => MESSAGEBOX_STYLE.MB_ICONINFORMATION,
+            DialogMessageKind.Warning => MESSAGEBOX_STYLE.MB_ICONWARNING,
+            DialogMessageKind.Error => MESSAGEBOX_STYLE.MB_ICONERROR,
+            null => confirm ? MESSAGEBOX_STYLE.MB_ICONQUESTION : 0,
+            _ => throw new ArgumentOutOfRangeException(nameof(severity))
+        };
+        return buttons | icon;
+    }
+
     internal static string[] Show(int id, DialogKind kind, string title, string text, string? directory, string? extensions,
         (string Name, string Extensions)[]? groups)
     {
         var owner = Native.sp_win32_window(id);
         if (owner == 0) throw new InvalidOperationException("The desktop operation failed.");
         if (kind == DialogKind.Confirm)
-        {
-            var answer = PInvoke.MessageBox((HWND)owner, text, title, MESSAGEBOX_STYLE.MB_OKCANCEL | MESSAGEBOX_STYLE.MB_ICONQUESTION);
-            return answer switch
-            {
-                MESSAGEBOX_RESULT.IDOK => [""],
-                MESSAGEBOX_RESULT.IDCANCEL => [],
-                _ => throw new InvalidOperationException("The desktop operation failed.")
-            };
-        }
+            return ShowMessage(owner, title, text, true, null) ? [""] : [];
 
         IFileDialog* dialog = null;
         if (kind == DialogKind.SaveFile)
