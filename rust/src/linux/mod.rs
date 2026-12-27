@@ -8,6 +8,7 @@ mod downloads;
 mod fullscreen_target;
 mod launcher;
 mod platform;
+mod profile_cookies;
 #[cfg(feature = "native-probes")]
 mod probe;
 #[cfg(feature = "native-probes")]

@@ -5,7 +5,7 @@ using Windows.Win32.Graphics.Gdi;
 
 namespace Sharpite;
 
-internal sealed unsafe partial class WindowsFrame
+internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-code -- FillRect borrows the client rectangle during the call.
 {
     private COLORREF? clientBackgroundColor;
 

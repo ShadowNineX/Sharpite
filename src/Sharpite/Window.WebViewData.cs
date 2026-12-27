@@ -41,9 +41,9 @@ internal static partial class Native
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
-    private static unsafe partial int sp_webview_clear_all(int id, long ticket, delegate* unmanaged[Cdecl]<long, int, void> callback);
+    private static unsafe partial int sp_webview_clear_all(int id, long ticket, delegate* unmanaged[Cdecl]<long, int, void> callback); // sonda-ignore: cs/unsafe-code -- The native ABI completes through a static callback and a value ticket.
 
-    private static unsafe int StartClearAll(int id, long ticket) => sp_webview_clear_all(id, ticket, &OnWebViewDataCleared);
+    private static unsafe int StartClearAll(int id, long ticket) => sp_webview_clear_all(id, ticket, &OnWebViewDataCleared); // sonda-ignore: cs/unsafe-code -- The static callback stays valid for the process lifetime.
 
     internal static Task ClearAllWebViewData(int id, CancellationToken stopped) =>
         AwaitClearAll(ticket => StartClearAll(id, ticket) != 0, stopped);

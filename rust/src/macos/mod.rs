@@ -18,6 +18,7 @@ mod fullscreen_target;
 mod inactive_scheduling;
 mod link_preview;
 mod notch;
+mod profile_cookies;
 #[cfg(feature = "native-probes")]
 mod probe;
 mod services;

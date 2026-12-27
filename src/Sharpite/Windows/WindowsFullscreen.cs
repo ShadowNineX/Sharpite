@@ -7,7 +7,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Sharpite;
 
 [SupportedOSPlatform("windows10.0.14393")]
-internal sealed unsafe partial class WindowsFrame
+internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-code -- Win32 reads the frame adjustment rectangle during the call.
 {
     private bool fullscreenTransition;
 

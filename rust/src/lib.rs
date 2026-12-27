@@ -1,6 +1,7 @@
 mod abi;
 mod file;
 mod notifications;
+mod profile_cookies;
 
 #[cfg(windows)]
 mod win32;

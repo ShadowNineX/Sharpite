@@ -526,6 +526,21 @@ Await `window.ClearAllWebViewDataAsync()` in the host or opt a trusted local win
 
 Closing the window or stopping the app cancels the caller's wait. A timeout ends the wait if the webview does not report completion within two minutes. An accepted clearing request can still finish after its caller stops waiting. Use the existing `storage.clear('cache' | 'cookies' | 'both')` operation to request the selected kinds only.
 
+### Manage cookies in a system webview profile
+
+Trusted C# can call `GetWebViewCookiesAsync()` to enumerate the profile or pass an HTTP or HTTPS URL to filter it. Results can include HTTP-only cookies, so handle their values as credentials. The cookie operations have no frontend grant. Every system webview sharing the same browser profile sees its changes.
+
+```csharp
+await window.SetWebViewCookieAsync(new WebViewCookie(
+    "view", "compact", "app.example.com", "/preferences", Secure: true));
+
+var cookies = await window.GetWebViewCookiesAsync(new Uri("https://app.example.com/preferences"));
+var cookie = cookies.Single(item => item.Name == "view" && item.Path == "/preferences");
+await window.DeleteWebViewCookieAsync(cookie.Name, cookie.Domain, cookie.Path);
+```
+
+Preserve the domain and path from enumeration for exact deletion. A null expiration creates a session cookie. An explicit SameSite `None` cookie must also be secure. The browser manages storage and may apply its own cookie policy. On Linux, whole-profile enumeration and exact deletion require WebKitGTK 2.42 or later. [Tauri 2.13.1 cookie APIs](https://docs.rs/tauri/2.13.1/tauri/webview/struct.Webview.html#method.cookies) · [WebKitGTK cookie manager](https://webkitgtk.org/reference/webkit2gtk/stable/class.CookieManager.html).
+
 ### Register global shortcuts
 
 Global shortcuts can fire when the app is in the background. Use `builder.GlobalShortcut(combo, action)` to register a managed shortcut at startup. At runtime, use `app.RegisterGlobalShortcutAsync` for one shortcut or `RegisterGlobalShortcutsAsync(accelerators, onPressed)` for several. The batch callback receives the accelerator that was pressed. Query those registrations with `IsGlobalShortcutRegisteredAsync` or `GetRegisteredGlobalShortcutsAsync`. Release managed shortcuts with `UnregisterGlobalShortcutAsync`, `UnregisterGlobalShortcutsAsync` or `UnregisterAllGlobalShortcutsAsync`.

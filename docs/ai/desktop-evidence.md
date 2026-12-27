@@ -90,6 +90,12 @@ The [native Linux ARM64 run at `7405084`](https://github.com/ShadowNineX/Sharpit
 
 The dedicated grant also passed with a self-contained Windows x86 apphost under WOW64 at `556675e`.
 
+## Browser profile cookie operations
+
+The [cookie fixture](../../eng/test-webview-profile-cookies.ps1) passed in isolated WebView2 profiles on Windows x64 and x86 under WOW64 and in WebKitGTK under private Weston Wayland and Xvfb/Openbox X11 on Ubuntu 26.04 WSL x64. It verified session and persistent cookies, Secure, HTTP-only and SameSite attributes, per-URL and whole-profile reading, updates, and exact name/domain/path removal. Same-profile windows shared updates and a separate profile saw none of the fixture cookies. It used synthetic domains and did not connect to them. Linux exact deletion uses the cookie returned by WebKit to avoid successful no-op deletion of a fabricated cookie.
+
+Both Apple architectures passed locked Rust checks for the WKHTTPCookieStore adapter, URL filter tests and Foundation parsing test. Those checks compile the tests. Native Apple execution and native ARM64 Windows and Linux remain open.
+
 ## Linux window attention
 
 The [GTK 3 native probe](../../rust/src/linux/probe.rs) passed on Ubuntu 26.04.1 x64 WSLg using the Wayland backend with scale 2. Informational and critical requests set the GTK urgency hint, and cancellation cleared it without changing native focus state. Visible compositor or taskbar presentation still needs desktop-shell evidence.

@@ -11,6 +11,7 @@ use windows::Win32::Foundation::*;
 
 mod assets;
 mod events;
+mod profile_cookies;
 mod stream;
 
 #[no_mangle]

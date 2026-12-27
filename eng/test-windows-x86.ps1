@@ -23,6 +23,7 @@ try {
     ./eng/test-user-agent.ps1 -RuntimeIdentifier win-x86
     ./eng/test-webview-clear-all.ps1 -RuntimeIdentifier win-x86
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+        ./eng/test-webview-profile-cookies.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-inprivate.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-downloads.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-zoom.ps1 -RuntimeIdentifier win-x86

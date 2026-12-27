@@ -6,7 +6,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Sharpite;
 
 [SupportedOSPlatform("windows10.0.14393")]
-internal sealed unsafe partial class WindowsFrame
+internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-code -- CreateWindowEx reads fixed class and caption strings during the call.
 {
     private nint nativeParent;
     internal bool IsNativeChild => nativeParent != 0;
