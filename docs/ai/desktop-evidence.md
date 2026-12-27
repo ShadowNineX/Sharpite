@@ -27,11 +27,21 @@ The Windows [installed guide test](../../eng/test-doc-examples.ps1) built a gene
 
 On Windows x64 build 26300, `pwsh -NoProfile -File ./eng/test-icons.ps1` passed using the source CLI on .NET 11 x64 and x86 under WOW64. The working tree was based on `742c474`. The fixture compared the ICO digest from a direct input and a JSON manifest, verified exact RGBA pixels from a relative source path with transparent padding, and rejected malformed manifests, missing images and manifest chains. It also checked that a PNG with a `.json` extension still works. This CLI test uses no webview.
 
-At `55bd8c7` plus the SVG renderer changes, the same fixture passed on both architectures. It verified direct SVG input, SVG in a manifest, exact RGBA pixels after cropping and padding, a viewBox-only ICO and rejection of missing fit and malformed XML. An SVG referencing a local external shape retained only its inline artwork. The Windows x64 0.1.6 CLI installed from an isolated local NuGet feed and generated an ICO from an SVG manifest. The same source candidate packed the framework runner with its runtime dependencies and notices. The extracted runner started and generated the same ICO from the SVG. ARM64 remains open.
+## Cross-platform SVG icons
+
+The [source CLI fixture](../../eng/test-icons.ps1) passed under Windows x64 and Windows x86 .NET 11. It verified direct SVG input, an SVG manifest, exact RGBA pixels after cropping and padding, a viewBox-only ICO, and rejection of missing fit and malformed XML. An SVG referencing a local external shape and stylesheet retained only its inline artwork.
+
+On Ubuntu 26.04.1 x64 in WSL with the .NET 11.0.0 Linux runtime, the CLI accepted a viewBox-only SVG both directly and through its manifest. Both runs generated identical ICO files and produced ICNS and hicolor outputs. Verify Windows ARM64, Linux ARM64 and both native macOS targets.
+
+The complete icon fixture also passed on Ubuntu against the extracted 0.1.6 CLI NuGet package using PowerShell 7.7.1. The archive included the Windows x86, x64, and ARM64, Linux x64 and ARM64, and universal macOS renderer binaries. The separate framework package loaded its MSBuild runner without bundling the native renderer.
 
 ## Windows WebDriver
 
 The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows x64 build 26300 with matching WebView2 Evergreen and x64 Microsoft EdgeDriver 159.0.4402.78. A second run with `-RuntimeIdentifier win-x86` passed with a self-contained x86 apphost under WOW64 and the same x64 driver. Both used a disposable profile, opened a W3C session, found a button, checked a trusted WebDriver click, verified a generated C# binding call and deleted the session. The source checkout was based on `55bd8c7`. Windows ARM64 remains open.
+
+## Windows browser profile clearing
+
+The [profile clearing fixture](../../eng/test-windows-webview-clear-all.ps1) passed on Windows x64 WebView2 and with a self-contained x86 app and x86 native adapter under WOW64. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. Windows ARM64 remains open.
 
 ## GTK 4 and WebKitGTK 6 qualification
 

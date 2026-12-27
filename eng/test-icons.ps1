@@ -118,9 +118,8 @@ foreach ($invalid in '{', '{}', '{"default":42}', '{"default":" "}', '{"default"
     }
 }
 
-if ($IsWindows) {
-    $svg = Join-Path $manifestDirectory 'banner.svg'
-    Set-Content -LiteralPath $svg -Value @'
+$svg = Join-Path $manifestDirectory 'banner.svg'
+Set-Content -LiteralPath $svg -Value @'
 <svg xmlns="http://www.w3.org/2000/svg" width="4" height="2" viewBox="0 0 4 2">
   <path fill="#f00" d="M0 0h1v2H0z"/>
   <path fill="#0f0" d="M1 0h1v2H1z"/>
@@ -128,50 +127,53 @@ if ($IsWindows) {
   <path fill="#ff0" d="M3 0h1v2H3z"/>
 </svg>
 '@ -Encoding utf8
-    $svgOutput = Join-Path $work 'svg-icons'
-    & dotnet $Cli icons $svg --output $svgOutput --fit contain --png 4
-    if ($LASTEXITCODE -ne 0) { throw 'SVG generation failed.' }
-    Check-Png ([IO.File]::ReadAllBytes((Join-Path $svgOutput '4x4.png'))) 4 ($emptyRow + $colorRow + $colorRow + $emptyRow)
+$svgOutput = Join-Path $work 'svg-icons'
+& dotnet $Cli icons $svg --output $svgOutput --fit contain --png 4
+if ($LASTEXITCODE -ne 0) { throw 'SVG generation failed.' }
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $svgOutput '4x4.png'))) 4 ($emptyRow + $colorRow + $colorRow + $emptyRow)
 
-    Set-Content -LiteralPath $manifest -Value '{"default":"banner.svg"}' -Encoding utf8
-    $svgManifestOutput = Join-Path $work 'svg-manifest'
-    & dotnet $Cli icons $manifest --output $svgManifestOutput --fit cover --png 2
-    if ($LASTEXITCODE -ne 0) { throw 'SVG manifest generation failed.' }
-    Check-Png ([IO.File]::ReadAllBytes((Join-Path $svgManifestOutput '2x2.png'))) 2 ('0000FF00FF0000FFFF' * 2)
+Set-Content -LiteralPath $manifest -Value '{"default":"banner.svg"}' -Encoding utf8
+$svgManifestOutput = Join-Path $work 'svg-manifest'
+& dotnet $Cli icons $manifest --output $svgManifestOutput --fit cover --png 2
+if ($LASTEXITCODE -ne 0) { throw 'SVG manifest generation failed.' }
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $svgManifestOutput '2x2.png'))) 2 ('0000FF00FF0000FFFF' * 2)
 
-    $blockedOutput = Join-Path $work 'invalid-svg'
-    & dotnet $Cli icons $svg --output $blockedOutput --png 4 2>$null
-    if ($LASTEXITCODE -eq 0 -or (Test-Path $blockedOutput)) { throw 'SVG rectangle was accepted without a fit.' }
+$blockedOutput = Join-Path $work 'invalid-svg'
+& dotnet $Cli icons $svg --output $blockedOutput --png 4 2>$null
+if ($LASTEXITCODE -eq 0 -or (Test-Path $blockedOutput)) { throw 'SVG rectangle was accepted without a fit.' }
 
-    $square = Join-Path $work 'square.svg'
-    Set-Content -LiteralPath $square -Value '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="8" height="16" fill="red"/></svg>' -Encoding utf8
-    $squareOutput = Join-Path $work 'square-svg-icons'
-    & dotnet $Cli icons $square --output $squareOutput
-    if ($LASTEXITCODE -ne 0) { throw 'Default ICO generation from an SVG viewBox failed.' }
-    $svgIco = [IO.File]::ReadAllBytes((Join-Path $squareOutput 'icon.ico'))
-    $svgLength = [BitConverter]::ToInt32($svgIco, 14)
-    $svgOffset = [BitConverter]::ToInt32($svgIco, 18)
-    Check-Png $svgIco[$svgOffset..($svgOffset + $svgLength - 1)] 16 (('00' + 'FF0000FF' * 8 + '00000000' * 8) * 16)
+$square = Join-Path $work 'square.svg'
+Set-Content -LiteralPath $square -Value '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="8" height="16" fill="red"/></svg>' -Encoding utf8
+$squareOutput = Join-Path $work 'square-svg-icons'
+& dotnet $Cli icons $square --output $squareOutput
+if ($LASTEXITCODE -ne 0) { throw 'Default ICO generation from an SVG viewBox failed.' }
+$svgIco = [IO.File]::ReadAllBytes((Join-Path $squareOutput 'icon.ico'))
+$svgLength = [BitConverter]::ToInt32($svgIco, 14)
+$svgOffset = [BitConverter]::ToInt32($svgIco, 18)
+Check-Png $svgIco[$svgOffset..($svgOffset + $svgLength - 1)] 16 (('00' + 'FF0000FF' * 8 + '00000000' * 8) * 16)
 
-    $external = Join-Path $work 'external.svg'
-    Set-Content -LiteralPath $external -Value '<svg xmlns="http://www.w3.org/2000/svg"><rect id="paint" width="16" height="16" fill="blue"/></svg>' -Encoding utf8
-    $externalUri = ([Uri]$external).AbsoluteUri + '#paint'
-    Set-Content -LiteralPath $svg -Value @"
+$external = Join-Path $work 'external.svg'
+Set-Content -LiteralPath $external -Value '<svg xmlns="http://www.w3.org/2000/svg"><rect id="paint" width="16" height="16" fill="blue"/></svg>' -Encoding utf8
+$externalUri = ([Uri]$external).AbsoluteUri + '#paint'
+$foreignCss = Join-Path $work 'external.css'
+Set-Content -LiteralPath $foreignCss -Value '.paint { fill: blue; }' -Encoding utf8
+$foreignCssUri = ([Uri]$foreignCss).AbsoluteUri
+Set-Content -LiteralPath $svg -Value @"
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 16 16">
-  <rect width="16" height="16" fill="red"/>
+  <style>@import url("$foreignCssUri");</style>
+  <rect class="paint" width="16" height="16" fill="red"/>
   <use xlink:href="$externalUri"/>
 </svg>
 "@ -Encoding utf8
-    $externalOutput = Join-Path $work 'svg-external-resource'
-    & dotnet $Cli icons $svg --output $externalOutput --png 1
-    if ($LASTEXITCODE -ne 0) { throw 'SVG generation with a blocked external reference failed.' }
-    Check-Png ([IO.File]::ReadAllBytes((Join-Path $externalOutput '1x1.png'))) 1 '00FF0000FF'
+$externalOutput = Join-Path $work 'svg-external-resource'
+& dotnet $Cli icons $svg --output $externalOutput --png 1
+if ($LASTEXITCODE -ne 0) { throw 'SVG generation with a blocked external reference failed.' }
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $externalOutput '1x1.png'))) 1 '00FF0000FF'
 
-    foreach ($invalidSvg in '<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>',
-        '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>', '<xml/>') {
-        Set-Content -LiteralPath $svg -Value $invalidSvg -Encoding utf8
-        & dotnet $Cli icons $svg --output $blockedOutput --png 4 2>$null
-        if ($LASTEXITCODE -eq 0 -or (Test-Path $blockedOutput)) { throw 'Invalid SVG was accepted.' }
-    }
+foreach ($invalidSvg in '<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>', '<xml/>') {
+    Set-Content -LiteralPath $svg -Value $invalidSvg -Encoding utf8
+    & dotnet $Cli icons $svg --output $blockedOutput --png 4 2>$null
+    if ($LASTEXITCODE -eq 0 -or (Test-Path $blockedOutput)) { throw 'Invalid SVG was accepted.' }
 }
 Write-Host "Icon checks passed: $work"

@@ -24,8 +24,7 @@ try {
     $expected = @{
         Sharpite = @('RUST-NOTICES.txt', 'lib/net11.0/Sharpite.dll', 'lib/net11.0/Sharpite.xml', 'build/Sharpite.targets',
             'tools/generator/Sharpite.Generator.dll', 'tools/runner/Sharpite.Cli.dll', 'tools/runner/System.CommandLine.dll',
-            'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll',
-            'tools/runner/runtimes/win/lib/net10.0/Microsoft.Win32.SystemEvents.dll')
+            'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
         'Sharpite.Razor' = @('lib/net11.0/Sharpite.Razor.dll', 'lib/net11.0/Sharpite.Razor.xml',
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
         'Sharpite.WebHost' = @('lib/net11.0/Sharpite.WebHost.dll', 'lib/net11.0/Sharpite.WebHost.xml')
@@ -36,9 +35,13 @@ try {
         'Sharpite.Android' = @('lib/net11.0-android37.0/Sharpite.Android.dll', 'lib/net11.0-android37.0/Sharpite.Android.xml')
     }
     foreach ($id in 'Sharpite', 'Sharpite.Cli') {
-        $expected[$id] += @('notices/Svg-LICENSE.txt', 'notices/ExCSS-LICENSE.txt',
-            'notices/system-drawing/LICENSE.TXT', 'notices/system-drawing/THIRD-PARTY-NOTICES.TXT')
+        $expected[$id] += @('notices/Svg-LICENSE.txt', 'notices/Svg.Skia-LICENSE.txt', 'notices/ExCSS-LICENSE.txt',
+            'notices/skia/LICENSE.txt', 'notices/skia/THIRD-PARTY-NOTICES.txt')
     }
+    $tool = 'tools/net11.0/any'
+    $expected['Sharpite.Cli'] += @("$tool/runtimes/win-x86/native/libSkiaSharp.dll", "$tool/runtimes/win-x64/native/libSkiaSharp.dll",
+        "$tool/runtimes/win-arm64/native/libSkiaSharp.dll", "$tool/runtimes/linux-x64/native/libSkiaSharp.so",
+        "$tool/runtimes/linux-arm64/native/libSkiaSharp.so", "$tool/runtimes/osx/native/libSkiaSharp.dylib")
     if ($RequireAllRuntimes) {
         $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/win-arm64/native/sharpite_native.dll',
             'runtimes/win-x86/native/sharpite_native.dll', 'tools/update/win-x86/sharpite_update.exe',

@@ -63,12 +63,7 @@ internal static class IconGenerator
             source.Position = 0;
         }
 
-        if (svg)
-        {
-            if (!OperatingSystem.IsWindows())
-                throw new PlatformNotSupportedException("SVG icon generation requires Windows. Export an 8-bit RGBA PNG first.");
-            return WindowsSvgIcon.Rasterize(source, fit);
-        }
+        if (svg) return SvgIconRasterizer.Rasterize(source, fit);
 
         if (!manifest)
         {

@@ -54,8 +54,7 @@
     <ItemGroup>
       <TfmSpecificPackageFile Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/*.dll;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.deps.json;../Sharpite.Cli/bin/$(Configuration)/net11.0/Sharpite.Cli.runtimeconfig.json" PackagePath="tools/runner/" />
       <TfmSpecificPackageFile Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/**/System.CommandLine.resources.dll" Exclude="../Sharpite.Cli/bin/$(Configuration)/net11.0/publish/**" PackagePath="tools/runner/" />
-      <_CliRuntimeFiles Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/runtimes/**/*.dll" />
-      <TfmSpecificPackageFile Include="@(_CliRuntimeFiles)" PackagePath="tools/runner/runtimes/%(_CliRuntimeFiles.RecursiveDir)%(_CliRuntimeFiles.Filename)%(_CliRuntimeFiles.Extension)" />
+      <!-- MSBuild uses the runner for assets and development sessions. The standalone tool contains the SVG renderer's native assets. -->
       <_CliNotices Include="../Sharpite.Cli/bin/$(Configuration)/net11.0/notices/**/*" />
       <TfmSpecificPackageFile Include="@(_CliNotices)" PackagePath="notices/%(_CliNotices.RecursiveDir)%(_CliNotices.Filename)%(_CliNotices.Extension)" />
       <TfmSpecificPackageFile Include="../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.dll;../Sharpite.Generator/bin/$(Configuration)/net11.0/Sharpite.Generator.runtimeconfig.json" PackagePath="tools/generator/" />

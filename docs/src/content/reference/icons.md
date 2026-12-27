@@ -10,9 +10,9 @@ Choose a new output directory. The command accepts a non-interlaced, 8-bit RGB o
 
 Use a square source or choose how to fit a rectangle. `--fit contain` centers the full image with transparent padding. `--fit cover` fills the square with a centered crop.
 
-On Windows, pass a self-contained `.svg` of up to 4 MiB directly. Use a valid SVG namespace and set a `viewBox` or explicit dimensions. Sharpite rasterizes the longest side at 1024 pixels and preserves transparency. External assets are disabled. On macOS and Linux, first export the SVG as an 8-bit RGBA PNG.
+Pass a self-contained `.svg` of up to 4 MiB on Windows, Linux or macOS. Use a valid SVG namespace and set a `viewBox` or explicit dimensions. Sharpite scales the vector artwork to a 1024-pixel canvas and preserves transparency. Use shapes or embedded artwork for portable results, and convert font-dependent text to paths if each machine needs to produce the same image.
 
-```powershell
+```sh
 sharpite icons app-icon.svg --output generated-icons
 ```
 

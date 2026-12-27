@@ -14,13 +14,14 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sharpite.Tests" />
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
-    <PackageReference Include="Svg" Version="3.4.8" />
-    <PackageReference Include="System.Drawing.Common" Version="10.0.15" GeneratePathProperty="true" />
-    <None Update="notices/Svg-LICENSE.txt;notices/ExCSS-LICENSE.txt" Pack="true" PackagePath="/"
+    <PackageReference Include="Svg.Skia" Version="6.0.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.151.1" GeneratePathProperty="true" />
+    <None Update="notices/*.txt" Pack="true" PackagePath="/"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
-    <None Include="$(PkgSystem_Drawing_Common)/LICENSE.TXT;$(PkgSystem_Drawing_Common)/THIRD-PARTY-NOTICES.TXT"
-          Pack="true" PackagePath="notices/system-drawing/" Condition="'$(PkgSystem_Drawing_Common)' != ''"
-          Link="notices/system-drawing/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+    <None Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)/LICENSE.txt;$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)/THIRD-PARTY-NOTICES.txt"
+          Pack="true" PackagePath="notices/skia/"
+          Condition="'$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)' != ''"
+          Link="notices/skia/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="Never" />
     <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
     <Compile Include="../Sharpite/DevelopmentRestart.cs" Link="DevelopmentRestart.cs" />
@@ -31,6 +32,13 @@
     <EmbeddedResource Include="$(_SpMsiWebView2X64)" LogicalName="Sharpite.MsiWebView2.x64" Condition="Exists('$(_SpMsiWebView2X64)')" />
     <EmbeddedResource Include="$(_SpMsiWebView2Arm64)" LogicalName="Sharpite.MsiWebView2.arm64" Condition="Exists('$(_SpMsiWebView2Arm64)')" />
   </ItemGroup>
+  <Target Name="ExcludeRendererNativeSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libSkiaSharp.pdb'
+                  or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libHarfBuzzSharp.pdb'" />
+    </ItemGroup>
+  </Target>
   <Target Name="RequireMsiWebView2Checkers" BeforeTargets="PrepareForBuild" Condition="'$(SharpiteRequireAllRuntimes)' == 'true'">
     <Error Condition="!Exists('$(_SpMsiWebView2X86)')" Text="The win-x86 MSI WebView2 version checker has not been built." />
     <Error Condition="!Exists('$(_SpMsiWebView2X64)')" Text="The win-x64 MSI WebView2 version checker has not been built." />
