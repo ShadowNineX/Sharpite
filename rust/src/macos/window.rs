@@ -230,6 +230,9 @@ pub unsafe extern "C" fn sp_control(
         }
         SP_DECORATIONS_QUERY => return if w.decorated.get() { 1 } else { 2 },
         SP_FULLSCREEN => {
+            if w.fullscreen_transition.get() {
+                return 0;
+            }
             let style: usize = msg_send![win, styleMask];
             if (style & FULLSCREEN != 0) != (a != 0) {
                 let _: () = msg_send![win, toggleFullScreen: ptr::null::<AnyObject>()];
@@ -563,11 +566,11 @@ mod tests {
     }
 }
 
-unsafe fn screens() -> *mut AnyObject {
+pub(super) unsafe fn screens() -> *mut AnyObject {
     msg_send![class!(NSScreen), screens]
 }
 
-unsafe fn primary_top(screens: *mut AnyObject) -> Option<f64> {
+pub(super) unsafe fn primary_top(screens: *mut AnyObject) -> Option<f64> {
     if screens.is_null() {
         return None;
     }

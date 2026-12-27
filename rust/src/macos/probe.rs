@@ -1,6 +1,6 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
-    content_protection, delegate, download_policy, entry, first_mouse, inactive_scheduling,
+    content_protection, delegate, download_policy, entry, first_mouse, fullscreen_target, inactive_scheduling,
     link_preview, notch, web_inspector, webview, window, window_background,
 };
 use crate::abi::*;
@@ -496,6 +496,47 @@ pub(super) unsafe fn run() {
     webview::sp_close(703);
     drop(permission_window);
     let key: Bool = msg_send![win, canBecomeKeyWindow];
+    assert_eq!(fullscreen_target::sp_window_fullscreen_on_monitor(-1, 0, 0), 0);
+    owner.fullscreen_transition.set(true);
+    assert_eq!(fullscreen_target::sp_window_fullscreen_on_monitor(1, 0, 0), 0);
+    owner.fullscreen_transition.set(false);
+    let before: NSRect = msg_send![win, frame];
+    owner.fullscreen_original_origin.set(Some(before.origin));
+    let moved = NSPoint::new(before.origin.x + 10.0, before.origin.y + 10.0);
+    let _: () = msg_send![win, setFrameOrigin: moved];
+    owner.fullscreen_transition.set(true);
+    let _: () = msg_send![owner.delegate, windowDidFailToEnterFullScreen: win];
+    let after: NSRect = msg_send![win, frame];
+    assert_eq!(after.origin, before.origin);
+    assert!(owner.fullscreen_original_origin.get().is_none());
+    assert!(!owner.fullscreen_transition.get());
+    owner.fullscreen_request.set(Some(42));
+    let _: () = msg_send![owner.delegate, windowWillEnterFullScreen: ptr::null::<AnyObject>()];
+    fullscreen_target::expire_request(1, 42);
+    assert!(owner.fullscreen_transition.get());
+    let _: () = msg_send![owner.delegate, windowDidFailToEnterFullScreen: win];
+    assert!(!owner.fullscreen_transition.get());
+    owner.fullscreen_original_origin.set(Some(before.origin));
+    let _: () = msg_send![win, setFrameOrigin: moved];
+    owner.fullscreen_request.set(Some(41));
+    owner.fullscreen_transition.set(true);
+    fullscreen_target::expire_request(1, 40);
+    assert_eq!(owner.fullscreen_request.get(), Some(41));
+    assert!(owner.fullscreen_transition.get());
+    fullscreen_target::expire_request(1, 41);
+    let after: NSRect = msg_send![win, frame];
+    assert_eq!(after.origin, before.origin);
+    assert!(owner.fullscreen_request.get().is_none());
+    assert!(owner.fullscreen_original_origin.get().is_none());
+    assert!(!owner.fullscreen_transition.get());
+    owner.fullscreen_original_origin.set(Some(before.origin));
+    let _: () = msg_send![win, setFrameOrigin: moved];
+    owner.fullscreen_transition.set(true);
+    let _: () = msg_send![owner.delegate, windowDidExitFullScreen: ptr::null::<AnyObject>()];
+    let after: NSRect = msg_send![win, frame];
+    assert_eq!(after.origin, before.origin);
+    assert!(owner.fullscreen_original_origin.get().is_none());
+    assert!(!owner.fullscreen_transition.get());
     let main: Bool = msg_send![win, canBecomeMainWindow];
     assert!(key.as_bool() && main.as_bool());
     assert_eq!(window::sp_extra(1, SP_FOCUSABLE, 0, c"".as_ptr()), 1);

@@ -422,15 +422,21 @@ public sealed partial class Window
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>
     public void SetFullscreen(bool enabled) => app.Dispatch(() => Control(WindowControl.Fullscreen, enabled ? 1 : 0));
-    /// <summary>Enters fullscreen on the Windows display that contains the supplied physical point.</summary>
-    /// <param name="x">Horizontal position in physical desktop pixels.</param>
-    /// <param name="y">Vertical position in physical desktop pixels.</param>
-    /// <returns>Whether the requested display was available and the frame accepted the request.</returns>
+    /// <summary>Requests fullscreen on the display that contains the supplied desktop point.</summary>
+    /// <param name="x">Horizontal position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>
+    /// <param name="y">Vertical position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>
+    /// <returns>Whether the requested display was available and the frame submitted the request.</returns>
     public Task<bool> SetFullscreenOnMonitorAsync(int x, int y) =>
         app.OnUiAsync(() => ApplyFullscreenOnMonitor(x, y));
 
-    private bool ApplyFullscreenOnMonitor(int x, int y) =>
-        nativeChild is null && Native.Windows && WindowsHost.Find(Id)?.SetFullscreenOnMonitor(x, y) == true;
+    private bool ApplyFullscreenOnMonitor(int x, int y)
+    {
+        if (nativeChild is not null) return false;
+        if (Native.Windows) return WindowsHost.Find(Id)?.SetFullscreenOnMonitor(x, y) == true;
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return false;
+        try { return Native.sp_window_fullscreen_on_monitor(Id, x, y) != 0; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
 
     /// <summary>Switches fullscreen mode on or off.</summary>
     public void ToggleFullscreen() => app.Dispatch(() => SetFullscreen(!Inspect().IsFullscreen));

@@ -164,7 +164,7 @@ public sealed partial class WindowOptions
         return this;
     }
 
-    /// <summary>Allows a local page to enter fullscreen on a chosen Windows display.</summary>
+    /// <summary>Allows a local page to request fullscreen on a chosen desktop display.</summary>
     /// <returns>This configuration.</returns>
     public WindowOptions AllowWindowFullscreenPlacement()
     {

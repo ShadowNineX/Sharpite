@@ -14,6 +14,7 @@ mod delegate;
 mod dock;
 mod download_policy;
 mod first_mouse;
+mod fullscreen_target;
 mod inactive_scheduling;
 mod link_preview;
 mod notch;
@@ -39,6 +40,8 @@ struct WindowEntry {
     title_bar_theme: Cell<i32>,
     decorated: Cell<bool>,
     fullscreen_transition: Cell<bool>,
+    fullscreen_request: Cell<Option<u64>>,
+    fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,
     focusable: Cell<bool>,
     accepts_files: Cell<bool>,
     accept_first_mouse: bool,

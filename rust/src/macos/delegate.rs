@@ -41,6 +41,7 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
         services::window_became_key(w.id)
     }
     if selector == sel!(windowWillEnterFullScreen:) || selector == sel!(windowWillExitFullScreen:) {
+        w.fullscreen_request.set(None);
         w.fullscreen_transition.set(true);
         return;
     }
@@ -52,8 +53,14 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
     ]
     .contains(&selector)
     {
+        w.fullscreen_request.set(None);
         w.fullscreen_transition.set(false);
         window::apply_decorations(w.id);
+        if selector == sel!(windowDidExitFullScreen:)
+            || selector == sel!(windowDidFailToEnterFullScreen:)
+        {
+            fullscreen_target::restore_origin(&w);
+        }
     }
     emit(w.id, SP_WINDOW_CHANGED, null(), null());
 }

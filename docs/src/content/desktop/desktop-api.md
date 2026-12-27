@@ -721,7 +721,13 @@ Grant `AllowWindowBottomPlacementChanges()` if a local page should read or chang
 
 ### Enter fullscreen on a Windows display
 
-Use `await window.SetFullscreenOnMonitorAsync(x, y)` with a physical desktop point inside the target display. `GetDisplaysAsync()` supplies the display bounds. The call returns `false` if no display contains the point. You can pick a different display while fullscreen. Calling `SetFullscreen(false)` restores the original window placement.
+Use `await window.SetFullscreenOnMonitorAsync(x, y)` with a point inside the target rectangle from `GetDisplaysAsync()`. Windows uses physical desktop pixels. On Windows you can pick a different display while fullscreen, and `SetFullscreen(false)` restores the original window placement.
+
+### Enter fullscreen on Linux and macOS
+
+The GTK 3 and AppKit adapters use desktop points from `GetDisplaysAsync()`. A point outside all displays returns `false`. A `true` result means the native adapter submitted the request. Use `GetStateAsync().IsFullscreen` to observe entry or exit, which the window manager or AppKit completes asynchronously.
+
+On macOS, use a visible, titled and resizable window and leave fullscreen before selecting another display. Sharpite restores the earlier position when AppKit exits fullscreen after moving the window to the selected display. On Linux, display selection and windowed geometry after exit depend on the compositor or window manager.
 
 Grant `AllowWindowFullscreenPlacement()` for `desktop.window.setFullscreenOnMonitor(x, y)`. The page uses the separate `DesktopAccess.Displays` grant if it needs to look up displays itself. Keep an accessible way to leave fullscreen.
 

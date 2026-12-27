@@ -77,6 +77,7 @@ try {
         }
         if ($IsMacOS -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'wkwebview-downloads' { pwsh -NoProfile -File ./eng/test-macos-webview-downloads.ps1 }
+            Invoke-DesktopCheck 'macos-selected-display-fullscreen' { pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 }
         }
         if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }

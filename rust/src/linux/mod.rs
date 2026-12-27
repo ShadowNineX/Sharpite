@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 mod assets;
 mod clipboard;
 mod downloads;
+mod fullscreen_target;
 mod launcher;
 mod platform;
 #[cfg(feature = "native-probes")]

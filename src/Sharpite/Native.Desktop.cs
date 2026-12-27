@@ -44,6 +44,10 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
+    internal static partial int sp_window_fullscreen_on_monitor(int id, int x, int y);
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)]
     internal static partial int sp_placement_geometry(int id, int relativeToTray, out PlacementGeometry geometry);
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

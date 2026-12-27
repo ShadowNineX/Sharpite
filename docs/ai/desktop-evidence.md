@@ -74,6 +74,12 @@ The [child fixture](../../eng/test-windows-native-child.ps1) also passed Windows
 
 The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge. Native ARM64 and visible shell rendering remain open.
 
+## Fullscreen on a selected display
+
+On Ubuntu 26.04 WSL x64, the [native GTK fixture](../../rust/src/linux/fullscreen_target.rs) passed on isolated Openbox with Xvfb and headless Weston 14.0.2, each with a single virtual display. A separate nested Weston session exposed two virtual outputs. GTK reported fullscreen on the selected noncurrent monitor, then exited fullscreen. The [WebKitGTK app fixture](../../eng/test-fullscreen-monitor.ps1) passed in the single-display X11 and Wayland environments. A granted local page selected the display and observed fullscreen entry and exit. It rejected an off-screen point, and the peer with only the general window grant was denied.
+
+Locked Rust checks compiled the [AppKit property and delegate probe](../../rust/src/macos/probe.rs) on Intel and Apple Silicon. It covers negative display coordinates, origin restoration on failed entry or exit, and cleanup when no transition starts. Native macOS runtime and mixed-DPI multiple-display behavior remain open.
+
 ## Desktop browser profile clearing
 
 The [profile clearing fixture](../../eng/test-webview-clear-all.ps1) passed on Windows x64 WebView2, with a self-contained x86 app and x86 native adapter under WOW64, and on Ubuntu 26.04 x64 WebKitGTK over WSLg. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. The Linux probe used a private HTTP loopback origin and the desktop .NET 11.0.101 SDK.
