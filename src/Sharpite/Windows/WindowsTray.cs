@@ -11,9 +11,11 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
 {
     private const uint CallbackMessage = 0x8002;
     private const nuint TimerId = 42;
-    private const NOTIFY_ICON_DATA_FLAGS BaseFlags = NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE | NOTIFY_ICON_DATA_FLAGS.NIF_ICON | NOTIFY_ICON_DATA_FLAGS.NIF_TIP;
+    private const NOTIFY_ICON_DATA_FLAGS BaseFlags = NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE | NOTIFY_ICON_DATA_FLAGS.NIF_ICON |
+        NOTIFY_ICON_DATA_FLAGS.NIF_TIP | NOTIFY_ICON_DATA_FLAGS.NIF_SHOWTIP;
     private NOTIFYICONDATAW data;
     private bool registered, temporary, ownsIcon, disposed;
+    private bool versionFour;
 
     internal bool Set(string tip, string iconPath)
     {
@@ -42,6 +44,7 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
         registered = true;
         temporary = false;
         ownsIcon = newOwned;
+        SetCallbackVersion();
         return true;
     }
 
@@ -52,7 +55,11 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
         if (temporary) { Remove(); return null; }
         data.uFlags = BaseFlags;
         if (PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_MODIFY, in data) ||
-            PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_ADD, in data)) return true;
+            PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_ADD, in data))
+        {
+            SetCallbackVersion();
+            return true;
+        }
         Remove();
         return false;
     }
@@ -60,6 +67,23 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
     internal void Expire()
     {
         if (temporary) Remove();
+    }
+
+    internal uint CallbackEvent(nint parameter) => versionFour ? (ushort)parameter : (uint)parameter;
+
+    internal bool OpensMenu(uint callback) => !temporary &&
+        callback == (versionFour ? PInvoke.WM_CONTEXTMENU : PInvoke.WM_RBUTTONUP);
+
+    private void SetCallbackVersion()
+    {
+        var version = data;
+        version.Anonymous.uVersion = PInvoke.NOTIFYICON_VERSION_4;
+        versionFour = PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_SETVERSION, in version);
+    }
+
+    internal void ReturnFocus()
+    {
+        if (registered && !temporary) PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_SETFOCUS, in data);
     }
 
     internal bool TryGetBounds(out RECT bounds)
@@ -94,6 +118,7 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
             ownsIcon = owned;
             registered = true;
             temporary = true;
+            SetCallbackVersion();
         }
         bool quiet = PInvoke.SHQueryUserNotificationState(out var state).Value >= 0 && state != QUERY_USER_NOTIFICATION_STATE.QUNS_ACCEPTS_NOTIFICATIONS;
         data.uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_INFO;
@@ -131,6 +156,7 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
         if (ownsIcon && (nint)data.hIcon != 0) PInvoke.DestroyIcon(data.hIcon);
         data = default;
         registered = temporary = ownsIcon = false;
+        versionFour = false;
     }
 
     public void Dispose()

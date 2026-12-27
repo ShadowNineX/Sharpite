@@ -1,11 +1,44 @@
 //! WKWebView hosting and application-owned window lifetime.
 use super::*;
-use objc2::{class, msg_send, runtime::Bool, sel};
+use objc2::{class, msg_send, runtime::Bool, sel, MainThreadMarker};
 use objc2_foundation::{NSOperatingSystemVersion, NSPoint, NSRect, NSSize, NSString};
+use std::collections::HashSet;
 use std::ffi::{c_void, CStr};
 use std::ptr::null;
 
 type Obj = *mut AnyObject;
+
+thread_local! {
+    static PRIVATE_WEBVIEWS: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_private_webview_prepare(id: i32) -> i32 {
+    if id <= 0
+        || MainThreadMarker::new().is_none()
+        || !is_initialized()
+        || is_quitting()
+        || entry(id).is_some()
+    {
+        return 0;
+    }
+    let class = class!(WKWebsiteDataStore);
+    let can_create: Bool = msg_send![class, respondsToSelector: sel!(nonPersistentDataStore)];
+    let can_verify: Bool = msg_send![class, instancesRespondToSelector: sel!(isPersistent)];
+    if !can_create.as_bool() || !can_verify.as_bool() {
+        return 0;
+    }
+    PRIVATE_WEBVIEWS.with_borrow_mut(|ids| ids.insert(id) as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn sp_private_webview_cancel(id: i32) {
+    take_private_webview(id);
+}
+
+fn take_private_webview(id: i32) -> bool {
+    PRIVATE_WEBVIEWS.with_borrow_mut(|ids| ids.remove(&id))
+}
 
 #[link(name = "WebKit", kind = "framework")]
 extern "C" {}
@@ -38,6 +71,26 @@ unsafe fn profile_store(profile: *const c_char) -> Obj {
     store
 }
 
+unsafe fn private_store() -> Obj {
+    let store: Obj = msg_send![class!(WKWebsiteDataStore), nonPersistentDataStore];
+    if store.is_null() {
+        return null_mut();
+    }
+    let persistent: Bool = msg_send![store, isPersistent];
+    if persistent.as_bool() {
+        return null_mut();
+    }
+    store
+}
+
+unsafe fn uses_store(config: Obj, store: Obj) -> bool {
+    if config.is_null() {
+        return false;
+    }
+    let actual: Obj = msg_send![config, websiteDataStore];
+    actual == store
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_create_window(
     id: i32,
@@ -64,6 +117,7 @@ pub unsafe extern "C" fn sp_create_window(
         theme,
         false,
         None,
+        take_private_webview(id),
     )
 }
 
@@ -93,6 +147,7 @@ pub unsafe extern "C" fn sp_create_window_without_javascript(
         theme,
         true,
         None,
+        take_private_webview(id),
     )
 }
 
@@ -111,6 +166,7 @@ pub unsafe extern "C" fn sp_create_window_with_user_agent(
     user_agent: *const c_char,
     disable_javascript: i32,
 ) -> i32 {
+    let private = take_private_webview(id);
     if user_agent.is_null() || !(0..=1).contains(&disable_javascript) {
         return 0;
     }
@@ -137,6 +193,7 @@ pub unsafe extern "C" fn sp_create_window_with_user_agent(
         theme,
         disable_javascript == 1,
         Some(user_agent),
+        private,
     )
 }
 
@@ -154,6 +211,7 @@ unsafe fn create_window(
     theme: i32,
     disable_javascript: bool,
     user_agent: Option<&str>,
+    private: bool,
 ) -> i32 {
     if !is_initialized()
         || is_quitting()
@@ -169,7 +227,9 @@ unsafe fn create_window(
     if target.is_null() {
         return 0;
     }
-    let store = if !profile.is_null() && *profile != 0 {
+    let store = if private {
+        private_store()
+    } else if !profile.is_null() && *profile != 0 {
         let store = profile_store(profile);
         if store.is_null() {
             return 0;
@@ -178,9 +238,19 @@ unsafe fn create_window(
     } else {
         null_mut()
     };
+    if private && store.is_null() {
+        return 0;
+    }
     let config: Obj = msg_send![class!(WKWebViewConfiguration), new];
     if config.is_null() {
         return 0;
+    }
+    if private {
+        let _: () = msg_send![config, setWebsiteDataStore: store];
+        if !uses_store(config, store) {
+            let _: () = msg_send![config, release];
+            return 0;
+        }
     }
     if inactive_scheduling::requested(id)
         .is_some_and(|policy| !inactive_scheduling::apply(config, policy))
@@ -219,7 +289,7 @@ unsafe fn create_window(
         delegate::delegate_class()
     };
     let handler: Obj = msg_send![handler_class, new];
-    if !store.is_null() {
+    if !private && !store.is_null() {
         let _: () = msg_send![config,setWebsiteDataStore:store];
     }
     assets::open_window(id);
@@ -237,7 +307,12 @@ unsafe fn create_window(
     let view: Obj = msg_send![delegate::view_class(), alloc];
     let view: Obj = msg_send![view,initWithFrame:rect,configuration:config];
     let _: () = msg_send![config, release];
+    let wrong_private_store = private && !view.is_null() && {
+        let actual: Obj = msg_send![view, configuration];
+        !uses_store(actual, store)
+    };
     if view.is_null()
+        || wrong_private_store
         || user_agent.is_some_and(|agent| !set_user_agent(view, agent))
         || (link_preview::disabled(id) && !link_preview::apply(view))
     {

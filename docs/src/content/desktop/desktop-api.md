@@ -84,6 +84,16 @@ builder.MainWindow(w => w.UseWebView2OverlayScrollbars());
 
 Fluent scrollbars overlay the page and leave its full layout width available. Page CSS can change their appearance. WebView2 runtime version 125.0.2535.41 or later supports this style. Older runtimes can retain their default scrollbars. Sharpite separates the browsing profile by scrollbar choice, so two windows with different choices can run side by side. [WebView2 environment option](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environmentoptions8) · [Tauri scrollbar configuration](https://v2.tauri.app/reference/config/#scrollbarstyle).
 
+## Open a private browser session
+
+```csharp
+builder.Window("private", w => w.UsePrivateBrowserSession());
+```
+
+Each private window starts with its own browser session. Its cookies, local storage and IndexedDB are separate from regular windows and from other private windows, even when they use the same profile name. The option requires the system webview on Windows, Linux or macOS.
+
+WebKitGTK and WKWebView use nonpersistent data stores. On Windows, Sharpite uses an isolated WebView2 InPrivate controller, which can create a user data folder on disk. Files explicitly saved or downloaded by the app follow the usual filesystem rules.
+
 ## Open a window in WebView2 InPrivate mode
 
 ```csharp
@@ -788,7 +798,9 @@ builder.UseTray(tray => tray
     .Menu(menu => menu.Open("Show notes").Separator().Quit("Exit notes")));
 ```
 
-On Windows 11 the tray menu uses WinUI 3 when Windows App Runtime 2 is available. If it cannot initialize, Sharpite uses a classic menu. Windows 10 uses the classic menu. The tray icon and its actions remain available through either path.
+On Windows 11, Sharpite uses the native WinUI 3 menu flyout when Windows App Runtime 2 is installed for the app process architecture. The flyout follows the Windows theme and supports disabled commands, checkboxes and submenus. Open it by right-clicking the tray icon or by focusing the icon and pressing Shift+F10.
+
+For framework-dependent deployments, provide the matching x64, x86 or ARM64 runtime. Sharpite builds with Windows App SDK 2.7.2. Windows 10 and systems where WinUI cannot initialize use the classic Windows menu. [Microsoft Windows App Runtime downloads](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads/#windows-app-sdk-2x).
 
 Assign an ID to a menu item when it needs later updates. `UpdateMenuItemAsync` and `UpdateTrayMenuItemAsync` change the label, enabled state or checkbox state while retaining the callback. `SetMenuAsync` and `SetTrayMenuAsync` replace the whole menu.
 

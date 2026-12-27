@@ -71,6 +71,7 @@ try {
             ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted')) {
             Invoke-DesktopCheck 'webview-clear-all' { pwsh -NoProfile -File ./eng/test-webview-clear-all.ps1 }
             Invoke-DesktopCheck 'webview-profile-cookies' { pwsh -NoProfile -File ./eng/test-webview-profile-cookies.ps1 }
+            Invoke-DesktopCheck 'private-webview' { pwsh -NoProfile -File ./eng/test-private-webview.ps1 }
         }
         if ($IsLinux -and ($env:DISPLAY -or $env:WAYLAND_DISPLAY)) {
             Invoke-DesktopCheck 'webkitgtk-downloads' { pwsh -NoProfile -File ./eng/test-linux-webview-downloads.ps1 }

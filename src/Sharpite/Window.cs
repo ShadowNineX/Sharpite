@@ -75,6 +75,8 @@ public sealed partial class Window
                 ? "https://sharpite.localhost/" : "sharpite://localhost/");
         webPermissions = options.WebPermissions;
         webView2Options = options.WebView2Options;
+        if (options.PrivateBrowserSession && Native.Windows)
+            webView2Options |= WebView2StartOptions.InPrivate | WebView2StartOptions.UniquePrivateProfile;
         browserDownloadsDisabled = options.BrowserDownloadsDisabled;
         browserDownloadDestination = options.BrowserDownloadDestination;
         browserDownloadCompleted = options.BrowserDownloadCompleted;
@@ -104,6 +106,8 @@ public sealed partial class Window
     internal Action? CreateShell()
     {
         CheckWebViewPermissions();
+        if (Options.PrivateBrowserSession && app.Backend != WebViewBackend.System)
+            throw new PlatformNotSupportedException("Private browser sessions require the desktop system webview.");
         if (webView2Options != WebView2StartOptions.None && (!Native.Windows || app.Backend != WebViewBackend.System))
             throw new PlatformNotSupportedException("WebView2 window options require the Windows system webview.");
         if (webViewUserAgent is not null && app.Backend != WebViewBackend.System)
@@ -130,6 +134,7 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
         bool browserDownloadPolicyPrepared = false;
+        bool privateBrowserSessionPrepared = false;
         bool hostDownloadsPrepared = false, shellCreated = false;
         try
         {
@@ -140,6 +145,7 @@ public sealed partial class Window
             hostDownloadsPrepared = PrepareHostBrowserDownloads();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
+            privateBrowserSessionPrepared = PreparePrivateBrowserSession();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
                 webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild) == 0)
@@ -150,6 +156,7 @@ public sealed partial class Window
         }
         finally
         {
+            if (privateBrowserSessionPrepared) Native.sp_private_webview_cancel(Id);
             if (hostDownloadsPrepared) Native.CancelHostBrowserDownloads(Id);
             if (!shellCreated) ReleaseHostBrowserDownloads();
             if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();

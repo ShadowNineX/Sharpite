@@ -26,6 +26,10 @@ The [MSI updater build-only fixture](../../eng/test-windows-msi-update.ps1) crea
 
 The Windows [installed guide test](../../eng/test-doc-examples.ps1) built a generated 0.1.6 app from a fresh local package with `dotnet.exe` absent from PATH. Binding generation and asset assembly used the SDK host. A source build also passed with `DOTNET_HOST_PATH` unset and `dotnet` available on PATH. [.NET host selection](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-environment-variables#dotnet_host_path).
 
+## Windows 11 WinUI tray
+
+The [WinUI tray fixture](../../eng/test-windows-winui-tray.ps1) identified native XAML menu items on Windows 11 build 26300 with Windows App Runtime 2.7.2. Four consecutive x64 runs passed command invocation, checked and disabled state, submenu activation, repeated opening and Escape dismissal. A separate local capture checked the dark theme. The x86 smoke passed some runs. In a failed diagnostic run both native popup windows opened and dismissed when another process gained foreground focus. Isolated x86 repeatability, ARM64 and the classic fallback need live results.
+
 ## Windows icon inputs
 
 On Windows x64 build 26300, `pwsh -NoProfile -File ./eng/test-icons.ps1` passed using the source CLI on .NET 11 x64 and x86 under WOW64. The working tree was based on `742c474`. The fixture compared the ICO digest from a direct input and a JSON manifest, verified exact RGBA pixels from a relative source path with transparent padding, and rejected malformed manifests, missing images and manifest chains. It also checked that a PNG with a `.json` extension still works. This CLI test uses no webview.
@@ -272,7 +276,15 @@ Use the [primary workflow](../../.github/workflows/desktop.yml) and [additional 
 | Windows, assets and bridge | [Positioner](../../eng/test-positioner.ps1), [middleware](../../eng/test-asset-middleware.ps1), [resource schemes](../../eng/test-resource-schemes.ps1) and all four demo smoke tests | Physical displays, hot plugging, real tray geometry and new CSP assertions |
 | Installed consumers | [Candidate check at 02bcc69](https://github.com/ShadowNineX/Sharpite/blob/02bcc69/eng/test-packages.ps1) uses `-SmokeSystem` to install the assembled candidate, generate projects, run the frontend mock, check the native RID in a real window and reject a disallowed app call. The [Debug automation probe](../../eng/test-automation.ps1) also exercised MCP and checked publish safeguards. | The additional CLI, independent plugin, and biometric scenarios need runs containing those changes. |
 
+## Private browser sessions
+
+On Windows 11 build 26300 the [private browser fixture](../../eng/test-private-webview.ps1) checked cookie, localStorage and IndexedDB isolation across concurrent private windows, a reopened window and a regular named profile. It passed on x64 and self-contained x86 under WOW64. The `-WithSharedWebView2Folder` run on each architecture confirmed that distinct InPrivate controller profiles remained isolated when WebView2 used one user data folder.
+
+On Ubuntu x64 with WebKitGTK 2.52.6, the [native regression](../../rust/src/linux/private_sessions.rs) passed on isolated X11 and Weston Wayland. It checked independent ephemeral contexts, named persistent profile reuse, scheme registration, cancel, creation failure and reuse of the cancelled ID. Both macOS implementations compiled for their native targets. Live WKWebView evidence remains open.
+
 ## Distribution limits
+
+The Linux x64 package resource probe at `42e7a73` launched the extracted Debian package and the extract-and-run AppImage with WebKitGTK inside an isolated X11 and D-Bus session. Both resolved the app directory and a normalized bundled resource and rejected traversal outside it. The Debian probe opened an associated document through GIO with a disposable XDG profile. RPM execution and installing the Debian package transactionally were outside this run. [Debian probe](../../eng/test-deb.sh) · [AppImage probe](../../eng/test-appimage.sh) · [Demo assertions at 42e7a73](https://github.com/ShadowNineX/Sharpite/tree/42e7a73/samples/Sharpite.Demo).
 
 The [Flatpak probe](../../eng/flatpak/verify-ci.sh) built the GNOME 51 demo locally on each CI host at 3858d48, installed it in an isolated user installation and ran the GTK webview with the generated service call, event and typed request. [Ubuntu x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51870324553/job/160366352781) and [Ubuntu ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51870324553/job/160366352869) both passed. The Snap jobs in that run failed at snapd initialization. On 3db5171 Snap installed with strict confinement on both architectures but the user session could not create the required process scope.
 

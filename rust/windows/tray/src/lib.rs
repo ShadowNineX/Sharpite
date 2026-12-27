@@ -51,15 +51,22 @@ use windows_core::{s, w, IInspectable, Interface, Result, HSTRING, PWSTR};
 struct State {
     epoch: u64,
     anchor: isize,
-    dispatcher: Option<DispatcherQueueController>,
-    manager: Option<WindowsXamlManager>,
     island: Option<DesktopWindowXamlSource>,
     flyout: Option<MenuFlyout>,
     options: Option<FlyoutShowOptions>,
 }
-thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
+#[derive(Default)]
+struct Runtime {
+    dispatcher: Option<DispatcherQueueController>,
+    manager: Option<WindowsXamlManager>,
+}
 
-/// Dismisses the current tray flyout and releases its UI-thread resources.
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+    static RUNTIME: RefCell<Runtime> = RefCell::new(Runtime::default());
+}
+
+/// Dismisses the current tray flyout and releases its XAML Island.
 /// The application must call this on the same thread used for `show`.
 pub unsafe fn hide() {
     let _ = catch_unwind(AssertUnwindSafe(|| hide_inner()));
@@ -86,12 +93,34 @@ unsafe fn hide_inner() {
     if let Some(island) = old.island {
         let _ = island.Close();
     }
-    if let Some(manager) = old.manager {
-        let _ = manager.Close();
+}
+
+/// Releases the shared tray XAML runtime when the host UI thread exits.
+pub unsafe fn shutdown() {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        hide_inner();
+        let runtime = RUNTIME.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+        if let Some(manager) = runtime.manager {
+            let _ = manager.Close();
+        }
+        if let Some(dispatcher) = runtime.dispatcher {
+            let _ = dispatcher.ShutdownQueue();
+        }
+    }));
+}
+
+fn initialize_runtime() -> Result<()> {
+    // Queue shutdown is asynchronous. Keep the queue alive between flyouts so
+    // a fast reopen cannot race teardown of the previous island.
+    if RUNTIME.with(|slot| slot.borrow().dispatcher.is_none()) {
+        let dispatcher = DispatcherQueueController::CreateOnCurrentThread()?;
+        RUNTIME.with(|slot| slot.borrow_mut().dispatcher = Some(dispatcher));
     }
-    if let Some(dispatcher) = old.dispatcher {
-        let _ = dispatcher.ShutdownQueue();
+    if RUNTIME.with(|slot| slot.borrow().manager.is_none()) {
+        let manager = WindowsXamlManager::InitializeForCurrentThread()?;
+        RUNTIME.with(|slot| slot.borrow_mut().manager = Some(manager));
     }
+    Ok(())
 }
 
 fn failure() -> windows_core::Error {
@@ -243,10 +272,7 @@ unsafe fn show_setup(
     generation: isize,
     epoch: u64,
 ) -> Result<bool> {
-    let dispatcher = DispatcherQueueController::CreateOnCurrentThread()?;
-    STATE.with(|s| s.borrow_mut().dispatcher = Some(dispatcher));
-    let manager = WindowsXamlManager::InitializeForCurrentThread()?;
-    STATE.with(|s| s.borrow_mut().manager = Some(manager));
+    initialize_runtime()?;
     let island = DesktopWindowXamlSource::new()?;
     STATE.with(|s| s.borrow_mut().island = Some(island.clone()));
     island.Initialize(window_id(HWND(anchor as *mut c_void))?)?;
@@ -257,7 +283,6 @@ unsafe fn show_setup(
         Height: 1,
     })?;
     let target = Grid::new()?;
-    island.SetContent(&target)?;
     let flyout = MenuFlyout::new()?;
     STATE.with(|s| s.borrow_mut().flyout = Some(flyout.clone()));
     flyout.Closed(&EventHandler::<IInspectable>::new(move |_, _| {
@@ -304,6 +329,7 @@ unsafe fn show_setup(
         }
         Ok(())
     }))?;
+    island.SetContent(&target)?;
     let _ = ShowWindow(HWND(anchor as *mut c_void), SW_SHOWNOACTIVATE);
     let _ = SetForegroundWindow(HWND(anchor as *mut c_void));
     let deadline = Instant::now() + Duration::from_secs(2);

@@ -2,6 +2,9 @@ use super::*;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
+#[path = "private_sessions.rs"]
+mod private_sessions;
+
 #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
 #[path = "webdriver.rs"]
 mod webdriver;
@@ -60,6 +63,7 @@ unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
     EVENTS = None;
     ASSETS = None;
     ASSET_REQUEST = None;
+    private_sessions::clear();
     if !RESOURCE_SCHEMES.is_null() {
         g_strfreev(RESOURCE_SCHEMES);
         RESOURCE_SCHEMES = null_mut();
@@ -1010,7 +1014,16 @@ unsafe fn create_webview(
     transparent: i32,
     profile: *const std::ffi::c_char,
     options: WebViewSettings,
+    is_private: bool,
 ) -> *mut GtkWidget {
+    let private = if is_private {
+        let Some(context) = private_sessions::EphemeralContext::new() else {
+            return null_mut();
+        };
+        Some(context)
+    } else {
+        None
+    };
     (*w).privileged = local(url) as gboolean;
     if (*w).privileged != 0 || g_str_has_prefix(url, b"http://127.0.0.1:\0".as_ptr().cast()) != 0 {
         let authority = libc::strstr(url, b"://\0".as_ptr().cast());
@@ -1047,8 +1060,11 @@ unsafe fn create_webview(
         webkit_user_content_manager_add_script(manager, script);
         webkit_user_script_unref(script);
     }
-    let mut context = webkit_web_context_get_default();
-    if !profile.is_null() && *profile != 0 {
+    let mut context = private.as_ref().map_or_else(
+        || webkit_web_context_get_default(),
+        private_sessions::EphemeralContext::as_ptr,
+    );
+    if private.is_none() && !profile.is_null() && *profile != 0 {
         if CONTEXTS.is_null() {
             CONTEXTS = g_hash_table_new_full(
                 Some(g_str_hash),
@@ -1122,13 +1138,23 @@ unsafe fn create_webview(
         std::ptr::null::<std::ffi::c_char>(),
     )
     .cast();
+    g_object_unref(manager.cast());
+    if (*w).view.is_null() {
+        return null_mut();
+    }
+    if is_private
+        && (webkit_web_view_get_context((*w).view) != context
+            || webkit_web_view_is_ephemeral((*w).view) == 0)
+    {
+        discard_unparented_view(w);
+        return null_mut();
+    }
     let downloads_blocked = downloads::take_blocked((*w).id);
     let download_policy = downloads::take_host((*w).id);
     #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
     if controlled {
         webdriver::enable(context, (*w).view, (*w).window);
     }
-    g_object_unref(manager.cast());
     let settings = webkit_web_view_get_settings((*w).view);
     if !options.javascript {
         webkit_settings_set_enable_javascript(settings, 0);
@@ -1142,10 +1168,7 @@ unsafe fn create_webview(
         || (!options.user_agent.is_null()
             && g_strcmp0(webkit_settings_get_user_agent(settings), options.user_agent) != 0)
     {
-        // The unparented widget still holds its floating reference.
-        g_object_ref_sink((*w).view.cast());
-        g_object_unref((*w).view.cast());
-        (*w).view = null_mut();
+        discard_unparented_view(w);
         return null_mut();
     }
     if transparent != 0 {
@@ -1190,6 +1213,13 @@ unsafe fn create_webview(
         0
     );
     (*w).view.cast()
+}
+
+unsafe fn discard_unparented_view(w: *mut SharpiteWindow) {
+    // The unparented widget still holds its floating reference.
+    g_object_ref_sink((*w).view.cast());
+    g_object_unref((*w).view.cast());
+    (*w).view = null_mut();
 }
 
 unsafe extern "C" fn close_cb(_: *mut GtkWidget, _: *mut GdkEvent, data: gpointer) -> gboolean {
@@ -1554,7 +1584,13 @@ unsafe fn create_window(
     title_bar_theme: i32,
     options: WebViewSettings,
 ) -> i32 {
-    if WINDOWS.is_null() || id <= 0 || !lookup(id).is_null() || url.is_null() {
+    let is_private = private_sessions::take(id);
+    if WINDOWS.is_null()
+        || id <= 0
+        || !lookup(id).is_null()
+        || url.is_null()
+        || (is_private && CHROMIUM != 0)
+    {
         return 0;
     }
     if CHROMIUM == 0
@@ -1621,7 +1657,7 @@ unsafe fn create_window(
         }
         connect!((*w).surface, b"size-allocate\0", surface_resized, w, 0);
     } else {
-        (*w).surface = create_webview(w, url, init_js, transparent, profile, options);
+        (*w).surface = create_webview(w, url, init_js, transparent, profile, options, is_private);
         if (*w).surface.is_null() {
             gtk_widget_destroy((*w).window);
             g_free((*w).origin.cast());

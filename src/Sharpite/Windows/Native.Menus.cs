@@ -9,6 +9,8 @@ internal static partial class Native
     [LibraryImport(Library)] internal static partial int sp_winui_show(nint owner, nint anchor, nint menu, nint generation);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_winui_hide();
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)] internal static partial void sp_winui_shutdown();
 
     internal static TrayStatus sp_tray(string tooltip, string iconPath, string labels) => (TrayStatus)(Windows
         ? WindowsHost.SetTray(tooltip, iconPath, labels) : sp_tray_native(tooltip, iconPath, labels));

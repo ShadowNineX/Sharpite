@@ -14,8 +14,16 @@ internal static unsafe class WindowsAppRuntime // sonda-ignore: cs/unsafe-code -
 
     internal static bool EnsureLoaded()
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
             return false;
+        var architecture = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X86 => PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_X86,
+            Architecture.X64 => PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_X64,
+            Architecture.Arm64 => PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_Arm64,
+            _ => PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_None
+        };
+        if (architecture == PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_None) return false;
         lock (gate)
         {
             if (loaded) return true;
@@ -29,7 +37,7 @@ internal static unsafe class WindowsAppRuntime // sonda-ignore: cs/unsafe-code -
                 fixed (char* familyName = family)
                 {
                     if (PInvoke.TryCreatePackageDependency(default, familyName, version,
-                        PackageDependencyProcessorArchitectures.PackageDependencyProcessorArchitectures_None,
+                        architecture,
                         PackageDependencyLifetimeKind.PackageDependencyLifetimeKind_Process, default,
                         CreatePackageDependencyOptions.CreatePackageDependencyOptions_None, &id).Value < 0)
                         return false;

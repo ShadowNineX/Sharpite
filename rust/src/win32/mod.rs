@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::rc::Rc;
 use webview2_com::{self as wv, Microsoft::Web::WebView2::Win32::*};
-use windows::core::{Interface, Result, BOOL, HRESULT, HSTRING, PCWSTR, PWSTR};
+use windows::core::{Interface, Result, BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 
 mod assets;
@@ -30,6 +30,11 @@ pub unsafe extern "C" fn sp_winui_hide() {
     sharpite_winui_tray::hide();
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn sp_winui_shutdown() {
+    sharpite_winui_tray::shutdown();
+}
+
 thread_local! {
     static WINDOWS: RefCell<BTreeMap<i32, Rc<Window>>> = const { RefCell::new(BTreeMap::new()) };
     static EVENTS: Cell<sp_event_fn> = const { Cell::new(None) };
@@ -49,6 +54,7 @@ struct Window {
     disable_general_autofill: bool,
     disable_javascript: bool,
     in_private: bool,
+    private_profile: Option<HSTRING>,
     disable_downloads: bool,
     download_policy: Option<downloads::Policy>,
     disable_zoom_controls: bool,
@@ -355,6 +361,7 @@ const ATTACH_IN_PRIVATE: i32 = 1 << 4;
 const ATTACH_DISABLE_DOWNLOADS: i32 = 1 << 5;
 const ATTACH_DISABLE_ZOOM_CONTROLS: i32 = 1 << 6;
 const ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS: i32 = 1 << 7;
+const ATTACH_UNIQUE_PRIVATE_PROFILE: i32 = 1 << 8;
 const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_GENERAL_AUTOFILL
     | ATTACH_FLUENT_OVERLAY_SCROLLBARS
@@ -362,11 +369,14 @@ const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_IN_PRIVATE
     | ATTACH_DISABLE_DOWNLOADS
     | ATTACH_DISABLE_ZOOM_CONTROLS
-    | ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS;
+    | ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS
+    | ATTACH_UNIQUE_PRIVATE_PROFILE;
 
 fn valid_attach_flags(flags: i32) -> bool {
     let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
-    flags & !ATTACH_KNOWN_FLAGS == 0 && flags & incompatible != incompatible
+    flags & !ATTACH_KNOWN_FLAGS == 0
+        && flags & incompatible != incompatible
+        && (flags & ATTACH_UNIQUE_PRIVATE_PROFILE == 0 || flags & ATTACH_IN_PRIVATE != 0)
 }
 
 #[test]
@@ -381,7 +391,11 @@ fn private_webview_options_exclude_primary_account_sso() {
     assert!(valid_attach_flags(
         ATTACH_IN_PRIVATE | ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS
     ));
-    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 8)));
+    assert!(valid_attach_flags(
+        ATTACH_IN_PRIVATE | ATTACH_UNIQUE_PRIVATE_PROFILE
+    ));
+    assert!(!valid_attach_flags(ATTACH_UNIQUE_PRIVATE_PROFILE));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 9)));
 }
 
 #[no_mangle]
@@ -607,6 +621,17 @@ unsafe fn attach(
         return 0;
     }
     let sso = flags & ATTACH_SSO != 0;
+    let private_profile = if flags & ATTACH_UNIQUE_PRIVATE_PROFILE != 0 {
+        let Ok(id) = GUID::new() else {
+            return 0;
+        };
+        Some(HSTRING::from(format!(
+            "sharpite-private-{:032x}",
+            id.to_u128()
+        )))
+    } else {
+        None
+    };
     let fluent_scrollbars = flags & ATTACH_FLUENT_OVERLAY_SCROLLBARS != 0;
     let options: Option<ICoreWebView2EnvironmentOptions> = (sso || fluent_scrollbars).then(|| {
         let opt = wv::CoreWebView2EnvironmentOptions::default();
@@ -630,6 +655,7 @@ unsafe fn attach(
         disable_general_autofill: flags & ATTACH_DISABLE_GENERAL_AUTOFILL != 0,
         disable_javascript: flags & ATTACH_DISABLE_JAVASCRIPT != 0,
         in_private: flags & ATTACH_IN_PRIVATE != 0,
+        private_profile,
         disable_downloads: flags & ATTACH_DISABLE_DOWNLOADS != 0,
         download_policy: downloads::take(id),
         disable_zoom_controls: flags & ATTACH_DISABLE_ZOOM_CONTROLS != 0,
@@ -691,6 +717,9 @@ unsafe fn attach(
                 env.cast::<ICoreWebView2Environment10>().and_then(|env| {
                     let options = env.CreateCoreWebView2ControllerOptions()?;
                     options.SetIsInPrivateModeEnabled(true)?;
+                    if let Some(name) = &w.private_profile {
+                        options.SetProfileName(name)?;
+                    }
                     env.CreateCoreWebView2ControllerWithOptions(w.hwnd, &options, &on_ready)
                 })
             } else {

@@ -9,7 +9,7 @@ internal static partial class WindowsHost
 {
     private static WindowsTray? tray;
     private static readonly WindowsTrayMenu trayMenu = new();
-    private static bool opening, tracking;
+    private static bool opening, tracking, startedWinUi;
     private static HWND anchor;
 
     private static WindowsTray Tray => tray ??= new(dispatcher, WindowsIcons.Small);
@@ -49,6 +49,12 @@ internal static partial class WindowsHost
     private static void CloseTray()
     {
         ReplaceTrayMenu(null);
+        if (startedWinUi)
+        {
+            startedWinUi = false;
+            try { Native.sp_winui_shutdown(); }
+            catch (EntryPointNotFoundException) { } // Older adapters tear down XAML on hide.
+        }
         tray?.Dispose();
         tray = null;
     }
@@ -77,7 +83,10 @@ internal static partial class WindowsHost
     // TrackPopupMenu and XAML can pump messages. Keep the menu alive until they return.
     private static unsafe void ShowTray() // sonda-ignore: cs/unsafe-code -- TPM_PARAMS is an optional native pointer.
     {
-        if (opening || trayMenu.Labels is not { } labels || !PInvoke.GetCursorPos(out var cursor)) return;
+        if (opening || trayMenu.Labels is not { } labels) return;
+        System.Drawing.Point position;
+        if (TryGetTrayBounds(out var bounds)) position = new(bounds.left + (bounds.right - bounds.left) / 2, bounds.top);
+        else if (!PInvoke.GetCursorPos(out position)) return;
         nint generation = trayMenu.Generation;
         var (menu, _) = WindowsMenu.Create(labels, false);
         if (menu == 0) return;
@@ -91,9 +100,10 @@ internal static partial class WindowsHost
             if (WindowsAppRuntime.EnsureLoaded())
             {
                 var popup = PInvoke.CreateWindowEx(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW, "STATIC", "", WINDOW_STYLE.WS_POPUP,
-                    cursor.X, cursor.Y, 1, 1, owner, null, null, null);
+                    position.X, position.Y, 1, 1, owner, null, null, null);
                 if (!popup.IsNull)
                 {
+                    startedWinUi = true;
                     bool shown = Native.sp_winui_show(dispatcher, (nint)popup, menu, generation) != 0;
                     if (shown) anchor = popup;
                     else PInvoke.DestroyWindow(popup);
@@ -105,8 +115,9 @@ internal static partial class WindowsHost
             tracking = true;
             int action = (int)PInvoke.TrackPopupMenu((HMENU)menu,
                 TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD | TRACK_POPUP_MENU_FLAGS.TPM_NONOTIFY,
-                cursor.X, cursor.Y, 0, owner, null);
+                position.X, position.Y, 0, owner, null);
             PInvoke.PostMessage(owner, PInvoke.WM_NULL, default, default);
+            tray?.ReturnFocus();
             if (trayMenu.IsCurrent(generation)) Select(0, action);
         }
         finally
@@ -135,9 +146,13 @@ internal static partial class WindowsHost
             case PInvoke.WM_TIMER when (nuint)wp == WindowsShortcuts.ReleaseTimer: WindowsShortcuts.Poll(); return true;
             case PInvoke.WM_WTSSESSION_CHANGE: WindowsShortcuts.SessionChanged(wp); return true;
             case PInvoke.WM_APP + 2:
-                if ((uint)(nint)lp == PInvoke.WM_RBUTTONUP) ShowTray();
-                else if ((uint)(nint)lp is PInvoke.NIN_BALLOONHIDE or PInvoke.NIN_BALLOONTIMEOUT or PInvoke.NIN_BALLOONUSERCLICK)
-                    tray?.Expire();
+                if (tray is { } currentTray)
+                {
+                    uint callback = currentTray.CallbackEvent((nint)lp);
+                    if (currentTray.OpensMenu(callback)) ShowTray();
+                    else if (callback is PInvoke.NIN_BALLOONHIDE or PInvoke.NIN_BALLOONTIMEOUT or PInvoke.NIN_BALLOONUSERCLICK)
+                        currentTray.Expire();
+                }
                 return true;
             case PInvoke.WM_SETTINGCHANGE:
             case PInvoke.WM_THEMECHANGED:

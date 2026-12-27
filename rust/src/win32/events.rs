@@ -56,12 +56,22 @@ pub(super) unsafe fn install(
         .map_err(|_| "WebView2 initialization failed")?;
     if w.in_private {
         let mut enabled = BOOL(0);
-        web.cast::<ICoreWebView2_13>()
+        let profile = web
+            .cast::<ICoreWebView2_13>()
             .and_then(|web| web.Profile())
-            .and_then(|profile| profile.IsInPrivateModeEnabled(&mut enabled))
+            .map_err(|_| "WebView2 could not verify the InPrivate profile")?;
+        profile
+            .IsInPrivateModeEnabled(&mut enabled)
             .map_err(|_| "WebView2 could not verify the InPrivate profile")?;
         if !enabled.as_bool() {
             return Err("WebView2 did not initialize an InPrivate profile");
+        }
+        if let Some(expected) = &w.private_profile {
+            let actual = string(|value| profile.ProfileName(value))
+                .map_err(|_| "WebView2 could not verify the isolated InPrivate profile name")?;
+            if expected != actual.as_str() {
+                return Err("WebView2 did not retain the isolated InPrivate profile name");
+            }
         }
     }
     if !w.user_agent.is_empty() {
