@@ -1,13 +1,14 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
+    [switch] $WithLocalProfile,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or
+if (!$IsWindows -or (!$BuildOnly -and !$WithLocalProfile -and ($env:GITHUB_ACTIONS -cne 'true' -or
     $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
-    throw 'Only run the browser probe on a disposable GitHub-hosted Windows desktop.'
+    throw 'Run this Windows browser probe with -WithLocalProfile, -BuildOnly or on a disposable GitHub-hosted desktop.'
 }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
@@ -61,10 +62,11 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Length != 2 || args[1] != RuntimeInformation.RuntimeIdentifier ||
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
-            throw new InvalidOperationException("Run the download probe with a matching architecture on a hosted Windows runner.");
+        bool hosted = args.Length == 2 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
+        bool local = args.Length == 3 && args[2] == "--local-profile";
+        if ((!hosted && !local) || args[1] != RuntimeInformation.RuntimeIdentifier)
+            throw new InvalidOperationException("Run the download probe with matching architecture and a disposable profile.");
         var root = Path.GetFullPath(args[0]);
         var profile = Directory.CreateDirectory(Path.Combine(root, "browser-profile")).FullName;
         var downloads = Directory.CreateDirectory(Path.Combine(root, "downloads")).FullName;
@@ -78,8 +80,8 @@ internal static partial class Program
         {
             parent = CreateWindowEx(0, "STATIC", "", 0x00CF0000, 0, 0, 160, 120, 0, 0, 0, 0);
             if (parent == 0) throw new InvalidOperationException("Could not create the hidden WebView2 setup window.");
-            var environment = Pump(CoreWebView2Environment.CreateAsync(userDataFolder: profile));
-            controller = Pump(environment.CreateCoreWebView2ControllerAsync(parent));
+            var environment = Pump(CoreWebView2Environment.CreateAsync(userDataFolder: profile), "creating the setup environment");
+            controller = Pump(environment.CreateCoreWebView2ControllerAsync(parent), "creating the setup controller");
             controller.IsVisible = false;
             var settings = controller.CoreWebView2.Profile;
             if (!SamePath(environment.UserDataFolder, profile) ||
@@ -88,7 +90,14 @@ internal static partial class Program
             settings.DefaultDownloadFolderPath = downloads;
             if (!SamePath(settings.DefaultDownloadFolderPath, downloads))
                 throw new InvalidOperationException("WebView2 did not retain the fixture download directory.");
-            RunProbe(downloads);
+            // The profile preference is in place. Let WebView2 release the profile
+            // before the Sharpite adapter opens it through its own environment.
+            var exited = new TaskCompletionSource<CoreWebView2BrowserProcessExitKind>(TaskCreationOptions.RunContinuationsAsynchronously);
+            environment.BrowserProcessExited += (_, eventArgs) => exited.TrySetResult(eventArgs.BrowserProcessExitKind);
+            controller.Close();
+            controller = null;
+            if (Pump(exited.Task, "waiting for the setup browser to release its profile") != CoreWebView2BrowserProcessExitKind.Normal)
+                throw new InvalidOperationException("The WebView2 setup browser did not exit normally.");
         }
         finally
         {
@@ -96,6 +105,7 @@ internal static partial class Program
             if (parent != 0) DestroyWindow(parent);
             OleUninitialize();
         }
+        RunProbe(downloads);
     }
 
     private static void RunProbe(string downloads)
@@ -182,7 +192,7 @@ internal static partial class Program
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)), StringComparison.OrdinalIgnoreCase);
 
-    private static T Pump<T>(Task<T> task)
+    private static T Pump<T>(Task<T> task, string phase)
     {
         long start = Stopwatch.GetTimestamp();
         while (!task.IsCompleted && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(25))
@@ -194,7 +204,7 @@ internal static partial class Program
             }
             Thread.Sleep(10);
         }
-        return task.IsCompleted ? task.GetAwaiter().GetResult() : throw new TimeoutException("Timed out setting up the download profile.");
+        return task.IsCompleted ? task.GetAwaiter().GetResult() : throw new TimeoutException($"Timed out {phase}.");
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -242,4 +252,6 @@ if ($RuntimeIdentifier) {
 }
 $exe = "$output/DownloadProbe.exe"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe @($probe, $rid) -TimeoutSeconds 105
+$arguments = @($probe, $rid)
+if ($WithLocalProfile) { $arguments += '--local-profile' }
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 115
