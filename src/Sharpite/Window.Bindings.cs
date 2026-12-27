@@ -76,6 +76,9 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowEnabledChanges,
         "window" when name is "window.getContentProtected" or "window.setContentProtected" =>
             IsLocalDesktopPage && Options.WindowContentProtectionChanges,
+        "window" when name is "window.getMinimizable" or "window.setMinimizable" or
+            "window.getMaximizable" or "window.setMaximizable" or "window.getClosable" or "window.setClosable" =>
+            IsLocalDesktopPage && Options.WindowCaptionButtonChanges,
         _ => Permits(Capability(group, name))
     };
 
@@ -170,6 +173,7 @@ public sealed partial class Window
         FileDialogOptions? FileOptions(int index = 0) => count <= index ? null
             : args[index].Deserialize(DesktopJson.Default.FileDialogOptions);
         static JsonElement Boolean(bool value) => JsonSerializer.SerializeToElement(value, BridgeJson.Default.Boolean);
+        static JsonElement OptionalBoolean(bool? value) => value is { } state ? Boolean(state) : JsonElement.Parse("null");
         static JsonElement StringResult(string? value) => value is null ? JsonElement.Parse("null")
             : JsonSerializer.SerializeToElement(value, BridgeJson.Default.String);
 
@@ -222,12 +226,16 @@ public sealed partial class Window
             case "window.setFocusable": SetFocusable(Flag()); break;
             case "window.setVisibleOnAllWorkspaces": return Boolean(ApplyWorkspaceVisibility(Flag()));
             case "window.setTaskbarVisible": return Boolean(ApplyTaskbarVisibility(Flag()));
-            case "window.getInputEnabled":
-                return ReadInputEnabled() is { } enabled ? Boolean(enabled) : JsonElement.Parse("null");
+            case "window.getInputEnabled": return OptionalBoolean(ReadInputEnabled());
             case "window.setInputEnabled": return Boolean(ApplyInputEnabled(Flag()));
-            case "window.getContentProtected":
-                return ReadContentProtected() is { } protectedContent ? Boolean(protectedContent) : JsonElement.Parse("null");
+            case "window.getContentProtected": return OptionalBoolean(ReadContentProtected());
             case "window.setContentProtected": return Boolean(ApplyContentProtected(Flag()));
+            case "window.getMinimizable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Minimize));
+            case "window.setMinimizable": return Boolean(ApplyCaptionButton(CaptionButton.Minimize, Flag()));
+            case "window.getMaximizable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Maximize));
+            case "window.setMaximizable": return Boolean(ApplyCaptionButton(CaptionButton.Maximize, Flag()));
+            case "window.getClosable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Close));
+            case "window.setClosable": return Boolean(ApplyCaptionButton(CaptionButton.Close, Flag()));
             case "window.toggleFullscreen": ToggleFullscreen(); break;
             case "webView.setZoom": SetZoom(Number()); break;
             case "webView.zoomIn": ZoomIn(); break;

@@ -196,6 +196,10 @@ public sealed partial class GeneratorTests
             const inputEnabled: boolean | null = await desktop.window.getInputEnabled();
             await desktop.window.setContentProtected(true);
             const contentProtected: boolean | null = await desktop.window.getContentProtected();
+            await desktop.window.setMinimizable(false);
+            await desktop.window.setMaximizable(false);
+            await desktop.window.setClosable(true);
+            const closable: boolean | null = await desktop.window.getClosable();
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());
             const args: string[] = await desktop.activation.getInitialArguments();

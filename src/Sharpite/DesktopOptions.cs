@@ -125,6 +125,15 @@ public sealed partial class WindowOptions
     internal bool WindowTaskbarChanges;
     internal bool WindowEnabledChanges;
     internal bool WindowContentProtectionChanges;
+    internal bool WindowCaptionButtonChanges;
+
+    /// <summary>Allows a local page to read and change its native window button policy.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowCaptionButtonChanges()
+    {
+        WindowCaptionButtonChanges = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to read and set capture protection for its own window.</summary>
     /// <returns>This configuration.</returns>

@@ -322,6 +322,8 @@ if (archive !== null) console.log(archive);
 
 On Windows, pass `SuggestedName` in C# or `suggestedName` in JavaScript to prefill the filename in a single-file Open dialog. Give the basename only, such as `backup.zip`, and select the starting folder with `InitialDirectory`. The user still chooses a file before Sharpite returns a result or grants access.
 
+On Windows, use `Filters` in C# or `filters` in JavaScript to offer named extension groups in Open and Save dialogs. For example, `filters: [{ name: 'Images', extensions: ['png', 'jpg'] }, { name: 'Archives', extensions: ['zip'] }]` adds two choices. Use either named groups or the flat extension list. The dialog accepts up to 16 groups and 64 extensions in total.
+
 Use an absolute local path for the starting folder. Pass extensions such as `['jpg', 'png']`, without wildcards, or omit the list to show all files. The picker groups the extensions into one filter. Check the selected file and its contents before importing it. Native filters guide selection and users may still enter a filename manually.
 
 ### Use a selection from the local page
@@ -609,6 +611,12 @@ Grant `AllowWindowEnabledChanges()` to let a trusted local page use `desktop.win
 Use `await window.SetContentProtectedAsync(true)` to ask Windows to exclude the window from supported screen captures. Pass `false` to restore ordinary capture. `await window.GetContentProtectedAsync()` returns the reported capture affinity or `null` when Windows cannot read it.
 
 Grant `AllowWindowContentProtectionChanges()` to make the equivalent local-page methods available for their own window. Windows versions before Windows 10 version 2004 fall back to displaying the window's content only on a monitor. Windows enforces this policy for supported capture APIs. [Microsoft capture affinity documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
+
+### Control the Windows title-bar buttons
+
+Use `SetMinimizableAsync`, `SetMaximizableAsync` and `SetClosableAsync` to change the corresponding controls in the native Windows frame. Each setter returns whether the frame accepted the request. The matching `GetMinimizableAsync`, `GetMaximizableAsync` and `GetClosableAsync` methods read the policy of an open window.
+
+Grant `AllowWindowCaptionButtonChanges()` to give a local page access to the matching `desktop.window` getters and setters for its own window. A custom title bar can use these getters to reflect the native policy. The host can still minimize, maximize or close a window programmatically.
 
 ### Close to the tray
 

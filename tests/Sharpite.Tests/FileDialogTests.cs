@@ -49,6 +49,63 @@ public sealed class FileDialogTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("""{"extensions":"zip"}""", DesktopJson.Default.FileDialogOptions));
     }
 
+    /// <summary>Named groups retain declaration order and normalize their extensions independently.</summary>
+    [Fact]
+    public void NormalizesNamedFileFilterGroups()
+    {
+        var options = JsonSerializer.Deserialize("""
+            {
+                "filters": [
+                    {"name":"Images","extensions":[".JPG","jpg","PNG"]},
+                    {"name":"Archives","extensions":["zip","7Z"]}
+                ]
+            }
+            """, DesktopJson.Default.FileDialogOptions)!;
+        foreach (var kind in new[] { DialogKind.OpenFile, DialogKind.OpenFiles, DialogKind.SaveFile })
+            Assert.Equal(new[] { ("Images", "jpg,png"), ("Archives", "zip,7z") }, options.FilterGroups(kind));
+        foreach (var kind in new[] { DialogKind.OpenFolder, DialogKind.OpenFolders, DialogKind.Confirm })
+            Assert.Throws<ArgumentException>(() => options.FilterGroups(kind));
+        Assert.Throws<ArgumentException>(() => (options with { Extensions = ["png"] }).FilterGroups(DialogKind.OpenFile));
+        Assert.NotNull((options with { Extensions = [] }).FilterGroups(DialogKind.OpenFile));
+        var flat = options with { Filters = [], Extensions = ["PNG"] };
+        Assert.Null(flat.FilterGroups(DialogKind.OpenFile));
+        Assert.Equal("png", flat.Filter(DialogKind.OpenFile));
+        Assert.Null(new FileDialogOptions().FilterGroups(DialogKind.OpenFile));
+    }
+
+    /// <summary>Rejects malformed definitions, excess extensions and excess groups.</summary>
+    [Fact]
+    public void NamedFileFilterGroupsAreStrictAndBounded()
+    {
+        foreach (var json in new[]
+        {
+            """{"filters":[{"name":"Images","extensions":["png"],"extra":1}]}""",
+            """{"filters":[{"extensions":["png"]}]}""",
+            """{"filters":[{"name":"Images"}]}""",
+            """{"filters":[{"name":"Images","extensions":"png"}]}"""
+        })
+            Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, DesktopJson.Default.FileDialogOptions));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("""{"filters":[]}""", DesktopJson.Default.FolderDialogOptions));
+
+        var valid = new FileDialogFilter { Name = "Images", Extensions = ["png", "jpg", "gif", "webp"] };
+        foreach (var invalid in new[]
+        {
+            null!, valid with { Name = null! }, valid with { Name = " " }, valid with { Name = "A\0B" },
+            valid with { Name = new string('a', 129) }, valid with { Extensions = null! },
+            valid with { Extensions = [] }, valid with { Extensions = ["*.png"] }, valid with { Extensions = [null!] }
+        })
+        {
+            var options = new FileDialogOptions { Filters = [invalid] };
+            Assert.ThrowsAny<ArgumentException>(() => options.FilterGroups(DialogKind.OpenFile));
+        }
+        var maximumGroups = Enumerable.Repeat(valid, 16).ToArray();
+        var maximum = new FileDialogOptions { Filters = maximumGroups };
+        Assert.Equal(16, maximum.FilterGroups(DialogKind.SaveFile)!.Length);
+        Assert.Throws<ArgumentException>(() => new FileDialogOptions { Filters = [.. maximumGroups, valid] }.FilterGroups(DialogKind.OpenFiles));
+        maximumGroups[15] = valid with { Extensions = [.. valid.Extensions, "svg"] };
+        Assert.Throws<ArgumentException>(() => maximum.FilterGroups(DialogKind.OpenFiles));
+    }
+
     /// <summary>The optional Windows suggestion applies only to the single-file Open dialog.</summary>
     [Fact]
     public void OpenFileSuggestionHasAnExplicitDialogAndPlatformScope()

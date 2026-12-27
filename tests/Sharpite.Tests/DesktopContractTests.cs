@@ -112,7 +112,9 @@ public sealed class DesktopContractTests
                 DesktopAccess.Window => methods.Where(m => m.Name is not ("window.setDecorations" or
                     "window.setIgnoreCursorEvents" or "window.setFocusable" or "window.setVisibleOnAllWorkspaces" or
                     "window.setTaskbarVisible" or "window.getInputEnabled" or "window.setInputEnabled" or
-                    "window.getContentProtected" or "window.setContentProtected")).Select(m => m.WireName).ToArray(),
+                    "window.getContentProtected" or "window.setContentProtected" or "window.getMinimizable" or
+                    "window.setMinimizable" or "window.getMaximizable" or "window.setMaximizable" or
+                    "window.getClosable" or "window.setClosable")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
@@ -207,7 +209,7 @@ public sealed class DesktopContractTests
         await using var app = SharpiteApp.CreateBuilder().Build();
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
             .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
-            .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges()
+            .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

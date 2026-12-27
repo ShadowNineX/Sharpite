@@ -33,7 +33,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     private void RefreshMaximizeRegion()
     {
-        if (Decorated || Fullscreen || !PInvoke.GetClientRect(Handle, out var client) ||
+        if (Decorated || Fullscreen || canMaximize == false || !PInvoke.GetClientRect(Handle, out var client) ||
             !PInvoke.IntersectRect(out var clipped, in client, in maximizeRegion))
         {
             ClearMaximizeRegion();

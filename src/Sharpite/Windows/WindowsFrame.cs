@@ -205,11 +205,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             case WindowControl.MaxSize: maxWidth = a; maxHeight = b; return true;
             case WindowControl.Resizable:
                 Resizable = a != 0;
-                if (Fullscreen) savedStyle = Resizable ? savedStyle | frameMask : savedStyle & ~frameMask;
+                if (Fullscreen)
+                    savedStyle = ApplyCaptionButtonPreferences(Resizable ? savedStyle | frameMask : savedStyle & ~frameMask);
                 else
                 {
                     int style = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
-                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, Resizable ? style | frameMask : style & ~frameMask);
+                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE,
+                        ApplyCaptionButtonPreferences(Resizable ? style | frameMask : style & ~frameMask));
                     PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, RefreshFrame);
                 }
                 WindowsHost.Emit(Id, 15);
@@ -240,6 +242,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                     RefreshDecorations();
                     if (Decorated) ApplyTheme(theme);
                     else RefreshMaximizeRegion();
+                    if (canClose is bool closable) ApplyCloseMenuState(closable);
                 }
                 WindowsHost.Emit(Id, 15);
                 return true;
@@ -365,6 +368,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal LRESULT? HandleMessage(uint msg, WPARAM wp, LPARAM lp)
     {
+        if (msg == PInvoke.WM_SYSCOMMAND && BlocksCaptionCommand((uint)(nuint)wp)) return (LRESULT)0;
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
         if (msg == PInvoke.WM_DPICHANGED)
         {

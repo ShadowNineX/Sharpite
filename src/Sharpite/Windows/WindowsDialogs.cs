@@ -21,7 +21,8 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         PInvoke.MessageBox((HWND)owner, DesktopInput.Text(text), DesktopInput.Text(title), MESSAGEBOX_STYLE.MB_OK);
     }
 
-    internal static string[] Show(int id, DialogKind kind, string title, string text, string? directory, string? extensions)
+    internal static string[] Show(int id, DialogKind kind, string title, string text, string? directory, string? extensions,
+        (string Name, string Extensions)[]? groups)
     {
         var owner = Native.sp_win32_window(id);
         if (owner == 0) throw new InvalidOperationException("The desktop operation failed.");
@@ -65,16 +66,13 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
                     finally { folder->Release(); }
                 }
             }
-            var pattern = FilterPattern(extensions);
-            if (!kind.IsFolder() && pattern.Length != 0)
+            if (kind == DialogKind.SaveFile && groups is { Length: > 0 })
             {
-                var label = $"Files ({pattern})";
-                fixed (char* labelPtr = label, patternPtr = pattern)
-                {
-                    var filter = new COMDLG_FILTERSPEC { pszName = new PCWSTR(labelPtr), pszSpec = new PCWSTR(patternPtr) };
-                    dialog->SetFileTypes(1, &filter);
-                }
+                var first = groups[0].Extensions;
+                var separator = first.IndexOf(',');
+                dialog->SetDefaultExtension(separator < 0 ? first : first[..separator]);
             }
+            if (!kind.IsFolder()) SetFileTypes(dialog, FilterSpecifications(extensions, groups));
             if (kind == DialogKind.OpenFile && text.Length != 0) dialog->SetFileName(text);
             try { dialog->Show((HWND)owner); }
             catch (Exception ex) when (ex.HResult == Cancelled) { return []; }
@@ -109,6 +107,37 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
 
     internal static string FilterPattern(string? extensions) => string.IsNullOrEmpty(extensions)
         ? "" : string.Join(';', extensions.Split(',').Select(static extension => "*." + extension));
+
+    internal static (string Name, string Pattern)[] FilterSpecifications(string? extensions,
+        (string Name, string Extensions)[]? groups)
+    {
+        if (groups is not null) return groups.Select(static group => (group.Name, FilterPattern(group.Extensions))).ToArray();
+        var pattern = FilterPattern(extensions);
+        return pattern.Length == 0 ? [] : [($"Files ({pattern})", pattern)];
+    }
+
+    private static void SetFileTypes(IFileDialog* dialog, (string Name, string Pattern)[] filters)
+    {
+        if (filters.Length == 0) return;
+        // SetFileTypes reads the array and NUL-terminated strings during this one call.
+        var strings = new char[filters.Sum(static filter => filter.Name.Length + filter.Pattern.Length + 2)];
+        var specifications = stackalloc COMDLG_FILTERSPEC[filters.Length];
+        fixed (char* start = strings)
+        {
+            var offset = 0;
+            for (var index = 0; index < filters.Length; index++)
+            {
+                var (name, pattern) = filters[index];
+                specifications[index].pszName = new PCWSTR(start + offset);
+                name.AsSpan().CopyTo(strings.AsSpan(offset));
+                offset += name.Length + 1;
+                specifications[index].pszSpec = new PCWSTR(start + offset);
+                pattern.AsSpan().CopyTo(strings.AsSpan(offset));
+                offset += pattern.Length + 1;
+            }
+            dialog->SetFileTypes((uint)filters.Length, specifications);
+        }
+    }
 
     private static bool IsLocalDirectory(string path)
     {

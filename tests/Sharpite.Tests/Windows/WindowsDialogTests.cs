@@ -13,4 +13,16 @@ public class WindowsDialogTests
         Assert.Equal("*.jpg;*.png", WindowsDialogs.FilterPattern("jpg,png"));
         Assert.Equal("", WindowsDialogs.FilterPattern(null));
     }
+
+    /// <summary>Named groups and legacy extensions each yield the expected Windows filter list.</summary>
+    [Fact]
+    public void FilterSpecificationsPreserveGroupsAndLegacyFallback()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000)) return;
+        Assert.Equal(new[] { ("Images", "*.jpg;*.jpeg"), ("Zip archive", "*.zip") },
+            WindowsDialogs.FilterSpecifications(null, [("Images", "jpg,jpeg"), ("Zip archive", "zip")]));
+        Assert.Equal(new[] { ("Files (*.png;*.gif)", "*.png;*.gif") },
+            WindowsDialogs.FilterSpecifications("png,gif", null));
+        Assert.Empty(WindowsDialogs.FilterSpecifications(null, null));
+    }
 }

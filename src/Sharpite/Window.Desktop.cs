@@ -343,6 +343,62 @@ public sealed partial class Window
 
     private bool ApplyContentProtected(bool enabled) => Native.Windows && WindowsContentProtection.Set(Id, enabled);
 
+    /// <summary>Reads whether the Windows window permits native minimize commands.</summary>
+    /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
+    public Task<bool?> GetMinimizableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Minimize));
+
+    /// <summary>Enables or disables native minimize commands from the Windows window frame.</summary>
+    /// <param name="enabled">Whether to allow user-initiated minimization.</param>
+    /// <returns>Whether the frame accepted the request.</returns>
+    public Task<bool> SetMinimizableAsync(bool enabled) =>
+        app.OnUiAsync(() => ApplyCaptionButton(CaptionButton.Minimize, enabled));
+
+    /// <summary>Reads whether the Windows window permits native maximize commands.</summary>
+    /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
+    public Task<bool?> GetMaximizableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Maximize));
+
+    /// <summary>Enables or disables native maximize commands from the Windows window frame.</summary>
+    /// <param name="enabled">Whether to allow user-initiated maximization.</param>
+    /// <returns>Whether the frame accepted the request.</returns>
+    public Task<bool> SetMaximizableAsync(bool enabled) =>
+        app.OnUiAsync(() => ApplyCaptionButton(CaptionButton.Maximize, enabled));
+
+    /// <summary>Reads whether the Windows window permits native close commands.</summary>
+    /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
+    public Task<bool?> GetClosableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Close));
+
+    /// <summary>Enables or disables native close commands from the Windows window frame.</summary>
+    /// <param name="enabled">Whether to allow closing through the frame.</param>
+    /// <returns>Whether the frame accepted the request.</returns>
+    public Task<bool> SetClosableAsync(bool enabled) =>
+        app.OnUiAsync(() => ApplyCaptionButton(CaptionButton.Close, enabled));
+
+    private enum CaptionButton { Minimize, Maximize, Close }
+
+    private bool? ReadCaptionButton(CaptionButton button)
+    {
+        if (!Native.Windows || WindowsHost.Find(Id) is not { } frame) return null;
+        return button switch
+        {
+            CaptionButton.Minimize => frame.IsMinimizable,
+            CaptionButton.Maximize => frame.IsMaximizable,
+            CaptionButton.Close => frame.IsClosable,
+            _ => throw new ArgumentOutOfRangeException(nameof(button))
+        };
+    }
+
+    private bool ApplyCaptionButton(CaptionButton button, bool enabled)
+    {
+        if (!Native.Windows || WindowsHost.Find(Id) is not { } frame) return false;
+        return button switch
+        {
+            CaptionButton.Minimize => frame.SetMinimizable(enabled),
+            CaptionButton.Maximize => frame.SetMaximizable(enabled),
+            CaptionButton.Close => frame.SetClosable(enabled),
+            _ => throw new ArgumentOutOfRangeException(nameof(button))
+        };
+    }
+
     /// <summary>Enables or disables interactive resizing.</summary>
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>

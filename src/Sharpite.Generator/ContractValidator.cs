@@ -76,7 +76,7 @@ internal static class ContractValidator
             "WindowState" or "AppInfo" or "DesktopPaths" or "DisplayInfo" or
             "SystemTheme" or "TitleBarTheme" or "TaskbarProgressState" or "SettingValue" or
             "WindowBackdrop" or "NotificationResult" or "MenuItem" or
-            "FileDialogOptions" or "FolderDialogOptions" ||
+            "FileDialogFilter" or "FileDialogOptions" or "FolderDialogOptions" ||
         name.TrimEnd('_') == "sharpiteDesktop";
 
     internal static void ValidateSignature(IMethodSymbol method)

@@ -137,14 +137,20 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     {
         var directory = options?.ValidateDirectory();
         var fileOptions = options as FileDialogOptions;
+        var groups = fileOptions?.FilterGroups(kind);
         var extensions = fileOptions?.Filter(kind);
         var suggestedName = fileOptions?.ValidateSuggestedName(kind);
         if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000))
         {
-            try { return WindowsDialogs.Show(id, kind, DesktopInput.Text(options?.Title ?? title), DesktopInput.Text(suggestedName ?? text), directory, extensions); }
+            try
+            {
+                return WindowsDialogs.Show(id, kind, DesktopInput.Text(options?.Title ?? title),
+                    DesktopInput.Text(suggestedName ?? text), directory, extensions, groups);
+            }
             catch (COMException ex) { throw new InvalidOperationException("The desktop operation failed.", ex); }
         }
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (groups is not null) throw new PlatformNotSupportedException("Named file dialog filters require Windows.");
         return ReadStrings(context => sp_dialog_ex(id, kind, DesktopInput.Text(options?.Title ?? title),
             DesktopInput.Text(text), directory, extensions, context, &OnText));
     }

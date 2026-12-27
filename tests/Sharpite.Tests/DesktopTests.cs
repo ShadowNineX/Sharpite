@@ -127,12 +127,13 @@ public sealed class DesktopTests
         var taskbar = Create("taskbar", w => w.AllowWindowTaskbarChanges());
         var input = Create("input", w => w.AllowWindowEnabledChanges());
         var capture = Create("capture", w => w.AllowWindowContentProtectionChanges());
+        var buttons = Create("buttons", w => w.AllowWindowCaptionButtonChanges());
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
-            .AllowWindowContentProtectionChanges()
+            .AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -146,6 +147,8 @@ public sealed class DesktopTests
                     method.Name == "window.setTaskbarVisible" ? window == taskbar :
                     method.Name is "window.getInputEnabled" or "window.setInputEnabled" ? window == input :
                     method.Name is "window.getContentProtected" or "window.setContentProtected" ? window == capture :
+                    method.Name is "window.getMinimizable" or "window.setMinimizable" or "window.getMaximizable" or
+                        "window.setMaximizable" or "window.getClosable" or "window.setClosable" ? window == buttons :
                     window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }

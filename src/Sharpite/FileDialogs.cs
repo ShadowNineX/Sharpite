@@ -24,12 +24,27 @@ public record FolderDialogOptions
     }
 }
 
+/// <summary>One named extension group in a Windows file dialog.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record FileDialogFilter
+{
+    /// <summary>Display name of the group.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>Nonempty list of extensions in this group, such as zip or jpg.</summary>
+    public required string[] Extensions { get; init; }
+}
+
 /// <summary>Options shared by single-file, multiple-file and save dialogs.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FileDialogOptions : FolderDialogOptions
 {
     /// <summary>File extensions to show, such as zip or jpg. An empty list shows all files.</summary>
     public string[]? Extensions { get; init; }
+
+    /// <summary>Named extension groups for Windows file open and save dialogs.</summary>
+    /// <remarks>Use at most 16 groups and 64 extensions in total. Nonempty groups cannot be combined with nonempty <see cref="Extensions"/>.</remarks>
+    public FileDialogFilter[]? Filters { get; init; }
 
     /// <summary>Optional file name to prefill in a single-file Open dialog on Windows.</summary>
     /// <remarks>Use <see cref="FolderDialogOptions.InitialDirectory"/> for the folder.
@@ -56,14 +71,43 @@ public sealed record FileDialogOptions : FolderDialogOptions
         if (kind.IsFolder() || Extensions.Length > 64)
             throw new ArgumentException("Use at most 64 extensions in a file dialog.", nameof(Extensions));
 
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var value in Extensions)
+        return NormalizeExtensions(Extensions, nameof(Extensions));
+    }
+
+    internal (string Name, string Extensions)[]? FilterGroups(DialogKind kind)
+    {
+        if (Filters is not { Length: > 0 } groups) return null;
+        if (kind is not (DialogKind.OpenFile or DialogKind.OpenFiles or DialogKind.SaveFile) || groups.Length > 16)
+            throw new ArgumentException("Use at most 16 named groups in an Open or Save file dialog.", nameof(Filters));
+        if (Extensions is { Length: > 0 })
+            throw new ArgumentException("Choose named filter groups or a flat extension list.", nameof(Filters));
+
+        var result = new (string Name, string Extensions)[groups.Length];
+        var remaining = 64;
+        for (var index = 0; index < groups.Length; index++)
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(value);
+            if (groups[index] is not { } group || string.IsNullOrWhiteSpace(group.Name) ||
+                group.Name.Length > 128 || group.Name.Any(char.IsControl))
+                throw new ArgumentException("Each filter group needs a nonblank name of up to 128 characters without controls.", nameof(Filters));
+            if (group.Extensions is not { Length: > 0 } extensions || extensions.Length > remaining)
+                throw new ArgumentException("Use at least one extension per group and at most 64 in total.", nameof(Filters));
+            remaining -= extensions.Length;
+            result[index] = (group.Name, NormalizeExtensions(extensions, nameof(Filters)));
+        }
+        return result;
+    }
+
+    private static string NormalizeExtensions(string[] extensions, string parameter)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(extensions.Length);
+        foreach (var value in extensions)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(value, parameter);
             var extension = value.StartsWith('.') ? value[1..] : value;
             if (extension.Length is 0 or > 32 || !extension.All(char.IsAsciiLetterOrDigit))
-                throw new ArgumentException("Use extensions such as zip, without paths or wildcards.", nameof(Extensions));
-            result.Add(extension.ToLowerInvariant());
+                throw new ArgumentException("Use extensions such as zip, without paths or wildcards.", parameter);
+            if (seen.Add(extension)) result.Add(extension.ToLowerInvariant());
         }
         return string.Join(',', result);
     }
