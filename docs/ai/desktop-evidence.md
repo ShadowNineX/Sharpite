@@ -44,7 +44,11 @@ The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows 
 
 ## WebView2 downloads
 
-The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The updated fixture waits for the setup browser to release its disposable profile before the app uses it. Run it on a Windows desktop with `-WithLocalProfile`. The updated native ARM64 run remains open. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
+The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The profile is prepared in a separate process that waits for the setup browser to release it before the app starts. Run the fixture on Windows with `-WithLocalProfile`. The updated native ARM64 run remains open. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
+
+## WebKitGTK downloads
+
+The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed on Ubuntu 26.04 WSLg x64 with WebKitGTK 2.52.6. Two windows shared the same profile and both requested attachments from a private loopback origin. The ordinary window wrote the expected 30 bytes to the private download directory verified by GLib. The blocked window left no file. The `-VerifyAllowBoth` control saved both files with blocking disabled. Native Linux ARM64 remains open.
 
 ## Desktop browser profile clearing
 

@@ -46,6 +46,12 @@ The probe copies the consumer, publishes it as a framework-dependent Windows x64
 
 The focused probe passed from Ubuntu 26.04 WSL x64 with .NET SDK 11.0.101 and a workspace-local `Sharpite` 0.1.6 package. The combined cross-publish and watched-development probe also passed from the Linux filesystem; its file-watch restart timed out on the mounted Windows filesystem. Other cross-build hosts and CLI entry points remain unqualified.
 
+### Installed app automation
+
+The [package probe](../../eng/test-packages.ps1) creates a disposable installed Vite starter and passes it to [test-automation.ps1](../../eng/test-automation.ps1). The automation test edits that starter, so use a disposable copy with its parent `NuGet.Config`, restored packages and frontend dependencies. On Linux, run it in a graphical session with D-Bus. It checks synthetic DOM input and drag, registered events and generated calls, MCP tool allowlisting, session teardown, and release and publish rejection.
+
+Ubuntu 26.04 WSLg x64 passed these checks with a local 0.1.6 candidate, WebKitGTK, .NET SDK 11.0.101, Bun 1.4.5 and Node.js 24.24.0. The installed Vite archive identified commit `379513b7ac442b1825f0df071aaaf394e964f3f8`. The test used a private profile and D-Bus session; Mesa reported unavailable GPU access and WebKit fell back. This run did not exercise a wait timeout.
+
 ## Windows installer qualification
 
 Run `pwsh -NoProfile -File eng/test-windows-installers.ps1 -PublishedDirectory artifacts/demo-aot` with a Windows demo publish and both compilers on `PATH`. This builds two versions of each current-user installer. Set `-Scope perMachine` for the per-machine build. Add `-WithSandbox` to exercise the installation lifecycle in a disposable guest using `wsb.exe`, available with the newer Windows Sandbox on Windows 11 version 24H2 and later. Supply `-SandboxWebView2Runtime <extracted-runtime-directory>` to use Microsoft's Fixed Version runtime in the guest. Close any previous Windows Sandbox before running the probe. [Windows installer probe](../../eng/test-windows-installers.ps1) · [Windows Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) · [Fixed Version WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-distribution-mode).
