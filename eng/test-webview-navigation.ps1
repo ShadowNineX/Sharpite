@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Chromium)
+param([switch] $Chromium, [switch] $BuildOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/smoke.ps1"
@@ -11,21 +11,28 @@ Set-Content "$probe/Program.cs" @'
 using Sharpite;
 using Sharpite.Samples;
 
+var chromium = args.Contains("--chromium");
+var disableAutofill = OperatingSystem.IsWindows() && !chromium;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.navigation." + Guid.NewGuid().ToString("N"), "Navigation probe")
-    .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
-    .MainWindow(w => w.AllowDesktop(DesktopAccess.WebView | DesktopAccess.Window))
+    .UseBackend(chromium ? WebViewBackend.Chromium : WebViewBackend.System)
+    .MainWindow(w => w.AllowDesktop(DesktopAccess.WebView | DesktopAccess.Window)
+        .DisableWebView2GeneralAutofill(disableAutofill))
     .Window("denied", w =>
     {
         w.Navigate("/denied.html");
-        if (!args.Contains("--chromium"))
+        if (!chromium)
             w.SetWebViewPermission(WebViewPermission.Camera, WebViewPermissionDecision.Deny)
                 .SetWebViewPermission(WebViewPermission.Microphone, WebViewPermissionDecision.Deny);
     })
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 60, error => {
-    if (error is null) { Console.WriteLine("PASS: webview zoom, history round trips, reload lifetime and peer permission"); Environment.ExitCode = 0; }
+    if (error is null) {
+        Console.WriteLine("PASS: webview zoom, history round trips, reload lifetime and peer permission");
+        if (disableAutofill) Console.WriteLine("PASS: WebView2 general autofill disabled before navigation");
+        Environment.ExitCode = 0;
+    }
     else Console.Error.WriteLine($"Navigation probe failed ({Probe.StageName}): {error}");
     app.Quit();
 });
@@ -162,5 +169,6 @@ void run();
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
 dotnet build "$probe/NavigationProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @options
 $exe = "$probe/bin/Release/net11.0/NavigationProbe$(if ($IsWindows) { '.exe' })"
+if ($BuildOnly) { $exe; return }
 $arguments = @(if ($Chromium) { '--chromium' })
 Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 90

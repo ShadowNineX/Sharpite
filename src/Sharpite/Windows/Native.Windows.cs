@@ -24,6 +24,10 @@ internal static partial class Native
     internal static partial int sp_webview_attach_with_sso(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string? runtime);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int sp_webview_attach_without_autofill(int id, nint parent, string url, string initJs,
+        int transparent, int borderless, string folder, int width, int height, string? runtime, int singleSignOn);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
@@ -32,8 +36,9 @@ internal static partial class Native
     internal static nint sp_win32_window(int id) => Windows && WindowsHost.Find(id) is { } frame ? (nint)frame.Handle : 0;
 
     internal static int sp_create_window(int id, string title, int width, int height, string url,
-        string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0) => Windows
-        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId)
+        string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0,
+        bool disableGeneralAutofill = false) => Windows
+        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, disableGeneralAutofill)
         : sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
 
     internal static void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle)

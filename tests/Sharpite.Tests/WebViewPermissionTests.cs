@@ -91,4 +91,23 @@ public sealed class WebViewPermissionTests
         Assert.NotEqual(allowed.ProfileKey, Create(Allow, "https://example.org").ProfileKey);
         Assert.Equal(Create(Allow, "https://example.org/one").ProfileKey, Create(Allow, "https://example.org/two").ProfileKey);
     }
+
+    /// <summary>WebView2 general autofill and permission profiles remain separate from normal browsing profiles.</summary>
+    [Fact]
+    public async Task AutofillSettingUsesASeparateProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("main").Profile("shared");
+        var original = new Window(app, 1, options, null, null);
+        Assert.Same(options, options.DisableWebView2GeneralAutofill());
+        var isolated = new Window(app, 2, options, null, null);
+
+        Assert.NotEqual(original.ProfileKey, isolated.ProfileKey);
+        Assert.Equal(isolated.ProfileKey, new Window(app, 3, options, null, null).ProfileKey);
+        options.DisableWebView2GeneralAutofill(false);
+        Assert.Equal(original.ProfileKey, new Window(app, 4, options, null, null).ProfileKey);
+        Assert.NotEqual(isolated.ProfileKey, original.ProfileKey);
+        if (!OperatingSystem.IsWindows())
+            Assert.Throws<PlatformNotSupportedException>(() => isolated.CreateShell());
+    }
 }

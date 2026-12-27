@@ -44,11 +44,14 @@ internal static class WindowsWebView
     }
 
     internal static int Attach(int id, nint parent, string url, string initJs, int transparent, int borderless,
-        string profile, int width, int height, string? runtime, bool singleSignOn)
+        string profile, int width, int height, string? runtime, bool singleSignOn, bool disableGeneralAutofill)
     {
         var folder = ProfileDirectory(profile, singleSignOn);
         try
         {
+            if (disableGeneralAutofill)
+                return Native.sp_webview_attach_without_autofill(id, parent, url, initJs, transparent, borderless,
+                    folder, width, height, runtime, singleSignOn ? 1 : 0);
             if (singleSignOn)
                 return Native.sp_webview_attach_with_sso(id, parent, url, initJs, transparent, borderless, folder, width, height, runtime);
             if (runtime is null)

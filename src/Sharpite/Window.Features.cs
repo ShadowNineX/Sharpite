@@ -79,11 +79,25 @@ public sealed partial class WindowOptions
     }
 
     /// <summary>Shares a persistent profile only with windows using this app ID and profile name.</summary>
-    /// <remarks>Windows and Linux isolate configured browser permissions by policy and origin.</remarks>
+    /// <remarks>Windows and Linux isolate configured browser permissions by policy and origin.
+    /// WebView2 also isolates windows that disable general autofill.</remarks>
     public WindowOptions Profile(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ProfileName = DesktopInput.Text(name);
+        return this;
+    }
+
+    internal bool WebView2GeneralAutofillDisabled { get; private set; }
+
+    /// <summary>Disables WebView2 general autofill for this window's browsing profile.</summary>
+    /// <param name="disabled">Whether to use a profile with general autofill disabled.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>This requires the Windows system webview and uses a separate profile.
+    /// Password saving is controlled by a separate WebView2 setting.</remarks>
+    public WindowOptions DisableWebView2GeneralAutofill(bool disabled = true)
+    {
+        WebView2GeneralAutofillDisabled = disabled;
         return this;
     }
 
@@ -131,7 +145,11 @@ public sealed partial class Window
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
-    internal string ProfileKey => webPermissions != default && !OperatingSystem.IsMacOS()
+    internal string ProfileKey => webView2GeneralAutofillDisabled
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-no-autofill\0" + BaseProfileKey)
+        : BaseProfileKey;
+
+    private string BaseProfileKey => webPermissions != default && !OperatingSystem.IsMacOS()
         ? SharpiteApp.StorageKey(app.Info.Id + "\0web-permissions\0" + webPermissions.Fingerprint +
             "\0" + WebOrigin.Key(permissionOrigin) + "\0" + Profile)
         : app.LocalhostOrigin is not null

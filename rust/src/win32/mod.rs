@@ -43,6 +43,7 @@ struct Window {
     script: HSTRING,
     transparent: bool,
     borderless: bool,
+    disable_general_autofill: bool,
     drops: Cell<bool>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -311,6 +312,7 @@ pub unsafe extern "C" fn sp_webview_attach(
         height,
         PCWSTR::null(),
         false,
+        false,
     )
 }
 #[no_mangle]
@@ -341,6 +343,7 @@ pub unsafe extern "C" fn sp_webview_attach_with_runtime(
         height,
         runtime,
         false,
+        false,
     )
 }
 #[no_mangle]
@@ -368,6 +371,40 @@ pub unsafe extern "C" fn sp_webview_attach_with_sso(
         height,
         runtime,
         true,
+        false,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach_without_autofill(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+    sso: i32,
+) -> i32 {
+    if !(0..=1).contains(&sso) {
+        return 0;
+    }
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        runtime,
+        sso == 1,
+        true,
     )
 }
 
@@ -384,6 +421,7 @@ unsafe fn attach(
     height: i32,
     runtime: PCWSTR,
     sso: bool,
+    disable_general_autofill: bool,
 ) -> i32 {
     let fixed = !runtime.is_null();
     if id <= 0
@@ -410,6 +448,7 @@ unsafe fn attach(
         script: HSTRING::from_wide(script.as_wide()),
         transparent: transparent != 0,
         borderless: borderless != 0,
+        disable_general_autofill,
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,

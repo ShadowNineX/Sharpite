@@ -64,6 +64,16 @@ Set the policy before opening the window. Windows and Linux separate the configu
 
 Explicit overrides require a matching native adapter. Unsupported permissions, operating systems and the optional Chromium backend reject configured overrides. Grants are unavailable for display-only content and local development sessions. A permission decision never changes the app's binding allowlist.
 
+## Disable WebView2 general autofill
+
+Use this option before opening a window with the Windows system webview.
+
+```csharp
+builder.MainWindow(w => w.DisableWebView2GeneralAutofill());
+```
+
+WebView2 applies the setting to the whole browsing profile. Sharpite uses a separate profile key so windows with normal autofill keep their own settings and site data. Windows with the same app ID, profile name and browser policies can share the disabled profile. The option affects suggestions for fields such as names, addresses and phone numbers. Password handling remains governed by WebView2's separate password setting. An adapter or runtime that cannot apply the option reports a startup error. [WebView2 settings](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings4).
+
 ## Native title bar colors
 
 Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.

@@ -48,6 +48,22 @@ pub(super) unsafe fn install(
     let web = c
         .CoreWebView2()
         .map_err(|_| "WebView2 initialization failed")?;
+    if w.disable_general_autofill {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings4>())
+            .map_err(|_| "WebView2 general autofill controls are unavailable")?;
+        settings
+            .SetIsGeneralAutofillEnabled(false)
+            .map_err(|_| "WebView2 could not disable general autofill")?;
+        let mut enabled = BOOL(1);
+        settings
+            .IsGeneralAutofillEnabled(&mut enabled)
+            .map_err(|_| "WebView2 could not verify the general autofill setting")?;
+        if enabled.as_bool() {
+            return Err("WebView2 general autofill is still enabled");
+        }
+    }
     w.web.replace(Some(web.clone()));
     if w.transparent {
         c.cast::<ICoreWebView2Controller2>()
