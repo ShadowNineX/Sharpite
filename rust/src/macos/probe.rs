@@ -22,9 +22,16 @@ static CHANGES: AtomicUsize = AtomicUsize::new(0);
 unsafe fn app_icon_probe() {
     use std::{ffi::CString, io::Write};
     let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-    let initial: *mut AnyObject = msg_send![app, applicationIconImage];
-    assert!(!initial.is_null(), "application has no startup icon");
-    let _: *mut AnyObject = msg_send![initial, retain];
+    let image_data = || {
+        let icon: *mut AnyObject = msg_send![app, applicationIconImage];
+        let data: *mut AnyObject = msg_send![icon, TIFFRepresentation];
+        objc2::rc::Retained::retain(data).expect("AppKit did not return icon image data")
+    };
+    let same_data = |left: &AnyObject, right: &AnyObject| {
+        let same: Bool = msg_send![left, isEqualToData: right];
+        same.as_bool()
+    };
+    let initial = image_data();
     let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -40,28 +47,26 @@ unsafe fn app_icon_probe() {
         .expect("write private icon fixture");
     drop(file);
     let path_bytes = CString::new(path.to_str().expect("UTF-8 fixture path")).unwrap();
+    let missing_path = path.with_extension("missing.png");
+    let missing = CString::new(missing_path.to_str().expect("UTF-8 fixture path")).unwrap();
     assert_eq!(app_icon::sp_runtime_app_icon_file(path_bytes.as_ptr()), 1);
-    let replacement: *mut AnyObject = msg_send![app, applicationIconImage];
+    pump(0.1);
+    let replacement = image_data();
     assert!(
-        !replacement.is_null() && replacement != initial,
-        "replacement icon was not applied"
+        !same_data(&replacement, &initial),
+        "application icon image did not change"
     );
     assert_eq!(
-        app_icon::sp_runtime_app_icon_file(c"/missing-sharpite-icon-probe.png".as_ptr()),
+        app_icon::sp_runtime_app_icon_file(missing.as_ptr()),
         0
     );
-    let after_failure: *mut AnyObject = msg_send![app, applicationIconImage];
-    assert_eq!(
-        after_failure, replacement,
-        "failed load changed the current icon"
-    );
+    assert!(same_data(&image_data(), &replacement), "failed load changed the current icon");
     assert_eq!(app_icon::sp_runtime_app_icon_file(ptr::null()), 1);
-    let restored: *mut AnyObject = msg_send![app, applicationIconImage];
-    assert_eq!(
-        restored, initial,
+    pump(0.1);
+    assert!(
+        same_data(&image_data(), &initial),
         "startup application icon was not restored"
     );
-    let _: () = msg_send![initial, release];
     std::fs::remove_file(path).expect("remove private icon fixture");
     println!("PASS: macOS application icon replacement, failure retention and exact restore");
 }
@@ -305,7 +310,6 @@ pub(super) unsafe fn run() {
     assert!(main.as_bool());
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
-    app_icon_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;
@@ -371,6 +375,7 @@ pub(super) unsafe fn run() {
     notch::sp_notch_cancel(702);
     assert!(!notch::prepared(702));
     create(1, 480, 300, 0);
+    app_icon_probe();
     let owner = entry(1).expect("window");
     let win = owner.window;
     let view = owner.view;

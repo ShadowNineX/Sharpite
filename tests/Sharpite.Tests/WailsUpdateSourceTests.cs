@@ -66,6 +66,66 @@ public sealed class WailsUpdateSourceTests
         }
     }
 
+    /// <summary>A shared feed selects the signed package target even when an alternate package appears first.</summary>
+    [Theory]
+    [InlineData("windows", true)]
+    [InlineData("linux", false)]
+    public async Task SharedFeedSelectsMappedArtifactForMatchingPlatform(string platform, bool expectedUpdate)
+    {
+        const string target = "win-x86-msi";
+        const string alternative = "win-x86-nsis";
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var artifact = new Uri("https://updates.example/releases/release.msi");
+        var otherArtifact = new Uri("https://updates.example/releases/setup.exe");
+        var sidecar = new Uri("https://updates.example/releases/msi.json");
+        var signed = new UpdateManifest(1, AppId, target, "1.1.0", artifact.AbsoluteUri, Package.Length,
+            Convert.ToHexString(SHA256.HashData(Package))).Sign(key);
+        var requests = new List<Uri>();
+        using var client = Client(request =>
+        {
+            var uri = Assert.IsType<Uri>(request.RequestUri);
+            requests.Add(uri);
+            if (uri == sidecar) return Bytes(signed);
+            Assert.Equal("/check/windows/386", uri.AbsolutePath);
+            return Json(new
+            {
+                version = "1.1.0",
+                artifacts = new[]
+                {
+                    new { url = otherArtifact.AbsoluteUri, platform = "windows", arch = "386", size = Package.Length },
+                    new { url = artifact.AbsoluteUri, platform, arch = "386", size = Package.Length }
+                },
+                metadata = new
+                {
+                    sharpite = new
+                    {
+                        targets = new Dictionary<string, object>
+                        {
+                            [alternative] = new { manifest = "https://updates.example/releases/nsis.json", artifact = otherArtifact.AbsoluteUri },
+                            [target] = new { manifest = sidecar.AbsoluteUri, artifact = artifact.AbsoluteUri }
+                        }
+                    }
+                }
+            });
+        });
+        var updater = new AppUpdater(AppId, target, "1.0.0", [new WailsUpdateSource(Endpoint)],
+            key.ExportSubjectPublicKeyInfoPem(), client);
+
+        var update = await updater.CheckAsync(TestContext.Current.CancellationToken);
+
+        if (expectedUpdate)
+        {
+            Assert.Equal(artifact, Assert.IsType<AppUpdate>(update).Uri);
+            Assert.Equal(sidecar, requests[1]);
+            Assert.Equal(2, requests.Count);
+        }
+        else
+        {
+            Assert.Null(update);
+            Assert.Single(requests);
+        }
+    }
+
     /// <summary>A Wails artifact size mismatch fails against the signed sidecar instead of being trusted.</summary>
     [Fact]
     public async Task ArtifactSizeMismatchIsRejected()

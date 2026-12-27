@@ -7,8 +7,8 @@ namespace Sharpite;
 /// <summary>Discovers a Sharpite-signed manifest through the Wails update-manifest protocol.</summary>
 /// <remarks>
 /// Wails fields are discovery hints only. A Wails document must carry a
-/// <c>metadata.sharpite.manifest</c> HTTPS URL; the referenced Sharpite envelope
-/// authenticates the application, target, version, artifact URL, size and digest.
+/// publisher-defined mapping under <c>metadata.sharpite</c>. The referenced signed
+/// Sharpite envelope authenticates the application, target, version, URL, size and digest.
 /// </remarks>
 public sealed class WailsUpdateSource : UpdateSource
 {
@@ -46,18 +46,16 @@ public sealed class WailsUpdateSource : UpdateSource
         if (document.Channel is { } publishedChannel && channel is { } expectedChannel && publishedChannel != expectedChannel)
             return null;
 
-        var artifact = document.Artifacts?.FirstOrDefault(candidate =>
-            candidate is not null && Matches(candidate.Platform, platform) && Matches(candidate.Arch, arch));
+        if (GetTarget(document.Metadata, check.Target) is not { } target) return null;
         var manifestBase = response.RequestMessage?.RequestUri ?? requestUri;
-        if (artifact is null || string.IsNullOrWhiteSpace(artifact.Url) ||
-            !Uri.TryCreate(manifestBase, artifact.Url, out var artifactUri) || artifactUri is null ||
-            !UpdateManifest.IsHttps(artifactUri))
-            return null;
-        if (!TryGetSharpiteManifest(document.Metadata, check.Target, artifactUri, out var sidecar))
-            return null;
+        var artifact = document.Artifacts?.FirstOrDefault(candidate =>
+            candidate is not null && Matches(candidate.Platform, platform) && Matches(candidate.Arch, arch) &&
+            !string.IsNullOrWhiteSpace(candidate.Url) && Uri.TryCreate(manifestBase, candidate.Url, out var uri) &&
+            uri == target.Artifact);
+        if (artifact is null) return null;
 
-        return new(sidecar, Configure: null, ReleaseVersion: releaseVersion,
-            ArtifactUri: artifactUri, ArtifactSize: artifact.Size > 0 ? artifact.Size : null);
+        return new(target.Manifest, ReleaseVersion: releaseVersion,
+            ArtifactUri: target.Artifact, ArtifactSize: artifact.Size > 0 ? artifact.Size : null);
     }
 
     private static ValueTask ConfigureRequest(HttpRequestMessage request, CancellationToken token)
@@ -66,22 +64,27 @@ public sealed class WailsUpdateSource : UpdateSource
         return ValueTask.CompletedTask;
     }
 
-    private static bool TryGetSharpiteManifest(JsonElement? metadata, string target, Uri artifact, out Uri manifest)
+    private static (Uri Manifest, Uri Artifact)? GetTarget(JsonElement? metadata, string target)
     {
-        manifest = null!;
         if (metadata is not { ValueKind: JsonValueKind.Object } value ||
-            !value.TryGetProperty("sharpite", out var sharpite) || sharpite.ValueKind != JsonValueKind.Object ||
-            !sharpite.TryGetProperty("manifest", out var sidecar) || sidecar.ValueKind != JsonValueKind.String ||
-            !Uri.TryCreate(sidecar.GetString(), UriKind.Absolute, out var sidecarUri) || sidecarUri is null || !UpdateManifest.IsHttps(sidecarUri) ||
-            !sharpite.TryGetProperty("artifact", out var declaredArtifact) || declaredArtifact.ValueKind != JsonValueKind.String ||
-            !Uri.TryCreate(declaredArtifact.GetString(), UriKind.Absolute, out var declaredArtifactUri) || declaredArtifactUri is null ||
-            !UpdateManifest.IsHttps(declaredArtifactUri) || declaredArtifactUri != artifact)
-            return false;
-        manifest = sidecarUri;
+            !value.TryGetProperty("sharpite", out var sharpite) || sharpite.ValueKind != JsonValueKind.Object)
+            return null;
+        if (sharpite.TryGetProperty("targets", out var targets))
+        {
+            if (targets.ValueKind != JsonValueKind.Object || !targets.TryGetProperty(target, out sharpite) ||
+                sharpite.ValueKind != JsonValueKind.Object)
+                return null;
+        }
         if (sharpite.TryGetProperty("target", out var declaredTarget) &&
-            (declaredTarget.ValueKind != JsonValueKind.String || declaredTarget.GetString() != target)) return false;
-        return true;
+            (declaredTarget.ValueKind != JsonValueKind.String || declaredTarget.GetString() != target)) return null;
+        if (ReadHttpsUrl(sharpite, "manifest") is not { } manifest ||
+            ReadHttpsUrl(sharpite, "artifact") is not { } artifact) return null;
+        return (manifest, artifact);
     }
+
+    private static Uri? ReadHttpsUrl(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+        Uri.TryCreate(value.GetString(), UriKind.Absolute, out var url) && UpdateManifest.IsHttps(url) ? url : null;
 
     private static bool Matches(string? value, string expected) => string.IsNullOrWhiteSpace(value) ||
         value.Equals(expected, StringComparison.OrdinalIgnoreCase) || expected switch

@@ -20,7 +20,7 @@ The [Windows dialog probe](../../eng/test-windows-dialog-severity.ps1) checks fi
 
 The [InPrivate smoke](../../eng/test-windows-inprivate.ps1) checks storage separation and restart behavior on hosted Windows. The [window policy smoke](../../eng/test-windows-window-policies.ps1) reads the fixture's native caption, input, and stacking states, and checks capture affinity requests when composition is available. Both fixtures built locally, and the InPrivate fixture also published a self-contained x86 apphost. The [installer check](../../eng/test-windows-installers.ps1) exercises silent NSIS setup, upgrade and removal when the license and language chooser are configured. Live results for these added checks remain pending.
 
-The [ARM64 job after the cookie fix](https://github.com/ShadowNineX/Sharpite/actions/runs/52070997846/job/161005569001) reached the plain alert and showed its single enabled button under `IDCANCEL`. The updated fixture checks that an alert has one visible enabled button and a confirmation has two separately enabled controls. It preserves ownership, severity icon and managed confirmation checks. This fixture passed Windows x64 and self-contained x86 under WOW64 using private profiles. Verify native ARM64.
+The [ARM64 job after the cookie fix](https://github.com/ShadowNineX/Sharpite/actions/runs/52070997846/job/161005569001) reached the plain alert and showed its single enabled button under `IDCANCEL`. The updated fixture checks that an alert has one visible enabled button and a confirmation has two separately enabled controls. It preserves ownership, severity icon and managed confirmation checks. This fixture passed on self-contained x86 under WOW64 and on hosted [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348587) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) at `42e7a73`.
 
 The [MSI updater build-only fixture](../../eng/test-windows-msi-update.ps1) created and inspected two packages for each of Windows x64 and x86. In each pair, the two releases have a shared UpgradeCode and different ProductCodes. The live installed upgrade and relaunch remain separate checks.
 
@@ -46,9 +46,11 @@ The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows 
 
 ## Runtime application icons
 
-Windows WebView2 fixtures passed on x64 and x86 under WOW64. Native window readback confirmed startup icons, replacement on windows using the shared icon, preservation of a per-window override, inheritance for a new window, and restoration of the startup icon. Invalid ICO input left the current icon in use. The tray's original handle remained valid.
+The [Windows WebView2 fixture](../../eng/test-windows-app-icon.ps1) passed on x64 and x86 under WOW64. Native readback of both icon sizes confirmed startup icons, replacement on windows using the shared icon, preservation of a per-window override, inheritance for a new window, and restoration of the startup icon. Invalid ICO input left the current icon in use. Run the fixture with `-WithLocalProfile` on a Windows desktop.
 
 The [native GTK fixture](../../rust/src/linux/app_icon.rs) passed on Ubuntu x64 under Xvfb/Openbox and private Weston. It confirmed the selected pixbuf for existing and newly opened windows, retention after an invalid path, restoration and shutdown cleanup. It checks GTK window icon state. On macOS, the [native probe](../../rust/src/macos/probe.rs) compiles for Intel and Apple Silicon and checks application icon replacement, failure retention and restoration. Verify live macOS and remaining native architecture results.
+
+At `42e7a73`, the native Mac probe failed its AppKit pointer-identity check immediately after the icon setter returned success on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272). The revised probe opens a window and compares the image returned by AppKit before replacement, after replacement, after a failed load and after restoration. Hosted runs also collect native desktop probe failures so the separate WKWebView checks can execute.
 
 ## WebView2 downloads
 
@@ -64,7 +66,7 @@ The [opt-in native delegate probe](../../rust/src/macos/probe.rs) checks selecto
 
 ## Host-directed browser download destinations
 
-The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The WKWebView adapter type-checked with locked dependencies for both Apple architectures and its [combined fixture](../../eng/test-macos-webview-downloads.ps1) built. Verify live WKDownload delivery and the Windows and Linux ARM64 fixtures.
+The [loopback fixture](../../eng/test-browser-download-destination.ps1) verified that the host chose the accepted download's path, the output matched the response bytes, a second window declined its download, and exactly one successful callback arrived. It passed with WebView2 on Windows x64 and a self-contained x86 app under WOW64. It also passed with WebKitGTK on Linux x64 using an isolated runtime profile and D-Bus session. The same fixture passed at `42e7a73` on [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011347611). The WKWebView adapter type-checked with locked dependencies for both Apple architectures and its [combined fixture](../../eng/test-macos-webview-downloads.ps1) built. Live WKDownload delivery remains open.
 
 ## System webview background changes
 
@@ -108,6 +110,8 @@ The dedicated grant also passed with a self-contained Windows x86 apphost under 
 
 The [resident app fixture](../../eng/test-resident-app.ps1) passed on Windows x64 with WebView2 and bundled Chromium and on Linux x64 with WebKitGTK and bundled Chromium in private desktop sessions. An exit request with code 9 was vetoed while the browser was attached. The same document called back into C# afterward, and an accepted retry exited with code 17. The shutdown callback ran once while the hosted service was active. The post-shutdown callback ran once after host disposal. The engines also reopened the main window after closing it without stopping the host. Native macOS and remaining architectures need separate checks.
 
+At `42e7a73`, [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072832457/job/161011348729) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011347611) also passed the resident-app fixture, including exit status 17 after the veto and one execution of each shutdown callback.
+
 ## Browser profile cookie operations
 
 The [cookie fixture](../../eng/test-webview-profile-cookies.ps1) passed in isolated WebView2 profiles on Windows x64 and x86 under WOW64 and in WebKitGTK under private Weston Wayland and Xvfb/Openbox X11 on Ubuntu 26.04 WSL x64. It verified session and persistent cookies, Secure, HTTP-only and SameSite attributes, per-URL and whole-profile reading, updates, and exact name/domain/path removal. Same-profile windows shared updates and a separate profile saw none of the fixture cookies. It used synthetic domains and did not connect to them. Linux exact deletion uses the cookie returned by WebKit to avoid successful no-op deletion of a fabricated cookie.
@@ -118,7 +122,7 @@ The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52069117285/job/1
 
 On [Intel macOS at `af02eb5`](https://github.com/ShadowNineX/Sharpite/actions/runs/52067303604/job/160993794106), the Foundation unit test failed before the app-level cookie probe. The adapter now accepts the lowercase same-site values returned by Foundation and verifies the parsed cookie's domain before writing. Both Apple architecture checks compiled. Rerun the Foundation unit test and WKWebView profile fixture on native Mac hosts. [Apple SameSite policy values](https://developer.apple.com/documentation/foundation/httpcookiestringpolicy).
 
-Both Apple architectures passed locked Rust checks for the WKHTTPCookieStore adapter, URL filter tests and Foundation parsing test. Those checks compile the tests. Native Apple execution and native ARM64 Windows and Linux remain open.
+The Foundation parsing and URL filter tests passed natively on [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348018) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52072831625/job/161011348272) at `42e7a73`. Both jobs stopped at the independent Mac icon probe before the WKWebView application-level cookie fixture.
 
 ## Linux window attention
 

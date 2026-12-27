@@ -47,7 +47,7 @@ try {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         pwsh -NoProfile -File ./eng/test-icons.ps1
         if ($IsLinux -or $IsMacOS) { sh rust/test.sh unit }
-        if ($IsMacOS) { sh rust/test.sh desktop }
+        if ($IsMacOS) { Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop } }
         if ($IsLinux -and $env:DISPLAY) {
             sh rust/linux-fixture.sh artifacts/title-bar-x11
             timeout -k 5s 60s ./artifacts/title-bar-x11
@@ -91,6 +91,7 @@ try {
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }
             Invoke-DesktopCheck 'windows-native-child' { pwsh -NoProfile -File ./eng/test-windows-native-child.ps1 }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
+            Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }
         }

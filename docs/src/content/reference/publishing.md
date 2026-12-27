@@ -369,7 +369,9 @@ builder.UseUpdateSources(publisherPublicKeyPem,
     [new WailsUpdateSource(new Uri("https://updates.example/check/{{platform}}/{{arch}}"), "stable")]);
 ```
 
-Configure one Sharpite target per discovery endpoint. When two packages share a platform and architecture, use distinct endpoint paths for their signed sidecars. Sharpite verifies the HTTPS sidecar with its pinned P-256 key and checks the signed app ID, target, release version and artifact URL. If the Wails artifact specifies a size, it must match the signed size. The download uses the signed size and SHA-256 digest. Sharpite requires a sidecar to authenticate the release. `204 No Content` and `404 Not Found` mean no release.
+To serve several Sharpite targets from one endpoint, use `metadata.sharpite.targets` with a property for each exact package target, such as `win-x86-msi` and `win-x86-nsis`. Each entry supplies its own absolute HTTPS `manifest` and `artifact` URLs. The artifact must appear in the Wails artifact list for the matching platform and architecture.
+
+Sharpite verifies the HTTPS sidecar with its pinned P-256 key and checks the signed app ID, target, release version and artifact URL. If the Wails artifact specifies a size, it must match the signed size. The download uses the signed size and SHA-256 digest. Sharpite requires a sidecar to authenticate the release. `204 No Content` and `404 Not Found` mean no release.
 
 ## Discover updates from an AppCast
 

@@ -61,6 +61,9 @@ else
     app.WindowReady += window =>
     {
         if (window.Name != "main") return;
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing the installed apphost path.");
+        if (!string.Equals(app.ResolveResource(Path.GetFileName(executable)), executable, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The installed app did not resolve resources from its executable directory.");
         File.WriteAllLines(Path.Combine(installerProbe.Results, "activation.txt"),
             app.GetInitialDeepLinks().Concat(app.GetInitialFiles()));
         app.Quit();
