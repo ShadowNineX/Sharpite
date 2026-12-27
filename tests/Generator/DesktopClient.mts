@@ -110,6 +110,7 @@ const examples = {
   opener: { openPath: [['/example/report.txt'], true], reveal: [[['/example/report.txt', '/example/notes.txt']], true] },
   notifications: {
     show: [['Saved', 'File saved'], null], send: [['Printed', 'One page'], 'bannerMayBeHidden'],
+    getPermission: [[], 'allowed'], requestPermission: [[], 'denied'],
   },
   theme: { get: [[], 'dark'], onChanged: ['theme.changed', 'light'] },
   files: { acceptsDrops: [[], true], onDropped: ['files.dropped', '/example/docs/test.txt'] },
@@ -136,7 +137,7 @@ const examples = {
   },
   taskbar: {
     setProgress: [[37, 'paused'], null], setIndeterminateProgress: noArgs, clearProgress: noArgs,
-    setBadge: [['9+'], null], flash: [[false], null],
+    setBadge: [['9+'], null], setOverlayIcon: [['busy'], true], flash: [[false], null],
   },
   appActions: {
     list: [[], ['compose', 'open']], getInitial: [[], 'compose'],

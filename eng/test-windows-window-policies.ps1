@@ -23,7 +23,8 @@ using var app = SharpiteApp.CreateBuilder(args)
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(window => window.Title(Probe.MainTitle).Size(440, 290).AllowDesktop(DesktopAccess.Window | DesktopAccess.Displays)
         .AllowWindowCaptionButtonChanges().AllowWindowEnabledChanges().AllowWindowBottomPlacementChanges()
-        .AllowWindowContentProtectionChanges().AllowWindowFullscreenPlacement())
+        .AllowWindowContentProtectionChanges().AllowWindowFullscreenPlacement()
+        .AllowTaskbarOverlayIcon("busy", "policy-overlay.ico"))
     .Window("peer", window => window.Title(Probe.PeerTitle).Size(440, 290).Navigate("/?peer")
         .AllowDesktop(DesktopAccess.Window))
     .CaptureFrontendErrors().Build();
@@ -187,6 +188,7 @@ try {
       await deny(() => set(false));
     }
     await deny(() => w.setFullscreenOnMonitor(0, 0));
+    await deny(() => desktop.taskbar.setOverlayIcon(null));
     await checkNative([true, true, true, true, false, true], true);
     await peerVerified();
   } else {
@@ -236,6 +238,10 @@ try {
       verify(await w.setContentProtected(false) && await w.getContentProtected() !== true, 'capture protection was not cleared');
     }
 
+    verify(!await desktop.taskbar.setOverlayIcon('unregistered.ico'), 'an unregistered overlay was accepted');
+    verify(await desktop.taskbar.setOverlayIcon('busy'), 'the Windows shell rejected the overlay icon');
+    verify(await desktop.taskbar.setOverlayIcon(null), 'the Windows shell rejected clearing the overlay');
+
     verify(await w.setClosable(false), 'could not disable native close again');
     await finish();
   }
@@ -245,6 +251,7 @@ try {
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
 dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
 $program = "$probe/bin/Release/net11.0/WindowPoliciesProbe.exe"
+Copy-Item -LiteralPath "$root/src/Sharpite.Build/sharpite.ico" -Destination "$(Split-Path -Parent $program)/policy-overlay.ico"
 if ($BuildOnly) { $program; return }
 $flags = @(if ($Chromium) { '--chromium' })
 Invoke-SharpiteSmoke $program $flags -TimeoutSeconds 75

@@ -28,6 +28,31 @@ internal static unsafe class WindowsTaskbar // sonda-ignore: cs/unsafe-code
         finally { if (taskbar != null) taskbar->Release(); }
     }
 
+    [SupportedOSPlatform("windows10.0")]
+    internal static bool SetOverlayIcon(nint handle, string? absoluteIcoPath)
+    {
+        if (handle == 0) return false;
+        HICON large = default, small = default;
+        if (absoluteIcoPath is not null && !WindowsIcons.TryLoadFile(absoluteIcoPath, out large, out small)) return false;
+
+        ITaskbarList3* taskbar = null;
+        try
+        {
+            if (TaskbarList.CreateInstance(out taskbar).Failed || taskbar == null) return false;
+            taskbar->HrInit();
+            taskbar->SetOverlayIcon((HWND)handle, small, (PCWSTR)default);
+            return true;
+        }
+        catch (COMException) { return false; }
+        finally
+        {
+            if (taskbar != null) taskbar->Release();
+            // The shell copies the supplied icon before returning.
+            if ((nint)small != 0) PInvoke.DestroyIcon(small);
+            if ((nint)large != 0) PInvoke.DestroyIcon(large);
+        }
+    }
+
     internal static bool Apply(nint handle, Feature feature, int value, string text)
     {
         if (handle == 0) return false;

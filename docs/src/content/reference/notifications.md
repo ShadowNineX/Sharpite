@@ -2,6 +2,8 @@
 
 Use `app.Notifications` in a running desktop host for buttons, replies, delivery times and removal. For a title and body alone, the existing [notification methods](../desktop/desktop-api.md#notification-feedback) keep their original behavior. The frontend `Notifications` grant does not allow access to the richer API.
 
+On Windows, grant `AllowNotificationPermissionChecks()` on a local window so its page can call `desktop.notifications.getPermission()` or `requestPermission()`. Both read the Windows setting without opening a prompt. The result distinguishes `allowed`, `denied` and an unavailable service or app identity. Grant `DesktopAccess.Notifications` separately to let the page send a notification.
+
 ## Send a notification with an action
 
 Subscribe once before `app.Run()`. Invoke the asynchronous method after the window is ready, for example when a user chooses to enable reminders. Keep the event loop running while awaiting the result.

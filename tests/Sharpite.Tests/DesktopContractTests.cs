@@ -118,6 +118,8 @@ public sealed class DesktopContractTests
                     "window.setAlwaysOnBottom" or "window.setFullscreenOnMonitor")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
+                DesktopAccess.Notifications => ["desktop:notifications.show", "desktop:notifications.send"],
+                DesktopAccess.Taskbar => methods.Where(m => m.Name != "taskbar.setOverlayIcon").Select(m => m.WireName).ToArray(),
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
                 DesktopAccess.UpdaterInstall => ["desktop:updater.download", "desktop:updater.discard", "desktop:updater.install"],
                 _ => methods.Select(m => m.WireName).ToArray()
@@ -213,6 +215,8 @@ public sealed class DesktopContractTests
             .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowWindowBottomPlacementChanges()
             .AllowWindowFullscreenPlacement()
+            .AllowNotificationPermissionChecks()
+            .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

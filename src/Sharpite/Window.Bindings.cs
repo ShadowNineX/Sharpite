@@ -83,6 +83,10 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowBottomPlacementChanges,
         "window" when name == "window.setFullscreenOnMonitor" =>
             IsLocalDesktopPage && Options.WindowFullscreenPlacement,
+        "notifications" when name is "notifications.getPermission" or "notifications.requestPermission" =>
+            IsLocalDesktopPage && Options.NotificationPermissionChecks,
+        "taskbar" when name == "taskbar.setOverlayIcon" =>
+            IsLocalDesktopPage && Options.TaskbarOverlayIcons.Count != 0,
         _ => Permits(Capability(group, name))
     };
 
@@ -151,6 +155,8 @@ public sealed partial class Window
                 if (document != sender || !PermitsRoute(method.Group, method.Name)) throw new OperationCanceledException();
                 if (method.Name is DesktopMethod.ShortcutRegister or DesktopMethod.ShortcutRegisterMany)
                     return RegisterShortcuts(args, token);
+                if (method.Name is "notifications.getPermission" or "notifications.requestPermission")
+                    return ReadNotificationPermission(token);
                 return ValueTask.FromResult(method.Group == "stores"
                     ? ExecuteStore(method.Name, args, count)
                     : Execute(method.Name, args, count, sender));
@@ -166,6 +172,24 @@ public sealed partial class Window
             await app.RegisterShortcutsOnUi(accelerators, key => sender.DesktopEvent("desktop:shortcuts.pressed", key), sender,
                 key => sender.DesktopEvent("desktop:shortcuts.released", key), token).ConfigureAwait(false);
             return JsonElement.Parse("null");
+        }
+
+        async ValueTask<JsonElement> ReadNotificationPermission(CancellationToken token)
+        {
+            // Windows requestPermission checks the current settings without opening a prompt.
+            var status = Native.Windows
+                ? await app.Notifications.GetPermissionAsync().WaitAsync(token).ConfigureAwait(false)
+                : DesktopNotificationStatus.Unsupported;
+            var value = status switch
+            {
+                DesktopNotificationStatus.Allowed => "allowed",
+                DesktopNotificationStatus.Denied => "denied",
+                DesktopNotificationStatus.Undetermined => "undetermined",
+                DesktopNotificationStatus.Unavailable => "unavailable",
+                DesktopNotificationStatus.Unsupported => "unsupported",
+                _ => "failed"
+            };
+            return JsonSerializer.SerializeToElement(value, BridgeJson.Default.String);
         }
     }
 
@@ -315,6 +339,8 @@ public sealed partial class Window
             case "taskbar.setIndeterminateProgress": Extra(Feature.Progress, -2); break;
             case "taskbar.clearProgress": Extra(Feature.Progress, -1); break;
             case "taskbar.setBadge": Extra(Feature.Badge, text: Text()); break;
+            case "taskbar.setOverlayIcon":
+                return Boolean(ApplyNamedTaskbarOverlayIcon(args[0].ValueKind == JsonValueKind.Null ? null : Text()));
             case "taskbar.flash": Extra(Feature.Flash, Flag() ? 1 : 0); break;
             case "appActions.list":
                 return JsonSerializer.SerializeToElement(app.GetAppActions(), BridgeJson.Default.StringArray);

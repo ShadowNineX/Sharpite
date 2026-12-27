@@ -128,6 +128,32 @@ public sealed partial class WindowOptions
     internal bool WindowCaptionButtonChanges;
     internal bool WindowBottomPlacementChanges;
     internal bool WindowFullscreenPlacement;
+    internal bool NotificationPermissionChecks;
+    internal readonly Dictionary<string, string> TaskbarOverlayIcons = new(StringComparer.Ordinal);
+
+    /// <summary>Allows a local page to select an app-registered Windows taskbar overlay icon.</summary>
+    /// <param name="name">The name the page passes to the taskbar binding.</param>
+    /// <param name="path">An ICO file path relative to the application base directory.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowTaskbarOverlayIcon(string name, string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (name.Length > 64 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+            throw new ArgumentException("Use up to 64 ASCII letters, digits, periods, hyphens or underscores.", nameof(name));
+        if (!Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Use an ICO file for the taskbar overlay.", nameof(path));
+        TaskbarOverlayIcons.Add(name, Path.GetFullPath(path, AppContext.BaseDirectory));
+        return this;
+    }
+
+    /// <summary>Allows a local page to check Windows desktop notification permission for this app.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowNotificationPermissionChecks()
+    {
+        NotificationPermissionChecks = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to enter fullscreen on a chosen Windows display.</summary>
     /// <returns>This configuration.</returns>

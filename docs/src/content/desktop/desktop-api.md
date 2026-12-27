@@ -598,6 +598,10 @@ Call `await window.SetVisibleOnAllWorkspacesAsync(true)` to request visibility a
 
 Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.window.setVisibleOnAllWorkspaces(visible)` on its own window. The grant is separate from general window controls.
 
+### Set a Windows taskbar overlay icon
+
+Use `window.SetTaskbarOverlayIconAsync("icons/busy.ico")` to set an overlay, or pass `null` to clear it. To let a local page select an app-owned icon, configure `AllowTaskbarOverlayIcon("busy", "icons/busy.ico")` and call `desktop.taskbar.setOverlayIcon("busy")`. A page can only select registered names or clear its own overlay. Icons and text badges share the shell overlay slot, so the latest successful update takes precedence.
+
 ### Hide a window from the taskbar
 
 Use `await window.SetTaskbarVisibleAsync(false)` for a secondary window that users open through your app, such as a tool palette. Pass `true` to restore its taskbar entry. The window stays open.

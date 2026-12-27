@@ -199,6 +199,7 @@ public sealed partial class Window
     private Feature taskbarProgress = Feature.Progress;
     private int taskbarProgressValue = -1;
     private string taskbarBadge = "";
+    private string? taskbarOverlayIcon;
 
     /// <summary>Gets the configured browsing profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
@@ -293,7 +294,11 @@ public sealed partial class Window
                 taskbarProgress = kind;
                 taskbarProgressValue = value;
             }
-            else if (kind == Feature.Badge) taskbarBadge = text;
+            else if (kind == Feature.Badge)
+            {
+                taskbarBadge = text;
+                taskbarOverlayIcon = null;
+            }
             return true;
         }
         return Native.sp_extra(Id, kind, value, text) != 0;
@@ -304,7 +309,32 @@ public sealed partial class Window
         if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) return;
         nint handle = Native.sp_win32_window(Id);
         if (taskbarProgressValue != -1) WindowsTaskbar.Apply(handle, taskbarProgress, taskbarProgressValue, "");
-        if (taskbarBadge.Length != 0) WindowsTaskbar.Apply(handle, Feature.Badge, 0, taskbarBadge);
+        if (Native.Windows && taskbarOverlayIcon is { } icon) WindowsTaskbar.SetOverlayIcon(handle, icon);
+        else if (taskbarBadge.Length != 0) WindowsTaskbar.Apply(handle, Feature.Badge, 0, taskbarBadge);
+    }
+
+    /// <summary>Sets a Windows taskbar overlay icon, or clears the overlay.</summary>
+    /// <param name="path">An ICO file path relative to the application base directory, or null to clear.</param>
+    /// <returns>Whether the Windows shell accepted the request.</returns>
+    /// <remarks>The text badge and the icon share one overlay. Keep the ICO available so it can be reapplied if Explorer rebuilds the taskbar.</remarks>
+    public Task<bool> SetTaskbarOverlayIconAsync(string? path)
+    {
+        if (path is not null) path = Path.GetFullPath(path, AppContext.BaseDirectory);
+        return app.OnUiAsync(() => ApplyTaskbarOverlayIcon(path));
+    }
+
+    private bool ApplyTaskbarOverlayIcon(string? path)
+    {
+        if (!Native.Windows || !WindowsTaskbar.SetOverlayIcon(Native.sp_win32_window(Id), path)) return false;
+        taskbarOverlayIcon = path;
+        taskbarBadge = "";
+        return true;
+    }
+
+    private bool ApplyNamedTaskbarOverlayIcon(string? name)
+    {
+        if (name is null) return ApplyTaskbarOverlayIcon(null);
+        return Options.TaskbarOverlayIcons.TryGetValue(name, out var path) && ApplyTaskbarOverlayIcon(path);
     }
 
     private void ConfigureFeatures()

@@ -130,13 +130,16 @@ public sealed class DesktopTests
         var buttons = Create("buttons", w => w.AllowWindowCaptionButtonChanges());
         var bottom = Create("bottom", w => w.AllowWindowBottomPlacementChanges());
         var fullscreen = Create("fullscreen", w => w.AllowWindowFullscreenPlacement());
+        var permission = Create("permissions", w => w.AllowNotificationPermissionChecks());
+        var taskbarIcon = Create("taskbar-icon", w => w.AllowTaskbarOverlayIcon("busy", "busy.ico"));
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
             .AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
-            .AllowWindowBottomPlacementChanges().AllowWindowFullscreenPlacement()
+            .AllowWindowBottomPlacementChanges().AllowWindowFullscreenPlacement().AllowNotificationPermissionChecks()
+            .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, bottom, fullscreen, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, bottom, fullscreen, permission, taskbarIcon, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -154,6 +157,8 @@ public sealed class DesktopTests
                         "window.setMaximizable" or "window.getClosable" or "window.setClosable" ? window == buttons :
                     method.Name is "window.getAlwaysOnBottom" or "window.setAlwaysOnBottom" ? window == bottom :
                     method.Name == "window.setFullscreenOnMonitor" ? window == fullscreen :
+                    method.Name is "notifications.getPermission" or "notifications.requestPermission" ? window == permission :
+                    method.Name == "taskbar.setOverlayIcon" ? window == taskbarIcon :
                     window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }

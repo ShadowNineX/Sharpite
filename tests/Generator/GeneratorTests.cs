@@ -217,6 +217,9 @@ public sealed partial class GeneratorTests
             desktop.window.setTitleBarTheme('unknown');
             const started: boolean = await desktop.startup.isEnabled();
             const result: 'submitted' | 'unavailable' | 'bannerMayBeHidden' = await desktop.notifications.send('Test', 'Sent');
+            await desktop.notifications.getPermission();
+            await desktop.notifications.requestPermission();
+            const clearedOverlay: boolean = await desktop.taskbar.setOverlayIcon(null);
             // @ts-expect-error invalid removal category
             desktop.storage.clear('history');
             // @ts-expect-error missing menu command id
