@@ -296,7 +296,13 @@ On Ubuntu x64 with WebKitGTK 2.52.6, the [native regression](../../rust/src/linu
 
 The managed fixture also passed on Ubuntu x64 WebKitGTK 2.52.6 under isolated X11 and native Weston Wayland. Both self-contained executions exercised cookies, localStorage and IndexedDB across concurrent private windows and verified the retained regular profile after reopening.
 
-At `2d81de6`, the managed fixture passed all five phases on [Apple Silicon WKWebView](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026627), [Linux ARM64 WebKitGTK](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026490), and [Windows ARM64 WebView2](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557). The Intel WKWebView job is tracked against the same revision.
+At `2d81de6`, the managed fixture passed all five phases on [Apple Silicon WKWebView](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026627), [Intel WKWebView](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026587), [Linux ARM64 WebKitGTK](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026490), and [Windows ARM64 WebView2](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557).
+
+## Initial browser JavaScript and user-agent policies
+
+The [static browser fixture](../../eng/test-static-webview.ps1) loaded HTML and CSS while page scripts were disabled, then confirmed that an ordinary peer still executed inline and external scripts. The [user-agent fixture](../../eng/test-user-agent.ps1) read the custom value before the first page call, verified it persisted across native navigation, kept the ordinary peer's default and checked all four request headers through asset middleware.
+
+Both fixtures passed on [Windows x64 and self-contained x86 at `c4f182a`](https://github.com/ShadowNineX/Sharpite/actions/runs/52076273536/job/161022298667). Both passed at `2d81de6` on [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557), [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026667), [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026288), [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026627) and [Intel macOS](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766230/job/161027026587).
 
 ## Direct tray activation
 
@@ -305,6 +311,12 @@ The [tray fixture](../../eng/test-windows-winui-tray.ps1) passed targeted pointe
 On Ubuntu x64, a private X11 XEmbed tray host and XTEST input exercised primary pointer activation, Enter, Space, independent context-menu invocation and Escape, menu replacement, opt-out, host loss and shutdown. The [Apple Silicon job at `f318fb0`](https://github.com/ShadowNineX/Sharpite/actions/runs/52078622968/job/161029797268) passed default tray menu setup, opt-in action through the native status button, replacement menu selection and cleanup. Physical AppKit input remains open.
 
 The [native Wayland tray fixture](../../rust/src/linux/status_notifier_fixture.rs) passed on Ubuntu x64 with private headless Weston and a separate D-Bus watcher. It checked the exported icon and tooltip, disabled items, checkboxes, submenu invocation, stale command rejection, primary activation delivery, host loss and recovery, and removal on quit. It also checked that a watcher reporting a host without a live icon or menu consumer keeps the tray pending, and that losing the last consumer restores the lost state while the watcher remains online. [The Wayland runner](../../eng/test-wayland.sh) repeats the isolated fixture. Rendering and activation through a desktop panel and the Linux ARM64 result remain open.
+
+## Desktop caption controls
+
+The [managed fixture](../../eng/test-caption-buttons.ps1) passed locally on Windows x64 WebView2. It checked per-window permission, the three caption policies after decoration and resizability updates, and programmatic close while the native close control was disabled.
+
+The [GTK fixture](../../rust/src/linux/caption.rs) passed on Ubuntu x64 under isolated X11 and Weston Wayland. It checked the independent close hint, peer isolation, unavailable button types and cancellable programmatic close. The [AppKit probe](../../rust/src/macos/caption.rs) compiled on Intel and Apple Silicon and checks the corresponding native title-bar controls. Hosted macOS runtime results remain pending.
 
 ## Distribution limits
 

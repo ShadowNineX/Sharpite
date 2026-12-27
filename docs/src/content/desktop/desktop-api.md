@@ -768,6 +768,12 @@ Use `SetMinimizableAsync`, `SetMaximizableAsync` and `SetClosableAsync` to chang
 
 Grant `AllowWindowCaptionButtonChanges()` to give a local page access to the matching `desktop.window` getters and setters for its own window. A custom title bar can use these getters to reflect the native policy. The host can still minimize, maximize or close a window programmatically.
 
+### Control the title-bar buttons on macOS and Linux
+
+On macOS, the same methods control the close, minimize and green zoom buttons on titled windows. The green button is also used to enter fullscreen.
+
+On Linux, `SetClosableAsync` requests GTK's close-button hint and `GetClosableAsync` reads that hint. The window manager decides how to present its frame. Native minimize and maximize button controls are unavailable on GTK. [Tauri's desktop window policies](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_closable).
+
 ### Keep a Windows window behind ordinary windows
 
 Use `await window.SetAlwaysOnBottomAsync(true)` to keep a Windows window at the bottom of the window stack. Pass `false` to release the request. Setting always-on-top switches the window out of bottom placement. `GetAlwaysOnBottomAsync()` reads the current policy.

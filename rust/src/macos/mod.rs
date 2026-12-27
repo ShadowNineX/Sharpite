@@ -11,6 +11,7 @@ mod app;
 mod app_icon;
 mod assets;
 mod browser_downloads;
+mod caption;
 mod content_protection;
 mod delegate;
 mod dock;
@@ -42,6 +43,7 @@ struct WindowEntry {
     delegate: *mut AnyObject,
     title_bar_theme: Cell<i32>,
     decorated: Cell<bool>,
+    caption_buttons: Cell<[Option<bool>; 3]>,
     fullscreen_transition: Cell<bool>,
     fullscreen_pending: Cell<Option<bool>>,
     fullscreen_request: Cell<Option<u64>>,

@@ -1,5 +1,5 @@
 //! Window inspection and display geometry, in AppKit desktop points.
-use super::{app, emit, entry, fullscreen_target, is_quitting, services};
+use super::{app, caption, emit, entry, fullscreen_target, is_quitting, services};
 use crate::abi::*;
 use block2::RcBlock;
 use objc2::{
@@ -78,7 +78,9 @@ pub(super) unsafe fn apply_decorations(id: i32) {
     } else {
         style & !(TITLED | CLOSABLE)
     };
+    let next = caption::with_preferences(&w, next);
     if style == next {
+        caption::apply_zoom(&w);
         return;
     }
     let zoomed: Bool = msg_send![window, isZoomed];
@@ -98,6 +100,7 @@ pub(super) unsafe fn apply_decorations(id: i32) {
     } else {
         let _: () = msg_send![window, setAppearance: ptr::null::<AnyObject>()];
     }
+    caption::apply_zoom(&w);
 }
 
 unsafe fn constrained(window: *mut AnyObject, size: NSSize) -> NSSize {
@@ -216,6 +219,7 @@ pub unsafe extern "C" fn sp_control(
         SP_RESIZABLE => {
             let style: usize = msg_send![win, styleMask];
             let _: () = msg_send![win, setStyleMask: if a != 0 { style | RESIZABLE } else { style & !RESIZABLE }];
+            caption::apply_zoom(&w);
         }
         SP_DECORATIONS => {
             if a != 0 && a != 1 {

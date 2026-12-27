@@ -61,6 +61,7 @@ try {
         Invoke-DesktopCheck 'desktop-app-arguments' { pwsh -NoProfile -File ./eng/test-desktop-app-arguments.ps1 -Desktop }
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
+        Invoke-DesktopCheck 'caption-buttons' { pwsh -NoProfile -File ./eng/test-caption-buttons.ps1 }
         Invoke-DesktopCheck 'webview-navigation' { pwsh -NoProfile -File ./eng/test-webview-navigation.ps1 }
         Invoke-DesktopCheck 'resident-app' { pwsh -NoProfile -File ./eng/test-resident-app.ps1 }
         Invoke-DesktopCheck 'workspaces' { pwsh -NoProfile -File ./eng/test-workspaces.ps1 }

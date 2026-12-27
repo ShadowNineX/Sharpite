@@ -370,6 +370,7 @@ pub(super) unsafe fn run() {
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
     super::services::tray_activation_probe();
+    super::caption::probe();
     clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;

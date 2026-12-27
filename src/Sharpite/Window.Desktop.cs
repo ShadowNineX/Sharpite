@@ -365,31 +365,32 @@ public sealed partial class Window
     private bool ApplyContentProtected(bool enabled) => Native.Windows ? WindowsContentProtection.Set(Id, enabled)
         : OperatingSystem.IsMacOS() && Native.MacContentProtectionSet(Id, enabled);
 
-    /// <summary>Reads whether the Windows window permits native minimize commands.</summary>
+    /// <summary>Reads the native minimize-button policy on Windows or macOS.</summary>
     /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
     public Task<bool?> GetMinimizableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Minimize));
 
-    /// <summary>Enables or disables native minimize commands from the Windows window frame.</summary>
+    /// <summary>Enables or disables native minimization from the window frame on Windows or macOS.</summary>
     /// <param name="enabled">Whether to allow user-initiated minimization.</param>
     /// <returns>Whether the frame accepted the request.</returns>
     public Task<bool> SetMinimizableAsync(bool enabled) =>
         app.OnUiAsync(() => ApplyCaptionButton(CaptionButton.Minimize, enabled));
 
-    /// <summary>Reads whether the Windows window permits native maximize commands.</summary>
+    /// <summary>Reads the native maximize-button policy on Windows or macOS.</summary>
     /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
     public Task<bool?> GetMaximizableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Maximize));
 
-    /// <summary>Enables or disables native maximize commands from the Windows window frame.</summary>
+    /// <summary>Enables or disables the native maximize button on Windows or the zoom button on macOS.</summary>
     /// <param name="enabled">Whether to allow user-initiated maximization.</param>
     /// <returns>Whether the frame accepted the request.</returns>
     public Task<bool> SetMaximizableAsync(bool enabled) =>
         app.OnUiAsync(() => ApplyCaptionButton(CaptionButton.Maximize, enabled));
 
-    /// <summary>Reads whether the Windows window permits native close commands.</summary>
+    /// <summary>Reads the native close-button policy on Windows, Linux or macOS.</summary>
     /// <returns>The configured state, or null if the window or platform is unavailable.</returns>
     public Task<bool?> GetClosableAsync() => app.OnUiAsync(() => ReadCaptionButton(CaptionButton.Close));
 
-    /// <summary>Enables or disables native close commands from the Windows window frame.</summary>
+    /// <summary>Changes the native close-button policy on Windows, Linux or macOS.</summary>
+    /// <remarks>On Linux, this reports a GTK window-manager hint.</remarks>
     /// <param name="enabled">Whether to allow closing through the frame.</param>
     /// <returns>Whether the frame accepted the request.</returns>
     public Task<bool> SetClosableAsync(bool enabled) =>
@@ -399,7 +400,8 @@ public sealed partial class Window
 
     private bool? ReadCaptionButton(CaptionButton button)
     {
-        if (!Native.Windows || WindowsHost.Find(Id) is not { } frame) return null;
+        if (!Native.Windows) return NativeCaptionButton(button, -1);
+        if (WindowsHost.Find(Id) is not { } frame) return null;
         return button switch
         {
             CaptionButton.Minimize => frame.IsMinimizable,
@@ -412,7 +414,8 @@ public sealed partial class Window
     private bool ApplyCaptionButton(CaptionButton button, bool enabled)
     {
         if (nativeChild is not null) return false;
-        if (!Native.Windows || WindowsHost.Find(Id) is not { } frame) return false;
+        if (!Native.Windows) return NativeCaptionButton(button, enabled ? 1 : 0) == enabled;
+        if (WindowsHost.Find(Id) is not { } frame) return false;
         return button switch
         {
             CaptionButton.Minimize => frame.SetMinimizable(enabled),
@@ -420,6 +423,21 @@ public sealed partial class Window
             CaptionButton.Close => frame.SetClosable(enabled),
             _ => throw new ArgumentOutOfRangeException(nameof(button))
         };
+    }
+
+    private bool? NativeCaptionButton(CaptionButton button, int value)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return null;
+        try
+        {
+            return Native.sp_caption_button(Id, (int)button, value) switch
+            {
+                1 => false,
+                2 => true,
+                _ => null
+            };
+        }
+        catch (EntryPointNotFoundException) { return null; }
     }
 
     /// <summary>Enables or disables interactive resizing.</summary>

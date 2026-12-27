@@ -2,6 +2,9 @@ use super::*;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
+#[path = "caption.rs"]
+mod caption;
+
 #[path = "private_sessions.rs"]
 mod private_sessions;
 
