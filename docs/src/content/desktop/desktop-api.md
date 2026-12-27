@@ -317,7 +317,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 
 ### Choose a Windows message dialog icon
 
-On Windows, pass `'info'`, `'warning'`, or `'error'` as the third argument to `desktop.dialogs.alert` or `desktop.dialogs.confirm`. The page needs the `Dialogs` grant. In C#, use `await window.AlertAsync(title, message, DialogMessageKind.Warning)` or pass the same enum to `ConfirmAsync`. Leave severity unset for the existing behavior on any supported desktop platform.
+Pass `'info'`, `'warning'`, or `'error'` as the third argument to `desktop.dialogs.alert` or `desktop.dialogs.confirm`. The page needs the `Dialogs` grant. In C#, use `await window.AlertAsync(title, message, DialogMessageKind.Warning)` or pass the same enum to `ConfirmAsync`. Windows selects the native dialog icon, GTK selects the message type and AppKit selects the alert style. Leave severity unset to use the platform's default.
 
 ### Copy HTML and sensitive text
 
@@ -779,6 +779,8 @@ On Linux, `SetClosableAsync` requests GTK's close-button hint and `GetClosableAs
 Use `await window.SetAlwaysOnBottomAsync(true)` to keep a Windows window at the bottom of the window stack. Pass `false` to release the request. Setting always-on-top switches the window out of bottom placement. `GetAlwaysOnBottomAsync()` reads the current policy.
 
 Grant `AllowWindowBottomPlacementChanges()` if a local page should read or change its own window's bottom placement with `desktop.window.getAlwaysOnBottom()` and `desktop.window.setAlwaysOnBottom(enabled)`.
+
+The same methods use AppKit's window level on macOS and the window manager's below-state hint on compatible X11 desktops. X11 applies the hint asynchronously. Read the resulting state after submission. Native Wayland has no corresponding GTK stacking request. [GTK keep-below policy](https://docs.gtk.org/gtk3/method.Window.set_keep_below.html) · [Tauri 2.13.1 window ordering](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_always_on_bottom).
 
 ### Enter fullscreen on a Windows display
 

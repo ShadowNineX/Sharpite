@@ -52,6 +52,10 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
+    internal static partial int sp_window_keep_below(int id, int value);
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)]
     internal static partial int sp_placement_geometry(int id, int relativeToTray, out PlacementGeometry geometry);
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -141,10 +145,31 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [LibraryImport(Library)]
     internal static partial int sp_reveal_paths(int count, [MarshalUsing(typeof(Utf8StringMarshaller), ElementIndirectionDepth = 1)] string[] paths);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_message_with_severity(int id, string title, string text, int confirm, int severity);
+
     internal static bool MessageWithSeverity(int id, string title, string text, bool confirm, DialogMessageKind severity)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000)) throw new PlatformNotSupportedException("Message dialog severity requires Windows.");
-        return WindowsDialogs.ShowMessage(sp_win32_window(id), DesktopInput.Text(title), DesktopInput.Text(text), confirm, severity);
+        title = DesktopInput.Text(title);
+        text = DesktopInput.Text(text);
+        if (OperatingSystem.IsWindowsVersionAtLeast(6, 0, 6000))
+            return WindowsDialogs.ShowMessage(sp_win32_window(id), title, text, confirm, severity);
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("Message dialog severity requires a supported desktop adapter.");
+        try
+        {
+            return sp_message_with_severity(id, title, text, confirm ? 1 : 0, (int)severity) switch
+            {
+                1 => true,
+                0 => false,
+                _ => throw new InvalidOperationException("The desktop operation failed.")
+            };
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new PlatformNotSupportedException("The native desktop adapter does not support message dialog severity.", ex);
+        }
     }
 
     internal static string[] Dialog(int id, DialogKind kind, string title, string text, FolderDialogOptions? options = null)

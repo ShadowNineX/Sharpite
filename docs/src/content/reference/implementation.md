@@ -39,7 +39,7 @@ All frontends support managed publishing. HTML, Vite, React, Vue and Svelte also
 
 Use the System backend for [transparent windows](../getting-started/development.md#custom-windows) on Windows and Linux. Linux transparency requires a compositor. macOS transparency is unverified. Windows 11 can show Snap Layouts on a custom maximize button. On Linux, your window manager controls snapping, focus and placement.
 
-Linux tray icons require an X11 tray manager. Provide an in-app way to quit if you customize the tray menu. See the [desktop API table](../desktop/desktop-api.md#desktop-integration) for individual controls and permissions.
+Linux tray icons use an XEmbed tray manager on X11 or a StatusNotifierItem host on Wayland. Provide an in-app way to quit if you customize the tray menu. See the [desktop API table](../desktop/desktop-api.md#desktop-integration) for individual controls and permissions.
 
 ## Add asset middleware
 

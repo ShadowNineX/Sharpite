@@ -11,6 +11,9 @@ mod private_sessions;
 #[path = "status_notifier.rs"]
 mod status_notifier;
 
+#[path = "window_order.rs"]
+mod window_order;
+
 #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
 #[path = "webdriver.rs"]
 mod webdriver;
@@ -1853,7 +1856,7 @@ pub unsafe extern "C" fn sp_control(
         SP_TOPMOST => {
             g_object_set_data(
                 win.cast(),
-                b"sp-topmost\0".as_ptr().cast(),
+                window_order::TOPMOST_KEY.as_ptr(),
                 (a != 0) as usize as gpointer,
             );
             gtk_window_set_keep_above(win, (a != 0) as gboolean);
@@ -2071,7 +2074,7 @@ pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
     (*out).minimized = (state & GDK_WINDOW_STATE_ICONIFIED != 0) as i32;
     (*out).maximized = (state & GDK_WINDOW_STATE_MAXIMIZED != 0) as i32;
     (*out).fullscreen = (state & GDK_WINDOW_STATE_FULLSCREEN != 0) as i32;
-    (*out).topmost = g_object_get_data(win.cast(), b"sp-topmost\0".as_ptr().cast()) as isize as i32;
+    (*out).topmost = g_object_get_data(win.cast(), window_order::TOPMOST_KEY.as_ptr()) as isize as i32;
     (*out).resizable = gtk_window_get_resizable(win);
     (*out).zoom = 100;
     if !(*w).view.is_null() {

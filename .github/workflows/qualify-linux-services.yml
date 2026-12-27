@@ -7,6 +7,7 @@ on:
       - eng/test-server-sql*
       - eng/test-window-state.ps1
       - eng/test-workspaces-linux.sh
+      - eng/test-workspaces.ps1
       - eng/test-appimage*.sh
       - tests/Fixtures/ServerSqlProbe/**
       - src/Sharpite/**
@@ -65,7 +66,7 @@ jobs:
         run: |
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
             sh -ec 'openbox >artifacts/openbox.log 2>&1 & exec pwsh -NoProfile -File eng/test-window-state.ps1'
-      - name: Verify workspace and taskbar visibility under Openbox
+      - name: Verify stacking, workspace, taskbar and dialogs under Openbox
         run: sh eng/test-workspaces-linux.sh
       - name: Exercise PostgreSQL and MySQL over private Unix sockets
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}

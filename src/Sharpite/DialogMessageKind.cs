@@ -1,6 +1,6 @@
 namespace Sharpite;
 
-/// <summary>Specifies the severity icon for a native Windows message dialog.</summary>
+/// <summary>Specifies the severity style for a native desktop message dialog.</summary>
 public enum DialogMessageKind
 {
     /// <summary>Shows an information icon.</summary>

@@ -5,7 +5,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$root/artifacts"
 scratch=$(mktemp -d "$root/artifacts/workspaces-linux.XXXXXXXX")
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/artifacts/rust-native}"
-export GDK_BACKEND=x11 SHARPITE_TEST_X11_WORKSPACES=1
+export GDK_BACKEND=x11 SHARPITE_TEST_X11_WORKSPACES=1 SHARPITE_TEST_PRIVATE_DISPLAY=1
 export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" XDG_CACHE_HOME="$scratch/cache"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
@@ -15,4 +15,9 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
         trap '\''kill "$wm" 2>/dev/null || true'\'' EXIT
         cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           linux::window::workspace_tests::workspace_hint_tracks_openbox_desktop -- --ignored --exact --nocapture
+        SHARPITE_TEST_EXPECT_KEEP_BELOW=1 cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
+          window_keep_below_checks_live_wm_and_preserves_opposite_mode -- --ignored --nocapture --test-threads=1
+        timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
+          message_dialog_severity_uses_native_style_owner_and_buttons -- --ignored --nocapture --test-threads=1
+        pwsh -NoProfile -File "$2/eng/test-workspaces.ps1" -ExpectBottomPlacement
     ' sh "$scratch" "$root"

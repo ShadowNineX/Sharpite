@@ -6,6 +6,8 @@ mod dialogs;
 mod hotkeys;
 mod menu;
 #[cfg(feature = "native-probes")]
+pub(super) use dialogs::message_severity_probe;
+#[cfg(feature = "native-probes")]
 pub(super) use menu::tray_activation_probe;
 
 pub(super) unsafe fn stop_hotkeys() {

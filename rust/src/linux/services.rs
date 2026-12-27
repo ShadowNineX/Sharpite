@@ -2,6 +2,10 @@ use super::*;
 use std::ffi::c_char;
 use std::ptr::{null, null_mut};
 
+#[cfg(test)]
+#[path = "message_dialog_fixture.rs"]
+mod message_dialog_fixture;
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_notify(title: *const c_char, body: *const c_char) -> i32 {
     let bus = g_bus_get_sync(G_BUS_TYPE_SESSION, null_mut(), null_mut());
@@ -177,22 +181,53 @@ unsafe fn run_dialog(dialog: *mut GtkWidget, owner: *mut SharpiteWindow) -> i32 
 }
 #[no_mangle]
 pub unsafe extern "C" fn sp_alert(id: i32, title: *const c_char, body: *const c_char) {
+    show_message(id, title, body, GTK_MESSAGE_INFO, false);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_message_with_severity(
+    id: i32,
+    title: *const c_char,
+    body: *const c_char,
+    confirm: i32,
+    severity: i32,
+) -> i32 {
+    let style = match severity {
+        0 => GTK_MESSAGE_INFO,
+        1 => GTK_MESSAGE_WARNING,
+        2 => GTK_MESSAGE_ERROR,
+        _ => return -1,
+    };
+    if !matches!(confirm, 0 | 1) {
+        return -1;
+    }
+    show_message(id, title, body, style, confirm != 0).map_or(-1, i32::from)
+}
+
+unsafe fn show_message(
+    id: i32,
+    title: *const c_char,
+    body: *const c_char,
+    style: GtkMessageType,
+    confirm: bool,
+) -> Option<bool> {
     let w = lookup(id);
     if w.is_null() || QUITTING != 0 {
-        return;
+        return None;
     }
     let empty = b"\0".as_ptr().cast::<c_char>();
     let dialog = gtk_message_dialog_new(
         (*w).window.cast(),
         GTK_DIALOG_MODAL,
-        GTK_MESSAGE_INFO,
-        GTK_BUTTONS_OK,
+        style,
+        if confirm { GTK_BUTTONS_OK_CANCEL } else { GTK_BUTTONS_OK },
         b"%s\0".as_ptr().cast(),
         if body.is_null() { empty } else { body },
     );
     gtk_window_set_title(dialog.cast(), if title.is_null() { empty } else { title });
-    run_dialog(dialog, w);
+    let result = run_dialog(dialog, w);
     gtk_widget_destroy(dialog);
+    Some(result == GTK_RESPONSE_OK)
 }
 #[no_mangle]
 pub unsafe extern "C" fn sp_pick_file(id: i32, ctx: *mut std::ffi::c_void, reply: sp_reply_fn) {
@@ -238,20 +273,10 @@ pub unsafe extern "C" fn sp_dialog_ex(
     let empty = b"\0".as_ptr().cast::<c_char>();
     let title = if title.is_null() { empty } else { title };
     if kind == SP_CONFIRM {
-        let d = gtk_message_dialog_new(
-            (*w).window.cast(),
-            GTK_DIALOG_MODAL,
-            GTK_MESSAGE_QUESTION,
-            GTK_BUTTONS_OK_CANCEL,
-            b"%s\0".as_ptr().cast(),
-            if text.is_null() { empty } else { text },
-        );
-        gtk_window_set_title(d.cast(), title);
-        let result = run_dialog(d, w);
-        gtk_widget_destroy(d);
+        let accepted = show_message(id, title, text, GTK_MESSAGE_QUESTION, true);
         reply(
             ctx,
-            if result == GTK_RESPONSE_OK { 200 } else { 204 },
+            if accepted == Some(true) { 200 } else { 204 },
             null(),
             null(),
             0,

@@ -316,7 +316,15 @@ The [native Wayland tray fixture](../../rust/src/linux/status_notifier_fixture.r
 
 The [managed fixture](../../eng/test-caption-buttons.ps1) passed locally on Windows x64 WebView2. It checked per-window permission, the three caption policies after decoration and resizability updates, and programmatic close while the native close control was disabled.
 
-The [GTK fixture](../../rust/src/linux/caption.rs) passed on Ubuntu x64 under isolated X11 and Weston Wayland. It checked the independent close hint, peer isolation, unavailable button types and cancellable programmatic close. The [AppKit probe](../../rust/src/macos/caption.rs) compiled on Intel and Apple Silicon and checks the corresponding native title-bar controls. Hosted macOS runtime results remain pending.
+On Ubuntu x64 under isolated X11 and Weston Wayland, the [managed fixture](../../eng/test-caption-buttons.ps1) passed alongside the [GTK fixture](../../rust/src/linux/caption.rs). The GTK probe checked the independent close hint, peer isolation, unavailable button types and cancellable programmatic close. The AppKit probe compiled on Intel and Apple Silicon and checks the corresponding native title-bar controls. Hosted macOS runtime results remain pending. [AppKit probe](../../rust/src/macos/caption.rs).
+
+## Desktop bottom placement
+
+The [managed fixture](../../eng/test-workspaces.ps1) passed on Windows x64 WebView2 and Ubuntu x64 under Openbox, including below placement, transitions to and from topmost, restoration and denial to an ungranted peer. The [native X11 fixture](../../rust/src/linux/window_order.rs) observed Openbox acknowledge `_NET_WM_STATE_BELOW` and confirmed peer isolation and mutual exclusivity with `ABOVE`. Bare Xvfb without a window manager returned unavailable. Native Weston Wayland returned unavailable in both native and managed tests. The [AppKit probe](../../rust/src/macos/window_order.rs) checks native levels and overlapping-window order. Hosted AppKit and Linux ARM64 runs remain pending.
+
+## Linux and macOS message severity
+
+The [GTK fixture](../../rust/src/linux/message_dialog_fixture.rs) passed on Ubuntu x64 in private X11 and Weston Wayland sessions. It exercised nine native dialogs across information, warning and error types. Each checked the transient owner, literal dialog text, actual response buttons and the result of programmatically selecting a button. The [AppKit fixture](../../rust/src/macos/services/dialogs.rs) compiled on Intel and Apple Silicon and checks the corresponding native styles, legacy defaults, button results and modal cleanup. Live AppKit and Linux ARM64 results remain pending.
 
 ## Distribution limits
 

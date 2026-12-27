@@ -4,6 +4,7 @@ use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
+use objc2_app_kit::{NSAlertFirstButtonReturn, NSAlertStyle};
 use objc2_foundation::NSString;
 use std::{
     cell::RefCell,
@@ -56,17 +57,192 @@ pub(super) unsafe fn shutdown() {
 }
 #[no_mangle]
 pub unsafe extern "C" fn sp_alert(id: i32, title: *const c_char, body: *const c_char) {
-    if !available(id) {
-        return;
+    show_alert(id, title, body, None, false);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_message_with_severity(
+    id: i32,
+    title: *const c_char,
+    body: *const c_char,
+    confirm: i32,
+    severity: i32,
+) -> i32 {
+    let Some(style) = message_style(severity) else {
+        return -1;
+    };
+    if !matches!(confirm, 0 | 1) {
+        return -1;
     }
+    show_alert(id, title, body, Some(style), confirm != 0).map_or(-1, i32::from)
+}
+
+fn message_style(severity: i32) -> Option<NSAlertStyle> {
+    match severity {
+        0 => Some(NSAlertStyle::Informational),
+        1 => Some(NSAlertStyle::Warning),
+        2 => Some(NSAlertStyle::Critical),
+        _ => None,
+    }
+}
+
+unsafe fn make_alert(
+    title: *const c_char,
+    body: *const c_char,
+    style: Option<NSAlertStyle>,
+    confirm: bool,
+) -> *mut AnyObject {
     let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
     let title = text(title);
     let body = text(body);
     let _: () = msg_send![alert, setMessageText: &*title];
     let _: () = msg_send![alert, setInformativeText: &*body];
+    if let Some(style) = style {
+        let _: () = msg_send![alert, setAlertStyle: style];
+    }
+    if confirm {
+        let ok = NSString::from_str("OK");
+        let cancel = NSString::from_str("Cancel");
+        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*ok];
+        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*cancel];
+    }
+    alert
+}
+
+unsafe fn show_alert(
+    id: i32,
+    title: *const c_char,
+    body: *const c_char,
+    style: Option<NSAlertStyle>,
+    confirm: bool,
+) -> Option<bool> {
+    if !available(id) {
+        return None;
+    }
+    let alert = make_alert(title, body, style, confirm);
     let window: *mut AnyObject = msg_send![alert, window];
-    run(id, window, alert);
+    let response = run(id, window, alert);
     let _: () = msg_send![alert, release];
+    Some(response == NSAlertFirstButtonReturn)
+}
+
+#[cfg(feature = "native-probes")]
+pub(in crate::macos) unsafe fn message_severity_probe() {
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSAlertSecondButtonReturn, NSModalPanelRunLoopMode};
+    use std::{cell::Cell, rc::Rc};
+
+    const ID: i32 = 734;
+    let title = c"Sharpite alert fixture";
+    let body = c"AppKit severity and response fixture";
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let loop_: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
+    assert_eq!(
+        sp_message_with_severity(ID, title.as_ptr(), body.as_ptr(), 0, 0),
+        -1
+    );
+    assert_eq!(
+        super::super::webview::sp_create_window(
+            ID,
+            title.as_ptr(),
+            320,
+            180,
+            c"about:blank".as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            c"".as_ptr(),
+            0,
+        ),
+        1
+    );
+    assert_eq!(
+        sp_message_with_severity(ID, title.as_ptr(), body.as_ptr(), 2, 0),
+        -1
+    );
+    assert_eq!(
+        sp_message_with_severity(ID, title.as_ptr(), body.as_ptr(), 0, -1),
+        -1
+    );
+    assert_eq!(
+        sp_message_with_severity(ID, title.as_ptr(), body.as_ptr(), 0, 3),
+        -1
+    );
+
+    for (style, confirm, choice, expected_style) in [
+        (None, false, 0usize, NSAlertStyle::Warning),
+        (None, true, 1, NSAlertStyle::Warning),
+        (message_style(0), false, 0, NSAlertStyle::Informational),
+        (message_style(1), true, 0, NSAlertStyle::Warning),
+        (message_style(2), true, 1, NSAlertStyle::Critical),
+    ] {
+        let alert = Retained::from_raw(make_alert(title.as_ptr(), body.as_ptr(), style, confirm))
+            .expect("native alert");
+        let pointer = Retained::as_ptr(&alert).cast_mut();
+        let actual: NSAlertStyle = msg_send![&*alert, alertStyle];
+        assert_eq!(actual, expected_style);
+        let message: *mut AnyObject = msg_send![&*alert, messageText];
+        let details: *mut AnyObject = msg_send![&*alert, informativeText];
+        let read_text = |text: *mut AnyObject| -> *const c_char { msg_send![text, UTF8String] };
+        assert_eq!(CStr::from_ptr(read_text(message)), title);
+        assert_eq!(CStr::from_ptr(read_text(details)), body);
+
+        let window: *mut AnyObject = msg_send![&*alert, window];
+        let observed = Rc::new(Cell::new(None));
+        let ticks = Cell::new(0);
+        let timer = RcBlock::new({
+            let observed = observed.clone();
+            move |_: *mut AnyObject| {
+                let modal: *mut AnyObject = msg_send![app, modalWindow];
+                if modal != window {
+                    return;
+                }
+                ticks.set(ticks.get() + 1);
+                if ticks.get() >= 100 {
+                    let _: () = msg_send![app, abortModal];
+                } else if observed.get().is_none() {
+                    let buttons: *mut AnyObject = msg_send![pointer, buttons];
+                    let count: usize = msg_send![buttons, count];
+                    observed.set(Some(count));
+                    if choice >= count {
+                        let _: () = msg_send![app, abortModal];
+                        return;
+                    }
+                    let button: *mut AnyObject = msg_send![buttons, objectAtIndex: choice];
+                    let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
+                }
+            }
+        });
+        let timer: *mut AnyObject = msg_send![class!(NSTimer), timerWithTimeInterval: 0.02f64, repeats: Bool::YES, block: &*timer];
+        assert!(!timer.is_null());
+        let _: () = msg_send![loop_, addTimer: timer, forMode: NSModalPanelRunLoopMode];
+        let response = run(ID, window, pointer);
+        let _: () = msg_send![timer, invalidate];
+        assert_eq!(observed.get(), Some(if confirm { 2 } else { 1 }));
+        assert_eq!(
+            response,
+            if choice == 0 {
+                NSAlertFirstButtonReturn
+            } else {
+                NSAlertSecondButtonReturn
+            }
+        );
+        assert!(
+            available(ID),
+            "modal tracking must be cleared after clicking"
+        );
+        if confirm {
+            let buttons: *mut AnyObject = msg_send![&*alert, buttons];
+            for (index, expected) in [(0usize, c"OK"), (1, c"Cancel")] {
+                let button: *mut AnyObject = msg_send![buttons, objectAtIndex: index];
+                let label: *mut AnyObject = msg_send![button, title];
+                assert_eq!(CStr::from_ptr(read_text(label)), expected);
+            }
+        }
+    }
+    super::super::webview::sp_close(ID);
+    println!("PASS: AppKit message severity, legacy warning defaults, response buttons and modal cleanup");
 }
 #[no_mangle]
 pub unsafe extern "C" fn sp_dialog_ex(
@@ -87,21 +263,10 @@ pub unsafe extern "C" fn sp_dialog_ex(
         return;
     }
     if kind == SP_CONFIRM {
-        let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
-        let title = text(title);
-        let body = text(body);
-        let ok = NSString::from_str("OK");
-        let cancel = NSString::from_str("Cancel");
-        let _: () = msg_send![alert, setMessageText: &*title];
-        let _: () = msg_send![alert, setInformativeText: &*body];
-        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*ok];
-        let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*cancel];
-        let window: *mut AnyObject = msg_send![alert, window];
-        let result = run(id, window, alert);
-        let _: () = msg_send![alert, release];
+        let accepted = show_alert(id, title, body, None, true);
         reply(
             ctx,
-            if result == 1000 { 200 } else { 204 },
+            if accepted == Some(true) { 200 } else { 204 },
             ptr::null(),
             ptr::null(),
             0,

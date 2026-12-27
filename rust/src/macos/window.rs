@@ -1,5 +1,5 @@
 //! Window inspection and display geometry, in AppKit desktop points.
-use super::{app, caption, emit, entry, fullscreen_target, is_quitting, services};
+use super::{app, caption, emit, entry, fullscreen_target, is_quitting, services, window_order};
 use crate::abi::*;
 use block2::RcBlock;
 use objc2::{
@@ -213,9 +213,7 @@ pub unsafe extern "C" fn sp_control(
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
         }
-        SP_TOPMOST => {
-            let _: () = msg_send![win, setLevel: if a != 0 { 3isize } else { 0isize }];
-        }
+        SP_TOPMOST => return window_order::set_topmost(&w, a != 0),
         SP_RESIZABLE => {
             let style: usize = msg_send![win, styleMask];
             let _: () = msg_send![win, setStyleMask: if a != 0 { style | RESIZABLE } else { style & !RESIZABLE }];
@@ -727,7 +725,7 @@ pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
         minimized: i32::from(minimized.as_bool()),
         maximized: i32::from(maximized.as_bool()),
         fullscreen: i32::from(style & (1 << 14) != 0),
-        topmost: i32::from(level == 3),
+        topmost: i32::from(window_order::is_topmost(level)),
         resizable: i32::from(style & (1 << 3) != 0),
         zoom: (zoom * 100.0 + 0.5) as i32,
         can_back: i32::from(back.as_bool()),

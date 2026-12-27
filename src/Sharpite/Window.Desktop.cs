@@ -300,19 +300,30 @@ public sealed partial class Window
     public void Focus() => app.Dispatch(() => Control(WindowControl.Focus));
     /// <summary>Requests placement above ordinary windows.</summary>
     public void SetAlwaysOnTop(bool enabled) => app.Dispatch(() => Control(WindowControl.Topmost, enabled ? 1 : 0));
-    /// <summary>Reads whether the Windows window has requested bottommost placement.</summary>
-    /// <returns>The policy, or null if the window or platform is unavailable.</returns>
+    /// <summary>Reads the window's bottom placement state.</summary>
+    /// <returns>The reported state, or null if the window or platform is unavailable.</returns>
     public Task<bool?> GetAlwaysOnBottomAsync() => app.OnUiAsync(ReadAlwaysOnBottom);
 
-    /// <summary>Requests placement below ordinary Windows windows, or restores ordinary stacking.</summary>
+    /// <summary>Requests placement below ordinary windows, or restores ordinary stacking.</summary>
     /// <param name="enabled">Whether to keep this window at the bottom of the window stack.</param>
     /// <returns>Whether the frame accepted the request.</returns>
+    /// <remarks>Supported on Windows, macOS and X11 window managers with a below-state hint.</remarks>
     public Task<bool> SetAlwaysOnBottomAsync(bool enabled) => app.OnUiAsync(() => ApplyAlwaysOnBottom(enabled));
 
-    private bool? ReadAlwaysOnBottom() => Native.Windows ? WindowsHost.Find(Id)?.IsAlwaysOnBottom : null;
+    private bool? ReadAlwaysOnBottom() => Native.Windows ? WindowsHost.Find(Id)?.IsAlwaysOnBottom :
+        NativeKeepBelow(-1) switch { 1 => false, 2 => true, _ => null };
 
     private bool ApplyAlwaysOnBottom(bool enabled) =>
-        nativeChild is null && Native.Windows && WindowsHost.Find(Id)?.SetAlwaysOnBottom(enabled) == true;
+        nativeChild is null && (Native.Windows
+            ? WindowsHost.Find(Id)?.SetAlwaysOnBottom(enabled) == true
+            : NativeKeepBelow(enabled ? 1 : 0) != 0);
+
+    private int NativeKeepBelow(int value)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return 0;
+        try { return Native.sp_window_keep_below(Id, value); }
+        catch (EntryPointNotFoundException) { return 0; }
+    }
 
     /// <summary>Requests visibility on all desktop workspaces, or restores ordinary workspace placement.</summary>
     /// <param name="visible">Whether the window should appear on all workspaces.</param>
@@ -488,14 +499,14 @@ public sealed partial class Window
     public Task<bool> ConfirmAsync(string title, string message) =>
         app.OnUiAsync(() => Native.Dialog(Id, DialogKind.Confirm, title, message).Length != 0);
 
-    /// <summary>Shows a native Windows message dialog with the requested severity icon.</summary>
+    /// <summary>Shows a native desktop message dialog with the requested severity.</summary>
     public Task AlertAsync(string title, string message, DialogMessageKind severity)
     {
         if (!Enum.IsDefined(severity)) throw new ArgumentOutOfRangeException(nameof(severity));
         return app.OnUiAsync(() => Native.MessageWithSeverity(Id, title, message, false, severity));
     }
 
-    /// <summary>Shows a native Windows confirmation with the requested severity icon. Cancellation returns false.</summary>
+    /// <summary>Shows a native desktop confirmation with the requested severity. Cancellation returns false.</summary>
     public Task<bool> ConfirmAsync(string title, string message, DialogMessageKind severity)
     {
         if (!Enum.IsDefined(severity)) throw new ArgumentOutOfRangeException(nameof(severity));
