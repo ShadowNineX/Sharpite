@@ -82,6 +82,7 @@ public sealed partial class Window
         macAcceptFirstMouse = options.MacAcceptFirstMouse;
         macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         nativeOwnerHandle = options.NativeOwnerHandle;
+        nativeChild = options.NativeChild;
         webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
     }
@@ -109,6 +110,20 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("A native window owner requires the Windows system webview.");
         if (nativeOwnerHandle != 0 && Native.Windows && !WindowsNativeOwner.IsValid(nativeOwnerHandle))
             throw new ArgumentException("The native owner must be a live, non-Sharpite top-level window on this process's UI thread.");
+        if (nativeChild is { } child)
+        {
+            if (!Native.Windows || app.Backend != WebViewBackend.System)
+                throw new PlatformNotSupportedException("Native child embedding requires Windows WebView2.");
+            if (!WindowsNativeChild.IsValid(child.Parent))
+                throw new ArgumentException("The native parent must be a live, non-Sharpite window on this process's UI thread.");
+            if (Owner is not null || Options.Transparent || Options.Items is not null || Options.Origin is not null ||
+                Options.Centered || Options.Topmost || Options.FixedSize || Options.StartFullscreen ||
+                Options.Minimum != default || Options.Maximum != default || Options.ContentSizeLimits is not null ||
+                Options.RememberedParts != WindowStateParts.None || Options.Surface != WindowBackdrop.None)
+                throw new InvalidOperationException("Native child embedding cannot use top-level window options.");
+        }
+        if (Owner?.nativeChild is not null)
+            throw new InvalidOperationException("An embedded child cannot own another window.");
         if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
@@ -123,7 +138,7 @@ public sealed partial class Window
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
-                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle) == 0)
+                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;

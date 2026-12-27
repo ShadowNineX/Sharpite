@@ -106,9 +106,15 @@ The Windows-specific `DisableWebView2Downloads()` option uses the same WebView2 
 
 After the window is ready, call `await window.SetWebViewBackgroundColorAsync(31, 77, 149)` from C# to set the color beneath page content in WebView2 on Windows or WebKitGTK on Linux. An opaque CSS background covers this color. Windows uses opaque color for any nonzero alpha. Linux retains the supplied alpha, with visible transparency depending on the window and compositor. Use `TransparentBackground()` in the window options before setting the alpha to zero. [WebView2 background color](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller2#put_defaultbackgroundcolor) · [WebKitGTK background color](https://webkitgtk.org/reference/webkit2gtk/stable/method.WebView.set_background_color.html).
 
-## Change the native window background on macOS
+## Change the native window background
 
-In an app using WKWebView, call `await window.SetWindowBackgroundColorAsync(31, 77, 149)` once the window is ready. This sets the AppKit window's sRGB color. Configure `TransparentBackground()` when creating the window to use a non-opaque color or let the native color show through transparent page content. [AppKit window background color](https://developer.apple.com/documentation/appkit/nswindow/backgroundcolor).
+After the window is ready, call `await window.SetWindowBackgroundColorAsync(31, 77, 149)` to set its native client color. Page content or an opaque webview can cover that color.
+
+On Windows, the Win32 frame paints the RGB color and ignores alpha. On Linux, the GTK 3 system adapter paints RGBA. Non-opaque colors on Linux require `TransparentBackground()` and an RGBA visual from the display. [Win32 background painting](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-erasebkgnd) · [GTK application painting](https://docs.gtk.org/gtk3/method.Widget.set_app_paintable.html).
+
+### Change the native window background on macOS
+
+In an app using WKWebView, `SetWindowBackgroundColorAsync()` sets the AppKit window's sRGB color. Configure `TransparentBackground()` to use a non-opaque color or let the native color show through transparent page content. [AppKit window background color](https://developer.apple.com/documentation/appkit/nswindow/backgroundcolor).
 
 ## Disable macOS link previews
 
@@ -505,6 +511,12 @@ await app.MainWindow.SetProgressAsync(50, TaskbarProgressState.Paused);
 await app.MainWindow.SetIndeterminateProgressAsync();
 await app.MainWindow.ClearProgressAsync();
 ```
+
+### Show progress and a numeric badge on Linux
+
+Call `builder.UseLinuxLauncher("org.example.notes.desktop")` with the exact basename installed by your package. The existing progress and badge APIs then update the app-wide launcher entry on Linux. For a trusted local page, grant `DesktopAccess.Taskbar` to use the same operations through `desktop.taskbar`. Use `setProgress(37)` for 37 percent, `setBadge("91")` for a numeric count, and `clearProgress()` or `setBadge("")` to clear each independently.
+
+The Linux adapter sends progress and count over the session bus. The desktop shell must support the Unity LauncherEntry protocol to display them. Linux progress uses the supplied percentage for normal, paused and error states. Indeterminate progress is unavailable on this launcher. [Tauri 2.13.1 platform behavior](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_progress_bar).
 
 Named profiles use an app ID and profile name. The unnamed profile keeps the engine default. On macOS named profiles require macOS 14 or later. Treat a shared profile as shared browser storage. Persistent placement is stored under the local application data directory in `Sharpite`, keyed by app ID and window name. An unavailable display falls back to centering. Wayland may ignore positioning requests.
 

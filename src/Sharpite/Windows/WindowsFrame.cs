@@ -114,6 +114,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal bool SetTaskbarVisible(bool visible)
     {
+        if (IsNativeChild) return false;
         if (Handle.IsNull || changingTaskbar) return false;
         bool shown = PInvoke.IsWindowVisible(Handle);
         if (!shown && !taskbarTabAdded)
@@ -198,6 +199,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal bool Control(WindowControl command, int a, int b)
     {
+        if (IsNativeChild) return false;
         const int frameMask = (int)(WINDOW_STYLE.WS_THICKFRAME | WINDOW_STYLE.WS_MAXIMIZEBOX);
         switch (command)
         {
@@ -345,7 +347,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if (msg == PInvoke.WM_WINDOWPOSCHANGING && (nint)lp != 0) KeepWindowAtBottom(ref *(WINDOWPOS*)(nint)lp);
         if (msg == PInvoke.WM_SYSCOMMAND && BlocksCaptionCommand((uint)(nuint)wp)) return (LRESULT)0;
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
-        if (msg == PInvoke.WM_DPICHANGED)
+        if (msg == PInvoke.WM_DPICHANGED && !IsNativeChild)
         {
             if (fullscreenTransition || (nint)lp == 0) return (LRESULT)0;
             RECT r = *(RECT*)(nint)lp;
@@ -389,6 +391,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 return (LRESULT)(nint)(left ? PInvoke.HTBOTTOMLEFT : right ? PInvoke.HTBOTTOMRIGHT : PInvoke.HTBOTTOM);
             return (LRESULT)(nint)(left ? PInvoke.HTLEFT : right ? PInvoke.HTRIGHT : PInvoke.HTCLIENT);
         }
+        if (msg == PInvoke.WM_ERASEBKGND && TryPaintClientBackground((HDC)(nint)(nuint)wp))
+            return (LRESULT)1;
         if (msg == PInvoke.WM_ERASEBKGND && transparent)
         {
             if (PInvoke.GetClientRect(Handle, out var area)) PInvoke.FillRect((HDC)(nint)(nuint)wp, &area, (HBRUSH)(nint)PInvoke.GetStockObject(GET_STOCK_OBJECT_FLAGS.BLACK_BRUSH));

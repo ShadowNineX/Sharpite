@@ -21,3 +21,14 @@ Canceling the owner's `Closing` event keeps the relationship. A close that hides
 Trusted host code can call `app.OpenWindow("tool", w => w.OwnedByNativeWindow(ownerHwnd))` on the Sharpite UI thread. The handle must identify a live top-level window created by the same process on that thread; it must not be a Sharpite window. Use `OwnedBy` for an owner managed by Sharpite. A native owner requires WebView2 and cannot be combined with `OwnedBy`.
 
 The host must keep the owner alive through creation and must not supply a stale or recycled handle. Windows can destroy the owned window when the native owner is destroyed; this is a forced close that bypasses the owned window's cancellable `Closing` event. Its `Closed` event still reports removal. `Window.Owner` tracks Sharpite windows and is null for a native owner. This API creates an owned top-level window, not a child embedded in the owner's client area. Cross-thread and cross-process HWNDs and Chromium are unsupported.
+
+## Embed a WebView2 child in a native Windows window
+
+Trusted host code on the Sharpite UI thread can embed a companion in a live, non-Sharpite parent HWND that the same process created on that thread.
+
+```csharp
+var preview = app.OpenWindow("preview", w => w.EmbedInNativeWindow(parentHwnd, 12, 12, 480, 320));
+await preview.SetNativeChildBoundsAsync(12, 12, 600, 400);
+```
+
+The coordinates and size use logical pixels relative to the parent's client area. Update them when the host layout or DPI changes. Windows clips the child to its parent, and the host keeps the HWND alive for the life of the child. Destroying the parent forces removal and fires `Closed` without a cancellable `Closing` event. The child uses WebView2 and cannot use top-level placement, fullscreen, caption buttons or owned-window configuration. [Win32 child windows](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#child-windows).

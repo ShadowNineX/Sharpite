@@ -16,7 +16,7 @@ These are local build and unit results. They do not establish native UI, install
 
 The Windows dialog severity, taskbar attention, and WebView2 zoom controls passed 722 local .NET tests with a warning-free solution build. [Dialog tests](../../tests/Sharpite.Tests/DialogMessageTests.cs) check the fixed Windows button and icon flags, [attention tests](../../tests/Sharpite.Tests/Windows/WindowsTaskbarAttentionTests.cs) check attention flags and foreground handling, and [WebView2 option tests](../../tests/Sharpite.Tests/WebViewPermissionTests.cs) check per-window flags and profile sharing. The Rust adapter passed its 14 locked unit tests on both Windows x64 and x86. Visual shell behavior and live WebView2 keyboard handling need separate results.
 
-The [Windows dialog probe](../../eng/test-windows-dialog-severity.ps1) checks fixture ownership, native icons and buttons, and the managed response to OK and Cancel. The [WebView2 zoom probe](../../eng/test-windows-webview-zoom.ps1) verifies a trusted keyboard event in each fixture window and compares browser shortcut behavior before checking host zoom. Both passed local build-only checks. Live execution is for disposable hosted Windows runners.
+The [Windows dialog probe](../../eng/test-windows-dialog-severity.ps1) checks fixture ownership, native icons and buttons, and the managed response to OK and Cancel. It passed a local build-only check and runs on disposable hosted Windows runners. The [WebView2 zoom probe](../../eng/test-windows-webview-zoom.ps1) passed locally on Windows x64 and x86 under WOW64. A same-profile peer started after verifying the disabled WebView2 setting, then reached 137 percent host zoom. The optional `-CheckKeyboard` path needs a foreground hosted runner. At `2130978` the x64 runner did not receive the trusted keyboard acknowledgement and the ARM64 runner could not acquire the intended foreground window. Shortcut behavior remains unverified.
 
 The [InPrivate smoke](../../eng/test-windows-inprivate.ps1) checks storage separation and restart behavior on hosted Windows. The [window policy smoke](../../eng/test-windows-window-policies.ps1) reads the fixture's native caption, input, and stacking states, and checks capture affinity requests when composition is available. Both fixtures built locally, and the InPrivate fixture also published a self-contained x86 apphost. The [installer check](../../eng/test-windows-installers.ps1) exercises silent NSIS setup, upgrade and removal when the license and language chooser are configured. Live results for these added checks remain pending.
 
@@ -44,11 +44,11 @@ The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows 
 
 ## WebView2 downloads
 
-The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The profile is prepared in a separate process that waits for the setup browser to release it before the app starts. Run the fixture on Windows with `-WithLocalProfile`. The updated native ARM64 run remains open. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
+The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The profile is prepared in a separate process that waits for the setup browser to release it before the app starts. Run the fixture on Windows with `-WithLocalProfile`. The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52058689080/job/160966402542) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52058689080/job/160966402518) hosted jobs also passed the download step before failing in the separate keyboard zoom check. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
 
 ## WebKitGTK downloads
 
-The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed on Ubuntu 26.04 WSLg x64 with WebKitGTK 2.52.6 on XWayland and with the native Wayland backend and X11 display unset. Two windows shared the same profile and both requested attachments from a private loopback origin. The ordinary window wrote the expected 30 bytes to the private download directory verified by GLib. The blocked window left no file. The `-VerifyAllowBoth` control saved both files with blocking disabled. Native Linux ARM64 remains open.
+The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed on Ubuntu 26.04 WSLg x64 with WebKitGTK 2.52.6 on XWayland and with the native Wayland backend and X11 display unset. Two windows shared the same profile and both requested attachments from a private loopback origin. The ordinary window wrote the expected 30 bytes to the private download directory verified by GLib. The blocked window left no file. The `-VerifyAllowBoth` control saved both files with blocking disabled. The [native Linux ARM64 job at `1fe57c8`](https://github.com/ShadowNineX/Sharpite/actions/runs/52059533833/job/160969110869) also passed the ordinary and blocked pair.
 
 ## WKWebView downloads
 
@@ -58,13 +58,21 @@ The [opt-in native delegate probe](../../rust/src/macos/probe.rs) compiled with 
 
 The [WebView2 fixture](../../eng/test-windows-webview-background.ps1) passed in isolated same-profile windows on Windows x64 and a self-contained Windows x86 app under WOW64. The controller readback matched opaque colors, Windows alpha normalization and zero alpha in the transparent window. An opaque window rejected the zero-alpha request.
 
-The [WebKitGTK fixture](../../eng/test-linux-webview-background.sh) passed on Ubuntu 26.04 WSLg x64 with private XDG storage. It checked the default native colors, changed RGBA on each same-profile window, checked the peer's unchanged native property after each change and restored the transparent window to zero alpha. Native ARM64 runs and compositor pixel verification remain open.
+The same Windows x64 and x86 fixture also changed each Win32 client color through the C# window API. It sent `WM_ERASEBKGND` to the two fixture windows with an offscreen GDI surface and checked the exact RGB pixel for each window, including ignored Windows alpha. Desktop compositing and native ARM64 remain open.
+
+The [WebKitGTK fixture](../../eng/test-linux-webview-background.sh) passed on Ubuntu 26.04 WSLg x64 with private XDG storage, on Wayland and XWayland. It checked independent WebKit and native frame colors, changed RGBA in same-profile windows, and rejected non-opaque native colors in the ordinary window. A native GTK fixture with an RGBA visual also checked the exact premultiplied pixel when GTK rendered its realized window into an offscreen Cairo image. Native ARM64 and final compositor pixels remain open.
 
 The AppKit window background adapter and its [property probe](../../rust/src/macos/probe.rs) passed locked Rust cross-checks for Intel and Apple Silicon. The probe checks opaque and semi-transparent colors, peer isolation, and a missing window. Native macOS execution and compositing remain open.
 
 ## Native Windows ownership
 
 The [owner fixture](../../eng/test-windows-native-owner.ps1) passed in x64 WebView2 and with a self-contained x86 app under WOW64. It checked `GW_OWNER` and top-level style for a window opened by trusted C# using an HWND from the same UI thread. Destroying the owner emitted one `Closed` event and removed the window without raising `Closing`. Destroying a second owner before WebView2 startup also removed its window, and late callbacks did not restore it. Native ARM64 remains open.
+
+The [child fixture](../../eng/test-windows-native-child.ps1) also passed Windows x64 WebView2 and self-contained x86 under WOW64. It checked `GetParent` and `WS_CHILD`, parent-relative logical geometry, explicit resize, and rejection of fullscreen, bottom ordering and caption-button changes. Native parent destruction retired the child before and after the webview became ready, with one `Closed` event and no late revival. Mixed DPI and native ARM64 remain open.
+
+## Linux launcher indicators
+
+The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge. Native ARM64 and visible shell rendering remain open.
 
 ## Desktop browser profile clearing
 

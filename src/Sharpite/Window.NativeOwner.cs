@@ -13,6 +13,7 @@ public sealed partial class WindowOptions
     public WindowOptions OwnedByNativeWindow(nint owner)
     {
         if (owner == 0) throw new ArgumentOutOfRangeException(nameof(owner));
+        if (NativeChild is not null) throw new InvalidOperationException("A child window cannot also have an owner.");
         if (OwnerName is not null) throw new InvalidOperationException("Choose either a Sharpite owner or a native owner.");
         NativeOwnerHandle = owner;
         return this;

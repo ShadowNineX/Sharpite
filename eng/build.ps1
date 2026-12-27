@@ -73,6 +73,7 @@ try {
         }
         if ($IsLinux -and ($env:DISPLAY -or $env:WAYLAND_DISPLAY)) {
             Invoke-DesktopCheck 'webkitgtk-downloads' { pwsh -NoProfile -File ./eng/test-linux-webview-downloads.ps1 }
+            Invoke-DesktopCheck 'linux-launcher' { bash ./eng/test-linux-launcher.sh }
         }
         if ($IsMacOS -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
             Invoke-DesktopCheck 'wkwebview-downloads' { pwsh -NoProfile -File ./eng/test-macos-webview-downloads.ps1 }
@@ -84,6 +85,7 @@ try {
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }
+            Invoke-DesktopCheck 'windows-native-child' { pwsh -NoProfile -File ./eng/test-windows-native-child.ps1 }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }

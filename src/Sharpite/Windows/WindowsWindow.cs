@@ -54,6 +54,7 @@ internal static class WindowsWindow
 
     internal static bool Control(int id, WindowControl command, int a, int b, string text)
     {
+        if (WindowsHost.Find(id)?.IsNativeChild == true && command is not (WindowControl.Title or WindowControl.Focus)) return false;
         HWND hwnd = Handle(id);
         if ((nint)hwnd == 0) return false;
         const SET_WINDOW_POS_FLAGS noMove = SET_WINDOW_POS_FLAGS.SWP_NOMOVE;
@@ -94,6 +95,7 @@ internal static class WindowsWindow
 
     internal static bool Place(int id, WindowAnchor anchor, bool constrain)
     {
+        if (WindowsHost.Find(id)?.IsNativeChild == true) return false;
         HWND hwnd = Handle(id);
         if (hwnd.IsNull) return false;
         const MONITOR_FROM_FLAGS nearest = MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST;
@@ -144,6 +146,7 @@ internal static class WindowsWindow
 
     internal static void Action(int id, WindowAction action)
     {
+        if (WindowsHost.Find(id)?.IsNativeChild == true) return;
         HWND hwnd = Handle(id);
         if ((nint)hwnd == 0) return;
         if (action == WindowAction.Drag)

@@ -1,12 +1,14 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
+    [switch] $CheckKeyboard,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
-    throw 'Run this probe on a disposable GitHub-hosted Windows desktop, or use -BuildOnly on Windows.'
+if (!$IsWindows) { throw 'Run this probe on Windows with WebView2.' }
+if ($CheckKeyboard -and !$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted')) {
+    throw 'The keyboard check requires a disposable GitHub-hosted Windows desktop.'
 }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
@@ -20,10 +22,11 @@ using System.Text;
 using Sharpite;
 using Sharpite.Samples;
 
-if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+bool checkKeyboard = args.Length == 2 && args[1] == "--check-keyboard";
+if (checkKeyboard && (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted"))
     throw new PlatformNotSupportedException("The browser input probe requires a hosted Windows desktop.");
-if (args.Length != 1 || args[0] != RuntimeInformation.RuntimeIdentifier)
+if (args.Length != (checkKeyboard ? 2 : 1) || args[0] != RuntimeInformation.RuntimeIdentifier)
     throw new InvalidOperationException("The probe and Windows runtime architectures must match.");
 
 var id = Guid.NewGuid().ToString("N");
@@ -39,7 +42,9 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: WebView2 zoom shortcut changes an ordinary peer only, and host zoom works with browser controls disabled");
+        Console.WriteLine(checkKeyboard
+            ? "PASS: WebView2 zoom shortcut changes an ordinary peer only, and host zoom works with browser controls disabled"
+            : "PASS: WebView2 loaded a same-profile peer with native zoom controls disabled and host zoom reached 137 percent");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -48,7 +53,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 using var quit = new CancellationTokenSource();
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 smoke.Begin("ordinary WebView2 page");
-var verification = Probe.Run(app, ordinaryTitle, blockedTitle, smoke, quit.Token);
+var verification = Probe.Run(app, ordinaryTitle, blockedTitle, checkKeyboard, smoke, quit.Token);
 try { app.Run(); }
 finally
 {
@@ -73,20 +78,21 @@ public static class Probe
     [JsFunction]
     public static void KeyObserved(bool blocked) => (blocked ? blockedInput : ordinaryInput).TrySetResult();
 
-    internal static async Task Run(SharpiteApp app, string ordinaryTitle, string blockedTitle, SmokeTest smoke,
+    internal static async Task Run(SharpiteApp app, string ordinaryTitle, string blockedTitle, bool checkKeyboard, SmokeTest smoke,
         CancellationToken token)
     {
         try
         {
             await ordinaryReady.Task.WaitAsync(token);
-            Window ordinary = app.MainWindow;
-            await CheckBrowserShortcut(app, ordinary, ordinaryTitle, ordinaryInput.Task, blocked: false, smoke, token);
+            if (checkKeyboard)
+                await CheckBrowserShortcut(app, app.MainWindow, ordinaryTitle, ordinaryInput.Task, blocked: false, smoke, token);
 
             smoke.WaitingFor("blocked WebView2 page");
             Window blocked = await app.OpenWindowAsync("blocked", w => w.Profile("shared").Title(blockedTitle)
                 .Navigate("/?blocked").DisableWebView2ZoomControls());
             await blockedReady.Task.WaitAsync(token);
-            await CheckBrowserShortcut(app, blocked, blockedTitle, blockedInput.Task, blocked: true, smoke, token);
+            if (checkKeyboard)
+                await CheckBrowserShortcut(app, blocked, blockedTitle, blockedInput.Task, blocked: true, smoke, token);
 
             smoke.WaitingFor("host zoom on the blocked WebView2");
             blocked.SetZoom(137);
@@ -233,4 +239,6 @@ if ($RuntimeIdentifier) {
 }
 $exe = "$output/WebViewZoomProbe$(if ($IsWindows -or $RuntimeIdentifier) { '.exe' })"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe @($rid) -TimeoutSeconds 80
+$arguments = @($rid)
+if ($CheckKeyboard) { $arguments += '--check-keyboard' }
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 80

@@ -13,7 +13,7 @@ public enum TaskbarProgressState
 
 public sealed partial class Window
 {
-    /// <summary>Shows progress in the Windows taskbar or macOS Dock.</summary>
+    /// <summary>Shows progress in the Windows taskbar, macOS Dock or a supported Linux launcher.</summary>
     /// <param name="percent">A whole percentage from zero to one hundred.</param>
     /// <param name="state">The visual state of the operation.</param>
     /// <returns>A task completed after the native request.</returns>

@@ -5,12 +5,18 @@ namespace Sharpite;
 
 public sealed partial class Window
 {
-    /// <summary>Changes the native window background on macOS.</summary>
-    /// <remarks>Use <see cref="WindowOptions.TransparentBackground"/> to show the native background beneath the webview and to enable non-opaque colors. Opaque page content can cover the window background.</remarks>
+    /// <summary>Changes the native window background.</summary>
+    /// <remarks>On Windows this sets the Win32 client color and ignores alpha. On macOS and Linux this requires the system webview, and non-opaque colors require <see cref="WindowOptions.TransparentBackground"/>. Linux requires the GTK 3 adapter. Opaque webview content can cover the native window background.</remarks>
     public Task SetWindowBackgroundColorAsync(byte red, byte green, byte blue, byte alpha = 255) => app.DispatchAsync(() =>
     {
-        if (!OperatingSystem.IsMacOS() || app.Backend != WebViewBackend.System)
-            throw new PlatformNotSupportedException("Native window background color requires the macOS system webview.");
+        if (Native.Windows)
+        {
+            if (WindowsHost.Find(Id)?.SetClientBackground(red, green, blue) != true)
+                throw new InvalidOperationException("The native window is unavailable or could not change its background color.");
+            return;
+        }
+        if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) || app.Backend != WebViewBackend.System)
+            throw new PlatformNotSupportedException("Native window background color requires Windows, macOS with WKWebView, or Linux with the GTK 3 system adapter.");
         if (alpha != 255 && !Options.Transparent)
             throw new InvalidOperationException("A non-opaque window background requires a transparent window.");
         try

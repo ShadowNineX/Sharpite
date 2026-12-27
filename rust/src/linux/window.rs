@@ -28,6 +28,7 @@ pub unsafe extern "C" fn sp_run() {
 unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
     clear_hotkeys();
     clear_portal_hotkeys();
+    super::launcher::shutdown();
     PORTAL_HOTKEYS_SELECTED = 0;
     if !WINDOWS.is_null() {
         let values = g_hash_table_get_values(WINDOWS);
@@ -195,6 +196,106 @@ mod workspace_tests {
             }
             assert!(Instant::now() < deadline, "Expected {description}");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a private graphical Linux session"]
+    fn window_background_paints_independent_native_windows() {
+        unsafe {
+            assert_eq!(sp_chromium_mode(), 1);
+            assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+            for (id, transparent) in [(1, 1), (2, 0)] {
+                assert_eq!(
+                    sp_create_window(
+                        id,
+                        c"Background fixture".as_ptr(),
+                        160,
+                        120,
+                        c"about:blank".as_ptr(),
+                        c"".as_ptr(),
+                        transparent,
+                        0,
+                        c"".as_ptr(),
+                        0
+                    ),
+                    1
+                );
+            }
+            let first = (*lookup(1)).window;
+            let second = (*lookup(2)).window;
+            assert_eq!(gtk_widget_get_app_paintable(first), 1);
+            assert_eq!(gtk_widget_get_app_paintable(second), 0);
+            assert!(g_object_get_data(first.cast(), WINDOW_BACKGROUND.as_ptr().cast()).is_null());
+            assert!(g_object_get_data(second.cast(), WINDOW_BACKGROUND.as_ptr().cast()).is_null());
+            assert_eq!(sp_window_set_background_color(1, 0x11, 0x22, 0x33, 255), 1);
+            assert_eq!(sp_window_set_background_color(2, 0xaa, 0xbb, 0xcc, 255), 1);
+            let color = |widget: *mut GtkWidget| {
+                let c = g_object_get_data(widget.cast(), WINDOW_BACKGROUND.as_ptr().cast())
+                    as *const GdkRGBA;
+                assert!(!c.is_null());
+                ((*c).red, (*c).green, (*c).blue, (*c).alpha)
+            };
+            assert_eq!(
+                color(first),
+                (17.0 / 255.0, 34.0 / 255.0, 51.0 / 255.0, 1.0)
+            );
+            assert_eq!(
+                color(second),
+                (170.0 / 255.0, 187.0 / 255.0, 204.0 / 255.0, 1.0)
+            );
+            assert_eq!(sp_window_set_background_color(2, 1, 2, 3, 0), 0);
+            assert_eq!(
+                color(second),
+                (170.0 / 255.0, 187.0 / 255.0, 204.0 / 255.0, 1.0)
+            );
+            let rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(first));
+            if !rgba.is_null() && gtk_widget_get_visual(first) == rgba {
+                println!("GTK fixture: RGBA visual available; verifying nonopaque native paint");
+                assert_eq!(sp_window_set_background_color(1, 0x22, 0x44, 0x66, 128), 1);
+                let image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+                let context = cairo_create(image);
+                assert_eq!(clear_window(first, context, null_mut()), 0);
+                cairo_surface_flush(image);
+                let pixel = *(cairo_image_surface_get_data(image) as *const u32);
+                assert_eq!(pixel, 0x80112233);
+                cairo_destroy(context);
+                cairo_surface_destroy(image);
+                // Expose the top-level paint by hiding this fixture's child, then
+                // ask GTK to draw the realized window through its normal signal.
+                gtk_widget_hide((*lookup(1)).box_);
+                while g_main_context_iteration(null_mut(), 0) != 0 {}
+                let width = gtk_widget_get_allocated_width(first);
+                let height = gtk_widget_get_allocated_height(first);
+                let image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+                let context = cairo_create(image);
+                gtk_widget_draw(first, context);
+                cairo_surface_flush(image);
+                let stride = cairo_image_surface_get_stride(image) as usize;
+                let data = cairo_image_surface_get_data(image);
+                let pixel = *(data.add((height as usize / 2) * stride + (width as usize / 2) * 4)
+                    as *const u32);
+                assert_eq!(pixel, 0x80112233);
+                cairo_destroy(context);
+                cairo_surface_destroy(image);
+            } else {
+                println!("GTK fixture: RGBA visual unavailable; verifying nonopaque rejection");
+                assert_eq!(sp_window_set_background_color(1, 1, 2, 3, 128), 0);
+            }
+            assert_eq!(gtk_widget_get_opacity(first), 1.0);
+            assert_eq!(gtk_widget_get_opacity(second), 1.0);
+            assert_eq!(gtk_widget_get_opacity((*lookup(1)).surface), 1.0);
+            assert_eq!(gtk_widget_get_opacity((*lookup(2)).surface), 1.0);
+            sp_close(1);
+            wait_for("the first GTK window to close", || lookup(1).is_null());
+            assert_eq!(sp_window_set_background_color(1, 1, 2, 3, 255), 0);
+            assert_eq!(
+                color(second),
+                (170.0 / 255.0, 187.0 / 255.0, 204.0 / 255.0, 1.0)
+            );
+            sp_close(2);
+            wait_for("the second GTK window to close", || lookup(2).is_null());
+            println!("PASS: GTK window backgrounds, isolated state, native paint, and closed-window rejection");
         }
     }
 
@@ -1144,10 +1245,111 @@ unsafe extern "C" fn destroyed(_: *mut GtkWidget, data: gpointer) {
     g_free((*w).origin.cast());
     g_free(w.cast());
 }
-unsafe extern "C" fn clear_window(_: *mut GtkWidget, cr: *mut cairo_t, _: gpointer) -> gboolean {
+const WINDOW_BACKGROUND: &[u8] = b"sharpite-window-background\0";
+const WINDOW_TRANSPARENT: &[u8] = b"sharpite-window-transparent\0";
+
+#[cfg(feature = "webview-background-test")]
+#[no_mangle]
+pub unsafe extern "C" fn sp_test_window_background_color(id: i32) -> i64 {
+    let w = lookup(id);
+    if w.is_null() || (*w).window.is_null() {
+        return -1;
+    }
+    let color =
+        g_object_get_data((*w).window.cast(), WINDOW_BACKGROUND.as_ptr().cast()) as *const GdkRGBA;
+    if color.is_null() {
+        return -1;
+    }
+    let byte = |v: f64| (v * 255.0).round() as u32;
+    i64::from(
+        byte((*color).red) << 24
+            | byte((*color).green) << 16
+            | byte((*color).blue) << 8
+            | byte((*color).alpha),
+    )
+}
+
+#[cfg(feature = "webview-background-test")]
+#[no_mangle]
+pub unsafe extern "C" fn sp_test_window_background_visual(id: i32) -> i32 {
+    let w = lookup(id);
+    if w.is_null() || (*w).window.is_null() {
+        return 0;
+    }
+    let widget = (*w).window;
+    let rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(widget));
+    (!rgba.is_null()
+        && gtk_widget_get_visual(widget) == rgba
+        && !g_object_get_data(widget.cast(), WINDOW_TRANSPARENT.as_ptr().cast()).is_null())
+        as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_window_set_background_color(
+    id: i32,
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+) -> i32 {
+    let w = lookup(id);
+    if w.is_null() || (*w).window.is_null() {
+        return 0;
+    }
+    let widget = (*w).window;
+    if alpha != 255 {
+        let rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(widget));
+        if rgba.is_null()
+            || gtk_widget_get_visual(widget) != rgba
+            || g_object_get_data(widget.cast(), WINDOW_TRANSPARENT.as_ptr().cast()).is_null()
+        {
+            return 0;
+        }
+    }
+    let color = g_malloc0(std::mem::size_of::<GdkRGBA>() as gsize) as *mut GdkRGBA;
+    if color.is_null() {
+        return 0;
+    }
+    *color = GdkRGBA {
+        red: f64::from(red) / 255.0,
+        green: f64::from(green) / 255.0,
+        blue: f64::from(blue) / 255.0,
+        alpha: f64::from(alpha) / 255.0,
+    };
+    if gtk_widget_get_app_paintable(widget) == 0 {
+        gtk_widget_set_app_paintable(widget, 1);
+        connect!(widget, b"draw\0", clear_window, null_mut::<c_void>(), 0);
+    }
+    g_object_set_data_full(
+        widget.cast(),
+        WINDOW_BACKGROUND.as_ptr().cast(),
+        color.cast(),
+        Some(g_free),
+    );
+    gtk_widget_queue_draw(widget);
+    1
+}
+
+unsafe extern "C" fn clear_window(
+    widget: *mut GtkWidget,
+    cr: *mut cairo_t,
+    _: gpointer,
+) -> gboolean {
+    let color =
+        g_object_get_data(widget.cast(), WINDOW_BACKGROUND.as_ptr().cast()) as *const GdkRGBA;
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+    if color.is_null() {
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+    } else {
+        cairo_set_source_rgba(
+            cr,
+            (*color).red,
+            (*color).green,
+            (*color).blue,
+            (*color).alpha,
+        );
+    }
     cairo_paint(cr);
     cairo_restore(cr);
     0
@@ -1377,6 +1579,11 @@ unsafe fn create_window(
             gtk_widget_set_visual((*w).window, visual);
         }
         gtk_widget_set_app_paintable((*w).window, 1);
+        g_object_set_data(
+            (*w).window.cast(),
+            WINDOW_TRANSPARENT.as_ptr().cast(),
+            1usize as gpointer,
+        );
         connect!(
             (*w).window,
             b"draw\0",

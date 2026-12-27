@@ -15,7 +15,8 @@ internal static partial class WindowsNativeOwner
         var thread = GetWindowThreadProcessId(owner, out var process);
         if (thread == 0 || thread != GetCurrentThreadId() || process != (uint)Environment.ProcessId) return false;
         var hwnd = (HWND)owner;
-        if (WindowsHost.Find(hwnd) is not null || PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT) != hwnd)
+        if (WindowsHost.Find(hwnd) is not null || PInvoke.GetAncestor(hwnd, GET_ANCESTOR_FLAGS.GA_ROOT) != hwnd ||
+            !WindowsNativeChild.HasDesktopParent(hwnd))
             return false;
         return (PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & (int)WINDOW_STYLE.WS_CHILD) == 0;
     }

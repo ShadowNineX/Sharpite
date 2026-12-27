@@ -59,6 +59,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         startLocalhost = builder.LocalhostFactory;
         this.builder = builder;
         Backend = builder.Backend;
+        LinuxLauncherDesktopFile = builder.LinuxLauncherDesktopFile;
         webView2SingleSignOn = builder.WebView2SingleSignOn;
         runWithoutWindows = builder.RunWithoutWindows;
         if (webView2SingleSignOn && (!Native.Windows || Backend != WebViewBackend.System))

@@ -308,7 +308,7 @@ public sealed partial class Window
     private bool? ReadAlwaysOnBottom() => Native.Windows ? WindowsHost.Find(Id)?.IsAlwaysOnBottom : null;
 
     private bool ApplyAlwaysOnBottom(bool enabled) =>
-        Native.Windows && WindowsHost.Find(Id)?.SetAlwaysOnBottom(enabled) == true;
+        nativeChild is null && Native.Windows && WindowsHost.Find(Id)?.SetAlwaysOnBottom(enabled) == true;
 
     /// <summary>Requests visibility on all desktop workspaces, or restores ordinary workspace placement.</summary>
     /// <param name="visible">Whether the window should appear on all workspaces.</param>
@@ -407,6 +407,7 @@ public sealed partial class Window
 
     private bool ApplyCaptionButton(CaptionButton button, bool enabled)
     {
+        if (nativeChild is not null) return false;
         if (!Native.Windows || WindowsHost.Find(Id) is not { } frame) return false;
         return button switch
         {
@@ -429,7 +430,7 @@ public sealed partial class Window
         app.OnUiAsync(() => ApplyFullscreenOnMonitor(x, y));
 
     private bool ApplyFullscreenOnMonitor(int x, int y) =>
-        Native.Windows && WindowsHost.Find(Id)?.SetFullscreenOnMonitor(x, y) == true;
+        nativeChild is null && Native.Windows && WindowsHost.Find(Id)?.SetFullscreenOnMonitor(x, y) == true;
 
     /// <summary>Switches fullscreen mode on or off.</summary>
     public void ToggleFullscreen() => app.Dispatch(() => SetFullscreen(!Inspect().IsFullscreen));

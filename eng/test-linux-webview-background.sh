@@ -34,11 +34,21 @@ public static class Probe
     private static int loaded;
     [DllImport("sharpite_native", EntryPoint = "sp_test_webview_background_color")]
     private static extern long Background(int id);
+    [DllImport("sharpite_native", EntryPoint = "sp_test_window_background_color")]
+    private static extern long WindowBackground(int id);
+    [DllImport("sharpite_native", EntryPoint = "sp_test_window_background_visual")]
+    private static extern int WindowVisual(int id);
     private static int Id(Window w) => (int)typeof(Window).GetProperty("Id", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(w)!;
     private static Task<(long, long)> Read(Window a, Window b)
     {
         var result = new TaskCompletionSource<(long, long)>(TaskCreationOptions.RunContinuationsAsynchronously);
         App.Dispatch(() => { try { result.SetResult((Background(Id(a)), Background(Id(b)))); } catch (Exception e) { result.SetException(e); } });
+        return result.Task;
+    }
+    private static Task<(long, long, int)> ReadWindows(Window a, Window b)
+    {
+        var result = new TaskCompletionSource<(long, long, int)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.Dispatch(() => { try { result.SetResult((WindowBackground(Id(a)), WindowBackground(Id(b)), WindowVisual(Id(a)))); } catch (Exception e) { result.SetException(e); } });
         return result.Task;
     }
     /// <summary>Reports that one test page loaded.</summary>
@@ -52,6 +62,28 @@ public static class Probe
         {
             var a = App.MainWindow;
             var b = App.GetWindow("peer");
+            var nativeDefault = await ReadWindows(a, b);
+            if (nativeDefault.Item1 != -1 || nativeDefault.Item2 != -1) throw new Exception("Native defaults were modified");
+            await a.SetWindowBackgroundColorAsync(17, 34, 51);
+            await b.SetWindowBackgroundColorAsync(170, 187, 204);
+            var nativeOpaque = await ReadWindows(a, b);
+            if (nativeOpaque.Item1 != 0x112233ffL || nativeOpaque.Item2 != 0xaabbccffL) throw new Exception("Native window colors are incorrect");
+            try { await b.SetWindowBackgroundColorAsync(0, 0, 0, 0); throw new Exception("Opaque window accepted transparent native background"); }
+            catch (InvalidOperationException) { }
+            if (nativeOpaque.Item3 == 1)
+            {
+                await a.SetWindowBackgroundColorAsync(34, 68, 102, 128);
+                var nativeAlpha = await ReadWindows(a, b);
+                if (nativeAlpha.Item1 != 0x22446680L || nativeAlpha.Item2 != 0xaabbccffL) throw new Exception("Native alpha or peer color is incorrect");
+                Console.WriteLine("PASS: GTK RGBA visual available; managed nonopaque window color accepted");
+            }
+            else
+            {
+                try { await a.SetWindowBackgroundColorAsync(34, 68, 102, 128); throw new Exception("Unavailable RGBA visual accepted nonopaque color"); }
+                catch (InvalidOperationException) { }
+                Console.WriteLine("PASS: GTK RGBA visual unavailable; managed nonopaque window color rejected");
+            }
+            Console.WriteLine("PASS: managed native window backgrounds are isolated and peer transparency is rejected");
             var before = await Read(a, b);
             if (before != (0L, 0xffffffffL)) throw new Exception($"Unexpected default properties: {before}");
             await a.SetWebViewBackgroundColorAsync(17, 34, 51, 128);
