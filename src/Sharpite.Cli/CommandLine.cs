@@ -98,7 +98,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
 
     private static Command Icons()
     {
-        var input = new Argument<string>("input") { Description = "8-bit RGB or RGBA PNG source, or a JSON icon manifest." };
+        var input = new Argument<string>("input") { Description = "PNG source, SVG source on Windows, or a JSON icon manifest." };
         var output = new Option<string>("--output", "-o") { Required = true, Description = "New output directory." };
         var name = new Option<string>("--name") { Description = "Linux icon name (default: app)." };
         var fit = new Option<string>("--fit") { Description = "Fit a non-square source using contain or cover." };

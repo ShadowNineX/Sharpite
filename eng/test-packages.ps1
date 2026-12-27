@@ -78,6 +78,12 @@ if ($android.Project.PropertyGroup.TargetFramework -cne 'net11.0-android' -or
 dotnet tool install Sharpite.Cli --version $Version --tool-path "$test/tools" --configfile "$test/NuGet.Config"
 $cli = if ($IsWindows) { "$test/tools/sharpite.exe" } else { "$test/tools/sharpite" }
 & $cli --help
+if ($IsWindows) {
+    Set-Content "$test/installed-icon.svg" '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="teal"/></svg>' -Encoding utf8
+    Set-Content "$test/installed-icon.json" '{"default":"installed-icon.svg"}' -Encoding utf8
+    & $cli icons "$test/installed-icon.json" --output "$test/installed-svg-icons"
+    if (!(Test-Path "$test/installed-svg-icons/icon.ico")) { throw 'Installed CLI did not generate an ICO from the SVG manifest.' }
+}
 $shellMarkers = @{
     bash = 'complete -o default'
     elvish = 'edit:completion:arg-completer[sharpite]'

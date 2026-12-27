@@ -1,16 +1,22 @@
 # Application icons
 
-Generate desktop icons from one PNG with the Sharpite CLI.
+Generate desktop icons from one image with the Sharpite CLI.
 
 ```sh
 sharpite icons app-icon.png --output generated-icons --name myapp
 ```
 
-Choose a new output directory. The command accepts a non-interlaced, 8-bit RGB or RGBA PNG up to 4096 × 4096 pixels and 96 MiB. Export SVG, indexed, grayscale, 16-bit or interlaced images as 8-bit RGBA first. A 1024 × 1024 source gives the largest macOS icon full resolution. The command preserves transparency and runs on Windows, macOS and Linux without extra image tools.
+Choose a new output directory. The command accepts a non-interlaced, 8-bit RGB or RGBA PNG up to 4096 × 4096 pixels and 96 MiB. Export indexed, grayscale, 16-bit or interlaced images as 8-bit RGBA first. A 1024 × 1024 source gives the largest macOS icon full resolution.
 
 Use a square source or choose how to fit a rectangle. `--fit contain` centers the full image with transparent padding. `--fit cover` fills the square with a centered crop.
 
-For a repository that shares icon configuration, pass a JSON manifest of up to 64 KiB. Set `default` to the PNG source. Relative paths start at the manifest directory, so the same command works from another working directory. Desktop generation uses the `default` field and ignores mobile-specific fields.
+On Windows, pass a self-contained `.svg` of up to 4 MiB directly. Use a valid SVG namespace and set a `viewBox` or explicit dimensions. Sharpite rasterizes the longest side at 1024 pixels and preserves transparency. External assets are disabled. On macOS and Linux, first export the SVG as an 8-bit RGBA PNG.
+
+```powershell
+sharpite icons app-icon.svg --output generated-icons
+```
+
+For a repository that shares icon configuration, pass a JSON manifest of up to 64 KiB. Set `default` to the source image. Relative paths start at the manifest directory, so the same command works from another working directory. Desktop generation uses the `default` field and ignores mobile-specific fields.
 
 ```json
 {

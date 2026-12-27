@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Sharpite.Cli;
 
-/// <summary>Creates desktop icon containers from a supported PNG image.</summary>
+/// <summary>Creates desktop icon containers from a supported image.</summary>
 internal static class IconGenerator
 {
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -21,7 +21,7 @@ internal static class IconGenerator
         output = Path.GetFullPath(output);
         if (Directory.Exists(output) || File.Exists(output))
             throw new IOException("Icon output must be a new directory; choose a different --output.");
-        var image = ReadPng(ReadSource(input, allowManifest: true), fit);
+        var image = ReadPng(ReadSource(input, fit, allowManifest: true), fit);
         if (sizes.Length != 0)
         {
             Directory.CreateDirectory(output);
@@ -45,16 +45,29 @@ internal static class IconGenerator
         return 0;
     }
 
-    private static byte[] ReadSource(string path, bool allowManifest)
+    private static byte[] ReadSource(string path, string? fit, bool allowManifest)
     {
         using var source = File.OpenRead(path);
-        bool manifest = allowManifest && Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase);
-        if (manifest && source.Length >= Signature.Length)
+        string extension = Path.GetExtension(path);
+        bool manifest = allowManifest && extension.Equals(".json", StringComparison.OrdinalIgnoreCase);
+        bool svg = extension.Equals(".svg", StringComparison.OrdinalIgnoreCase);
+        if ((manifest || svg) && source.Length >= Signature.Length)
         {
             Span<byte> signature = stackalloc byte[Signature.Length];
             source.ReadExactly(signature);
-            manifest = !signature.SequenceEqual(Signature);
+            if (signature.SequenceEqual(Signature))
+            {
+                manifest = false;
+                svg = false;
+            }
             source.Position = 0;
+        }
+
+        if (svg)
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("SVG icon generation requires Windows. Export an 8-bit RGBA PNG first.");
+            return WindowsSvgIcon.Rasterize(source, fit);
         }
 
         if (!manifest)
@@ -72,10 +85,10 @@ internal static class IconGenerator
             ? value.GetString()
             : null;
         if (string.IsNullOrWhiteSpace(defaultPath))
-            throw new InvalidDataException("Icon manifest requires a non-empty 'default' PNG path.");
+            throw new InvalidDataException("Icon manifest requires a non-empty 'default' image path.");
 
         var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        return ReadSource(Path.GetFullPath(defaultPath, manifestDirectory), allowManifest: false);
+        return ReadSource(Path.GetFullPath(defaultPath, manifestDirectory), fit, allowManifest: false);
     }
 
     private static (int Size, byte[] Pixels) ReadPng(byte[] bytes, string? fit)

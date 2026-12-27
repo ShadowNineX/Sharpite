@@ -24,7 +24,8 @@ try {
     $expected = @{
         Sharpite = @('RUST-NOTICES.txt', 'lib/net11.0/Sharpite.dll', 'lib/net11.0/Sharpite.xml', 'build/Sharpite.targets',
             'tools/generator/Sharpite.Generator.dll', 'tools/runner/Sharpite.Cli.dll', 'tools/runner/System.CommandLine.dll',
-            'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll')
+            'build/sharpite.ico', 'build/sharpite.png', 'build/SharpiteAutomation.cs', 'notices/typebox/license', 'tools/runner/de/System.CommandLine.resources.dll',
+            'tools/runner/runtimes/win/lib/net10.0/Microsoft.Win32.SystemEvents.dll')
         'Sharpite.Razor' = @('lib/net11.0/Sharpite.Razor.dll', 'lib/net11.0/Sharpite.Razor.xml',
             'buildTransitive/Sharpite.Razor.targets', 'buildTransitive/blazor.webview.js', 'notices/blazor/THIRD-PARTY-NOTICES.txt')
         'Sharpite.WebHost' = @('lib/net11.0/Sharpite.WebHost.dll', 'lib/net11.0/Sharpite.WebHost.xml')
@@ -33,6 +34,10 @@ try {
         'Sharpite.Templates' = @('content/.template.config/template.json', 'content/.template.config/ide.host.json',
             'content/android/.template.config/template.json', 'content/android/.template.config/dotnetcli.host.json')
         'Sharpite.Android' = @('lib/net11.0-android37.0/Sharpite.Android.dll', 'lib/net11.0-android37.0/Sharpite.Android.xml')
+    }
+    foreach ($id in 'Sharpite', 'Sharpite.Cli') {
+        $expected[$id] += @('notices/Svg-LICENSE.txt', 'notices/ExCSS-LICENSE.txt',
+            'notices/system-drawing/LICENSE.TXT', 'notices/system-drawing/THIRD-PARTY-NOTICES.TXT')
     }
     if ($RequireAllRuntimes) {
         $expected.Sharpite += @('runtimes/win-x64/native/sharpite_native.dll', 'runtimes/win-arm64/native/sharpite_native.dll',
