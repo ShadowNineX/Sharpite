@@ -43,13 +43,15 @@ internal sealed class FileLogProvider : DesktopLogProvider
                 if (bytes is null) continue;
                 var size = bytes.Length + 1;
                 if (size > options.MaxBytes) continue;
+                var rotateOnOpen = false;
                 if (stream is null)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     lease = File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     stream = Open(FileMode.Append);
+                    rotateOnOpen = options.OpenStrategy == FileLogOpenStrategy.Rotate && stream.Length > 0;
                 }
-                if (stream.Length > options.MaxBytes - size)
+                if (rotateOnOpen || stream.Length > options.MaxBytes - size)
                 {
                     await stream.DisposeAsync().ConfigureAwait(false);
                     stream = null;

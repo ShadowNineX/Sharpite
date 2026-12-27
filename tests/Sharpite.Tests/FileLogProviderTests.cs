@@ -55,6 +55,55 @@ public sealed class FileLogProviderTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    /// <summary>Opening a new session keeps the previous active file only when configured.</summary>
+    [Theory]
+    [InlineData(FileLogOpenStrategy.Append, FileLogRotation.Numbered, 1, "nonempty")]
+    [InlineData(FileLogOpenStrategy.Rotate, FileLogRotation.Numbered, 1, "nonempty")]
+    [InlineData(FileLogOpenStrategy.Rotate, FileLogRotation.Numbered, 0, "nonempty")]
+    [InlineData(FileLogOpenStrategy.Rotate, FileLogRotation.KeepOne, 1, "nonempty")]
+    [InlineData(FileLogOpenStrategy.Rotate, FileLogRotation.Numbered, 1, "empty")]
+    [InlineData(FileLogOpenStrategy.Rotate, FileLogRotation.Numbered, 1, "missing")]
+    public void OpenStrategyAppliesOnlyOnFirstAcceptedWrite(FileLogOpenStrategy strategy,
+        FileLogRotation rotation, int archives, string previous)
+    {
+        var directory = Directory.CreateTempSubdirectory("sharpite-file-log-").FullName;
+        try
+        {
+            var file = Path.Combine(directory, "app.log");
+            if (previous != "missing") File.WriteAllText(file, previous == "empty" ? "" : "previous\n");
+            var options = new FileLogOptions
+            {
+                Format = FileLogFormat.Text,
+                OpenStrategy = strategy,
+                Rotation = rotation,
+                Archives = archives,
+                MaxBytes = 4096,
+                TextFormatter = entry => entry.Message
+            };
+            using (var provider = new FileLogProvider(file, options))
+                provider.CreateLogger("test").LogWarning("{Text}", new string('x', 4096));
+            Assert.False(File.Exists(file + ".1"));
+            if (previous == "nonempty") Assert.Equal("previous\n", File.ReadAllText(file));
+            else if (previous == "empty") Assert.Empty(File.ReadAllText(file));
+            else Assert.False(File.Exists(file));
+
+            using (var provider = new FileLogProvider(file, options))
+            {
+                var logger = provider.CreateLogger("test");
+                logger.LogWarning("first");
+                logger.LogWarning("second");
+            }
+            var appendsPrevious = strategy == FileLogOpenStrategy.Append && previous == "nonempty";
+            Assert.Equal(appendsPrevious ? ["previous", "first", "second"] : new[] { "first", "second" },
+                File.ReadAllLines(file));
+            var archivesPrevious = strategy == FileLogOpenStrategy.Rotate && previous == "nonempty" &&
+                rotation == FileLogRotation.Numbered && archives > 0;
+            if (archivesPrevious) Assert.Equal("previous\n", File.ReadAllText(file + ".1"));
+            else Assert.False(File.Exists(file + ".1"));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     /// <summary>Existing default-literal calls remain unambiguous and configured options are validated.</summary>
     [Fact]
     public void ConfigurationPreservesExistingOverload()
@@ -62,6 +111,8 @@ public sealed class FileLogProviderTests
         var builder = SharpiteApp.CreateBuilder();
         builder.AddLogFile("legacy.jsonl", default);
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddConfiguredLogFile("app.log", new() { Archives = 33 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddConfiguredLogFile("app.log",
+            new() { OpenStrategy = (FileLogOpenStrategy)99 }));
         Assert.Throws<ArgumentException>(() => builder.AddConfiguredLogFile("app.log", new() { TextFormatter = _ => "x" }));
     }
 }

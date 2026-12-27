@@ -30,6 +30,15 @@ public enum FileLogRotation
     KeepOne
 }
 
+/// <summary>Behavior when a local log is opened for a new session.</summary>
+public enum FileLogOpenStrategy
+{
+    /// <summary>Append to the previous session's log.</summary>
+    Append,
+    /// <summary>Start a new log and apply the rotation policy to a nonempty previous log.</summary>
+    Rotate
+}
+
 /// <summary>A snapshot passed to a trusted local file formatter.</summary>
 /// <param name="Timestamp">The timestamp in the destination's selected time zone.</param>
 /// <param name="Level">The log level.</param>
@@ -56,6 +65,8 @@ public sealed record FileLogOptions
     public FileLogTimeZone TimeZone { get; init; } = FileLogTimeZone.Utc;
     /// <summary>Rotation policy; defaults to numbered archives.</summary>
     public FileLogRotation Rotation { get; init; } = FileLogRotation.Numbered;
+    /// <summary>How to open the existing log on the first write; defaults to append.</summary>
+    public FileLogOpenStrategy OpenStrategy { get; init; } = FileLogOpenStrategy.Append;
     /// <summary>Optional trusted formatter for text records. Newlines are escaped.</summary>
     public Func<FileLogRecord, string>? TextFormatter { get; init; }
 
@@ -67,6 +78,7 @@ public sealed record FileLogOptions
         if (!Enum.IsDefined(Format)) throw new ArgumentOutOfRangeException(nameof(Format));
         if (!Enum.IsDefined(TimeZone)) throw new ArgumentOutOfRangeException(nameof(TimeZone));
         if (!Enum.IsDefined(Rotation)) throw new ArgumentOutOfRangeException(nameof(Rotation));
+        if (!Enum.IsDefined(OpenStrategy)) throw new ArgumentOutOfRangeException(nameof(OpenStrategy));
         if (TextFormatter is not null && Format != FileLogFormat.Text)
             throw new ArgumentException("A custom formatter requires text format.", nameof(TextFormatter));
     }
