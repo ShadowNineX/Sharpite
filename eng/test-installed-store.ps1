@@ -1,7 +1,8 @@
 #Requires -Version 7.3
-param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version)
+param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version, [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $parent = Split-Path $source -Parent
@@ -21,12 +22,19 @@ if (@($projectXml.Project.ItemGroup.PackageReference | Where-Object { $_.Include
 New-Item -ItemType Directory -Path "$scratch/backend", "$scratch/frontend" -Force | Out-Null
 Set-Content "$scratch/backend/Program.cs" @'
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Sharpite;
 
 var identity = args[0];
 Probe.Second = args[1] == "reopen";
+if (args.Contains("--expect-x86"))
+{
+    if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X86 || Environment.Is64BitProcess)
+        throw new PlatformNotSupportedException($"Expected Windows x86, got {RuntimeInformation.RuntimeIdentifier}.");
+    Console.WriteLine($"Windows x86 store probe running as {RuntimeInformation.ProcessArchitecture}.");
+}
 Probe.Path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
     Environment.SpecialFolderOption.DoNotVerify), "Sharpite", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),
     "stores", "store-settings.json");
@@ -95,8 +103,18 @@ try {
 await complete(name, ok);
 '@
 . "$root/eng/smoke.ps1"
-dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
 $identity = 'org.sharpite.storeprobe.' + [Guid]::NewGuid().ToString('N')
-Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build', '--', $identity, 'first')
-Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build', '--', $identity, 'reopen')
-Write-Host "PASS: installed store codec persistence and permissions ($scratch, candidate $Version)"
+if ($WindowsX86) {
+    $output = Join-Path $scratch 'published'
+    dotnet publish $consumer -r win-x86 -c Release --self-contained true -o $output `
+        --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    $executable = Join-Path $output ([IO.Path]::GetFileNameWithoutExtension($definition.Name) + '.exe')
+    Invoke-SharpiteSmoke $executable @($identity, 'first', '--expect-x86')
+    Invoke-SharpiteSmoke $executable @($identity, 'reopen', '--expect-x86')
+    Write-Host "PASS: installed Windows x86 store codec persistence and permissions ($scratch, candidate $Version)"
+} else {
+    dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build', '--', $identity, 'first')
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build', '--', $identity, 'reopen')
+    Write-Host "PASS: installed store codec persistence and permissions ($scratch, candidate $Version)"
+}
