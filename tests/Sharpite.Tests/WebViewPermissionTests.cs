@@ -7,6 +7,30 @@ namespace Sharpite.Tests;
 /// <summary>Checks host browser permissions without opening a permission prompt or accessing devices.</summary>
 public sealed class WebViewPermissionTests
 {
+    /// <summary>User agents cannot inject headers, and Windows separates browser profiles by user agent.</summary>
+    [Fact]
+    public async Task UserAgentValidatesTheHeaderAndKeepsNormalProfiles()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("main").Profile("shared");
+        foreach (var invalid in new[] { "", " leading", "trailing ", "A\r\nOther: header", "A\tB", "A\0B", "café", new string('A', 1025) })
+            Assert.Throws<ArgumentException>(() => options.UseWebViewUserAgent(invalid));
+        var standard = new Window(app, 1, options, null, null).ProfileKey;
+        Assert.Same(options, options.UseWebViewUserAgent("SharpiteFixture/1.0 (desktop)"));
+        var selected = new Window(app, 2, options, null, null);
+        var custom = selected.ProfileKey;
+        Assert.Equal(custom, new Window(app, 3, options, null, null).ProfileKey);
+        if (Native.Windows)
+        {
+            Assert.NotEqual(standard, custom);
+            options.UseWebViewUserAgent("SharpiteFixture/2.0");
+            Assert.NotEqual(custom, new Window(app, 4, options, null, null).ProfileKey);
+        }
+        options.UseWebViewUserAgent(null);
+        Assert.Equal(standard, new Window(app, 5, options, null, null).ProfileKey);
+        Assert.Equal(custom, selected.ProfileKey);
+    }
+
     /// <summary>Browser and Sharpite binding permissions are independent and overrides are opt-in.</summary>
     [Fact]
     public void BrowserPermissionsAreValidatedAndResettable()

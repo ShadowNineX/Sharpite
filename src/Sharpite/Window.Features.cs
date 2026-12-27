@@ -90,6 +90,19 @@ public sealed partial class WindowOptions
 
     internal WebView2StartOptions WebView2Options { get; private set; }
     internal bool PageJavaScriptDisabled { get; private set; }
+    internal string? WebViewUserAgent { get; private set; }
+
+    /// <summary>Overrides the user agent for this system webview.</summary>
+    /// <param name="userAgent">From 1 to 1024 printable ASCII characters without outer spaces, or null for the engine default.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions UseWebViewUserAgent(string? userAgent)
+    {
+        if (userAgent is not null && (userAgent.Length is < 1 or > 1024 ||
+            userAgent[0] == ' ' || userAgent[^1] == ' ' || userAgent.AsSpan().ContainsAnyExceptInRange(' ', '~')))
+            throw new ArgumentException("Supply a printable ASCII user agent of 1 to 1024 characters without outer spaces.", nameof(userAgent));
+        WebViewUserAgent = userAgent;
+        return this;
+    }
 
     /// <summary>Disables page JavaScript and the Sharpite bridge in this window.</summary>
     /// <param name="disabled">Whether this window displays content without page scripts.</param>
@@ -168,7 +181,11 @@ public sealed partial class Window
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
-    internal string ProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0
+    internal string ProfileKey => Native.Windows && webViewUserAgent is { } userAgent
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-user-agent\0" + userAgent + "\0" + WebView2ProfileKey)
+        : WebView2ProfileKey;
+
+    private string WebView2ProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0
         ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-overlay-scrollbars\0" + AutofillProfileKey)
         : AutofillProfileKey;
 

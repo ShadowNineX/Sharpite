@@ -48,6 +48,20 @@ pub(super) unsafe fn install(
     let web = c
         .CoreWebView2()
         .map_err(|_| "WebView2 initialization failed")?;
+    if !w.user_agent.is_empty() {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings2>())
+            .map_err(|_| "WebView2 user agent controls are unavailable")?;
+        settings
+            .SetUserAgent(&w.user_agent)
+            .map_err(|_| "WebView2 could not set the user agent")?;
+        let value = string(|value| settings.UserAgent(value))
+            .map_err(|_| "WebView2 could not verify the user agent")?;
+        if w.user_agent != value.as_str() {
+            return Err("WebView2 did not retain the requested user agent");
+        }
+    }
     if w.disable_javascript {
         let settings = web
             .Settings()

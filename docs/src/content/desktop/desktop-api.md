@@ -94,6 +94,16 @@ builder.Window("reference", w => w.Navigate("/reference.html").DisablePageJavaSc
 
 Sharpite omits its JavaScript bridge in that window. Generated bindings, browser-side application logic, interactive Razor and JavaScript frame controls are unavailable there. Host-directed navigation and window operations remain available. Other windows keep their own script settings. Use a matching native adapter or Chromium helper when enabling the option. [Tauri webview configuration](https://v2.tauri.app/reference/config/#javascriptdisabled).
 
+## Set a system webview user agent
+
+Set the user agent before opening a window. Pass `null` to restore the engine default in the window configuration.
+
+```csharp
+builder.MainWindow(w => w.UseWebViewUserAgent("ExampleApp/1.0 (desktop)"));
+```
+
+WebView2, WebKitGTK and WKWebView apply the setting before navigation. The value must contain 1 to 1024 printable ASCII characters without outer spaces. WebView2 uses a separate profile key for the custom value so windows with different choices do not share worker identity. Windows with the same app, profile name and user agent can reuse that profile. The optional Chromium helper rejects this option. [WebView2 user agent](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings2) · [WKWebView user agent](https://developer.apple.com/documentation/webkit/wkwebview/customuseragent) · [Tauri webview configuration](https://v2.tauri.app/reference/config/#useragent).
+
 ## Native title bar colors
 
 Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.

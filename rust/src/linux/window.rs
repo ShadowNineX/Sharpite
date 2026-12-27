@@ -771,13 +771,45 @@ unsafe extern "C" fn zoom_changed(_: *mut GObject, _: *mut GParamSpec, data: gpo
     }
 }
 
+struct WebViewSettings {
+    javascript: bool,
+    user_agent: *const std::ffi::c_char,
+}
+
+fn valid_user_agent(value: &[u8]) -> bool {
+    (1..=1024).contains(&value.len())
+        && value.first() != Some(&b' ')
+        && value.last() != Some(&b' ')
+        && value.iter().all(|byte| matches!(byte, b' '..=b'~'))
+}
+
+#[cfg(test)]
+#[test]
+fn user_agent_rejects_non_ascii_controls_and_bad_lengths() {
+    assert!(valid_user_agent(b"Sharpite/1.0 (Sample)"));
+    assert!(valid_user_agent(&[b'x'; 1024]));
+    assert!(!valid_user_agent(&[b'x'; 1025]));
+    for rejected in [
+        b"".as_slice(),
+        b" leading",
+        b"trailing ",
+        b"a\r\nb",
+        b"a\x00b",
+        b"a\x1fb",
+        b"a\x7fb",
+        b"a\xffb",
+    ] {
+        assert!(!valid_user_agent(rejected));
+    }
+}
+
 unsafe fn create_webview(
     w: *mut SharpiteWindow,
     url: *const std::ffi::c_char,
     init_js: *const std::ffi::c_char,
     transparent: i32,
     profile: *const std::ffi::c_char,
-    javascript: bool,
+    options: WebViewSettings,
 ) -> *mut GtkWidget {
     (*w).privileged = local(url) as gboolean;
     if (*w).privileged != 0 || g_str_has_prefix(url, b"http://127.0.0.1:\0".as_ptr().cast()) != 0 {
@@ -791,7 +823,7 @@ unsafe fn create_webview(
         (*w).privileged = 1;
     }
     let manager = webkit_user_content_manager_new();
-    if javascript && (*w).privileged != 0 {
+    if options.javascript && (*w).privileged != 0 {
         webkit_user_content_manager_register_script_message_handler(
             manager,
             b"sharpite\0".as_ptr().cast(),
@@ -804,7 +836,7 @@ unsafe fn create_webview(
             0
         );
     }
-    if javascript && (*w).privileged != 0 && !init_js.is_null() {
+    if options.javascript && (*w).privileged != 0 && !init_js.is_null() {
         let script = webkit_user_script_new(
             init_js,
             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
@@ -883,16 +915,22 @@ unsafe fn create_webview(
     )
     .cast();
     g_object_unref(manager.cast());
-    if !javascript {
-        let settings = webkit_web_view_get_settings((*w).view);
+    let settings = webkit_web_view_get_settings((*w).view);
+    if !options.javascript {
         webkit_settings_set_enable_javascript(settings, 0);
-        if webkit_settings_get_enable_javascript(settings) != 0 {
-            // The unparented widget still holds its floating reference.
-            g_object_ref_sink((*w).view.cast());
-            g_object_unref((*w).view.cast());
-            (*w).view = null_mut();
-            return null_mut();
-        }
+    }
+    if !options.user_agent.is_null() {
+        webkit_settings_set_user_agent(settings, options.user_agent);
+    }
+    if (!options.javascript && webkit_settings_get_enable_javascript(settings) != 0)
+        || (!options.user_agent.is_null()
+            && g_strcmp0(webkit_settings_get_user_agent(settings), options.user_agent) != 0)
+    {
+        // The unparented widget still holds its floating reference.
+        g_object_ref_sink((*w).view.cast());
+        g_object_unref((*w).view.cast());
+        (*w).view = null_mut();
+        return null_mut();
     }
     if transparent != 0 {
         let clear = GdkRGBA {
@@ -1105,7 +1143,10 @@ pub unsafe extern "C" fn sp_create_window(
         borderless,
         profile,
         title_bar_theme,
-        true,
+        WebViewSettings {
+            javascript: true,
+            user_agent: null(),
+        },
     )
 }
 
@@ -1136,7 +1177,50 @@ pub unsafe extern "C" fn sp_create_window_without_javascript(
         borderless,
         profile,
         title_bar_theme,
-        false,
+        WebViewSettings {
+            javascript: false,
+            user_agent: null(),
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_create_window_with_user_agent(
+    id: i32,
+    title: *const std::ffi::c_char,
+    width: i32,
+    height: i32,
+    url: *const std::ffi::c_char,
+    init_js: *const std::ffi::c_char,
+    transparent: i32,
+    borderless: i32,
+    profile: *const std::ffi::c_char,
+    title_bar_theme: i32,
+    user_agent: *const std::ffi::c_char,
+    disable_javascript: i32,
+) -> i32 {
+    if CHROMIUM != 0 || !matches!(disable_javascript, 0 | 1) || user_agent.is_null() {
+        return 0;
+    }
+    let len = libc::strnlen(user_agent, 1025);
+    if !valid_user_agent(std::slice::from_raw_parts(user_agent.cast(), len)) {
+        return 0;
+    }
+    create_window(
+        id,
+        title,
+        width,
+        height,
+        url,
+        init_js,
+        transparent,
+        borderless,
+        profile,
+        title_bar_theme,
+        WebViewSettings {
+            javascript: disable_javascript == 0,
+            user_agent,
+        },
     )
 }
 
@@ -1151,7 +1235,7 @@ unsafe fn create_window(
     borderless: i32,
     profile: *const std::ffi::c_char,
     title_bar_theme: i32,
-    javascript: bool,
+    options: WebViewSettings,
 ) -> i32 {
     if WINDOWS.is_null() || id <= 0 || !lookup(id).is_null() || url.is_null() {
         return 0;
@@ -1214,7 +1298,7 @@ unsafe fn create_window(
         }
         connect!((*w).surface, b"size-allocate\0", surface_resized, w, 0);
     } else {
-        (*w).surface = create_webview(w, url, init_js, transparent, profile, javascript);
+        (*w).surface = create_webview(w, url, init_js, transparent, profile, options);
         if (*w).surface.is_null() {
             gtk_widget_destroy((*w).window);
             g_free((*w).origin.cast());

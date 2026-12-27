@@ -41,6 +41,7 @@ struct Window {
     hwnd: HWND,
     url: HSTRING,
     script: HSTRING,
+    user_agent: HSTRING,
     transparent: bool,
     borderless: bool,
     disable_general_autofill: bool,
@@ -322,6 +323,7 @@ pub unsafe extern "C" fn sp_webview_attach(
         height,
         PCWSTR::null(),
         0,
+        HSTRING::new(),
     )
 }
 #[no_mangle]
@@ -352,6 +354,7 @@ pub unsafe extern "C" fn sp_webview_attach_with_runtime(
         height,
         runtime,
         0,
+        HSTRING::new(),
     )
 }
 #[no_mangle]
@@ -379,6 +382,7 @@ pub unsafe extern "C" fn sp_webview_attach_with_sso(
         height,
         runtime,
         ATTACH_SSO,
+        HSTRING::new(),
     )
 }
 
@@ -413,6 +417,7 @@ pub unsafe extern "C" fn sp_webview_attach_without_autofill(
         height,
         runtime,
         sso | ATTACH_DISABLE_GENERAL_AUTOFILL,
+        HSTRING::new(),
     )
 }
 
@@ -442,6 +447,49 @@ pub unsafe extern "C" fn sp_webview_attach_with_options(
         height,
         runtime,
         flags,
+        HSTRING::new(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach_with_user_agent(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+    flags: i32,
+    user_agent: PCWSTR,
+) -> i32 {
+    if user_agent.is_null() {
+        return 0;
+    }
+    let user_agent = user_agent.as_wide();
+    if !(1..=1024).contains(&user_agent.len())
+        || user_agent.first() == Some(&0x20)
+        || user_agent.last() == Some(&0x20)
+        || !user_agent.iter().all(|unit| (0x20..=0x7e).contains(unit))
+    {
+        return 0;
+    }
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        runtime,
+        flags,
+        HSTRING::from_wide(user_agent),
     )
 }
 
@@ -458,6 +506,7 @@ unsafe fn attach(
     height: i32,
     runtime: PCWSTR,
     flags: i32,
+    user_agent: HSTRING,
 ) -> i32 {
     let fixed = !runtime.is_null();
     if flags & !ATTACH_KNOWN_FLAGS != 0
@@ -490,6 +539,7 @@ unsafe fn attach(
         hwnd: HWND(parent as _),
         url: HSTRING::from_wide(url.as_wide()),
         script: HSTRING::from_wide(script.as_wide()),
+        user_agent,
         transparent: transparent != 0,
         borderless: borderless != 0,
         disable_general_autofill: flags & ATTACH_DISABLE_GENERAL_AUTOFILL != 0,

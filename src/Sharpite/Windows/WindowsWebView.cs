@@ -44,14 +44,18 @@ internal static class WindowsWebView
     }
 
     internal static int Attach(int id, nint parent, string url, string initJs, int transparent, int borderless,
-        string profile, int width, int height, string? runtime, bool singleSignOn, WebView2StartOptions options)
+        string profile, int width, int height, string? runtime, bool singleSignOn, WebView2StartOptions options, string? userAgent)
     {
         var folder = ProfileDirectory(profile, singleSignOn);
         try
         {
+            var environmentOptions = options | (singleSignOn ? WebView2StartOptions.SingleSignOn : 0);
+            if (userAgent is not null)
+                return Native.sp_webview_attach_with_user_agent(id, parent, url, initJs, transparent, borderless,
+                    folder, width, height, runtime, environmentOptions, userAgent);
             if ((options & (WebView2StartOptions.FluentOverlayScrollbars | WebView2StartOptions.DisableJavaScript)) != 0)
                 return Native.sp_webview_attach_with_options(id, parent, url, initJs, transparent, borderless,
-                    folder, width, height, runtime, options | (singleSignOn ? WebView2StartOptions.SingleSignOn : 0));
+                    folder, width, height, runtime, environmentOptions);
             if ((options & WebView2StartOptions.DisableGeneralAutofill) != 0)
                 return Native.sp_webview_attach_without_autofill(id, parent, url, initJs, transparent, borderless,
                     folder, width, height, runtime, singleSignOn ? 1 : 0);

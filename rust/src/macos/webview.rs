@@ -63,6 +63,7 @@ pub unsafe extern "C" fn sp_create_window(
         profile,
         theme,
         false,
+        None,
     )
 }
 
@@ -91,6 +92,51 @@ pub unsafe extern "C" fn sp_create_window_without_javascript(
         profile,
         theme,
         true,
+        None,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_create_window_with_user_agent(
+    id: i32,
+    title: *const c_char,
+    width: i32,
+    height: i32,
+    url: *const c_char,
+    init_js: *const c_char,
+    transparent: i32,
+    borderless: i32,
+    profile: *const c_char,
+    theme: i32,
+    user_agent: *const c_char,
+    disable_javascript: i32,
+) -> i32 {
+    if user_agent.is_null() || !(0..=1).contains(&disable_javascript) {
+        return 0;
+    }
+    let Ok(user_agent) = CStr::from_ptr(user_agent).to_str() else {
+        return 0;
+    };
+    if !(1..=1024).contains(&user_agent.len())
+        || user_agent.starts_with(' ')
+        || user_agent.ends_with(' ')
+        || !user_agent.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+    {
+        return 0;
+    }
+    create_window(
+        id,
+        title,
+        width,
+        height,
+        url,
+        init_js,
+        transparent,
+        borderless,
+        profile,
+        theme,
+        disable_javascript == 1,
+        Some(user_agent),
     )
 }
 
@@ -107,6 +153,7 @@ unsafe fn create_window(
     profile: *const c_char,
     theme: i32,
     disable_javascript: bool,
+    user_agent: Option<&str>,
 ) -> i32 {
     if !is_initialized()
         || is_quitting()
@@ -175,11 +222,14 @@ unsafe fn create_window(
     let view: Obj = msg_send![delegate::view_class(), alloc];
     let view: Obj = msg_send![view,initWithFrame:rect,configuration:config];
     let _: () = msg_send![config, release];
-    if view.is_null() {
+    if view.is_null() || user_agent.is_some_and(|agent| !set_user_agent(view, agent)) {
         if panel {
             notch::closed(id);
         }
         assets::close_window(id);
+        if !view.is_null() {
+            let _: () = msg_send![view, release];
+        }
         let _: () = msg_send![handler, release];
         let _: () = msg_send![win, release];
         return 0;
@@ -243,6 +293,22 @@ unsafe fn create_window(
     let request: Obj = msg_send![class!(NSURLRequest),requestWithURL:target];
     let _: Obj = msg_send![view,loadRequest:request];
     1
+}
+
+unsafe fn set_user_agent(view: Obj, user_agent: &str) -> bool {
+    let can_set: Bool = msg_send![view, respondsToSelector: sel!(setCustomUserAgent:)];
+    let can_get: Bool = msg_send![view, respondsToSelector: sel!(customUserAgent)];
+    if !can_set.as_bool() || !can_get.as_bool() {
+        return false;
+    }
+    let value = NSString::from_str(user_agent);
+    let _: () = msg_send![view, setCustomUserAgent: &*value];
+    let actual: Obj = msg_send![view, customUserAgent];
+    if actual.is_null() {
+        return false;
+    }
+    let same: Bool = msg_send![actual, isEqualToString: &*value];
+    same.as_bool()
 }
 
 unsafe fn disable_page_scripts(config: Obj) -> bool {

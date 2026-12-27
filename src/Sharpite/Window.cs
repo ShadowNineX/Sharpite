@@ -46,6 +46,7 @@ public sealed partial class Window
     internal WindowOptions Options { get; }
     internal bool PageJavaScriptDisabled { get; }
     private readonly WebView2StartOptions webView2Options;
+    private readonly string? webViewUserAgent;
     internal string BindingOrigin => location is null ? "" : WebOrigin.Key(location);
     /// <summary>Gets the configured window name.</summary>
     public string Name => Options.Name;
@@ -74,6 +75,7 @@ public sealed partial class Window
                 ? "https://sharpite.localhost/" : "sharpite://localhost/");
         webPermissions = options.WebPermissions;
         webView2Options = options.WebView2Options;
+        webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
     }
 
@@ -94,6 +96,8 @@ public sealed partial class Window
         CheckWebViewPermissions();
         if (webView2Options != WebView2StartOptions.None && (!Native.Windows || app.Backend != WebViewBackend.System))
             throw new PlatformNotSupportedException("WebView2 window options require the Windows system webview.");
+        if (webViewUserAgent is not null && app.Backend != WebViewBackend.System)
+            throw new PlatformNotSupportedException("A per-window user agent requires a system webview.");
         if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
@@ -103,7 +107,7 @@ public sealed partial class Window
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
-                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System) == 0)
+                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;

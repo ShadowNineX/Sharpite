@@ -42,6 +42,10 @@ internal static partial class Native
     internal static partial int sp_webview_attach_with_options(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string? runtime, WebView2StartOptions options);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int sp_webview_attach_with_user_agent(int id, nint parent, string url, string initJs,
+        int transparent, int borderless, string folder, int width, int height, string? runtime, WebView2StartOptions options, string userAgent);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
@@ -51,12 +55,24 @@ internal static partial class Native
 
     internal static int sp_create_window(int id, string title, int width, int height, string url,
         string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0,
-        WebView2StartOptions webView2Options = WebView2StartOptions.None, bool disablePageJavaScript = false)
+        WebView2StartOptions webView2Options = WebView2StartOptions.None, bool disablePageJavaScript = false, string? userAgent = null)
     {
         if (Windows)
         {
             if (disablePageJavaScript) webView2Options |= WebView2StartOptions.DisableJavaScript;
-            return WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, webView2Options);
+            return WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, webView2Options, userAgent);
+        }
+        if (userAgent is not null)
+        {
+            try
+            {
+                return sp_create_window_with_user_agent(id, title, width, height, url, initJs, transparent, borderless, profile,
+                    theme, userAgent, disablePageJavaScript ? 1 : 0);
+            }
+            catch (EntryPointNotFoundException ex)
+            {
+                throw new InvalidOperationException("The loaded Sharpite native adapter does not support a custom user agent.", ex);
+            }
         }
         if (!disablePageJavaScript)
             return sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
