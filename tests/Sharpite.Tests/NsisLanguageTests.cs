@@ -106,6 +106,9 @@ public sealed class NsisLanguageTests : IDisposable
                     DeleteRegValue ${ROOT} "${OWNER}" "Build"
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
                     DeleteRegValue ${ROOT} "${OWNER}" "StartMenuFolder"
+                    DeleteRegValue ${ROOT} "${OWNER}" "InstallLocation"
+                    DeleteRegValue ${ROOT} "${OWNER}" "InstallMode"
+                    DeleteRegValue ${ROOT} "${OWNER}" "LastSetupReceipt"
                     DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
             """.ReplaceLineEndings("\n"), script, StringComparison.Ordinal);
     }
@@ -178,6 +181,54 @@ public sealed class NsisLanguageTests : IDisposable
 
         Assert.DoesNotContain("installer-hooks.nsh", script, StringComparison.Ordinal);
         Assert.DoesNotContain("NSIS_HOOK_", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>Uses the checked custom scope page and SHCTX for the NSIS mixed install mode.</summary>
+    [Fact]
+    public void ConfiguresMixedInstallModeWithoutChangingFixedDefaults()
+    {
+        string script = Generate("{\"installMode\":\"both\"}");
+
+        Assert.Contains("Var InstallMode", script, StringComparison.Ordinal);
+        Assert.Contains("Page custom SharpiteInstallModePage SharpiteInstallModeLeave", script, StringComparison.Ordinal);
+        Assert.Contains("Function SharpiteInitializeInstallMode", script, StringComparison.Ordinal);
+        Assert.Contains("${GetOptions} $1 \"/CurrentUser\"", script, StringComparison.Ordinal);
+        Assert.Contains("${GetOptions} $1 \"/AllUsers\"", script, StringComparison.Ordinal);
+        Assert.Contains("Function SharpiteElevateAndWait", script, StringComparison.Ordinal);
+        Assert.Contains("RequestExecutionLevel user", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("MULTIUSER_", script, StringComparison.Ordinal);
+        Assert.Contains("!define ROOT SHCTX", script, StringComparison.Ordinal);
+        Assert.Contains("WriteRegStr ${ROOT}", script, StringComparison.Ordinal);
+        Assert.Contains("\"InstallMode\"", script, StringComparison.Ordinal);
+        Assert.Contains("$InstallMode", script, StringComparison.Ordinal);
+        Assert.Contains("\"InstallLocation\"", script, StringComparison.Ordinal);
+        Assert.Contains("Multiple Sharpite installations use both Windows scopes", script, StringComparison.Ordinal);
+        Assert.Contains("StrCpy $INSTDIR \"$InstallParent\\fixture\"", script, StringComparison.Ordinal);
+        Assert.Contains("StrCpy $0 \"$INSTDIR\"", script, StringComparison.Ordinal);
+        Assert.Contains("ExecShellWait \"runas\" \"$INSTDIR\\uninstall.exe\"", script, StringComparison.Ordinal);
+        Assert.Contains("StrCmp $2 $7 0 sharpite_elevated_failed", script, StringComparison.Ordinal);
+        Assert.Contains("WriteRegStr ${ROOT} \"${OWNER}\" \"LastSetupReceipt\" $SetupReceipt", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>Keeps the language choice out of registry writes until the mixed scope has passed preflight.</summary>
+    [Fact]
+    public void MixedSetupSavesLanguageAfterScopeAndTokenChecks()
+    {
+        string script = Generate("""{"installMode":"both","languages":["English","French"],"displayLanguageSelector":true}""");
+
+        Assert.DoesNotContain("!define MUI_LANGDLL_REGISTRY_ROOT", script, StringComparison.Ordinal);
+        int tokenCheck = script.IndexOf("Call SharpiteIsElevated", StringComparison.Ordinal);
+        int writeLanguage = script.IndexOf("WriteRegStr ${ROOT} \"${OWNER}\" \"Installer Language\" $LANGUAGE", StringComparison.Ordinal);
+        Assert.True(tokenCheck >= 0 && tokenCheck < writeLanguage);
+    }
+
+    /// <summary>Rejects unsupported NSIS install modes.</summary>
+    [Fact]
+    public void RejectsUnknownInstallMode()
+    {
+        var error = Assert.Throws<ArgumentException>(() => Generate("{\"installMode\":\"portable\"}"));
+
+        Assert.Contains("nsis.installMode", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Start menu folders cannot escape the Programs directory or use device names.</summary>

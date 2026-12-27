@@ -128,8 +128,14 @@ $manifest = @{
         installerHooks = Join-Path $artworkFolder 'installer hooks.nsh'
     }
 }
-foreach ($scope in 'currentUser', 'perMachine') {
-    $manifest.scope = $scope
+foreach ($scope in 'currentUser', 'perMachine', 'both') {
+    if ($scope -eq 'both') {
+        $manifest.Remove('scope')
+        $manifest.nsis.installMode = 'both'
+    }
+    else {
+        $manifest.scope = $scope
+    }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
     $package = Join-Path $probe "$scope.exe"
     dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
@@ -142,6 +148,7 @@ foreach ($scope in 'currentUser', 'perMachine') {
     }
 }
 
+$manifest.nsis.Remove('installMode')
 $manifest.scope = 'currentUser'
 foreach ($compression in 'none', 'zlib', 'bzip2', 'lzma') {
     $manifest.nsis.compression = $compression
@@ -192,7 +199,7 @@ try {
 Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
 if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
-Write-Output 'PASS: both NSIS scopes compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
+Write-Output 'PASS: fixed-scope and mixed-scope NSIS setups compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
 Write-Output 'PASS: NSIS compiled all four payload compression settings.'
 # GitHub Actions uses the last native exit code as the PowerShell step result.
 # The final compiler rejection above is expected and has already been checked.

@@ -13,7 +13,7 @@ internal sealed record WindowsInstallManifest(string Id, string Name, string Pub
 internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null,
     string[]? Languages = null, bool DisplayLanguageSelector = false, string? StartMenuFolder = null,
     string? InstallerIcon = null, string? UninstallerIcon = null, string? Compression = null,
-    string? InstallerHooks = null);
+    string? InstallerHooks = null, string? InstallMode = null);
 
 internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
     string? MinimumVersion = null);
@@ -247,6 +247,8 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         if (application.Scope is not ("currentUser" or "perMachine"))
             throw new ArgumentException("Choose currentUser or perMachine for the installer scope.");
         ValidateStartMenuFolder(application.Nsis?.StartMenuFolder);
+        if (application.Nsis?.InstallMode is { } installMode && installMode is not ("currentUser" or "perMachine" or "both"))
+            throw new ArgumentException("Choose nsis.installMode currentUser, perMachine or both.");
         var schemes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var scheme in application.Schemes ?? [])
             if (scheme is null || !Uri.CheckSchemeName(scheme) || !schemes.Add(scheme))

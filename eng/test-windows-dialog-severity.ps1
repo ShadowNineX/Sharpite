@@ -114,15 +114,23 @@ internal static partial class Probe
     private static void CheckAndDismiss(nint dialog, string title, bool confirm, bool icon, int button)
     {
         nint ok = GetDlgItem(dialog, Ok), cancel = GetDlgItem(dialog, Cancel);
+        bool okVisible = ok != 0 && IsWindowVisible(ok) != 0;
+        bool cancelVisible = cancel != 0 && IsWindowVisible(cancel) != 0;
         try
         {
-            if (ok == 0 || (cancel != 0) != confirm) throw new InvalidOperationException($"Unexpected buttons for {title}.");
+            // Some system dialog templates include hidden controls. Assert the buttons
+            // presented to the user, including their enabled state, rather than HWND existence.
+            if (!okVisible || IsWindowEnabled(ok) == 0 || cancelVisible != confirm ||
+                (cancelVisible && IsWindowEnabled(cancel) == 0))
+                throw new InvalidOperationException($"Unexpected buttons for {title}: " +
+                    $"OK present={ok != 0}, visible={okVisible}, enabled={okVisible && IsWindowEnabled(ok) != 0}, style=0x{(ok != 0 ? GetWindowLongW(ok, WindowStyle) : 0):X8}; " +
+                    $"Cancel present={cancel != 0}, visible={cancelVisible}, enabled={cancelVisible && IsWindowEnabled(cancel) != 0}, style=0x{(cancel != 0 ? GetWindowLongW(cancel, WindowStyle) : 0):X8}.");
             if (HasIcon(dialog) != icon) throw new InvalidOperationException($"Unexpected severity icon presence for {title}.");
         }
         finally
         {
             // BN_CLICKED is zero. Notify only the fixture dialog and leave foreground input alone.
-            bool chooseCancel = button == Cancel && cancel != 0;
+            bool chooseCancel = button == Cancel && cancelVisible && IsWindowEnabled(cancel) != 0;
             if (PostMessageW(dialog, Command, (nuint)(chooseCancel ? Cancel : Ok), chooseCancel ? cancel : ok) == 0)
                 throw new InvalidOperationException($"Could not dismiss {title}.");
         }
@@ -153,6 +161,8 @@ internal static partial class Probe
     private static partial nint GetWindow(nint window, uint command);
     [LibraryImport("user32.dll")]
     private static partial int IsWindowVisible(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindowEnabled(nint window);
     [LibraryImport("user32.dll")]
     private static partial int IsWindow(nint window);
     [LibraryImport("user32.dll")]

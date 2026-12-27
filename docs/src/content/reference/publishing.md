@@ -115,6 +115,12 @@ Use the published apphost filename for `executable`. The bundler reads the archi
 
 In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
 
+### Let users select the NSIS installation scope
+
+Set `nsis.installMode` to `both` to offer a scope choice in interactive setup. The current-user path needs a non-elevated process. The all-users path requests administrator approval if needed. An already-elevated process refuses current-user setup. The NSIS-only values `currentUser` and `perMachine` select a fixed scope directly, and omitting `installMode` uses the manifest's `scope`.
+
+For silent setup with `both`, use `/S /CurrentUser` or `/S /AllUsers` to select the scope explicitly. Without an explicit switch, silent setup uses the recorded scope of an existing mixed-mode installation, or the current-user scope for a fresh installation. When migrating a fixed-scope package, use the matching switch on the first upgrade. An upgrade in the opposite scope refuses to move the existing installation. [Tauri NSIS install modes](https://v2.tauri.app/reference/config/#nsisconfig) · [NSIS silent setup](https://nsis.sourceforge.io/Docs/Chapter3.html#3.2).
+
 To customize the NSIS setup pages, add an `nsis` object to the installer manifest. Each field is optional. Relative paths resolve from the manifest directory.
 
 ```json
@@ -133,7 +139,7 @@ For the standard Modern UI layout, use a 150 × 57 pixel header and a 164 × 314
 
 Use an optional UTF-8 `licenseFile` to show a license page after the welcome page in interactive NSIS setup. Supply a nonempty plain-text `.txt` file. Both the source and the staged Windows text are limited to 1 MiB. [NSIS license data documentation](https://nsis.sourceforge.io/Reference/LicenseData).
 
-Use `languages` to choose built-in NSIS language identifiers in fallback order. The default is English. NSIS picks the closest supported system language and uses the first language when it has no match. Set `displayLanguageSelector` with at least two languages to show a choice on each interactive setup run. Setup preselects the installed language when it is still supported. [NSIS language selection](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html#language-selection-dialog).
+Use `languages` to choose built-in NSIS language identifiers in fallback order. The default is English. NSIS picks the closest supported system language and uses the first language when it has no match. Set `displayLanguageSelector` with at least two languages to show a choice on each interactive setup run. Fixed-scope setup preselects the installed language when it is still supported. Mixed-scope setup records the language once it has verified the selected scope and process elevation. [NSIS language selection](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html#language-selection-dialog).
 
 Set `nsis.startMenuFolder` to group the app shortcut under a folder in the selected scope’s Start menu Programs directory. The default folder is the app’s `id`. Supply one Windows folder name. Uninstall removes the shortcut and removes the folder if it is empty. Keep the same folder for upgrades and retries. To move the shortcut to a different folder, uninstall the existing version before installing with the new setting. [Tauri NSIS configuration](https://v2.tauri.app/reference/config/#nsisconfig).
 

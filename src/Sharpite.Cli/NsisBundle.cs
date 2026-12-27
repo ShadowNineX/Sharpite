@@ -273,9 +273,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
         var languages = GetLanguages(app.Nsis);
         string compression = GetCompression(app.Nsis);
         bool languageSelector = app.Nsis?.DisplayLanguageSelector == true;
-        bool machine = app.Scope == "perMachine";
+        string installMode = app.Nsis?.InstallMode ?? app.Scope;
+        if (installMode is not ("currentUser" or "perMachine" or "both"))
+            throw new ArgumentException("Choose nsis.installMode currentUser, perMachine or both.");
+        bool mixed = installMode == "both";
+        bool machine = installMode == "perMachine";
         bool x86 = files.Target == "x86";
-        string install = Destination(machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs", app.Id);
+        string install = mixed ? Quote($"placeholder\\{RuntimeText(app.Id)}") :
+            Destination(machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs", app.Id);
         string startMenuFolder = RuntimeText(WindowsInstallerFiles.ValidateStartMenuFolder(app.Nsis?.StartMenuFolder) ?? app.Id);
         string startMenu = "$SMPROGRAMS\\" + startMenuFolder;
         string shortcut = Destination(startMenu, files.ShortcutName + ".lnk");
@@ -302,7 +307,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             !include "WinVer.nsh"
             !include "FileFunc.nsh"
             {{(app.Nsis?.InstallerHooks is not null ? $"!include \"{InstallerHooks}\"" : "")}}
-            !define ROOT {{(machine ? "HKLM" : "HKCU")}}
+            !define ROOT {{(mixed ? "SHCTX" : machine ? "HKLM" : "HKCU")}}
             !define OWNER "Software\Sharpite\NSIS\{{app.Id}}"
             !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\Sharpite.NSIS.{{app.Id}}"
             !define BUILD "{{Guid.NewGuid():N}}"
@@ -317,6 +322,18 @@ internal sealed class NsisBundle(ProcessRunner processes)
             VIAddVersionKey /LANG=1033 "ProductVersion" "{{app.Version}}"
             VIAddVersionKey /LANG=1033 "LegalCopyright" ""
             """);
+        if (mixed)
+            nsi.AppendLine($$"""
+                Var InstallParent
+                Var InstallMode
+                Var InstallModeExplicit
+                Var ElevationHandoff
+                Var SetupReceipt
+                Var InstallModePage
+                Var InstallModePageAllUsers
+                Var InstallModePageCurrentUser
+                !include "nsDialogs.nsh"
+                """);
         string? installerIcon = app.Nsis?.InstallerIcon is not null ? InstallerIcon : files.IconPath is not null ? "product.ico" : null;
         string? uninstallerIcon = app.Nsis?.UninstallerIcon is not null ? UninstallerIcon : files.IconPath is not null ? "product.ico" : null;
         if (installerIcon is not null) nsi.AppendLine($"Icon \"{installerIcon}\"");
@@ -325,7 +342,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
         if (app.Nsis?.SidebarImage is not null)
             nsi.AppendLine($"!define MUI_WELCOMEFINISHPAGE_BITMAP \"{SidebarImage}\"");
-        if (languageSelector)
+        if (languageSelector && !mixed)
             nsi.AppendLine("""
                 !define MUI_LANGDLL_REGISTRY_ROOT ${ROOT}
                 !define MUI_LANGDLL_REGISTRY_KEY "${OWNER}"
@@ -334,6 +351,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
         nsi.AppendLine("!insertmacro MUI_PAGE_WELCOME");
         if (app.Nsis?.LicenseFile is not null)
             nsi.AppendLine($"!insertmacro MUI_PAGE_LICENSE \"{LicenseFile}\"");
+        if (mixed)
+        {
+            nsi.AppendLine("Page custom SharpiteInstallModePage SharpiteInstallModeLeave");
+        }
         nsi.AppendLine("!insertmacro MUI_PAGE_INSTFILES");
         if (app.Nsis?.InstallerHooks is not null)
         {
@@ -346,6 +367,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
         nsi.AppendLine("!insertmacro MUI_UNPAGE_INSTFILES");
         foreach (string language in languages) nsi.AppendLine($"!insertmacro MUI_LANGUAGE \"{language}\"");
         if (languageSelector) nsi.AppendLine("!insertmacro MUI_RESERVEFILE_LANGDLL");
+        if (mixed)
+            AppendMixedModeSupport(nsi, identity);
         nsi.AppendLine();
         nsi.AppendLine($$"""
             Function .onInit
@@ -355,9 +378,17 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
-                SetShellVarContext {{(machine ? "all" : "current")}}
+            """);
+        if (mixed)
+            nsi.AppendLine($$"""
                 SetRegView {{registryView}}
-                StrCpy $INSTDIR {{install}}
+                StrCpy $INSTDIR "placeholder\{{RuntimeText(app.Id)}}"
+                Call SharpiteInitializeInstallMode
+            """);
+        else
+            nsi.AppendLine($"                SetShellVarContext {(machine ? "all" : "current")}\n                SetRegView {registryView}\n                StrCpy $INSTDIR {install}");
+        if (!mixed)
+            nsi.AppendLine($$"""
                 ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
                 ${If} $0 != ""
                 ${AndIf} $0 != "{{identity}}"
@@ -390,9 +421,99 @@ internal sealed class NsisBundle(ProcessRunner processes)
             FunctionEnd
 
             Function un.onInit
-                SetShellVarContext {{(machine ? "all" : "current")}}
                 SetRegView {{registryView}}
-                StrCpy $INSTDIR {{install}}
+            """);
+        if (mixed)
+            nsi.AppendLine($$"""
+                StrCpy $0 "$INSTDIR"
+                ${un.GetParameters} $3
+                StrCpy $ElevationHandoff 0
+                ClearErrors
+                ${un.GetOptions} $3 "/SHARPITE_ELEVATED" $8
+                ${IfNot} ${Errors}
+                    ${If} $8 != ""
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $ElevationHandoff 1
+                ${EndIf}
+                ClearErrors
+                ${un.GetOptions} $3 "/SHARPITE_ID=" $8
+                ${IfNot} ${Errors}
+                    ${If} $8 != "{{identity}}"
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                ${EndIf}
+                ReadRegStr $1 HKCU "${OWNER}" "InstallLocation"
+                ReadRegStr $2 HKCU "${OWNER}" "Identity"
+                ReadRegStr $4 HKCU "${OWNER}" "Build"
+                ReadRegStr $5 HKLM "${OWNER}" "InstallLocation"
+                ReadRegStr $6 HKLM "${OWNER}" "Identity"
+                ReadRegStr $7 HKLM "${OWNER}" "Build"
+                StrCpy $8 "$LOCALAPPDATA\Programs\{{RuntimeText(app.Id)}}"
+                StrCpy $9 "{{(x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64")}}\{{RuntimeText(app.Id)}}"
+                ${If} $0 == $8
+                ${AndIf} $1 == $8
+                ${AndIf} $2 == "{{identity}}"
+                ${AndIf} $4 != ""
+                    StrCpy $InstallMode "CurrentUser"
+                    SetShellVarContext current
+                ${ElseIf} $0 == $9
+                ${AndIf} $5 == $9
+                ${AndIf} $6 == "{{identity}}"
+                ${AndIf} $7 != ""
+                    StrCpy $InstallMode "AllUsers"
+                    SetShellVarContext all
+                ${Else}
+                    SetErrorLevel 31
+                    Abort
+                ${EndIf}
+                StrCpy $INSTDIR $0
+                ${If} $InstallMode == "AllUsers"
+                    StrCpy $InstallParent "{{(x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64")}}"
+                ${Else}
+                    StrCpy $InstallParent "$LOCALAPPDATA\Programs"
+                ${EndIf}
+            """);
+        if (mixed)
+            nsi.AppendLine($$"""
+                Call un.SharpiteIsElevated
+                ${If} $InstallMode == "CurrentUser"
+                ${AndIf} $0 == -1
+                    MessageBox MB_OK|MB_ICONSTOP "Uninstall could not verify the process token." /SD IDOK
+                    SetErrorLevel 16
+                    Abort
+                ${ElseIf} $InstallMode == "CurrentUser"
+                ${AndIf} $0 == 1
+                    MessageBox MB_OK|MB_ICONSTOP "Current-user uninstall cannot continue from an elevated process." /SD IDOK
+                    SetErrorLevel 15
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == -1
+                    MessageBox MB_OK|MB_ICONSTOP "Uninstall could not verify the process token." /SD IDOK
+                    SetErrorLevel 16
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == 0
+                ${AndIf} $ElevationHandoff == 1
+                    MessageBox MB_OK|MB_ICONSTOP "The elevated uninstall handoff did not produce an elevated process." /SD IDOK
+                    SetErrorLevel 17
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == 0
+                    StrCpy $R0 $InstallParent
+                    Call un.CheckPath
+                    StrCpy $R0 $INSTDIR
+                    Call un.CheckPath
+                    StrCpy $R0 "$INSTDIR\{{Uninstaller}}"
+                    Call un.CheckPath
+                    Call un.SharpiteElevateAndWait
+                ${EndIf}
+            """);
+        else
+            nsi.AppendLine($"                SetShellVarContext {(machine ? "all" : "current")}\n                StrCpy $INSTDIR {install}");
+        nsi.AppendLine($$"""
                 ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
                 ReadRegStr $1 ${ROOT} "${OWNER}" "Build"
                 ${If} $0 != "{{identity}}"
@@ -414,7 +535,16 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     StrCpy $Pruning 1
                 ${EndIf}
             """);
-        if (languageSelector)
+        if (languageSelector && mixed)
+            nsi.AppendLine("""
+                    ${If} $Pruning == 0
+                        ReadRegStr $0 ${ROOT} "${OWNER}" "Installer Language"
+                        ${If} $0 != ""
+                            StrCpy $LANGUAGE $0
+                        ${EndIf}
+                    ${EndIf}
+                """);
+        else if (languageSelector)
             nsi.AppendLine("""
                     ${If} $Pruning == 0
                         !insertmacro MUI_UNGETLANGUAGE
@@ -424,9 +554,9 @@ internal sealed class NsisBundle(ProcessRunner processes)
         AppendPathCheck(nsi, "");
         AppendPathCheck(nsi, "un.");
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
-            AppendWebView2Prerequisite(nsi, machine, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
-        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, token);
-        AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
+            AppendWebView2Prerequisite(nsi, machine, mixed, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
+        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, mixed, machine, x86, token);
+        AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, mixed, machine, x86, token);
         return nsi.ToString();
     }
 
@@ -434,6 +564,184 @@ internal sealed class NsisBundle(ProcessRunner processes)
     {
         for (int separator = path.IndexOf('\\'); separator >= 0; separator = path.IndexOf('\\', separator + 1))
             yield return path[..separator];
+    }
+
+    private static void AppendMixedModeSupport(StringBuilder nsi, string identity)
+    {
+        nsi.AppendLine($$"""
+
+            Function SharpiteInitializeInstallMode
+                StrCpy $InstallMode "CurrentUser"
+                StrCpy $InstallModeExplicit 0
+                StrCpy $ElevationHandoff 0
+                StrCpy $SetupReceipt ""
+                ReadRegStr $0 HKLM "${OWNER}" "InstallMode"
+                ${If} $0 == "AllUsers"
+                    StrCpy $InstallMode "AllUsers"
+                ${EndIf}
+                ReadRegStr $0 HKCU "${OWNER}" "InstallMode"
+                ${If} $0 == "CurrentUser"
+                    StrCpy $InstallMode "CurrentUser"
+                ${ElseIf} $0 == "AllUsers"
+                    StrCpy $InstallMode "AllUsers"
+                ${EndIf}
+                ${GetParameters} $1
+                StrCpy $2 0
+                ClearErrors
+                ${GetOptions} $1 "/SHARPITE_ELEVATED" $3
+                ${IfNot} ${Errors}
+                    ${If} $3 != ""
+                        MessageBox MB_OK|MB_ICONSTOP "The elevation handoff marker cannot have a value." /SD IDOK
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $ElevationHandoff 1
+                ${EndIf}
+                ClearErrors
+                ${GetOptions} $1 "/SHARPITE_ID=" $3
+                ${IfNot} ${Errors}
+                    ${If} $3 != "{{RuntimeText(identity)}}"
+                        MessageBox MB_OK|MB_ICONSTOP "The elevation handoff identity is invalid." /SD IDOK
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                ${EndIf}
+                ClearErrors
+                ${GetOptions} $1 "/SHARPITE_RECEIPT=" $3
+                ${IfNot} ${Errors}
+                    StrLen $4 $3
+                    ${If} $ElevationHandoff != 1
+                    ${OrIf} $4 != 38
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $SetupReceipt $3
+                ${EndIf}
+                ClearErrors
+                ${GetOptions} $1 "/CurrentUser" $3
+                ${IfNot} ${Errors}
+                    ${If} $3 != ""
+                        MessageBox MB_OK|MB_ICONSTOP "The /CurrentUser option cannot have a value." /SD IDOK
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $2 1
+                    StrCpy $InstallModeExplicit 1
+                    StrCpy $InstallMode "CurrentUser"
+                ${EndIf}
+                ClearErrors
+                ${GetOptions} $1 "/AllUsers" $3
+                ${IfNot} ${Errors}
+                    ${If} $3 != ""
+                        MessageBox MB_OK|MB_ICONSTOP "The /AllUsers option cannot have a value." /SD IDOK
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    ${If} $2 == 1
+                        MessageBox MB_OK|MB_ICONSTOP "Choose only one install scope: /CurrentUser or /AllUsers." /SD IDOK
+                        SetErrorLevel 1
+                        Abort
+                    ${EndIf}
+                    StrCpy $InstallModeExplicit 1
+                    StrCpy $InstallMode "AllUsers"
+                ${EndIf}
+            FunctionEnd
+
+            Function SharpiteInstallModePage
+                ${If} $InstallModeExplicit == 1
+                    Abort
+                ${EndIf}
+                nsDialogs::Create 1018
+                Pop $InstallModePage
+                ${If} $InstallModePage == error
+                    Abort
+                ${EndIf}
+                ${NSD_CreateLabel} 0 2u 100% 30u "Choose whether to install this app for your account or for all users of this computer."
+                Pop $0
+                ${NSD_CreateRadioButton} 15u 42u -15u 10u "Install for all users (administrator required)"
+                Pop $InstallModePageAllUsers
+                ${NSD_CreateRadioButton} 15u 62u -15u 10u "Install for the current user"
+                Pop $InstallModePageCurrentUser
+                ${If} $InstallMode == "AllUsers"
+                    SendMessage $InstallModePageAllUsers ${BM_SETCHECK} ${BST_CHECKED} 0
+                ${Else}
+                    SendMessage $InstallModePageCurrentUser ${BM_SETCHECK} ${BST_CHECKED} 0
+                ${EndIf}
+                nsDialogs::Show
+            FunctionEnd
+
+            Function SharpiteInstallModeLeave
+                SendMessage $InstallModePageAllUsers ${BM_GETCHECK} 0 0 $0
+                ${If} $0 == ${BST_CHECKED}
+                    StrCpy $InstallMode "AllUsers"
+                ${Else}
+                    StrCpy $InstallMode "CurrentUser"
+                ${EndIf}
+            FunctionEnd
+            """);
+
+        foreach (string prefix in new[] { "", "un." })
+            nsi.AppendLine($$"""
+
+            Function {{prefix}}SharpiteIsElevated
+                StrCpy $0 -1
+                System::Call 'advapi32::OpenProcessToken(p -1, i 8, *p .r1) i.r2'
+                StrCmp $2 1 0 sharpite_elevation_done
+                System::Call 'advapi32::GetTokenInformation(p r1, i 20, *i .r3, i 4, *i .r4) i.r2'
+                System::Call 'kernel32::CloseHandle(p r1)'
+                StrCmp $2 1 0 sharpite_elevation_done
+                StrCpy $0 $3
+            sharpite_elevation_done:
+            FunctionEnd
+
+            Function {{prefix}}SharpiteElevateAndWait
+                ; Use the OS consent path with a fixed set of arguments.
+                StrCpy $8 "/AllUsers /SHARPITE_ELEVATED /SHARPITE_ID={{RuntimeText(identity)}}"
+                {{(prefix.Length == 0 ? """
+                ; ExecShellWait does not return the child's exit code. A new
+                ; receipt distinguishes a completed repair from an earlier run.
+                System::Call 'ole32::CoCreateGuid(g .r7) i.r6'
+                StrCmp $6 0 0 sharpite_elevated_failed
+                StrLen $6 $7
+                StrCmp $6 38 0 sharpite_elevated_failed
+                StrCpy $8 "$8 /SHARPITE_RECEIPT=$7"
+                """ : "")}}
+                ${If} ${Silent}
+                    StrCpy $8 "/S $8"
+                ${EndIf}
+                ClearErrors
+                ExecShellWait "runas" "{{(prefix.Length == 0 ? "$EXEPATH" : $"$INSTDIR\\{Uninstaller}")}}" "$8" SW_SHOWNORMAL
+                IfErrors sharpite_elevated_failed
+                {{(prefix.Length == 0 ? """
+                ReadRegStr $0 HKLM "${OWNER}" "Build"
+                ReadRegStr $1 HKLM "${OWNER}" "PendingBuild"
+                ReadRegStr $2 HKLM "${OWNER}" "LastSetupReceipt"
+                StrCmp $0 "${BUILD}" 0 sharpite_elevated_failed
+                StrCmp $2 $7 0 sharpite_elevated_failed
+                StrCmp $1 "" sharpite_elevated_done sharpite_elevated_failed
+                """ : $$"""
+                ; The NSIS uninstaller can detach after copying itself to a temporary directory.
+                StrCpy $2 0
+                sharpite_uninstall_wait:
+                ReadRegStr $0 HKLM "${OWNER}" "Identity"
+                ${If} $0 == ""
+                ${AndIfNot} ${FileExists} "$INSTDIR\{{Uninstaller}}"
+                    Goto sharpite_elevated_done
+                ${EndIf}
+                IntOp $2 $2 + 1
+                IntCmp $2 240 sharpite_elevated_failed 0 sharpite_elevated_failed
+                Sleep 250
+                Goto sharpite_uninstall_wait
+                """)}}
+            sharpite_elevated_failed:
+                MessageBox MB_OK|MB_ICONSTOP "The operation did not complete with administrator approval." /SD IDOK
+                SetErrorLevel 18
+                Abort
+            sharpite_elevated_done:
+                SetErrorLevel 0
+                Abort
+            FunctionEnd
+            """);
     }
 
     private static void AppendPathCheck(StringBuilder nsi, string prefix) => nsi.AppendLine($$"""
@@ -451,7 +759,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         FunctionEnd
         """);
 
-    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool x86, bool embed, string? minimumVersion)
+    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool mixed, bool x86, bool embed, string? minimumVersion)
     {
         nsi.AppendLine($$"""
 
@@ -512,11 +820,13 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 SetRegView {{(x86 ? 32 : 64)}}
                 Call IsSupportedWebView2Version
             """);
-        if (!machine)
+        if (!machine || mixed)
             nsi.AppendLine($$"""
                     ${If} $1 != 1
+                    {{(mixed ? "${If} $InstallMode == \"CurrentUser\"" : "")}}
                         ReadRegStr $0 HKCU "{{WindowsInstallerFiles.WebView2RuntimeKey}}" "pv"
                         Call IsSupportedWebView2Version
+                    {{(mixed ? "${EndIf}" : "")}}
                     ${EndIf}
                 """);
         nsi.AppendLine($$"""
@@ -541,6 +851,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
             return;
         }
         var installationStatus = minimumVersion is null ? "Installing" : "Installing or updating";
+        if (mixed)
+            nsi.AppendLine("    ${If} $InstallMode == \"AllUsers\"");
         nsi.AppendLine($$"""
 
                 ; GetTokenInformation(TokenElevation) on the actual process, including run-as-administrator.
@@ -552,7 +864,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 StrCmp $3 4 0 evergreen_failed
                 StrCpy $R2 $2
             """);
-        if (machine)
+        if (machine || mixed)
             nsi.AppendLine("    StrCmp $R2 1 0 evergreen_failed");
         else
             nsi.AppendLine("    StrCmp $R2 0 evergreen_current_user\n    StrCmp $R2 1 0 evergreen_failed");
@@ -618,8 +930,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 StrCmp $2 1 0 evergreen_failed
                 StrCpy $R0 $R1
             """);
-        if (!machine)
-            nsi.AppendLine("    Goto evergreen_extract\n    evergreen_current_user:\n    InitPluginsDir\n    StrCpy $R0 $PLUGINSDIR\n    StrCmp $R0 \"\" evergreen_failed\n    evergreen_extract:");
+        if (mixed)
+            nsi.AppendLine("    ${Else}\n        Goto evergreen_current_user\n    ${EndIf}");
+        if (!machine || mixed)
+            nsi.AppendLine("    Goto evergreen_extract\n    evergreen_current_user:\n    StrCpy $R2 0\n    InitPluginsDir\n    StrCpy $R0 $PLUGINSDIR\n    StrCmp $R0 \"\" evergreen_failed\n    evergreen_extract:");
         nsi.AppendLine($$"""
                 ClearErrors
                 SetOutPath "$R0"
@@ -678,12 +992,100 @@ internal sealed class NsisBundle(ProcessRunner processes)
         """);
 
     private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
-        string shortcut, string startMenu, string startMenuFolder, string appPath, string identity, CancellationToken token)
+        string shortcut, string startMenu, string startMenuFolder, string appPath, string identity, bool mixed, bool machine, bool x86, CancellationToken token)
     {
         var app = files.Manifest;
         string shortcutId = FileId(files.ShortcutName);
         nsi.AppendLine("\nSection");
-        AppendSafetyChecks(nsi, app, paths, folders, shortcut, startMenu, "");
+        if (mixed)
+            nsi.AppendLine($$"""
+                ${If} $InstallMode == "AllUsers"
+                    SetShellVarContext all
+                    StrCpy $InstallParent "{{(files.Target == "x86" ? "$PROGRAMFILES32" : "$PROGRAMFILES64")}}"
+                    StrCpy $INSTDIR "$InstallParent\{{RuntimeText(app.Id)}}"
+                ${Else}
+                    SetShellVarContext current
+                    StrCpy $InstallParent "$LOCALAPPDATA\Programs"
+                    StrCpy $INSTDIR "$InstallParent\{{RuntimeText(app.Id)}}"
+                ${EndIf}
+                SetRegView {{(files.Target == "x86" ? 32 : 64)}}
+                ReadRegStr $0 HKCU "${OWNER}" "Identity"
+                ReadRegStr $1 HKLM "${OWNER}" "Identity"
+                ${If} $0 != ""
+                ${AndIf} $0 != "{{identity}}"
+                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+                ${If} $1 != ""
+                ${AndIf} $1 != "{{identity}}"
+                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    SetErrorLevel 1
+                    Abort
+                ${EndIf}
+                ${If} $0 != ""
+                ${AndIf} $1 != ""
+                    MessageBox MB_OK|MB_ICONSTOP "Multiple Sharpite installations use both Windows scopes. Uninstall one before continuing." /SD IDOK
+                    SetErrorLevel 13
+                    Abort
+                ${EndIf}
+                ${If} $0 != ""
+                ${AndIf} $InstallMode != "CurrentUser"
+                    MessageBox MB_OK|MB_ICONSTOP "An existing current-user installation was found. Rerun setup with /CurrentUser or uninstall it before changing scope." /SD IDOK
+                    SetErrorLevel 14
+                    Abort
+                ${EndIf}
+                ${If} $1 != ""
+                ${AndIf} $InstallMode != "AllUsers"
+                    MessageBox MB_OK|MB_ICONSTOP "An existing per-machine installation was found. Rerun setup with /AllUsers or uninstall it before changing scope." /SD IDOK
+                    SetErrorLevel 14
+                    Abort
+                ${EndIf}
+                ReadRegStr $OldBuild ${ROOT} "${OWNER}" "Build"
+                ReadRegStr $2 ${ROOT} "${OWNER}" "PendingBuild"
+                ${If} $OldBuild != ""
+                ${OrIf} $2 != ""
+                    ReadRegStr $1 ${ROOT} "${OWNER}" "StartMenuFolder"
+                    ${If} $1 == ""
+                        StrCpy $1 "{{RuntimeText(app.Id)}}"
+                    ${EndIf}
+                    ${If} $1 != "{{startMenuFolder}}"
+                        MessageBox MB_OK|MB_ICONSTOP "This installation uses a different Start menu folder. Uninstall it before changing nsis.startMenuFolder." /SD IDOK
+                        SetErrorLevel 12
+                        Abort
+                    ${EndIf}
+                ${EndIf}
+            """);
+        if (mixed)
+            nsi.AppendLine($$"""
+                Call SharpiteIsElevated
+                ${If} $InstallMode == "CurrentUser"
+                ${AndIf} $0 == -1
+                    MessageBox MB_OK|MB_ICONSTOP "Setup could not verify the process token." /SD IDOK
+                    SetErrorLevel 16
+                    Abort
+                ${ElseIf} $InstallMode == "CurrentUser"
+                ${AndIf} $0 == 1
+                    MessageBox MB_OK|MB_ICONSTOP "Current-user setup cannot continue from an elevated process." /SD IDOK
+                    SetErrorLevel 15
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == -1
+                    MessageBox MB_OK|MB_ICONSTOP "Setup could not verify the process token." /SD IDOK
+                    SetErrorLevel 16
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == 0
+                ${AndIf} $ElevationHandoff == 1
+                    MessageBox MB_OK|MB_ICONSTOP "The elevated handoff did not produce an elevated process." /SD IDOK
+                    SetErrorLevel 17
+                    Abort
+                ${ElseIf} $InstallMode == "AllUsers"
+                ${AndIf} $0 == 0
+                    Call SharpiteElevateAndWait
+                ${EndIf}
+            """);
+        AppendSafetyChecks(nsi, app, paths, folders, shortcut, startMenu, "", mixed, machine, x86);
         for (int i = 0; i < paths.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -719,6 +1121,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"
                 WriteRegStr ${ROOT} "${OWNER}" "PendingBuild" "${BUILD}"
                 WriteRegStr ${ROOT} "${OWNER}" "StartMenuFolder" "{{startMenuFolder}}"
+                {{(mixed ? "WriteRegStr ${ROOT} \"${OWNER}\" \"InstallLocation\" \"$INSTDIR\"\n                WriteRegStr ${ROOT} \"${OWNER}\" \"InstallMode\" \"$InstallMode\"" : "")}}
                 IfErrors failed
             """);
         for (int i = 0; i < paths.Length; i++)
@@ -790,12 +1193,21 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 WriteRegDWORD ${ROOT} "${ARP}" "NoRepair" 1
                 IfErrors failed
                 StrCpy $FailureStage 49
+                {{(mixed && app.Nsis?.DisplayLanguageSelector == true ? "WriteRegStr ${ROOT} \"${OWNER}\" \"Installer Language\" $LANGUAGE" : "")}}
                 WriteRegStr ${ROOT} "${OWNER}" "Build" "${BUILD}"
                 IfErrors failed
                 StrCpy $FailureStage 50
                 DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
                 IfErrors failed
                 {{(files.Manifest.Nsis?.InstallerHooks is not null ? "!ifmacrodef NSIS_HOOK_POSTINSTALL\n                    !insertmacro NSIS_HOOK_POSTINSTALL\n                !endif" : "")}}
+                {{(mixed ? """
+                ${If} $SetupReceipt != ""
+                    StrCpy $FailureStage 51
+                    ClearErrors
+                    WriteRegStr ${ROOT} "${OWNER}" "LastSetupReceipt" $SetupReceipt
+                    IfErrors failed
+                ${EndIf}
+                """ : "")}}
                 Goto done
             unowned:
                 MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
@@ -814,9 +1226,9 @@ internal sealed class NsisBundle(ProcessRunner processes)
     }
 
     private static void AppendSafetyChecks(StringBuilder nsi, WindowsInstallManifest app, string[] paths, string[] folders,
-        string shortcut, string startMenu, string prefix)
+        string shortcut, string startMenu, string prefix, bool mixed = false, bool machine = false, bool x86 = false)
     {
-        string installParent = app.Scope == "perMachine" ? "$PROGRAMFILES64" : "$LOCALAPPDATA\\Programs";
+        string installParent = mixed ? "$InstallParent" : machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs";
         IEnumerable<string> checkPaths = [Quote(installParent), Quote("$INSTDIR"), Quote("$SMPROGRAMS"), Quote(startMenu), shortcut,
             Destination("$INSTDIR", Uninstaller), .. folders.Concat(paths).Select(path => Destination("$INSTDIR", path))];
         foreach (string path in checkPaths)
@@ -824,10 +1236,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
     }
 
     private static void AppendUninstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
-        string shortcut, string startMenu, CancellationToken token)
+        string shortcut, string startMenu, bool mixed, bool machine, bool x86, CancellationToken token)
     {
         nsi.AppendLine("\nSection \"Uninstall\"");
-        AppendSafetyChecks(nsi, files.Manifest, paths, folders, shortcut, startMenu, "un.");
+        AppendSafetyChecks(nsi, files.Manifest, paths, folders, shortcut, startMenu, "un.", mixed, machine, x86);
         if (files.Manifest.Nsis?.InstallerHooks is not null)
         {
             nsi.AppendLine("    !ifmacrodef NSIS_HOOK_PREUNINSTALL");
@@ -873,6 +1285,9 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     DeleteRegValue ${ROOT} "${OWNER}" "Build"
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
                     DeleteRegValue ${ROOT} "${OWNER}" "StartMenuFolder"
+                    DeleteRegValue ${ROOT} "${OWNER}" "InstallLocation"
+                    DeleteRegValue ${ROOT} "${OWNER}" "InstallMode"
+                    DeleteRegValue ${ROOT} "${OWNER}" "LastSetupReceipt"
                     DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Files"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Shortcuts"
