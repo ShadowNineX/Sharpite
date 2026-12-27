@@ -115,7 +115,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 90, failure =>
 });
 Check.Smoke = smoke;
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-app.WindowReady += _ => smoke.Begin("the child process checks");
+app.WindowReady += _ => smoke.Begin("the first child process check");
 app.Run();
 
 /// <summary>Exposes process checks to this test fixture.</summary>
@@ -130,6 +130,13 @@ public static class Check
 
     /// <summary>Returns the helper the first page left running.</summary>
     [JsFunction] public static int FinalChild() => finalChild;
+
+    /// <summary>Records the next phase without extending the smoke deadline.</summary>
+    [JsFunction] public static void Checkpoint(string phase)
+    {
+        Smoke.WaitingFor(phase);
+        Console.WriteLine($"Shell probe: {phase}");
+    }
 
     /// <summary>Waits for the local fixture process to exit.</summary>
     [JsFunction] public static async Task<bool> IsGone(int pid, CancellationToken token)
@@ -156,7 +163,7 @@ public static class Check
 Set-Content "$probe/frontend/index.html" @'
 <!doctype html><title>Sharpite shell probe</title>
 <script type="module">
-import { desktop, finish, isGone, leaveRunning } from './sharpite/bindings.js';
+import { checkpoint, desktop, finish, isGone, leaveRunning } from './sharpite/bindings.js';
 const shell = desktop.shell;
 const decode = new TextDecoder();
 function check(test, message) { if (!test) throw new Error(message); }
@@ -170,6 +177,7 @@ async function ready(command) {
 }
 try {
     const args = ['report #1.txt', '', 'two "words"'];
+    await checkpoint('capture, launch profiles, and denied commands');
     const result = await shell.execute('inspect', { args });
     const stderr = decode.decode(result.stderr);
     check(result.code === 7 && stderr === 'fixture stderr', 'Unexpected helper status ' + result.code + ': ' + stderr);
@@ -186,10 +194,13 @@ try {
     await rejected(() => shell.execute('interactive'), 'forbidden');
     await rejected(() => shell.spawn('private'), 'forbidden');
     await rejected(() => shell.spawn('missing'), 'forbidden');
+    await checkpoint('the captured output limit');
     await rejected(() => shell.execute('overflow'), 'binary_limit');
 
+    await checkpoint('interactive process readiness');
     const interactive = await shell.spawn('interactive');
     await ready(interactive);
+    await checkpoint('interactive writes, EOF, and exit');
     const view = new Uint8Array([0, 0, 1, 255, 0]).subarray(1, 4);
     await Promise.all([interactive.write(view), interactive.write('tail')]);
     await interactive.closeInput();
@@ -201,6 +212,7 @@ try {
     }
     check(captured.join(',') === '0,1,255,116,97,105,108' && status === 23, 'Input bytes or EOF changed.');
 
+    await checkpoint('restricted process permissions and stream abort');
     const restricted = await shell.spawn('restricted');
     await ready(restricted);
     await rejected(() => restricted.write('bad'), 'forbidden');
@@ -209,12 +221,14 @@ try {
     restricted.abort();
     check(await isGone(restricted.pid), 'Aborting the stream left its helper running.');
 
+    await checkpoint('explicit process termination');
     const killed = await shell.spawn('hold');
     await ready(killed);
     await killed.kill();
     const ended = (await killed.events.next()).value;
     check(ended?.type === 'exit' && ended.code !== 0 && await isGone(killed.pid), 'Kill left its helper running.');
 
+    await checkpoint('AbortSignal cancellation');
     const signal = new AbortController();
     const abortable = await shell.spawn('hold', { signal: signal.signal });
     await ready(abortable);
@@ -225,6 +239,7 @@ try {
     const abandoned = await shell.spawn('hold');
     await ready(abandoned);
     await leaveRunning(abandoned.pid);
+    await checkpoint('navigation to the cleanup check');
     location.href = '/verify.html';
 } catch (error) { await finish(String(error)); }
 </script>
@@ -243,8 +258,11 @@ try {
 Set-Content "$probe/frontend/verify.html" @'
 <!doctype html><title>Sharpite shell probe</title>
 <script type="module">
-import { finalChild, finish, isGone } from './sharpite/bindings.js';
-try { await finish(await isGone(await finalChild()) ? null : 'Navigation left a helper running.'); }
+import { checkpoint, finalChild, finish, isGone } from './sharpite/bindings.js';
+try {
+    await checkpoint('process cleanup after navigation');
+    await finish(await isGone(await finalChild()) ? null : 'Navigation left a helper running.');
+}
 catch (error) { await finish(String(error)); }
 </script>
 '@

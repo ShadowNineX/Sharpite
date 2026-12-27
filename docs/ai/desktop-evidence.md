@@ -2,6 +2,18 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Installed packages at c60c63b
+
+The installed packages passed both hostname permission cases and compared platform, OS architecture, version, locale, newline and executable extension with the running .NET host. Each native target passed the custom store codec restart and window grant checks, and exercised build hooks through Debug, Release, deliberate failure and a watched development restart. The Windows x64 job also ran both OS information cases through a self-contained x86 app under WOW64. [Installed test entry point](../../eng/test-packages.ps1) · [Store codec probe](../../eng/test-installed-store.ps1) · [Build hook probe](../../eng/test-installed-build-hooks.ps1).
+
+| System webview | x64 | ARM64 |
+| --- | --- | --- |
+| WebView2 | [Windows x64 and x86](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357957) | [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357940) |
+| WebKitGTK | [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357907) | [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357945) |
+| WKWebView | [Intel Mac](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357896) | [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357843) |
+
+The source probes passed HTTP request and file transfer checks on Windows and Linux x64 and ARM64, both macOS architectures, and both x64 Chromium hosts. The macOS jobs passed the separate native PNG metadata and exact RGBA round trip. Apple Silicon later timed out in the shell test during the first attempt. [Desktop source runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366) · [Additional system webview runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309).
+
 ## Rust desktop runs at df5ff75
 
 The completed source jobs passed on [Windows ARM64 WebView2](https://github.com/ShadowNineX/Sharpite/actions/runs/51892854385/job/160438091401), WebKitGTK on [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51892854385/job/160438091457) and [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51892854482/job/160438091687), and [Apple Silicon WKWebView](https://github.com/ShadowNineX/Sharpite/actions/runs/51892854482/job/160438091842). Each passed the [navigation probe](https://github.com/ShadowNineX/Sharpite/blob/df5ff75/eng/test-webview-navigation.ps1) for zoom, history round trips, reload lifetime and peer permission, and the [asset middleware probe](https://github.com/ShadowNineX/Sharpite/blob/df5ff75/eng/test-asset-middleware.ps1). The latter sends a 710,005-byte raw binary POST and verifies every returned byte; it also checks two 64 MiB + 9 byte generated responses, HEAD metadata and peer-window cancellation. WebKitGTK and WKWebView check incremental delivery; WebView2 permits buffering. The browser-initiated stream-abort branch runs only for Chromium. Windows and Linux additionally passed the Vite-development middleware mode.

@@ -16,6 +16,8 @@ try {
     ./artifacts/tests-x86/Sharpite.Tests.exe
     dotnet publish samples/Sharpite.Demo @publish -o artifacts/demo-x86
     Invoke-SharpiteSmoke './artifacts/demo-x86/Sharpite.Demo.exe' @('--smoke', '--no-tray')
+    $http = ./eng/test-http.ps1 -BuildOnly -RuntimeIdentifier win-x86 | Select-Object -Last 1
+    Invoke-SharpiteSmoke "$http/HttpProbe.exe" @() -TimeoutSeconds 125
 } finally {
     Pop-Location
 }

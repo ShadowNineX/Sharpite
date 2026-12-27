@@ -82,11 +82,11 @@ try {
     & "$PSScriptRoot/test-logging.ps1" -Chromium
     & "$PSScriptRoot/test-filesystem.ps1" -Chromium
     & "$PSScriptRoot/test-activation.ps1" -Chromium
+    & "$PSScriptRoot/test-asset-middleware.ps1" -Chromium
     if ($IsWindows) {
-        & "$PSScriptRoot/test-asset-middleware.ps1" -Chromium
         & "$PSScriptRoot/test-asset-middleware.ps1" -Chromium -ViteDevelopment
-        & "$PSScriptRoot/test-resource-schemes.ps1" -Chromium
     }
+    & "$PSScriptRoot/test-resource-schemes.ps1" -Chromium
     & "$PSScriptRoot/test-positioner.ps1" -Chromium
 
     # Exercise the actual Vite server and its loopback origin in Debug as well.
