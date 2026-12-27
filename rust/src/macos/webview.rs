@@ -51,6 +51,63 @@ pub unsafe extern "C" fn sp_create_window(
     profile: *const c_char,
     theme: i32,
 ) -> i32 {
+    create_window(
+        id,
+        title,
+        width,
+        height,
+        url,
+        init_js,
+        transparent,
+        borderless,
+        profile,
+        theme,
+        false,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_create_window_without_javascript(
+    id: i32,
+    title: *const c_char,
+    width: i32,
+    height: i32,
+    url: *const c_char,
+    _init_js: *const c_char,
+    transparent: i32,
+    borderless: i32,
+    profile: *const c_char,
+    theme: i32,
+) -> i32 {
+    create_window(
+        id,
+        title,
+        width,
+        height,
+        url,
+        null(),
+        transparent,
+        borderless,
+        profile,
+        theme,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_window(
+    id: i32,
+    title: *const c_char,
+    width: i32,
+    height: i32,
+    url: *const c_char,
+    init_js: *const c_char,
+    transparent: i32,
+    borderless: i32,
+    profile: *const c_char,
+    theme: i32,
+    disable_javascript: bool,
+) -> i32 {
     if !is_initialized()
         || is_quitting()
         || id <= 0
@@ -74,6 +131,14 @@ pub unsafe extern "C" fn sp_create_window(
     } else {
         null_mut()
     };
+    let config: Obj = msg_send![class!(WKWebViewConfiguration), new];
+    if config.is_null() {
+        return 0;
+    }
+    if disable_javascript && !disable_page_scripts(config) {
+        let _: () = msg_send![config, release];
+        return 0;
+    }
     let rect = NSRect::new(
         NSPoint::new(0., 0.),
         NSSize::new(width.into(), height.into()),
@@ -87,24 +152,25 @@ pub unsafe extern "C" fn sp_create_window(
         msg_send![win,initWithContentRect:rect,styleMask:style,backing:2usize,defer:Bool::NO]
     };
     if win.is_null() {
+        let _: () = msg_send![config, release];
         return 0;
     }
     let _: () = msg_send![win,setReleasedWhenClosed:Bool::NO];
     let handler: Obj = msg_send![delegate::delegate_class(), new];
-    let config: Obj = msg_send![class!(WKWebViewConfiguration), new];
     if !store.is_null() {
         let _: () = msg_send![config,setWebsiteDataStore:store];
     }
     assets::open_window(id);
     assets::register_schemes(config, handler);
-    let controller: Obj = msg_send![config, userContentController];
-    let _: () =
-        msg_send![controller,addScriptMessageHandler:handler,name:&*NSString::from_str("sharpite")];
-    if !init_js.is_null() {
-        let script: Obj = msg_send![class!(WKUserScript), alloc];
-        let script: Obj = msg_send![script,initWithSource:string(init_js),injectionTime:0isize,forMainFrameOnly:Bool::YES];
-        let _: () = msg_send![controller,addUserScript:script];
-        let _: () = msg_send![script, release];
+    if !disable_javascript {
+        let controller: Obj = msg_send![config, userContentController];
+        let _: () = msg_send![controller,addScriptMessageHandler:handler,name:&*NSString::from_str("sharpite")];
+        if !init_js.is_null() {
+            let script: Obj = msg_send![class!(WKUserScript), alloc];
+            let script: Obj = msg_send![script,initWithSource:string(init_js),injectionTime:0isize,forMainFrameOnly:Bool::YES];
+            let _: () = msg_send![controller,addUserScript:script];
+            let _: () = msg_send![script, release];
+        }
     }
     let view: Obj = msg_send![delegate::view_class(), alloc];
     let view: Obj = msg_send![view,initWithFrame:rect,configuration:config];
@@ -177,6 +243,32 @@ pub unsafe extern "C" fn sp_create_window(
     let request: Obj = msg_send![class!(NSURLRequest),requestWithURL:target];
     let _: Obj = msg_send![view,loadRequest:request];
     1
+}
+
+unsafe fn disable_page_scripts(config: Obj) -> bool {
+    let can_get: Bool = msg_send![config, respondsToSelector: sel!(defaultWebpagePreferences)];
+    let can_set: Bool = msg_send![config, respondsToSelector: sel!(setDefaultWebpagePreferences:)];
+    if !can_get.as_bool() || !can_set.as_bool() {
+        return false;
+    }
+    let preferences: Obj = msg_send![config, defaultWebpagePreferences];
+    if preferences.is_null() {
+        return false;
+    }
+    let can_set: Bool =
+        msg_send![preferences, respondsToSelector: sel!(setAllowsContentJavaScript:)];
+    let can_get: Bool = msg_send![preferences, respondsToSelector: sel!(allowsContentJavaScript)];
+    if !can_set.as_bool() || !can_get.as_bool() {
+        return false;
+    }
+    let _: () = msg_send![preferences, setAllowsContentJavaScript: Bool::NO];
+    let _: () = msg_send![config, setDefaultWebpagePreferences: preferences];
+    let configured: Obj = msg_send![config, defaultWebpagePreferences];
+    if configured.is_null() {
+        return false;
+    }
+    let allowed: Bool = msg_send![configured, allowsContentJavaScript];
+    !allowed.as_bool()
 }
 
 #[no_mangle]

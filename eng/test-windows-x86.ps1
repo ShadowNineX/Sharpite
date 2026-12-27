@@ -19,6 +19,7 @@ try {
     $http = ./eng/test-http.ps1 -BuildOnly -RuntimeIdentifier win-x86 | Select-Object -Last 1
     Invoke-SharpiteSmoke "$http/HttpProbe.exe" @() -TimeoutSeconds 125
     ./eng/test-webview-navigation.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
 } finally {
     Pop-Location
 }

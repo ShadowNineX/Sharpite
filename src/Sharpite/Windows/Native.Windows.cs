@@ -11,6 +11,7 @@ internal enum WebView2StartOptions
     SingleSignOn = 1,
     DisableGeneralAutofill = 2,
     FluentOverlayScrollbars = 4,
+    DisableJavaScript = 8,
 }
 
 internal static partial class Native
@@ -50,9 +51,24 @@ internal static partial class Native
 
     internal static int sp_create_window(int id, string title, int width, int height, string url,
         string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0,
-        WebView2StartOptions webView2Options = WebView2StartOptions.None) => Windows
-        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, webView2Options)
-        : sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
+        WebView2StartOptions webView2Options = WebView2StartOptions.None, bool disablePageJavaScript = false)
+    {
+        if (Windows)
+        {
+            if (disablePageJavaScript) webView2Options |= WebView2StartOptions.DisableJavaScript;
+            return WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, webView2Options);
+        }
+        if (!disablePageJavaScript)
+            return sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
+        try
+        {
+            return sp_create_window_without_javascript(id, title, width, height, url, "", transparent, borderless, profile, theme);
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new InvalidOperationException("The loaded Sharpite native adapter does not support disabling page JavaScript.", ex);
+        }
+    }
 
     internal static void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle)
     {

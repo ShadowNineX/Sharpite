@@ -6,6 +6,24 @@ namespace Sharpite.Tests;
 /// <summary>Exercises the desktop capability boundary without opening windows or reading the clipboard.</summary>
 public sealed class DesktopTests
 {
+    /// <summary>A static webview has no bridge or desktop capabilities, even when the builder requested them.</summary>
+    [Fact]
+    public async Task DisabledPageJavaScriptDoesNotExposeTheBridge()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("static").AllowDesktop(DesktopAccess.Window).DisablePageJavaScript();
+        var disabled = new Window(app, 1, options, null, null);
+        Assert.Empty(disabled.BuildBridge().Script);
+        Assert.Empty(disabled.BuildBridge().Origins);
+        Assert.False(disabled.Permits(DesktopAccess.Window));
+
+        options.DisablePageJavaScript(false);
+        var enabled = new Window(app, 2, options, null, null);
+        Assert.NotEmpty(enabled.BuildBridge().Script);
+        Assert.True(enabled.Permits(DesktopAccess.Window));
+        Assert.Empty(disabled.BuildBridge().Script);
+    }
+
     /// <summary>A viewer does not inject a bridge, permit desktop calls or create a Razor host, even during development.</summary>
     [Theory]
     [InlineData("/guide/intro.htm#usage", false)]

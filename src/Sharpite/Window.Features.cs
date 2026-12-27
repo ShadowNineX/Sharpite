@@ -89,6 +89,17 @@ public sealed partial class WindowOptions
     }
 
     internal WebView2StartOptions WebView2Options { get; private set; }
+    internal bool PageJavaScriptDisabled { get; private set; }
+
+    /// <summary>Disables page JavaScript and the Sharpite bridge in this window.</summary>
+    /// <param name="disabled">Whether this window displays content without page scripts.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Static content and host-directed navigation remain available. Interactive Razor and frontend bindings require JavaScript.</remarks>
+    public WindowOptions DisablePageJavaScript(bool disabled = true)
+    {
+        PageJavaScriptDisabled = disabled;
+        return this;
+    }
 
     /// <summary>Disables WebView2 general autofill for this window's browsing profile.</summary>
     /// <param name="disabled">Whether to use a profile with general autofill disabled.</param>

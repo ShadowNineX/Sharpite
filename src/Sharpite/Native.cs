@@ -33,6 +33,10 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     private static partial int sp_create_window_native(int id, string title, int width, int height, string url,
         string initJs, int transparent, int borderless, string profile, TitleBarTheme titleBarTheme);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int sp_create_window_without_javascript(int id, string title, int width, int height, string url,
+        string initJs, int transparent, int borderless, string profile, TitleBarTheme titleBarTheme);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, EntryPoint = "sp_window_action")] private static partial void sp_window_action_native(int id, WindowAction action);
     internal static void sp_window_action(int id, WindowAction action)
     {

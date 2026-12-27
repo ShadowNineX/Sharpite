@@ -249,7 +249,7 @@ internal sealed class ChromiumHost : IDisposable
         {
             if (opening.ContainsKey(id)) Fail(new TimeoutException("Chromium did not attach within 30 seconds."));
         }), null, TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan));
-        Send(BrowserCommand.Open, id, text: text, data: data);
+        Send(window.PageJavaScriptDisabled ? BrowserCommand.OpenWithoutJavaScript : BrowserCommand.Open, id, text: text, data: data);
     }
 
     // Chromium must finish attaching its child before the native parent can

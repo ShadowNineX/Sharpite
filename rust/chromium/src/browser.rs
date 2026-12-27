@@ -192,6 +192,10 @@ fn profile(key: String, development: bool) -> Option<RequestContext> {
 
 fn create(frame: Packet) -> Option<()> {
     let id = frame.window;
+    let without_javascript = frame.kind == wire::OPEN_WITHOUT_JAVASCRIPT;
+    if without_javascript && !frame.data.is_empty() {
+        return None;
+    }
     let val = parse_json(
         Some(&CefString::from(frame.text.as_str())),
         JsonParserOptions::RFC,
@@ -207,7 +211,6 @@ fn create(frame: Packet) -> Option<()> {
     let int = |key: &str| options.int(Some(&CefString::from(key)));
     let (width, height, scale) = (int("width"), int("height"), int("scale"));
     let parent: usize = positive(&text("parent"))?;
-    let mut origins = options.list(Some(&CefString::from("origins")))?.copy()?;
     let url = text("url");
     if id <= 0
         || options.get_type(Some(&CefString::from("remote"))) != ValueType::BOOL
@@ -237,16 +240,24 @@ fn create(frame: Packet) -> Option<()> {
         WindowInfo::default().set_as_child(handle, &bounds)
     };
     info.runtime_style = RuntimeStyle::ALLOY;
-    let mut extra = dictionary_value_create()?;
-    let bridge = std::str::from_utf8(&frame.data).ok()?;
-    if extra.set_string(
-        Some(&CefString::from("bridge")),
-        Some(&CefString::from(bridge)),
-    ) == 0
-        || extra.set_list(Some(&CefString::from("origins")), Some(&mut origins)) == 0
-    {
-        return None;
-    }
+    let mut settings = BrowserSettings::default();
+    let mut extra = if without_javascript {
+        settings.javascript = cef::State::DISABLED;
+        None
+    } else {
+        let extra = dictionary_value_create()?;
+        let mut origins = options.list(Some(&CefString::from("origins")))?.copy()?;
+        let bridge = std::str::from_utf8(&frame.data).ok()?;
+        if extra.set_string(
+            Some(&CefString::from("bridge")),
+            Some(&CefString::from(bridge)),
+        ) == 0
+            || extra.set_list(Some(&CefString::from("origins")), Some(&mut origins)) == 0
+        {
+            return None;
+        }
+        Some(extra)
+    };
     let development = options.bool(Some(&CefString::from("viteAssetMiddleware"))) != 0;
     let mut context = profile(text("profile"), development)?;
     let mut client = client::new(id, parent, &options, surface.clone());
@@ -260,8 +271,8 @@ fn create(frame: Packet) -> Option<()> {
         Some(&info),
         Some(&mut client),
         Some(&CefString::from(url.as_str())),
-        Some(&BrowserSettings::default()),
-        Some(&mut extra),
+        Some(&settings),
+        extra.as_mut(),
         Some(&mut context),
     ) == 0
     {
@@ -325,7 +336,7 @@ wrap_completion_callback! { struct Cleared; impl CompletionCallback {fn on_compl
 
 fn execute(frame: Packet) {
     let id = frame.window;
-    if frame.kind == wire::OPEN {
+    if matches!(frame.kind, wire::OPEN | wire::OPEN_WITHOUT_JAVASCRIPT) {
         if create(frame).is_none() {
             wire::signal(
                 wire::FATAL,
@@ -499,4 +510,20 @@ pub fn receive() {
         }
     }
     post(Packet::default())
+}
+
+#[cfg(test)]
+#[test]
+fn open_without_javascript_rejects_bridge_data() {
+    execute(Packet {
+        kind: wire::OPEN_WITHOUT_JAVASCRIPT,
+        window: 12,
+        data: b"window.bridge = true".to_vec(),
+        ..Default::default()
+    });
+    wire::SENT.with_borrow_mut(|out| {
+        let reply = out.pop().expect("invalid open must report a failure");
+        assert_eq!((reply.kind, reply.window), (wire::FATAL, 12));
+        assert!(out.is_empty());
+    });
 }

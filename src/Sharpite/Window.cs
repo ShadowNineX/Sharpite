@@ -44,6 +44,7 @@ public sealed partial class Window
     internal int Id { get; }
     internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
+    internal bool PageJavaScriptDisabled { get; }
     private readonly WebView2StartOptions webView2Options;
     internal string BindingOrigin => location is null ? "" : WebOrigin.Key(location);
     /// <summary>Gets the configured window name.</summary>
@@ -56,11 +57,13 @@ public sealed partial class Window
         this.app = app;
         Id = id;
         Options = options;
+        PageJavaScriptDisabled = options.PageJavaScriptDisabled;
         // Renderer continuations can switch between pool and UI threads. Post
         // both so a new interop call cannot overtake the queued render batch
         // that creates its target element.
         razor = new(app.Post, message => document?.Send(message));
-        this.components = options.Remote is null && !options.DisplayOnly && !options.IsUpdateWindow ? components : null;
+        this.components = options.Remote is null && !options.DisplayOnly && !options.IsUpdateWindow &&
+            !PageJavaScriptDisabled ? components : null;
         // A browser can preload framework scripts before Committed creates the document's renderer.
         if (this.components is not null) componentAssets = Services.GetService<IComponentAssets>();
         hasBinaryAssetOrigin = developmentServer is null && options.Remote is null &&
@@ -76,7 +79,7 @@ public sealed partial class Window
 
     internal (string Script, string[] Origins) BuildBridge()
     {
-        if (Options.DisplayOnly) return ("", []);
+        if (Options.DisplayOnly || PageJavaScriptDisabled) return ("", []);
         string[] origins = Options.Remote is null ? [BaseUri.GetLeftPart(UriPartial.Authority)] :
             Options.Grants.Keys.Where(_ => !OperatingSystem.IsLinux() || app.Chromium is not null)
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
@@ -100,7 +103,7 @@ public sealed partial class Window
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
-                webView2Options) == 0)
+                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
@@ -193,7 +196,7 @@ public sealed partial class Window
 
     internal void Receive(string text, string source)
     {
-        if (Options.DisplayOnly || location is null ||
+        if (Options.DisplayOnly || PageJavaScriptDisabled || location is null ||
             !Uri.TryCreate(source, UriKind.Absolute, out var uri) || !WebOrigin.Matches(uri, location)) return;
         HashSet<string>? grants = null;
         if (Options.Remote is not null && ((OperatingSystem.IsLinux() && app.Chromium is null) ||

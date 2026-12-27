@@ -47,7 +47,7 @@ public sealed partial class Window
         DesktopMethod.All.Where(method => !method.ClientOnly)
             .ToDictionary(method => method.WireName, StringComparer.Ordinal);
 
-    private bool IsLocalDesktopPage => Options.Remote is null && !Options.DisplayOnly;
+    private bool IsLocalDesktopPage => Options.Remote is null && !Options.DisplayOnly && !PageJavaScriptDisabled;
 
     internal bool Permits(DesktopAccess capability) => IsLocalDesktopPage &&
         capability != DesktopAccess.None && (Options.Access & capability) == capability;

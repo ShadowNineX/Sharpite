@@ -49,7 +49,7 @@ internal static class WindowsWebView
         var folder = ProfileDirectory(profile, singleSignOn);
         try
         {
-            if ((options & WebView2StartOptions.FluentOverlayScrollbars) != 0)
+            if ((options & (WebView2StartOptions.FluentOverlayScrollbars | WebView2StartOptions.DisableJavaScript)) != 0)
                 return Native.sp_webview_attach_with_options(id, parent, url, initJs, transparent, borderless,
                     folder, width, height, runtime, options | (singleSignOn ? WebView2StartOptions.SingleSignOn : 0));
             if ((options & WebView2StartOptions.DisableGeneralAutofill) != 0)

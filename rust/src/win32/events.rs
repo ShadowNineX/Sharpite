@@ -48,6 +48,21 @@ pub(super) unsafe fn install(
     let web = c
         .CoreWebView2()
         .map_err(|_| "WebView2 initialization failed")?;
+    if w.disable_javascript {
+        let settings = web
+            .Settings()
+            .map_err(|_| "WebView2 JavaScript controls are unavailable")?;
+        settings
+            .SetIsScriptEnabled(false)
+            .map_err(|_| "WebView2 could not disable page JavaScript")?;
+        let mut enabled = BOOL(1);
+        settings
+            .IsScriptEnabled(&mut enabled)
+            .map_err(|_| "WebView2 could not verify the page JavaScript setting")?;
+        if enabled.as_bool() {
+            return Err("WebView2 page JavaScript is still enabled");
+        }
+    }
     if w.disable_general_autofill {
         let settings = web
             .Settings()
@@ -85,7 +100,7 @@ pub(super) unsafe fn install(
     let result = register(w, &web, &c, env, &mut handlers);
     w.handlers.set(handlers);
     result.map_err(|_| "WebView2 event registration failed")?;
-    if w.script.is_empty() {
+    if w.disable_javascript || w.script.is_empty() {
         web.Navigate(&w.url)
             .map_err(|_| "WebView2 navigation failed")?;
     } else {

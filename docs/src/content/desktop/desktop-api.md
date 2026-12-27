@@ -84,6 +84,16 @@ builder.MainWindow(w => w.UseWebView2OverlayScrollbars());
 
 Fluent scrollbars overlay the page and leave its full layout width available. Page CSS can change their appearance. WebView2 runtime version 125.0.2535.41 or later supports this style. Older runtimes can retain their default scrollbars. Sharpite separates the browsing profile by scrollbar choice, so two windows with different choices can run side by side. [WebView2 environment option](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environmentoptions8) · [Tauri scrollbar configuration](https://v2.tauri.app/reference/config/#scrollbarstyle).
 
+## Display a page without JavaScript
+
+Disable page scripts before opening a window. This supports static HTML and CSS, including pages rendered by the operating system webview and by the optional Chromium backend.
+
+```csharp
+builder.Window("reference", w => w.Navigate("/reference.html").DisablePageJavaScript());
+```
+
+Sharpite omits its JavaScript bridge in that window. Generated bindings, browser-side application logic, interactive Razor and JavaScript frame controls are unavailable there. Host-directed navigation and window operations remain available. Other windows keep their own script settings. Use a matching native adapter or Chromium helper when enabling the option. [Tauri webview configuration](https://v2.tauri.app/reference/config/#javascriptdisabled).
+
 ## Native title bar colors
 
 Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.

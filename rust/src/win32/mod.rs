@@ -44,6 +44,7 @@ struct Window {
     transparent: bool,
     borderless: bool,
     disable_general_autofill: bool,
+    disable_javascript: bool,
     drops: Cell<bool>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -291,8 +292,11 @@ pub unsafe extern "C" fn sp_reload(id: i32) {
 const ATTACH_SSO: i32 = 1 << 0;
 const ATTACH_DISABLE_GENERAL_AUTOFILL: i32 = 1 << 1;
 const ATTACH_FLUENT_OVERLAY_SCROLLBARS: i32 = 1 << 2;
-const ATTACH_KNOWN_FLAGS: i32 =
-    ATTACH_SSO | ATTACH_DISABLE_GENERAL_AUTOFILL | ATTACH_FLUENT_OVERLAY_SCROLLBARS;
+const ATTACH_DISABLE_JAVASCRIPT: i32 = 1 << 3;
+const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
+    | ATTACH_DISABLE_GENERAL_AUTOFILL
+    | ATTACH_FLUENT_OVERLAY_SCROLLBARS
+    | ATTACH_DISABLE_JAVASCRIPT;
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_webview_attach(
@@ -489,6 +493,7 @@ unsafe fn attach(
         transparent: transparent != 0,
         borderless: borderless != 0,
         disable_general_autofill: flags & ATTACH_DISABLE_GENERAL_AUTOFILL != 0,
+        disable_javascript: flags & ATTACH_DISABLE_JAVASCRIPT != 0,
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,
