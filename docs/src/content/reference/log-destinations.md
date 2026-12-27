@@ -32,4 +32,6 @@ The optional trusted `TextFormatter` receives a snapshot containing the timestam
 
 `OpenStrategy` defaults to `Append`. Set it to `Rotate` to start a fresh log on the first accepted write of a session. `Numbered` then retains the nonempty previous file up to the configured archive count. `KeepOne` or zero archives discards it. Missing and empty files produce no archive.
 
+Use `KeepAll` to retain each rotated file. The writer adds a UTC timestamp and a unique suffix to each archive. The active file still follows `MaxBytes`. `Archives` applies only to numbered rotation. With `KeepAll`, configure external retention if the destination must stay within a total disk budget.
+
 File logs use a bounded queue and may drop older records under load. Paths are relative to the application directory unless absolute, and the destination uses a lock file to prevent competing writers. Select paths and retention according to the sensitivity of the data being logged.

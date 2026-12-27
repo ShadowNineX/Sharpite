@@ -104,6 +104,40 @@ public sealed class FileLogProviderTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    /// <summary>KeepAll preserves every rotated file across startup and size-based rotations.</summary>
+    [Fact]
+    public void KeepAllRetainsEveryArchive()
+    {
+        var directory = Directory.CreateTempSubdirectory("sharpite-file-log-").FullName;
+        try
+        {
+            var file = Path.Combine(directory, "app.log");
+            File.WriteAllText(file, "previous\n");
+            var options = new FileLogOptions
+            {
+                Format = FileLogFormat.Text,
+                OpenStrategy = FileLogOpenStrategy.Rotate,
+                Rotation = FileLogRotation.KeepAll,
+                Archives = 0,
+                MaxBytes = 4096,
+                TextFormatter = entry => entry.Message
+            };
+            using (var provider = new FileLogProvider(file, options))
+            {
+                var logger = provider.CreateLogger("test");
+                logger.LogWarning("{Text}", new string('a', 2500));
+                logger.LogWarning("{Text}", new string('b', 2500));
+                logger.LogWarning("end");
+            }
+            var archives = Directory.EnumerateFiles(directory)
+                .Where(path => path.StartsWith(file + ".", StringComparison.Ordinal) && path != file + ".lock")
+                .Select(File.ReadAllText);
+            Assert.Equal(new[] { new string('a', 2500) + "\n", "previous\n" }, archives.Order(StringComparer.Ordinal));
+            Assert.Equal(new[] { new string('b', 2500), "end" }, File.ReadAllLines(file));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     /// <summary>Existing default-literal calls remain unambiguous and configured options are validated.</summary>
     [Fact]
     public void ConfigurationPreservesExistingOverload()

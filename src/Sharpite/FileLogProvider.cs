@@ -55,7 +55,10 @@ internal sealed class FileLogProvider : DesktopLogProvider
                 {
                     await stream.DisposeAsync().ConfigureAwait(false);
                     stream = null;
-                    if (options.Rotation == FileLogRotation.Numbered && options.Archives > 0) Rotate(path, options.Archives);
+                    if (options.Rotation == FileLogRotation.Numbered && options.Archives > 0)
+                        Rotate(path, options.Archives);
+                    else if (options.Rotation == FileLogRotation.KeepAll)
+                        File.Move(path, FormattableString.Invariant($"{path}.{DateTimeOffset.UtcNow:yyyyMMddTHHmmssfffffff'Z'}-{Guid.NewGuid():N}"));
                     stream = Open(FileMode.Create);
                 }
                 await stream.WriteAsync(bytes).ConfigureAwait(false);

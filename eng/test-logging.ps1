@@ -17,8 +17,18 @@ using Sharpite.Samples;
 
 var id = Guid.NewGuid().ToString("N");
 var file = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".jsonl");
+var textFile = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".txt");
+const string previousSession = "Previous session\n";
+File.WriteAllText(textFile, previousSession);
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.logging." + id, "Logging probe")
     .ForwardLogsToWebViews(LogLevel.Trace).AddLogFile(file, LogLevel.Trace)
+    .AddConfiguredLogFile(textFile, new FileLogOptions
+    {
+        Format = FileLogFormat.Text,
+        OpenStrategy = FileLogOpenStrategy.Rotate,
+        Rotation = FileLogRotation.KeepAll,
+        TextFormatter = entry => $"{entry.Level}|{entry.Category}|{entry.Message}"
+    })
     .CaptureFrontendErrors().MainWindow(w => w.Profile("logging").AllowDesktop(DesktopAccess.LogRead | DesktopAccess.LogWrite));
 builder.Logging.SetMinimumLevel(LogLevel.Trace);
 builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
@@ -47,6 +57,15 @@ if (entries.Any(entry => Text(entry).StartsWith("Filtered", StringComparison.Ord
     !entries.Any(entry => Text(entry) == "Frontend loaded {literal}" && entry.GetProperty("fields").GetProperty("project").GetString() == "sample"))
     throw new InvalidOperationException("The persisted logs did not contain the expected records.");
 Console.WriteLine("OK: the local JSON Lines file contains frontend and host entries after shutdown");
+var archives = Directory.EnumerateFiles(AppContext.BaseDirectory, Path.GetFileName(textFile) + ".*")
+    .Where(path => path != textFile && path != textFile + ".lock").ToArray();
+var lines = File.ReadAllLines(textFile);
+if (archives.Length != 1 || File.ReadAllText(archives[0]) != previousSession ||
+    lines.Contains(previousSession.TrimEnd()) ||
+    !lines.Contains("warn|LoggingProbe.Backend|Backend after detach") ||
+    !lines.Contains("info|Sharpite.Frontend|Frontend loaded {literal}"))
+    throw new InvalidOperationException("The rotating text destination did not preserve the previous session and format the current logs.");
+Console.WriteLine("PASS: file logging rotated the previous session and persisted formatted host and frontend records");
 Console.WriteLine("PASS: frontend logging, filtering, structured metadata, live delivery, detach and local persistence");
 Environment.ExitCode = 0;
 

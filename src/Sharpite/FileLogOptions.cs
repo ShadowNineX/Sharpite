@@ -27,7 +27,9 @@ public enum FileLogRotation
     /// <summary>Retain the configured number of numbered archives.</summary>
     Numbered,
     /// <summary>Discard the previous active file without creating an archive.</summary>
-    KeepOne
+    KeepOne,
+    /// <summary>Archive each previous file and leave retention to the application or its operator.</summary>
+    KeepAll
 }
 
 /// <summary>Behavior when a local log is opened for a new session.</summary>
