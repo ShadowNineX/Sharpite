@@ -6,4 +6,23 @@ pkg-config --print-errors --exists gtk4 webkitgtk-6.0 javascriptcoregtk-6.0 gio-
 mkdir -p "$root/artifacts"
 out=$(mktemp -d "$root/artifacts/gtk4-probe.XXXXXXXX")
 rustc --edition 2021 -D warnings "$root/rust/gtk4/probe.rs" -o "$out/probe"
+
+# Ubuntu restricts new user namespaces. Give only this disposable test
+# executable permission to start WebKit's own sandbox.
+restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
+    [ -r "$restriction" ] && [ "$(cat "$restriction")" = 1 ]; then
+    case "$out" in
+        /home/runner/work/*) ;;
+        *) echo "Unexpected GitHub runner workspace: $out" >&2; exit 1 ;;
+    esac
+    case "$out" in
+        *[!a-zA-Z0-9._/-]*) echo 'Unsupported characters in the probe path.' >&2; exit 1 ;;
+    esac
+    policy=$(mktemp "$RUNNER_TEMP/sharpite-gtk4.XXXXXXXX")
+    printf 'abi <abi/4.0>,\ninclude <tunables/global>\n"%s/probe" flags=(unconfined) {\n  userns,\n}\n' "$out" >"$policy"
+    sudo apparmor_parser -a "$policy"
+    trap 'sudo apparmor_parser -R "$policy"' EXIT
+fi
+
 timeout -k 5s 45s "$out/probe"
