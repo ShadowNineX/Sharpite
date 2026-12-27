@@ -11,7 +11,7 @@ internal sealed record WindowsInstallManifest(string Id, string Name, string Pub
     WindowsNsisOptions? Nsis = null);
 
 internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null,
-    string[]? Languages = null, bool DisplayLanguageSelector = false);
+    string[]? Languages = null, bool DisplayLanguageSelector = false, string? StartMenuFolder = null);
 
 internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
     string? MinimumVersion = null);
@@ -222,6 +222,13 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         !name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c)) &&
         !ReservedNames.Contains(name.Split('.', 2)[0].TrimEnd(' '));
 
+    internal static string? ValidateStartMenuFolder(string? folder)
+    {
+        if (folder is not null && !IsWindowsLeaf(folder))
+            throw new ArgumentException("Set nsis.startMenuFolder to one nonempty Windows path segment.");
+        return folder;
+    }
+
     private static void Validate(WindowsInstallManifest application)
     {
         if (!Regex.IsMatch(application.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]{1,79}\z", RegexOptions.NonBacktracking) || !IsWindowsLeaf(application.Id))
@@ -237,6 +244,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         if (application.UpgradeCode == Guid.Empty) throw new ArgumentException("Use a nonempty MSI upgradeCode.");
         if (application.Scope is not ("currentUser" or "perMachine"))
             throw new ArgumentException("Choose currentUser or perMachine for the installer scope.");
+        ValidateStartMenuFolder(application.Nsis?.StartMenuFolder);
         var schemes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var scheme in application.Schemes ?? [])
             if (scheme is null || !Uri.CheckSchemeName(scheme) || !schemes.Add(scheme))

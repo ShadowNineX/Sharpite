@@ -105,6 +105,7 @@ $formats = foreach ($format in 'nsis', 'msi') {
         publisher = 'Sharpite Test Publisher'
         executable = $executable
         scope = $Scope
+        startMenuFolder = if ($format -eq 'nsis') { 'Sharpite$Installer-' + $nonce } else { $null }
         architecture = $architecture
         upgradeCode = [Guid]::NewGuid().ToString()
         schemes = @("sharpite-$format-$nonce")
@@ -127,6 +128,7 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
         $manifest = $case.Clone()
         $manifest.Remove('format')
         $manifest.Remove('architecture')
+        $manifest.Remove('startMenuFolder')
         $manifest.Remove('first')
         $manifest.Remove('second')
         $manifest.version = $phase.version
@@ -135,6 +137,7 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
                 licenseFile = $licenseFile
                 languages = @('English', 'French')
                 displayLanguageSelector = $true
+                startMenuFolder = $case.startMenuFolder
             }
         }
         $manifestPath = Join-Path $fixture "$($case.format)-$($phase.key).json"

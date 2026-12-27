@@ -248,7 +248,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
         bool machine = app.Scope == "perMachine";
         bool x86 = files.Target == "x86";
         string install = Destination(machine ? (x86 ? "$PROGRAMFILES32" : "$PROGRAMFILES64") : "$LOCALAPPDATA\\Programs", app.Id);
-        string startMenu = "$SMPROGRAMS\\" + app.Id;
+        string startMenuFolder = RuntimeText(WindowsInstallerFiles.ValidateStartMenuFolder(app.Nsis?.StartMenuFolder) ?? app.Id);
+        string startMenu = "$SMPROGRAMS\\" + startMenuFolder;
         string shortcut = Destination(startMenu, files.ShortcutName + ".lnk");
         string appPath = Destination("$INSTDIR", app.Executable);
         string identity = app.UpgradeCode?.ToString("D") ?? app.Id;
@@ -329,6 +330,19 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     Abort
                 ${EndIf}
                 ReadRegStr $OldBuild ${ROOT} "${OWNER}" "Build"
+                ReadRegStr $2 ${ROOT} "${OWNER}" "PendingBuild"
+                ${If} $OldBuild != ""
+                ${OrIf} $2 != ""
+                    ReadRegStr $1 ${ROOT} "${OWNER}" "StartMenuFolder"
+                    ${If} $1 == ""
+                        StrCpy $1 "{{RuntimeText(app.Id)}}"
+                    ${EndIf}
+                    ${If} $1 != "{{startMenuFolder}}"
+                        MessageBox MB_OK|MB_ICONSTOP "This installation uses a different Start menu folder. Uninstall it before changing nsis.startMenuFolder." /SD IDOK
+                        SetErrorLevel 12
+                        Abort
+                    ${EndIf}
+                ${EndIf}
             """);
         if (languageSelector)
             nsi.AppendLine("""
@@ -375,7 +389,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         AppendPathCheck(nsi, "un.");
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
             AppendWebView2Prerequisite(nsi, machine, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
-        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, appPath, identity, token);
+        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, token);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, token);
         return nsi.ToString();
     }
@@ -628,7 +642,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
         """);
 
     private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
-        string shortcut, string startMenu, string appPath, string identity, CancellationToken token)
+        string shortcut, string startMenu, string startMenuFolder, string appPath, string identity, CancellationToken token)
     {
         var app = files.Manifest;
         string shortcutId = FileId(files.ShortcutName);
@@ -662,6 +676,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ClearErrors
                 WriteRegStr ${ROOT} "${OWNER}" "Identity" "{{identity}}"
                 WriteRegStr ${ROOT} "${OWNER}" "PendingBuild" "${BUILD}"
+                WriteRegStr ${ROOT} "${OWNER}" "StartMenuFolder" "{{startMenuFolder}}"
                 IfErrors failed
             """);
         for (int i = 0; i < paths.Length; i++)
@@ -808,6 +823,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     DeleteRegValue ${ROOT} "${OWNER}" "Identity"
                     DeleteRegValue ${ROOT} "${OWNER}" "Build"
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                    DeleteRegValue ${ROOT} "${OWNER}" "StartMenuFolder"
                     DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Files"
                     DeleteRegKey /ifempty ${ROOT} "${OWNER}\Shortcuts"

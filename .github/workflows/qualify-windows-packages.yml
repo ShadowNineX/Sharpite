@@ -12,6 +12,7 @@ on:
       - src/Sharpite.Build/**
       - samples/Sharpite.Demo/**
       - web/runtime/**
+  workflow_dispatch:
 permissions:
   contents: read
 

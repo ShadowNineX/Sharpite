@@ -61,8 +61,11 @@ public sealed class NsisLanguageTests : IDisposable
             !insertmacro MUI_LANGUAGE "French"
             !insertmacro MUI_RESERVEFILE_LANGDLL
             """, script, StringComparison.Ordinal);
+        int readBuild = script.IndexOf("ReadRegStr $OldBuild ${ROOT} \"${OWNER}\" \"Build\"", StringComparison.Ordinal);
+        int readFolder = script.IndexOf("ReadRegStr $1 ${ROOT} \"${OWNER}\" \"StartMenuFolder\"", StringComparison.Ordinal);
+        int showChooser = script.IndexOf("!insertmacro MUI_LANGDLL_DISPLAY", StringComparison.Ordinal);
+        Assert.True(readBuild >= 0 && readBuild < readFolder && readFolder < showChooser);
         Assert.Contains("""
-                ReadRegStr $OldBuild ${ROOT} "${OWNER}" "Build"
                 !define MUI_LANGDLL_ALWAYSSHOW
                 !insertmacro MUI_LANGDLL_DISPLAY
                 !undef MUI_LANGDLL_ALWAYSSHOW
@@ -80,6 +83,7 @@ public sealed class NsisLanguageTests : IDisposable
                     DeleteRegValue ${ROOT} "${OWNER}" "Identity"
                     DeleteRegValue ${ROOT} "${OWNER}" "Build"
                     DeleteRegValue ${ROOT} "${OWNER}" "PendingBuild"
+                    DeleteRegValue ${ROOT} "${OWNER}" "StartMenuFolder"
                     DeleteRegValue ${ROOT} "${OWNER}" "Installer Language"
             """, script, StringComparison.Ordinal);
     }
@@ -105,6 +109,34 @@ public sealed class NsisLanguageTests : IDisposable
         string options = $$"""{"languages":{{languages}}}""";
         var error = Assert.Throws<ArgumentException>(() => Generate(options));
         Assert.Contains("between 1 and 67", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A custom Start menu folder owns the shortcut and uninstall cleanup path.</summary>
+    [Fact]
+    public void UsesCustomStartMenuFolderForInstallAndUninstall()
+    {
+        string script = Generate("{\"startMenuFolder\":\"Acme\"}");
+
+        Assert.Contains("$SMPROGRAMS\\Acme\\Language Test.lnk", script, StringComparison.Ordinal);
+        Assert.Contains("CreateDirectory \"$SMPROGRAMS\\Acme\"", script, StringComparison.Ordinal);
+        Assert.Contains("RMDir \"$SMPROGRAMS\\Acme\"", script, StringComparison.Ordinal);
+        Assert.Contains("WriteRegStr ${ROOT} \"${OWNER}\" \"StartMenuFolder\" \"Acme\"", script, StringComparison.Ordinal);
+        Assert.Contains("This installation uses a different Start menu folder", script, StringComparison.Ordinal);
+        Assert.True(script.IndexOf("WriteRegStr ${ROOT} \"${OWNER}\" \"StartMenuFolder\" \"Acme\"", StringComparison.Ordinal) <
+            script.IndexOf("CreateDirectory \"$SMPROGRAMS\\Acme\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>Start menu folders cannot escape the Programs directory or use device names.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("Acme\\Tools")]
+    [InlineData("Acme/Tools")]
+    [InlineData("..")]
+    [InlineData("CON")]
+    public void RejectsInvalidStartMenuFolder(string folder)
+    {
+        var error = Assert.Throws<ArgumentException>(() => Generate(JsonSerializer.Serialize(new { startMenuFolder = folder })));
+        Assert.Contains("startMenuFolder", error.Message, StringComparison.Ordinal);
     }
 
     private string Generate(string options, string scope = "currentUser")

@@ -251,6 +251,10 @@ function Test-Installer($Case) {
     $link = Get-ChildItem -LiteralPath $programs -Filter "$($Case.name).lnk" -Recurse -File |
         Select-Object -First 1
     if (!$link) { throw "$($Case.format) did not create its Start menu shortcut." }
+    $expectedLinkDirectory = if ($Case.format -eq 'nsis') { Join-Path $programs $Case.startMenuFolder } else { $programs }
+    if ($link.DirectoryName -ine $expectedLinkDirectory) {
+        throw "$($Case.format) placed its Start menu shortcut in '$($link.DirectoryName)' instead of '$expectedLinkDirectory'."
+    }
     if ($Case.format -eq 'msi' -and $Case.scope -eq 'perMachine') {
         # A per-machine MSI can advertise the Start menu link through Windows Installer.
         $target = Join-Path $entry.InstallLocation $Case.executable
@@ -284,7 +288,8 @@ function Test-Installer($Case) {
     Write-Phase "Finished $($Case.format) upgrade; checking payload."
     $entry = Find-UninstallEntry $root $uninstall $Case
     if ($entry.DisplayVersion -ne '1.1.0' -or !(Test-Path -LiteralPath "$appDirectory/only-second-version.txt") -or
-        (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep)) {
+        (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep) -or
+        !(Test-Path -LiteralPath $link.FullName)) {
         throw "$($Case.format) did not replace obsolete files and preserve app data at the installed location."
     }
     $launchFailure = $null
@@ -348,6 +353,8 @@ try {
                 $case.id -cne "org.sharpite.installer.$($case.format).$fixtureNonce" -or
                 $case.name -cne "Sharpite $($case.format) installer $fixtureNonce" -or
                 $case.publisher -cne 'Sharpite Test Publisher' -or $case.executable -cne 'Sharpite.Demo.exe' -or
+                ($case.format -eq 'nsis' -and $case.startMenuFolder -cne ('Sharpite$Installer-' + $fixtureNonce)) -or
+                ($case.format -eq 'msi' -and $null -ne $case.startMenuFolder) -or
                 @($case.schemes).Count -ne 1 -or $case.schemes[0] -cne "sharpite-$($case.format)-$fixtureNonce" -or
                 @($case.fileAssociations).Count -ne 1 -or @($case.fileAssociations[0].extensions).Count -ne 1 -or
                 $case.fileAssociations[0].extensions[0] -cne "sp$($case.format[0])$fixtureNonce") {
