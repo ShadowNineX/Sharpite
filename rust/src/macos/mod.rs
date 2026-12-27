@@ -19,6 +19,7 @@ mod download_policy;
 mod first_mouse;
 mod fullscreen_target;
 mod inactive_scheduling;
+mod input_enabled;
 mod link_preview;
 mod notch;
 mod profile_cookies;
@@ -50,6 +51,7 @@ struct WindowEntry {
     fullscreen_request: Cell<Option<u64>>,
     fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,
     focusable: Cell<bool>,
+    input_blocker: input_enabled::InputBlocker,
     accepts_files: Cell<bool>,
     accept_first_mouse: bool,
     block_downloads: bool,

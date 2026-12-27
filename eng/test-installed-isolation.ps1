@@ -1,7 +1,8 @@
 #Requires -Version 7.3
-param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version)
+param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version, [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $parent = Split-Path $source -Parent
@@ -20,8 +21,13 @@ if (@($projectXml.Project.ItemGroup.PackageReference | Where-Object { $_.Include
 }
 New-Item -ItemType Directory -Path "$scratch/backend", "$scratch/frontend" -Force | Out-Null
 Set-Content "$scratch/backend/Program.cs" @'
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharpite;
+
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException($"Expected an x86 isolation process, got {RuntimeInformation.ProcessArchitecture}.");
 
 if (args is ["--incomplete"])
 {
@@ -125,8 +131,17 @@ try {
 }
 '@
 . "$root/eng/smoke.ps1"
-dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
-$exe = Join-Path "$scratch/bin/Debug/net11.0" ($definition.BaseName + $(if ($IsWindows) { '.exe' } else { '' }))
-Invoke-SharpiteSmoke $exe @() -TimeoutSeconds 45
-Invoke-SharpiteSmoke dotnet @("$scratch/bin/Debug/net11.0/$($definition.BaseName).dll", '--test-timeout') -TimeoutSeconds 45
+if ($WindowsX86) {
+    $output = Join-Path $scratch 'published'
+    dotnet publish $consumer -r win-x86 -c Release --self-contained true -o $output --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    $exe = Join-Path $output "$($definition.BaseName).exe"
+    $architecture = @{ SHARPITE_EXPECT_X86 = '1' }
+    Invoke-SharpiteSmoke $exe @() -TimeoutSeconds 45 -Environment $architecture
+    Invoke-SharpiteSmoke $exe @('--test-timeout') -TimeoutSeconds 45 -Environment $architecture
+} else {
+    dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    $exe = Join-Path "$scratch/bin/Debug/net11.0" ($definition.BaseName + $(if ($IsWindows) { '.exe' } else { '' }))
+    Invoke-SharpiteSmoke $exe @() -TimeoutSeconds 45
+    Invoke-SharpiteSmoke dotnet @("$scratch/bin/Debug/net11.0/$($definition.BaseName).dll", '--test-timeout') -TimeoutSeconds 45
+}
 Write-Host "PASS: installed IPC isolation ($scratch, candidate $Version)"

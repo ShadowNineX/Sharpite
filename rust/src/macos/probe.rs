@@ -372,6 +372,7 @@ pub(super) unsafe fn run() {
     super::services::tray_activation_probe();
     super::caption::probe();
     super::window_order::probe();
+    super::input_enabled::probe();
     super::services::message_severity_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {

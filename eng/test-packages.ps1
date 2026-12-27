@@ -387,6 +387,8 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
         dotnet publish "$app" -r win-x86 -c Release --self-contained true -o "$test/x86"
         Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('win-x86')
         Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('--hostname', 'win-x86')
+        pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-installed-isolation.ps1" -Project "$app" -Version $Version -WindowsX86
         pwsh -NoProfile -File "$root/eng/test-installed-store.ps1" -Project "$app" -Version $Version -WindowsX86
     }
 }

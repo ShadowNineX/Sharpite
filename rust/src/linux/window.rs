@@ -5,6 +5,9 @@ use std::ptr::{null, null_mut};
 #[path = "caption.rs"]
 mod caption;
 
+#[path = "input_enabled.rs"]
+mod input_enabled;
+
 #[path = "private_sessions.rs"]
 mod private_sessions;
 

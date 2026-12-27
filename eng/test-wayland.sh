@@ -29,6 +29,9 @@ if [[ ${1:-} != --existing-display ]]; then
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       wayland_status_notifier_tracks_hosts_and_dispatches_current_menu -- --ignored --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
 fi
 
 sh rust/test.sh desktop

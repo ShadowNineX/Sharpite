@@ -99,6 +99,7 @@ pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
 unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
     WINDOWS.with_borrow_mut(|v| v.remove(&w.id));
+    input_enabled::detach(&w);
     if let Some(downloads) = &w.browser_downloads {
         downloads.close();
     }

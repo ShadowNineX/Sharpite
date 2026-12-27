@@ -340,6 +340,7 @@ unsafe fn create_window(
         fullscreen_request: Cell::new(None),
         fullscreen_original_origin: Cell::new(None),
         focusable: Cell::new(true),
+        input_blocker: input_enabled::InputBlocker::default(),
         accepts_files: Cell::new(false),
         accept_first_mouse: first_mouse::enabled(id),
         block_downloads,
@@ -495,7 +496,10 @@ pub unsafe extern "C" fn sp_hide(id: i32) {
 pub unsafe extern "C" fn sp_close(id: i32) {
     if let Some(w) = entry(id) {
         if is_quitting() || emit(id, SP_CLOSING, null(), null()) == 0 {
-            let _: () = msg_send![w.window, close];
+            input_enabled::detach(&w);
+            if entry(id).is_some_and(|current| Rc::ptr_eq(&current, &w)) {
+                let _: () = msg_send![w.window, close];
+            }
         }
     }
 }

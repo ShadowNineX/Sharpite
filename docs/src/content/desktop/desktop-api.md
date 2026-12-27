@@ -748,7 +748,9 @@ Grant `AllowWindowTaskbarChanges()` to let a trusted local page call `await desk
 
 Use `await window.SetInputEnabledAsync(false)` to suspend keyboard and pointer input to a window and its child controls. Restore input with `await window.SetInputEnabledAsync(true)` from the host or another window. `await window.GetInputEnabledAsync()` reads the native state and returns `null` if the window or platform is unavailable.
 
-Grant `AllowWindowEnabledChanges()` to let a trusted local page use `desktop.window.setInputEnabled(enabled)` and `desktop.window.getInputEnabled()` on its own window. The setter returns whether Windows applied the state. Keep a host-side recovery action when allowing a page to disable its own input.
+Grant `AllowWindowEnabledChanges()` to let a trusted local page use `desktop.window.setInputEnabled(enabled)` and `desktop.window.getInputEnabled()` on its own window. The setter reports whether the native host confirmed the state. Keep a host-side recovery action when allowing a page to disable its own input.
+
+GTK applies the state to the window's native widgets. The Linux window manager controls any decorations it draws. On macOS, AppKit blocks input with a window-modal sheet. Restore input through Sharpite to end its sheet. An existing sheet from another workflow remains under that workflow's control.
 
 ### Request Windows capture protection
 

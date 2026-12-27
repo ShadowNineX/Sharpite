@@ -214,7 +214,8 @@ pub unsafe extern "C" fn sp_quit() {
     app_icon::cleanup();
     let windows = WINDOWS.with_borrow(|windows| windows.values().cloned().collect::<Vec<_>>());
     for w in windows {
-        if entry(w.id).is_some() {
+        input_enabled::detach(&w);
+        if entry(w.id).is_some_and(|current| Rc::ptr_eq(&current, &w)) {
             let _: () = msg_send![w.window, close];
         }
     }

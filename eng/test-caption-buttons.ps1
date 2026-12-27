@@ -16,7 +16,8 @@ using Sharpite.Samples;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.caption." + Guid.NewGuid().ToString("N"), "Caption button probe")
     .CaptureFrontendErrors()
-    .MainWindow(w => w.AllowDesktop(DesktopAccess.Window).AllowWindowDecorations().AllowWindowCaptionButtonChanges())
+    .MainWindow(w => w.AllowDesktop(DesktopAccess.Window).AllowWindowDecorations()
+        .AllowWindowCaptionButtonChanges().AllowWindowEnabledChanges())
     .Window("peer", w => w.Navigate("/?peer").AllowDesktop(DesktopAccess.Window))
     .Build();
 Environment.ExitCode = 1;
@@ -25,6 +26,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
     if (error is null)
     {
         Console.WriteLine("PASS: native caption policy, window-local grant and programmatic close");
+        Console.WriteLine("PASS: native window input policy, restoration and peer isolation");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -55,6 +57,10 @@ public static class Probe
     [JsFunction]
     public static Task WaitForPeer() => peer.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
+    /// <summary>Reads whether the separate peer remains enabled in the native host.</summary>
+    [JsFunction]
+    public static Task<bool?> PeerInputEnabled() => App.GetWindow("peer").GetInputEnabledAsync();
+
     /// <summary>Checks that the managed app still controls the window lifetime.</summary>
     [JsFunction]
     public static void CloseMain() => App.Dispatch(() =>
@@ -71,7 +77,7 @@ public static class Probe
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Caption button probe</title><script type="module" src="./check.js"></script>'
 Set-Content "$probe/frontend/check.js" @'
-import { allCaptionButtons, closeMain, desktop, failed, peerDenied, waitForPeer } from '/sharpite/bindings.js';
+import { allCaptionButtons, closeMain, desktop, failed, peerDenied, peerInputEnabled, waitForPeer } from '/sharpite/bindings.js';
 const api = desktop.window;
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 try {
@@ -80,9 +86,16 @@ try {
     try { await api.setClosable(false); }
     catch (error) { denied = String(error).includes('forbidden'); }
     check(denied, 'A window without the grant changed its caption button.');
+    denied = await api.setInputEnabled(false).then(() => false, error => String(error).includes('forbidden'));
+    check(denied, 'A window without the grant changed its input state.');
     await peerDenied();
   } else {
     await waitForPeer();
+    check(await api.getInputEnabled() === true, 'Expected window input to be enabled.');
+    check(await api.setInputEnabled(false) && await api.getInputEnabled() === false, 'Could not disable window input.');
+    check(await api.setInputEnabled(false), 'Disabling input twice should succeed.');
+    check(await peerInputEnabled() === true, 'Disabling input also disabled a peer.');
+    check(await api.setInputEnabled(true) && await api.getInputEnabled() === true, 'Could not restore window input.');
     const all = await allCaptionButtons();
     const controls = [[api.getClosable, api.setClosable]];
     if (all) controls.push([api.getMinimizable, api.setMinimizable], [api.getMaximizable, api.setMaximizable]);

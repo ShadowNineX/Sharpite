@@ -1,7 +1,8 @@
 #Requires -Version 7.3
-param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version)
+param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version, [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $parent = Split-Path $source -Parent
@@ -22,7 +23,12 @@ New-Item -ItemType Directory -Path "$scratch/backend", "$scratch/frontend" -Forc
 Set-Content "$scratch/backend/Program.cs" @'
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Sharpite;
+
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException($"Expected an x86 policy consumer, got {RuntimeInformation.ProcessArchitecture}.");
 
 Environment.ExitCode = 1;
 using var app = SharpiteApp.CreateBuilder(args)
@@ -117,6 +123,12 @@ try {
 await complete(scope, ok);
 '@
 . "$root/eng/smoke.ps1"
-dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
-Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build')
+if ($WindowsX86) {
+    $output = Join-Path $scratch 'published'
+    dotnet publish $consumer -r win-x86 -c Release --self-contained true -o $output --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    Invoke-SharpiteSmoke (Join-Path $output "$($definition.BaseName).exe") @() -Environment @{ SHARPITE_EXPECT_X86 = '1' }
+} else {
+    dotnet build $consumer --configfile "$parent/NuGet.Config" -p:UseSharedCompilation=false
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '--no-build')
+}
 Write-Host "PASS: installed policy fixture ($scratch, candidate $Version)"

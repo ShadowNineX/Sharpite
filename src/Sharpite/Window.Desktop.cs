@@ -355,9 +355,26 @@ public sealed partial class Window
     /// <returns>Whether the native adapter confirmed the state.</returns>
     public Task<bool> SetInputEnabledAsync(bool enabled) => app.OnUiAsync(() => ApplyInputEnabled(enabled));
 
-    private bool? ReadInputEnabled() => Native.Windows ? WindowsWindow.GetInputEnabled(Id) : null;
+    private bool? ReadInputEnabled() => Native.Windows ? WindowsWindow.GetInputEnabled(Id) : NativeInputEnabled(-1);
 
-    private bool ApplyInputEnabled(bool enabled) => Native.Windows && WindowsWindow.SetInputEnabled(Id, enabled);
+    private bool ApplyInputEnabled(bool enabled) => Native.Windows
+        ? WindowsWindow.SetInputEnabled(Id, enabled)
+        : NativeInputEnabled(enabled ? 1 : 0) == enabled;
+
+    private bool? NativeInputEnabled(int value)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return null;
+        try
+        {
+            return Native.sp_window_input_enabled(Id, value) switch
+            {
+                1 => false,
+                2 => true,
+                _ => null
+            };
+        }
+        catch (EntryPointNotFoundException) { return null; }
+    }
 
     /// <summary>Reads the window's native capture protection or sharing policy.</summary>
     /// <remarks>On macOS this reports the legacy sharing policy, not whether screen capture is blocked.</remarks>

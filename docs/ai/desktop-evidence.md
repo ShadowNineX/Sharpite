@@ -34,6 +34,8 @@ A network-disabled Windows Sandbox guest on build 26100 ran the self-contained x
 
 The [ARM64 job at `2d81de6`](https://github.com/ShadowNineX/Sharpite/actions/runs/52077766246/job/161027026557) installed Windows App Runtime 2.7.2 and timed out waiting for the popup. The independent Windows SDK shell probe had confirmed that the runner refused tray registration. The revised fixture can exercise the WinUI renderer directly on such a host. That mode passed locally on Windows x64. ARM64 tray integration still requires a functioning Explorer notification area.
 
+The [ARM64 job at `6a92191`](https://github.com/ShadowNineX/Sharpite/actions/runs/52080396389/job/161035509022) installed Windows App Runtime 2.7.2 and passed the renderer mode after the Windows SDK shell probe reported refused tray registration. It verified actual XAML controls, repeated opening, commands, checkbox state, submenus and dismissal. Testing the full path still requires an ARM64 desktop that accepts notification icons.
+
 ## Windows icon inputs
 
 On Windows x64 build 26300, `pwsh -NoProfile -File ./eng/test-icons.ps1` passed using the source CLI on .NET 11 x64 and x86 under WOW64. The working tree was based on `742c474`. The fixture compared the ICO digest from a direct input and a JSON manifest, verified exact RGBA pixels from a relative source path with transparent padding, and rejected malformed manifests, missing images and manifest chains. It also checked that a PNG with a `.json` extension still works. This CLI test uses no webview.
@@ -171,6 +173,10 @@ The installed packages passed both hostname permission cases and compared platfo
 | WebView2 | [Windows x64 and x86](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357957) | [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357940) |
 | WebKitGTK | [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357907) | [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357945) |
 | WKWebView | [Intel Mac](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357896) | [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160454357843) |
+
+All six package jobs also passed the two-window binding policy and per-document IPC isolation fixtures. The package checks verified private and exposed plugin calls, plugin template lifecycle, the packaged localhost bridge and listener release, and authenticated frontend server grants and shutdown. [Binding policy fixture](../../eng/test-installed-policy.ps1) · [IPC isolation fixture](../../eng/test-installed-isolation.ps1) · [Plugin fixture](../../eng/test-installed-plugin.ps1) · [Package test entry point](../../eng/test-packages.ps1).
+
+The binding policy and isolation fixtures also passed from a locally built 0.1.6 package in self-contained Windows x86 processes under WOW64. The app and its worker asserted their process architecture. The isolation fixture checked rewriting, denial, stream delivery, worker retirement on navigation, and fail-closed handling of an exited worker and an incomplete reply.
 
 The source probes passed HTTP request and file transfer checks on Windows and Linux x64 and ARM64, both macOS architectures, and both x64 Chromium hosts. Those same runners passed frontend logging, structured metadata, live delivery, detach and local persistence. The macOS jobs passed the separate native PNG metadata and exact RGBA round trip. The Apple Silicon shell test timed out on the first attempt and passed in the [rerun](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309/job/160885222165). [Desktop source runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366) · [Additional system webview runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704309).
 
@@ -317,6 +323,10 @@ The [native Wayland tray fixture](../../rust/src/linux/status_notifier_fixture.r
 The [managed fixture](../../eng/test-caption-buttons.ps1) passed locally on Windows x64 WebView2. It checked per-window permission, the three caption policies after decoration and resizability updates, and programmatic close while the native close control was disabled.
 
 On Ubuntu x64 under isolated X11 and Weston Wayland, the [managed fixture](../../eng/test-caption-buttons.ps1) passed alongside the [GTK fixture](../../rust/src/linux/caption.rs). The GTK probe checked the independent close hint, peer isolation, unavailable button types and cancellable programmatic close. The AppKit probe compiled on Intel and Apple Silicon and checks the corresponding native title-bar controls. Hosted macOS runtime results remain pending. [AppKit probe](../../rust/src/macos/caption.rs).
+
+## Desktop input enablement
+
+The [managed fixture](../../eng/test-caption-buttons.ps1) passed on Windows x64 WebView2, checking independent permission grants, restoration and peer state. The [GTK fixture](../../rust/src/linux/input_enabled.rs) verified pointer and keyboard delivery before disablement, rejection while disabled and delivery after re-enabling on private X11. Private X11 and Weston Wayland checked child state, independent transient peers and programmatic close while disabled. The [AppKit probe](../../rust/src/macos/input_enabled.rs) checks native sheet ownership, peers, preservation of a foreign sheet and programmatic close. Live AppKit results remain pending.
 
 ## Desktop bottom placement
 
