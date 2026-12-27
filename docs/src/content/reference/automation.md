@@ -80,6 +80,20 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' node --test
 
 Use `launchApp(path, args, timeoutMs)` to pass app arguments or change the 35-second timeout. The driver closes the app on timeout. A test failure should still run `close()` in a `finally` block. To return to normal development, run `dotnet build` without the switch. Release, Native AOT and publish operations reject automation with `SHARPITE014`. Rebuild a clean Debug output before using `publish --no-build`.
 
+## Use WebDriver on Windows
+
+For standard WebDriver tests against the Windows WebView2 backend, [Microsoft Edge WebDriver](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webdriver) can launch an app that opens one WebView2 immediately. Install a driver matching the WebView2 Runtime used by the app. In Selenium, set `EdgeOptions.UseWebView = true` and `EdgeOptions.BinaryLocation` to the app executable before creating the `EdgeDriver`. Configure a disposable WebView2 user data folder with [`webviewOptions`](https://learn.microsoft.com/en-us/microsoft-edge/webdriver/capabilities-edge-options#webviewoptions-object), use a dedicated test app and test data, and close the session after the test. WebDriver controls the web document; native dialogs and other native UI need separate automation.
+
+This is a separate path from the Sharpite test driver above: it does not require `EnableAutomation()` or `SharpiteAutomation=true`. Edge WebDriver launches the app with debugging enabled for its session, so use it only in a trusted, isolated test environment; don't expose the driver or debugger to other machines or use real profiles. Microsoft also documents an attach mode for apps that need native interaction before opening WebView2; that mode requires explicitly enabling a debugging port and is outside this single-window example.
+
+Contributors can run the repository's isolated qualification with a locally supplied matching driver on a graphical Windows desktop:
+
+```powershell
+pwsh ./eng/test-windows-webdriver.ps1 -EdgeDriverPath C:/tools/msedgedriver.exe
+```
+
+The probe builds a disposable app under `artifacts/`, creates a WebDriver session, checks a trusted click and a generated binding call, and closes the session. Pass `-RuntimeIdentifier win-x86`, `win-x64`, or `win-arm64` to publish a self-contained test app for that architecture. The driver executable must itself run on the test machine; its architecture and the app's architecture are separate choices.
+
 ## Select tools and windows
 
 | Tool | Example arguments |
