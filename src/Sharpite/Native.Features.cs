@@ -6,7 +6,8 @@ namespace Sharpite;
 internal enum Feature
 {
     Drops = 1, Progress, Badge, Flash, Backdrop, DevTools, ClearData, TitleBarTheme,
-    ProgressPaused, ProgressError, AppActions, Owner, IgnoreCursorEvents, Focusable, VisibleOnAllWorkspaces
+    ProgressPaused, ProgressError, AppActions, Owner, IgnoreCursorEvents, Focusable, VisibleOnAllWorkspaces,
+    TaskbarVisibility
 }
 
 internal static partial class Native

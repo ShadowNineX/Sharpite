@@ -120,6 +120,7 @@ internal static partial class WindowsHost
     {
         if (taskbarCreated != 0 && msg == taskbarCreated)
         {
+            foreach (var frame in frames.Values) frame.QueueTaskbarRefresh();
             if (tray?.Restore() is bool restored) Emit(0, restored ? 10 : 9);
             return true;
         }

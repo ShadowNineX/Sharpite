@@ -151,6 +151,37 @@ mod workspace_tests {
         value
     }
 
+    unsafe fn skips_taskbar(display: *mut Display, xid: Window) -> bool {
+        let state = XInternAtom(display, c"_NET_WM_STATE".as_ptr(), 0);
+        let atom = XInternAtom(display, c"ATOM".as_ptr(), 0);
+        let skip = XInternAtom(display, c"_NET_WM_STATE_SKIP_TASKBAR".as_ptr(), 0);
+        let (mut value_type, mut bits, mut len, mut after, mut ptr) = (0, 0, 0, 0, null_mut());
+        let status = XGetWindowProperty(
+            display,
+            xid,
+            state,
+            0,
+            64,
+            0,
+            atom,
+            &mut value_type,
+            &mut bits,
+            &mut len,
+            &mut after,
+            &mut ptr,
+        );
+        let found = status == 0
+            && value_type == atom
+            && bits == 32
+            && after == 0
+            && !ptr.is_null()
+            && std::slice::from_raw_parts(ptr.cast::<c_ulong>(), len as usize).contains(&skip);
+        if !ptr.is_null() {
+            XFree(ptr.cast());
+        }
+        found
+    }
+
     fn wait_for(description: &str, observed: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
@@ -208,8 +239,20 @@ mod workspace_tests {
             });
             assert_eq!(sp_extra(1, SP_VISIBLE_ON_ALL_WORKSPACES, 0, null()), 1);
             wait_for("the window to leave all-desktop mode", on_current);
+            assert!(!skips_taskbar(d, xid));
+            assert_eq!(sp_extra(1, SP_TASKBAR_VISIBILITY, 2, null()), 0);
+            assert_eq!(sp_extra(1, SP_TASKBAR_VISIBILITY, 0, null()), 1);
+            wait_for(
+                "Openbox to mark the window as skipped in the taskbar",
+                || skips_taskbar(d, xid),
+            );
+            assert_eq!(sp_extra(1, SP_TASKBAR_VISIBILITY, 1, null()), 1);
+            wait_for("Openbox to clear the taskbar skip flag", || {
+                !skips_taskbar(d, xid)
+            });
             sp_close(1);
             println!("PASS: Openbox moved the GTK window onto all X11 workspaces and back");
+            println!("PASS: Openbox applied and cleared the GTK taskbar skip hint");
         }
     }
 }
@@ -2114,6 +2157,23 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi
                 gtk_window_unstick(widget.cast());
             }
             1
+        }
+        SP_TASKBAR_VISIBILITY => {
+            let widget = (*w).window;
+            if !matches!(a, 0 | 1)
+                || g_type_check_instance_is_a(
+                    gtk_widget_get_display(widget).cast(),
+                    gdk_x11_display_get_type(),
+                ) == 0
+                || gdk_x11_screen_supports_net_wm_hint(
+                    gtk_widget_get_screen(widget),
+                    gdk_atom_intern_static_string(c"_NET_WM_STATE_SKIP_TASKBAR".as_ptr()),
+                ) == 0
+            {
+                return 0;
+            }
+            gtk_window_set_skip_taskbar_hint(widget.cast(), 1 - a);
+            (gtk_window_get_skip_taskbar_hint(widget.cast()) == 1 - a) as i32
         }
         SP_OWNER => {
             let owner = if a != 0 { lookup(a) } else { null_mut() };

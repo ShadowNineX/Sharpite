@@ -23,6 +23,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     private static bool webView2SingleSignOn;
     private static int theme;
     private static uint taskbarCreated, taskbarButtonCreated;
+    internal const uint RefreshTaskbarTab = PInvoke.WM_APP + 4;
 
     internal static bool Chromium { get; private set; }
     internal static nint Dispatcher => dispatcher;
@@ -205,9 +206,16 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     private static LRESULT? Process(WindowsFrame frame, uint msg, WPARAM wp)
     {
         int id = frame.Id;
-        if (taskbarButtonCreated != 0 && msg == taskbarButtonCreated) Emit(id, 23);
+        if (taskbarButtonCreated != 0 && msg == taskbarButtonCreated)
+        {
+            frame.QueueTaskbarRefresh(suppressOnly: true);
+            Emit(id, 23);
+        }
         switch (msg)
         {
+            case RefreshTaskbarTab:
+                frame.RefreshTaskbarVisibility();
+                return (LRESULT)0;
             case PInvoke.WM_MOVE:
             case PInvoke.WM_SIZE:
                 Emit(id, 15);
@@ -216,6 +224,9 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (msg == PInvoke.WM_SIZE) return (LRESULT)0;
                 break;
             case PInvoke.WM_SHOWWINDOW:
+                frame.QueueTaskbarRefresh();
+                Emit(id, 15);
+                break;
             case PInvoke.WM_ACTIVATE:
                 Emit(id, 15);
                 break;
@@ -229,6 +240,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 frame.SetIcon(null);
                 handles.Remove(frame.Handle);
                 frames.Remove(id);
+                frame.ReleaseTaskbarTab();
                 if (drops.Remove(id)) WindowsDropTarget.Set(id, frame.Handle, false);
                 if ((nint)frame.Accelerators != 0) PInvoke.DestroyAcceleratorTable(frame.Accelerators);
                 if (!Chromium) Native.sp_webview_detach(id);

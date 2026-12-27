@@ -582,6 +582,12 @@ Call `await window.SetVisibleOnAllWorkspacesAsync(true)` to request visibility a
 
 Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.window.setVisibleOnAllWorkspaces(visible)` on its own window. The grant is separate from general window controls.
 
+### Hide a window from the taskbar
+
+Use `await window.SetTaskbarVisibleAsync(false)` for a secondary window that users open through your app, such as a tool palette. Pass `true` to restore its taskbar entry. The window stays open.
+
+Grant `AllowWindowTaskbarChanges()` to let a trusted local page call `await desktop.window.setTaskbarVisible(false)` on its own window. Keep a way to reach the window, such as a menu command. The method reports whether the platform accepted the request. Windows and X11 window managers with taskbar hint support can accept it. macOS and native Wayland return `false`.
+
 ### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.

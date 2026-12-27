@@ -66,6 +66,7 @@ const examples = {
     restore: noArgs, toggleMaximize: noArgs, close: noArgs,
     setAlwaysOnTop: [[true], null], setResizable: [[false], null], setFullscreen: [[true], null], setDecorations: [[false], null],
     setIgnoreCursorEvents: [[true], null], setFocusable: [[false], null], setVisibleOnAllWorkspaces: [[true], false],
+    setTaskbarVisible: [[true], false],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     onChanged: ['window.changed', state],
   },

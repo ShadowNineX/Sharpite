@@ -306,6 +306,17 @@ public sealed partial class Window
     private bool ApplyWorkspaceVisibility(bool visible) =>
         !OperatingSystem.IsWindows() && Native.sp_extra(Id, Feature.VisibleOnAllWorkspaces, visible ? 1 : 0, "") != 0;
 
+    /// <summary>Requests whether this window appears in the desktop taskbar.</summary>
+    /// <param name="visible">Whether the taskbar should include the window.</param>
+    /// <returns>Whether the native adapter accepted the request. The desktop shell owns taskbar presentation.</returns>
+    /// <remarks>Supported on Windows and by compatible Linux X11 window managers.</remarks>
+    public Task<bool> SetTaskbarVisibleAsync(bool visible) =>
+        app.OnUiAsync(() => ApplyTaskbarVisibility(visible));
+
+    private bool ApplyTaskbarVisibility(bool visible) => Native.Windows
+        ? WindowsWindow.SetTaskbarVisible(Id, visible)
+        : OperatingSystem.IsLinux() && Native.sp_extra(Id, Feature.TaskbarVisibility, visible ? 1 : 0, "") != 0;
+
     /// <summary>Enables or disables interactive resizing.</summary>
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>

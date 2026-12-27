@@ -32,6 +32,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private const int Popup = unchecked((int)WINDOW_STYLE.WS_POPUP);
     private readonly bool transparent;
     private bool ignoringCursor;
+    private bool? taskbarVisible;
+    private bool taskbarTabAdded, changingTaskbar, taskbarRefreshQueued;
     private TitleBarTheme theme;
     private int minWidth, minHeight, maxWidth, maxHeight, savedStyle;
     private WindowSizeConstraints? contentSizeLimits;
@@ -109,6 +111,49 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     }
 
     internal bool HasOwner(HWND owner) => !Handle.IsNull && GetOwnedWindow((nint)Handle, 4) == (nint)owner;
+
+    internal bool SetTaskbarVisible(bool visible)
+    {
+        if (Handle.IsNull || changingTaskbar) return false;
+        bool shown = PInvoke.IsWindowVisible(Handle);
+        if (!shown && !taskbarTabAdded)
+        {
+            taskbarVisible = visible;
+            return true;
+        }
+        // Shell COM can dispatch sent messages. No lock is held across the call.
+        changingTaskbar = true;
+        try
+        {
+            bool add = shown && visible;
+            if (!WindowsTaskbar.SetTabVisible(Handle, add)) return false;
+            if (WindowsHost.Find(Handle) != this) return false;
+            taskbarTabAdded = add;
+            taskbarVisible = visible;
+            if (shown != PInvoke.IsWindowVisible(Handle)) QueueTaskbarRefresh();
+            return true;
+        }
+        finally { changingTaskbar = false; }
+    }
+
+    internal void QueueTaskbarRefresh(bool suppressOnly = false)
+    {
+        if (taskbarVisible is null || (suppressOnly && taskbarVisible == true) || taskbarRefreshQueued) return;
+        taskbarRefreshQueued = PInvoke.PostMessage(Handle, WindowsHost.RefreshTaskbarTab, default, default);
+    }
+
+    internal void RefreshTaskbarVisibility()
+    {
+        taskbarRefreshQueued = false;
+        if (taskbarVisible is bool visible) SetTaskbarVisible(visible);
+    }
+
+    internal void ReleaseTaskbarTab()
+    {
+        if (!taskbarTabAdded) return;
+        taskbarTabAdded = false;
+        WindowsTaskbar.SetTabVisible(Handle, false);
+    }
 
     internal bool SetIgnoreCursorEvents(bool ignore)
     {

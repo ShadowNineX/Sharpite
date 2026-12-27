@@ -122,6 +122,15 @@ public sealed partial class WindowOptions
     internal bool WindowDecorations;
     internal bool WindowInputChanges;
     internal bool WindowWorkspaceChanges;
+    internal bool WindowTaskbarChanges;
+
+    /// <summary>Allows a local page to change whether its window appears in the taskbar.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowTaskbarChanges()
+    {
+        WindowTaskbarChanges = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to request that its window appear on all workspaces.</summary>
     /// <returns>This configuration.</returns>

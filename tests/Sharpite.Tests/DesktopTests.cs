@@ -124,10 +124,12 @@ public sealed class DesktopTests
         var frame = Create("frame", w => w.AllowWindowDecorations());
         var overlay = Create("overlay", w => w.AllowWindowInputChanges());
         var workspace = Create("workspace", w => w.AllowWindowWorkspaceChanges());
+        var taskbar = Create("taskbar", w => w.AllowWindowTaskbarChanges());
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
-            .AllowWindowWorkspaceChanges().AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, viewer, remote], app.Windows);
+            .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
+            .AllowOrigin("https://example.org", "desktop:window.getState"));
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -138,6 +140,7 @@ public sealed class DesktopTests
                 var permitted = method.Name == "window.setDecorations" ? window == frame :
                     method.Name is "window.setIgnoreCursorEvents" or "window.setFocusable" ? window == overlay :
                     method.Name == "window.setVisibleOnAllWorkspaces" ? window == workspace :
+                    method.Name == "window.setTaskbarVisible" ? window == taskbar :
                     window == editor && (method.Group == "window" || method.Name is "clipboard.writeText" or "clipboard.clear");
                 Assert.Equal(permitted, window.ResolveDesktop(method.WireName, document) is not null);
             }

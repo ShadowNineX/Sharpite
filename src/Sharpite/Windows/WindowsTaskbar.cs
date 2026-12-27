@@ -13,6 +13,21 @@ namespace Sharpite;
 // Taskbar COM and GDI pointers are local to the UI call and released in finally blocks.
 internal static unsafe class WindowsTaskbar // sonda-ignore: cs/unsafe-code
 {
+    internal static bool SetTabVisible(HWND hwnd, bool visible)
+    {
+        ITaskbarList3* taskbar = null;
+        try
+        {
+            if (TaskbarList.CreateInstance(out taskbar).Failed || taskbar == null) return false;
+            taskbar->HrInit();
+            if (visible) taskbar->AddTab(hwnd);
+            else taskbar->DeleteTab(hwnd);
+            return true;
+        }
+        catch (COMException) { return false; }
+        finally { if (taskbar != null) taskbar->Release(); }
+    }
+
     internal static bool Apply(nint handle, Feature feature, int value, string text)
     {
         if (handle == 0) return false;

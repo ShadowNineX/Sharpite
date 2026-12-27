@@ -13,6 +13,9 @@ internal static class WindowsWindow
 {
     private static HWND Handle(int id) => (HWND)Native.sp_win32_window(id);
 
+    internal static bool SetTaskbarVisible(int id, bool visible) =>
+        WindowsHost.Find(id)?.SetTaskbarVisible(visible) == true;
+
     internal static bool Inspect(int id, ref NativeWindowInfo info)
     {
         HWND hwnd = Handle(id);

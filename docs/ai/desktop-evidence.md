@@ -6,6 +6,8 @@ These are observed runs of the [capability matrix](feature-parity.md), observed 
 
 The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust probe exercises a real native window, one local `sharpite://` page, an unregistered asset rejection and a JavaScript reply through the WebKitGTK 6 API. The CI workflow checks X11 and Wayland on x64 and ARM64. The Ubuntu 24.04 [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286610) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286721) jobs passed on both `GdkX11Display` and `GdkWaylandDisplay` with WebKit sandboxing enabled. Sharpite packages continue to use GTK 3 and WebKitGTK 4.1. The probe does not qualify GTK 4 window controls, service APIs or packaging. [Wails platform requirements](https://v3.wails.io/status/) · [Probe source](../../rust/gtk4/probe.rs) · [Qualification workflow](../../.github/workflows/qualify-gtk4.yml).
 
+The [GTK 4 webview module](../../rust/gtk4/webview.rs) now owns the WebKit contexts, views and default, ephemeral or persistent network sessions. The probe checks context and session identity, shared persistent sessions, and data and cache paths. This revision still needs the two Linux runner results for both display protocols.
+
 ## Installed packages at c60c63b
 
 The installed packages passed both hostname permission cases and compared platform, OS architecture, version, locale, newline and executable extension with the running .NET host. Each native target passed the custom store codec restart and window grant checks, and exercised build hooks through Debug, Release, deliberate failure and a watched development restart. The Windows x64 job also ran both OS information cases through a self-contained x86 app under WOW64. [Installed test entry point](../../eng/test-packages.ps1) · [Store codec probe](../../eng/test-installed-store.ps1) · [Build hook probe](../../eng/test-installed-build-hooks.ps1).
@@ -20,7 +22,9 @@ The source probes passed HTTP request and file transfer checks on Windows and Li
 
 ## Workspace visibility qualification
 
-The [managed fixture](../../eng/test-workspaces.ps1) passed locally on Windows x64 WebView2 and Chromium. It verified that Windows returns unsupported and that a second window with ordinary window access cannot invoke the operation. Both macOS native probes type-checked with locked dependencies. The [Linux Openbox test](../../eng/test-workspaces-linux.sh) compiled in WSL. Live verification of the AppKit collection flag and the Openbox desktop property remains in CI.
+The [managed fixture](../../eng/test-workspaces.ps1) passed locally on Windows x64 WebView2 and Chromium. It verified that Windows returns unsupported for workspace visibility and denies the request from a peer window with ordinary window access. Both macOS native probes type-checked with locked dependencies. At 8557b70 the private Openbox fixture passed on [Linux x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52037710516/job/160898952136) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52037710516/job/160898951873), observing the X11 desktop property change and restore. The same fixture now also tests the X11 taskbar hint. AppKit workspace behavior and live taskbar hint coverage require separate results.
+
+The same managed fixture passed local Windows x64 taskbar hide and restore requests on WebView2 and Chromium and verified denial for the ungranted peer. A separate local HWND check observed successful Explorer requests for normal, maximized, minimized and hidden windows and checked native style, geometry, visibility and focus before and after the requests. Visual taskbar membership, Explorer restarts and the new X11 taskbar hint still need qualification.
 
 ## Rust desktop runs at df5ff75
 

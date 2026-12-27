@@ -70,6 +70,8 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowInputChanges,
         "window" when name == "window.setVisibleOnAllWorkspaces" =>
             IsLocalDesktopPage && Options.WindowWorkspaceChanges,
+        "window" when name == "window.setTaskbarVisible" =>
+            IsLocalDesktopPage && Options.WindowTaskbarChanges,
         _ => Permits(Capability(group, name))
     };
 
@@ -215,6 +217,7 @@ public sealed partial class Window
             case "window.setIgnoreCursorEvents": SetIgnoreCursorEvents(Flag()); break;
             case "window.setFocusable": SetFocusable(Flag()); break;
             case "window.setVisibleOnAllWorkspaces": return Boolean(ApplyWorkspaceVisibility(Flag()));
+            case "window.setTaskbarVisible": return Boolean(ApplyTaskbarVisibility(Flag()));
             case "window.toggleFullscreen": ToggleFullscreen(); break;
             case "webView.setZoom": SetZoom(Number()); break;
             case "webView.zoomIn": ZoomIn(); break;

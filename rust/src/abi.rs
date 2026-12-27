@@ -201,6 +201,7 @@ pub const SP_OWNER: i32 = 12;
 pub const SP_IGNORE_CURSOR_EVENTS: i32 = 13;
 pub const SP_FOCUSABLE: i32 = 14;
 pub const SP_VISIBLE_ON_ALL_WORKSPACES: i32 = 15;
+pub const SP_TASKBAR_VISIBILITY: i32 = 16;
 
 // sp_title_bar_theme
 pub const SP_THEME_SYSTEM: i32 = 0;
