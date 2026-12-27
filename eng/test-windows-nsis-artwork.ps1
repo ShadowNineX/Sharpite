@@ -63,7 +63,7 @@ function New-TestIcon([string] $Path, [byte] $Red, [byte] $Green, [byte] $Blue) 
     } finally { $writer.Dispose() }
 }
 
-function Confirm-Image([string] $Folder, [string] $Resource, [string] $Source) {
+function Confirm-FileBytes([string] $Folder, [string] $Resource, [string] $Source) {
     $expected = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
     $matches = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter $Resource |
         Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $expected })
@@ -118,8 +118,22 @@ foreach ($scope in 'currentUser', 'perMachine') {
     if ($ArchiveTool) {
         $extracted = Join-Path $probe "$scope-files"
         & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
-        Confirm-Image $extracted 'modern-header.bmp' $header
-        Confirm-Image $extracted 'modern-wizard.bmp' $sidebar
+        Confirm-FileBytes $extracted 'modern-header.bmp' $header
+        Confirm-FileBytes $extracted 'modern-wizard.bmp' $sidebar
+    }
+}
+
+$manifest.scope = 'currentUser'
+foreach ($compression in 'none', 'zlib', 'bzip2', 'lzma') {
+    $manifest.nsis.compression = $compression
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
+    $package = Join-Path $probe "compression-$compression.exe"
+    dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
+    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "The $compression package was not built." }
+    if ($ArchiveTool) {
+        $extracted = Join-Path $probe "compression-$compression-files"
+        & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
+        Confirm-FileBytes $extracted $Executable (Join-Path $payload $Executable)
     }
 }
 
@@ -160,6 +174,7 @@ Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
 if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
 Write-Output 'PASS: both NSIS scopes compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
+Write-Output 'PASS: NSIS compiled all four payload compression settings.'
 # GitHub Actions uses the last native exit code as the PowerShell step result.
 # The final compiler rejection above is expected and has already been checked.
 $global:LASTEXITCODE = 0

@@ -252,10 +252,20 @@ internal sealed class NsisBundle(ProcessRunner processes)
         return languages;
     }
 
+    private static string GetCompression(WindowsNsisOptions? options) => options?.Compression?.ToLowerInvariant() switch
+    {
+        null or "lzma" => "SetCompressor lzma",
+        "zlib" => "SetCompressor zlib",
+        "bzip2" => "SetCompressor bzip2",
+        "none" => "SetCompress off",
+        _ => throw new ArgumentException("Set nsis.compression to none, zlib, bzip2 or lzma.")
+    };
+
     internal static string Generate(WindowsInstallerFiles files, CancellationToken token)
     {
         var app = files.Manifest;
         var languages = GetLanguages(app.Nsis);
+        string compression = GetCompression(app.Nsis);
         bool languageSelector = app.Nsis?.DisplayLanguageSelector == true;
         bool machine = app.Scope == "perMachine";
         bool x86 = files.Target == "x86";
@@ -279,7 +289,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             OutFile "{{CompiledInstaller}}"
             InstallDir {{install}}
             RequestExecutionLevel {{(machine ? "admin" : "user")}}
-            SetCompressor lzma
+            {{compression}}
             SetOverwrite try
             !include "MUI2.nsh"
             !include "x64.nsh"

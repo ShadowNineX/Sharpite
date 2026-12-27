@@ -11,6 +11,28 @@ public sealed class NsisLanguageTests : IDisposable
 {
     private readonly DirectoryInfo scratch = Directory.CreateTempSubdirectory("sharpite-test-nsis-languages-");
 
+    /// <summary>Maps the supported compression names to fixed NSIS directives.</summary>
+    [Theory]
+    [InlineData("lzma", "SetCompressor lzma")]
+    [InlineData("zlib", "SetCompressor zlib")]
+    [InlineData("bzip2", "SetCompressor bzip2")]
+    [InlineData("none", "SetCompress off")]
+    public void EmitsConfiguredCompression(string compression, string directive)
+    {
+        string script = Generate($$"""{"compression":"{{compression}}"}""");
+
+        Assert.Contains(directive, script, StringComparison.Ordinal);
+    }
+
+    /// <summary>Rejects compression names that NSIS does not support.</summary>
+    [Fact]
+    public void RejectsUnknownCompression()
+    {
+        var error = Assert.Throws<ArgumentException>(() => Generate("{\"compression\":\"zip\"}"));
+
+        Assert.Contains("nsis.compression", error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>The default setup loads English and does not include a chooser.</summary>
     [Theory]
     [InlineData("null")]
