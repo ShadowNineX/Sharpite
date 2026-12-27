@@ -109,6 +109,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.setAlwaysOnBottom", "enabled: boolean", "boolean"),
         new("window.setResizable", "enabled: boolean"),
         new("window.setFullscreen", "enabled: boolean"),
+        new("window.setFullscreenOnMonitor", "x: number, y: number", "boolean"),
         new("window.setDecorations", "enabled: boolean"),
         new("window.setIgnoreCursorEvents", "ignore: boolean"),
         new("window.setFocusable", "focusable: boolean"),

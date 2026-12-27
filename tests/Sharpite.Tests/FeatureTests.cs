@@ -162,6 +162,7 @@ public sealed class FeatureTests
                 .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
                 .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
                 .AllowWindowBottomPlacementChanges()
+                .AllowWindowFullscreenPlacement()
                 .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

@@ -12,6 +12,7 @@ pub(super) struct Handlers {
     history: i64,
     zoom: i64,
     permission: Option<i64>,
+    download: Option<i64>,
 }
 
 impl Handlers {
@@ -27,6 +28,11 @@ impl Handlers {
         let _ = controller.remove_ZoomFactorChanged(self.zoom);
         if let Some(token) = self.permission {
             let _ = web.remove_PermissionRequested(token);
+        }
+        if let Some(token) = self.download {
+            if let Ok(web) = web.cast::<ICoreWebView2_4>() {
+                let _ = web.remove_DownloadStarting(token);
+            }
         }
     }
 }
@@ -103,6 +109,23 @@ pub(super) unsafe fn install(
             return Err("WebView2 general autofill is still enabled");
         }
     }
+    let mut handlers = Handlers::default();
+    if w.disable_downloads {
+        let web4 = web
+            .cast::<ICoreWebView2_4>()
+            .map_err(|_| "WebView2 download controls are unavailable")?;
+        let mut token = 0;
+        web4.add_DownloadStarting(
+            &wv::DownloadStartingEventHandler::create(Box::new(|_, args| {
+                args.ok_or(E_POINTER)?.SetCancel(true)
+            })),
+            &mut token,
+        )
+        .map_err(|_| "WebView2 could not register the download blocker")?;
+        handlers.download = Some(token);
+        w.handlers.set(handlers);
+    }
+    // A configured blocker must also protect navigation requested by the host.
     w.web.replace(Some(web.clone()));
     if w.transparent {
         c.cast::<ICoreWebView2Controller2>()
@@ -120,7 +143,6 @@ pub(super) unsafe fn install(
     }
     c.SetBounds(w.bounds.get())
         .map_err(|_| "WebView2 bounds unavailable")?;
-    let mut handlers = Handlers::default();
     let result = register(w, &web, &c, env, &mut handlers);
     w.handlers.set(handlers);
     result.map_err(|_| "WebView2 event registration failed")?;

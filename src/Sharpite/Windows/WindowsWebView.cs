@@ -55,7 +55,7 @@ internal static class WindowsWebView
                 return Native.sp_webview_attach_with_user_agent(id, parent, url, initJs, transparent, borderless,
                     folder, width, height, runtime, environmentOptions, userAgent);
             if ((options & (WebView2StartOptions.FluentOverlayScrollbars | WebView2StartOptions.DisableJavaScript |
-                WebView2StartOptions.InPrivate)) != 0)
+                WebView2StartOptions.InPrivate | WebView2StartOptions.DisableDownloads)) != 0)
                 return Native.sp_webview_attach_with_options(id, parent, url, initJs, transparent, borderless,
                     folder, width, height, runtime, environmentOptions);
             if ((options & WebView2StartOptions.DisableGeneralAutofill) != 0)

@@ -148,6 +148,17 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Blocks browser-initiated downloads in the Windows system webview.</summary>
+    /// <param name="disabled">Whether to cancel browser downloads in this window.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Requires a WebView2 runtime that supports the download-starting event.</remarks>
+    public WindowOptions DisableWebView2Downloads(bool disabled = true)
+    {
+        if (disabled) WebView2Options |= WebView2StartOptions.DisableDownloads;
+        else WebView2Options &= ~WebView2StartOptions.DisableDownloads;
+        return this;
+    }
+
     /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 

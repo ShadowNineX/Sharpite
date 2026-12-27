@@ -13,6 +13,7 @@ internal enum WebView2StartOptions
     FluentOverlayScrollbars = 4,
     DisableJavaScript = 8,
     InPrivate = 16,
+    DisableDownloads = 32,
 }
 
 internal static partial class Native

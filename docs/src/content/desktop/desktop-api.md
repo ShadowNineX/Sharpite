@@ -92,6 +92,10 @@ builder.Window("private", w => w.UseWebView2InPrivateMode());
 
 InPrivate mode requires the Windows system webview and a runtime that supports InPrivate controller options. Sharpite verifies the setting before loading the page. It uses a separate WebView2 user data folder, which WebView2 may create on disk. A window sharing the same private profile can share the browsing session. Sharpite omits Windows account sign-in for InPrivate windows. [WebView2 profile documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/multi-profile-support).
 
+## Block browser downloads in WebView2
+
+Set `DisableWebView2Downloads()` in the window options to cancel downloads started by the page. Sharpite installs the policy before the page loads and reports a startup error if the runtime cannot register it. The setting is per window. App-owned HTTP transfers use their own permissions. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
+
 ## Display a page without JavaScript
 
 Disable page scripts before opening a window. This supports static HTML and CSS, including pages rendered by the operating system webview and by the optional Chromium backend.
@@ -623,6 +627,12 @@ Grant `AllowWindowCaptionButtonChanges()` to give a local page access to the mat
 Use `await window.SetAlwaysOnBottomAsync(true)` to keep a Windows window at the bottom of the window stack. Pass `false` to release the request. Setting always-on-top switches the window out of bottom placement. `GetAlwaysOnBottomAsync()` reads the current policy.
 
 Grant `AllowWindowBottomPlacementChanges()` if a local page should read or change its own window's bottom placement with `desktop.window.getAlwaysOnBottom()` and `desktop.window.setAlwaysOnBottom(enabled)`.
+
+### Enter fullscreen on a Windows display
+
+Use `await window.SetFullscreenOnMonitorAsync(x, y)` with a physical desktop point inside the target display. `GetDisplaysAsync()` supplies the display bounds. The call returns `false` if no display contains the point. You can pick a different display while fullscreen. Calling `SetFullscreen(false)` restores the original window placement.
+
+Grant `AllowWindowFullscreenPlacement()` for `desktop.window.setFullscreenOnMonitor(x, y)`. The page uses the separate `DesktopAccess.Displays` grant if it needs to look up displays itself. Keep an accessible way to leave fullscreen.
 
 ### Close to the tray
 

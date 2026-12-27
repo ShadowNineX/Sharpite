@@ -115,7 +115,7 @@ public sealed class DesktopContractTests
                     "window.getContentProtected" or "window.setContentProtected" or "window.getMinimizable" or
                     "window.setMinimizable" or "window.getMaximizable" or "window.setMaximizable" or
                     "window.getClosable" or "window.setClosable" or "window.getAlwaysOnBottom" or
-                    "window.setAlwaysOnBottom")).Select(m => m.WireName).ToArray(),
+                    "window.setAlwaysOnBottom" or "window.setFullscreenOnMonitor")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
@@ -212,6 +212,7 @@ public sealed class DesktopContractTests
             .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
             .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowWindowBottomPlacementChanges()
+            .AllowWindowFullscreenPlacement()
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)

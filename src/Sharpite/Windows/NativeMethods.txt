@@ -134,6 +134,7 @@ MINMAXINFO
 MONITORINFOEXW
 MessageBox
 MonitorFromWindow
+MonitorFromPoint
 MonitorFromRect
 MulDiv
 NIN_BALLOONHIDE

@@ -127,6 +127,15 @@ public sealed partial class WindowOptions
     internal bool WindowContentProtectionChanges;
     internal bool WindowCaptionButtonChanges;
     internal bool WindowBottomPlacementChanges;
+    internal bool WindowFullscreenPlacement;
+
+    /// <summary>Allows a local page to enter fullscreen on a chosen Windows display.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowFullscreenPlacement()
+    {
+        WindowFullscreenPlacement = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to read and change its window's always-on-bottom policy.</summary>
     /// <returns>This configuration.</returns>

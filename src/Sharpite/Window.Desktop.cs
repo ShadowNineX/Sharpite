@@ -417,6 +417,16 @@ public sealed partial class Window
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>
     public void SetFullscreen(bool enabled) => app.Dispatch(() => Control(WindowControl.Fullscreen, enabled ? 1 : 0));
+    /// <summary>Enters fullscreen on the Windows display that contains the supplied physical point.</summary>
+    /// <param name="x">Horizontal position in physical desktop pixels.</param>
+    /// <param name="y">Vertical position in physical desktop pixels.</param>
+    /// <returns>Whether the requested display was available and the frame accepted the request.</returns>
+    public Task<bool> SetFullscreenOnMonitorAsync(int x, int y) =>
+        app.OnUiAsync(() => ApplyFullscreenOnMonitor(x, y));
+
+    private bool ApplyFullscreenOnMonitor(int x, int y) =>
+        Native.Windows && WindowsHost.Find(Id)?.SetFullscreenOnMonitor(x, y) == true;
+
     /// <summary>Switches fullscreen mode on or off.</summary>
     public void ToggleFullscreen() => app.Dispatch(() => SetFullscreen(!Inspect().IsFullscreen));
 

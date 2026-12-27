@@ -21,9 +21,9 @@ using Sharpite.Samples;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.window-policies." + Guid.NewGuid().ToString("N"), "Windows window policies probe")
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
-    .MainWindow(window => window.Title(Probe.MainTitle).Size(440, 290).AllowDesktop(DesktopAccess.Window)
+    .MainWindow(window => window.Title(Probe.MainTitle).Size(440, 290).AllowDesktop(DesktopAccess.Window | DesktopAccess.Displays)
         .AllowWindowCaptionButtonChanges().AllowWindowEnabledChanges().AllowWindowBottomPlacementChanges()
-        .AllowWindowContentProtectionChanges())
+        .AllowWindowContentProtectionChanges().AllowWindowFullscreenPlacement())
     .Window("peer", window => window.Title(Probe.PeerTitle).Size(440, 290).Navigate("/?peer")
         .AllowDesktop(DesktopAccess.Window))
     .CaptureFrontendErrors().Build();
@@ -186,6 +186,7 @@ try {
     for (const set of [w.setMinimizable, w.setMaximizable, w.setClosable, w.setInputEnabled, w.setAlwaysOnBottom, w.setContentProtected]) {
       await deny(() => set(false));
     }
+    await deny(() => w.setFullscreenOnMonitor(0, 0));
     await checkNative([true, true, true, true, false, true], true);
     await peerVerified();
   } else {
@@ -200,10 +201,20 @@ try {
     verify(await systemCloseBlocked(), 'native system close did not respect the disabled menu item');
 
     verify(await w.setInputEnabled(true) && await w.getInputEnabled() === true, 'input was not restored');
-    await w.setFullscreen(true);
+    const normal = await w.getState();
+    const display = (await desktop.screen.getDisplays()).find(item => item.isCurrent);
+    verify(display, 'current display was unavailable');
+    const {x, y, width, height} = display.bounds;
+    verify(await w.setFullscreenOnMonitor(-2147483648, -2147483648) === false, 'off-screen fullscreen point was accepted');
+    verify(await w.setFullscreenOnMonitor(x + Math.floor(width / 2), y + Math.floor(height / 2)), 'monitor fullscreen was rejected');
+    const full = await w.getState();
+    verify(full.isFullscreen && full.x === x && full.y === y, 'fullscreen window did not move to the requested display');
     await w.setResizable(false);
     await w.setResizable(true);
     await w.setFullscreen(false);
+    const restored = await w.getState();
+    verify(!restored.isFullscreen && restored.x === normal.x && restored.y === normal.y &&
+      restored.width === normal.width && restored.height === normal.height, 'fullscreen exit did not restore the window bounds');
     await checkNative([false, false, false, true, false, true]);
 
     for (const [get, set] of [[w.getMinimizable, w.setMinimizable], [w.getMaximizable, w.setMaximizable],

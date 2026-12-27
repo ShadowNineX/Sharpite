@@ -219,33 +219,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             case WindowControl.Decorations:
                 return (a is 0 or 1) && SetDecorations(a == 1);
             case WindowControl.Fullscreen:
-                if ((a != 0) == Fullscreen) return true;
-                if (a != 0)
-                {
-                    savedPlacement = new() { length = (uint)sizeof(WINDOWPLACEMENT) };
-                    MONITORINFO m = new() { cbSize = (uint)sizeof(MONITORINFO) };
-                    if (!PInvoke.GetWindowPlacement(Handle, ref savedPlacement) || !PInvoke.GetMonitorInfo(PInvoke.MonitorFromWindow(Handle, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST), ref m)) return false;
-                    if (PInvoke.IsZoomed(Handle) || PInvoke.IsIconic(Handle)) PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_RESTORE);
-                    savedStyle = PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
-                    Fullscreen = true;
-                    ClearMaximizeRegion();
-                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, (savedStyle & ~(int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW) | Popup);
-                    ApplyGlassMargins();
-                    PInvoke.SetWindowPos(Handle, default, m.rcMonitor.left, m.rcMonitor.top, m.rcMonitor.right - m.rcMonitor.left, m.rcMonitor.bottom - m.rcMonitor.top, Reframe);
-                }
-                else
-                {
-                    Fullscreen = false;
-                    PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE, savedStyle);
-                    PInvoke.SetWindowPlacement(Handle, in savedPlacement);
-                    ApplyGlassMargins();
-                    RefreshDecorations();
-                    if (Decorated) ApplyTheme(theme);
-                    else RefreshMaximizeRegion();
-                    if (canClose is bool closable) ApplyCloseMenuState(closable);
-                }
-                WindowsHost.Emit(Id, 15);
-                return true;
+                return SetFullscreen(a != 0);
             default: return false;
         }
     }
@@ -373,7 +347,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
         if (msg == PInvoke.WM_DPICHANGED)
         {
+            if (fullscreenTransition || (nint)lp == 0) return (LRESULT)0;
             RECT r = *(RECT*)(nint)lp;
+            if (Fullscreen)
+            {
+                UpdateFullscreenMonitor(r);
+                return (LRESULT)0;
+            }
             PInvoke.SetWindowPos(Handle, default, r.left, r.top, r.right - r.left, r.bottom - r.top, SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
             return (LRESULT)0;
         }

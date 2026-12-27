@@ -171,4 +171,18 @@ public sealed class WebViewPermissionTests
         if (!OperatingSystem.IsWindows())
             Assert.Throws<PlatformNotSupportedException>(() => privateWindow.CreateShell());
     }
+
+    /// <summary>Download policy is per window and keeps the configured browsing profile.</summary>
+    [Fact]
+    public async Task DownloadBlockingDoesNotChangeTheProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("main").Profile("shared").UseWebView2InPrivateMode();
+        var originalProfile = new Window(app, 1, options, null, null).ProfileKey;
+        Assert.Same(options, options.DisableWebView2Downloads());
+        Assert.Equal(WebView2StartOptions.InPrivate | WebView2StartOptions.DisableDownloads, options.WebView2Options);
+        Assert.Equal(originalProfile, new Window(app, 2, options, null, null).ProfileKey);
+        Assert.Same(options, options.DisableWebView2Downloads(false));
+        Assert.Equal(WebView2StartOptions.InPrivate, options.WebView2Options);
+    }
 }
