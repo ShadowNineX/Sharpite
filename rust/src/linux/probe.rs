@@ -177,6 +177,15 @@ pub(super) unsafe fn run() {
     assert!(width > 0 && height > 0);
     assert_ne!(sp_extra(1, SP_TITLE_BAR_THEME, SP_THEME_SYSTEM, null()), 0);
     assert_eq!(sp_extra(1, SP_TITLE_BAR_THEME, SP_THEME_DARK, null()), 0);
+    let gtk_window = (*w).window.cast();
+    let focused = gtk_window_has_toplevel_focus(gtk_window);
+    assert_eq!(gtk_window_get_urgency_hint(gtk_window), 0);
+    for (mode, urgent) in [(1, 1), (0, 0), (2, 1), (0, 0)] {
+        assert_eq!(sp_extra(1, SP_FLASH, mode, null()), 1);
+        assert_eq!(gtk_window_get_urgency_hint(gtk_window), urgent);
+        assert_eq!(gtk_window_has_toplevel_focus(gtk_window), focused);
+    }
+    println!("PASS: GTK attention sets and clears urgency without changing focus");
     check_drawing(w);
     check_input(w);
     assert_eq!(sp_extra(1, SP_FOCUSABLE, 0, null()), 0);

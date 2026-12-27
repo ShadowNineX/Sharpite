@@ -42,13 +42,21 @@ The Windows x64 solution checkpoint at `c63d678` with the local workspace change
 
 The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows x64 build 26300 with matching WebView2 Evergreen and x64 Microsoft EdgeDriver 159.0.4402.78. A second run with `-RuntimeIdentifier win-x86` passed with a self-contained x86 apphost under WOW64 and the same x64 driver. Both used a disposable profile, opened a W3C session, found a button, checked a trusted WebDriver click, verified a generated C# binding call and deleted the session. The source checkout was based on `55bd8c7`. Windows ARM64 remains open.
 
+## WebView2 downloads
+
+The [download fixture](../../eng/test-windows-webview-downloads.ps1) passed on Windows x64 and with the self-contained Windows x86 apphost under WOW64. The browser served both attachment requests. The ordinary window saved the expected bytes and the blocked window produced no download. The updated fixture waits for the setup browser to release its disposable profile before the app uses it. Run it on a Windows desktop with `-WithLocalProfile`. The updated native ARM64 run remains open. [Microsoft BrowserProcessExited](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2environment?view=webview2-winrt-1.0.3856.49#browserprocessexited).
+
 ## Desktop browser profile clearing
 
 The [profile clearing fixture](../../eng/test-webview-clear-all.ps1) passed on Windows x64 WebView2, with a self-contained x86 app and x86 native adapter under WOW64, and on Ubuntu 26.04 x64 WebKitGTK over WSLg. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. The Linux probe used a private HTTP loopback origin and the desktop .NET 11.0.101 SDK.
 
-The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin` and `x86_64-apple-darwin`. Native macOS and Windows ARM64 profile checks remain open.
+The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin` and `x86_64-apple-darwin`. Native macOS profile checks remain open.
 
-The [native Linux ARM64 run at `7405084`](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986657/job/160948168653) passed completion and profile isolation under WebKitGTK. The fixture at `10bb609` additionally denied the legacy-only permission on Windows x64 and Linux x64 and passed clearing with the separate opt-in.
+The [native Linux ARM64 run at `7405084`](https://github.com/ShadowNineX/Sharpite/actions/runs/52052986657/job/160948168653) passed completion and profile isolation under WebKitGTK. The fixture at `10bb609` checked denial with the legacy-only permission and allowed clearing with the separate opt-in on Windows and Linux x64. At `c4df6ef`, the updated profile fixture also passed on [Linux ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52055054310/job/160954810019) and [Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52055054270/job/160954810387). The latter job later failed in the separate WebView2 download fixture.
+
+## Linux window attention
+
+The [GTK 3 native probe](../../rust/src/linux/probe.rs) passed on Ubuntu 26.04.1 x64 WSLg using the Wayland backend with scale 2. Informational and critical requests set the GTK urgency hint, and cancellation cleared it without changing native focus state. Visible compositor or taskbar presentation still needs desktop-shell evidence.
 
 ## Linux WebDriver
 
