@@ -82,6 +82,9 @@ try {
             if ($probe -eq 'asset-middleware' -and ($IsWindows -or $IsLinux)) {
                 Invoke-DesktopCheck 'asset-middleware-vite' { pwsh -NoProfile -File ./eng/test-asset-middleware.ps1 -ViteDevelopment }
             }
+            if ($probe -eq 'resource-schemes') {
+                Invoke-DesktopCheck 'resource-schemes-vite' { pwsh -NoProfile -File ./eng/test-resource-schemes.ps1 -Development }
+            }
         }
         foreach ($app in 'Sharpite.Demo', 'Sharpite.ViteDemo', 'Sharpite.RazorInteropDemo', 'Sharpite.RazorDemo') {
             $options = @('run', '--project', "samples/$app", '--no-build', '--', '--smoke')
