@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
 using Xunit;
@@ -8,6 +9,17 @@ namespace Sharpite.Tests;
 /// <summary>Verifies Windows attention requests before submission to the shell.</summary>
 public sealed class WindowsTaskbarAttentionTests
 {
+    /// <summary>Only the documented attention levels and null reach the native operation.</summary>
+    [Fact]
+    public void FrontendAttentionLevelsAreStrictlyValidated()
+    {
+        Assert.Null(Window.ParseAttention(JsonSerializer.SerializeToElement<string?>(null)));
+        Assert.Equal(WindowAttention.Critical, Window.ParseAttention(JsonSerializer.SerializeToElement("critical")));
+        Assert.Equal(WindowAttention.Informational, Window.ParseAttention(JsonSerializer.SerializeToElement("informational")));
+        Assert.Throws<ArgumentException>(() => Window.ParseAttention(JsonSerializer.SerializeToElement("Critical")));
+        Assert.Throws<ArgumentException>(() => Window.ParseAttention(JsonSerializer.SerializeToElement(1)));
+    }
+
     /// <summary>Checks the signals and cadence for each native attention request.</summary>
     [Theory]
     [InlineData(null, (uint)FLASHWINFO_FLAGS.FLASHW_STOP, 0u)]

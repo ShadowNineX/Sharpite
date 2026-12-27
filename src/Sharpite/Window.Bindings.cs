@@ -193,6 +193,18 @@ public sealed partial class Window
         }
     }
 
+    internal static WindowAttention? ParseAttention(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Null => null,
+        JsonValueKind.String => value.GetString() switch
+        {
+            "critical" => WindowAttention.Critical,
+            "informational" => WindowAttention.Informational,
+            _ => throw new ArgumentException("Unknown window attention level.")
+        },
+        _ => throw new ArgumentException("Unknown window attention level.")
+    };
+
     private JsonElement Execute(string method, JsonElement args, int count, Document sender)
     {
         string Text(int index = 0) => DesktopInput.Text(args[index].GetString() ?? throw new ArgumentException("Expected text."));
@@ -352,6 +364,9 @@ public sealed partial class Window
             case "taskbar.setOverlayIcon":
                 return Boolean(ApplyNamedTaskbarOverlayIcon(args[0].ValueKind == JsonValueKind.Null ? null : Text()));
             case "taskbar.flash": Extra(Feature.Flash, Flag() ? 1 : 0); break;
+            case "taskbar.requestUserAttention":
+                var attention = ParseAttention(args[0]);
+                return Boolean(Native.Windows && WindowsTaskbar.RequestUserAttention(Native.sp_win32_window(Id), attention));
             case "appActions.list":
                 return JsonSerializer.SerializeToElement(app.GetAppActions(), BridgeJson.Default.StringArray);
             case "appActions.getInitial": return StringResult(app.InitialAppAction);

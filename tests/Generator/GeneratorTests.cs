@@ -220,6 +220,11 @@ public sealed partial class GeneratorTests
             await desktop.notifications.getPermission();
             await desktop.notifications.requestPermission();
             const clearedOverlay: boolean = await desktop.taskbar.setOverlayIcon(null);
+            const requested: boolean = await desktop.taskbar.requestUserAttention('critical');
+            await desktop.taskbar.requestUserAttention('informational');
+            await desktop.taskbar.requestUserAttention(null);
+            // @ts-expect-error unknown attention level
+            desktop.taskbar.requestUserAttention('urgent');
             // @ts-expect-error invalid removal category
             desktop.storage.clear('history');
             // @ts-expect-error missing menu command id

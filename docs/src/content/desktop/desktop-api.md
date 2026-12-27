@@ -442,7 +442,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `Activation` | `activation.getInitialArguments()`, `getInitialDeepLinks()`, `onActivated(fn)`, `onDeepLink(fn)` | [Single instance and protocol registration](activation.md). Arguments may contain sensitive data. |
 | `Menus` | `menus.popup(items)`, `menus.onSelected(fn)` | `window.ShowContextMenuAsync(menu => …)`. A submenu has children. A selectable row has an ID. Cancellation emits no selection. |
 | `Shortcuts` | `shortcuts.register(accelerator, signal?)`, `registerMany(accelerators, signal?)`, `isRegistered()`, `list()`, `unregister()`, `unregisterMany()`, `unregisterAll()`, `onPressed(fn)`, `onReleased(fn)` | See [Register global shortcuts](#register-global-shortcuts). |
-| `Taskbar` | `taskbar.setProgress(percent, state?)`, `setIndeterminateProgress()`, `clearProgress()`, `setBadge(text)`, `flash(enabled)` | `window.SetProgressAsync`, `SetIndeterminateProgressAsync`, `ClearProgressAsync`, `SetBadgeAsync`, `FlashAsync`. Progress state can be normal, paused or error. Platform support varies. |
+| `Taskbar` | `taskbar.setProgress(percent, state?)`, `setIndeterminateProgress()`, `clearProgress()`, `setBadge(text)`, `flash(enabled)`, `requestUserAttention(level)` | `window.SetProgressAsync`, `SetIndeterminateProgressAsync`, `ClearProgressAsync`, `SetBadgeAsync`, `FlashAsync`, `RequestUserAttentionAsync`. Progress state can be normal, paused or error. Platform support varies. |
 | `AppActions` | `appActions.list()`, `getInitial()`, `setVisible(ids)`, `onInvoked(fn)` | Registered Windows Jump List and macOS Dock actions. See [application actions](activation.md#application-actions). |
 | `Settings` | `settings.read(key)`, `write(key, value)`, `remove(key)`, `clear()` | `app.Settings` stores app-local JSON values. Grant only to trusted pages that need access to all settings. |
 | `Window` | `window.setBackdrop(kind)` | `w.Backdrop(WindowBackdrop.Mica)` requests transparency. `window.SetBackdropAsync` changes the background at runtime. On [Windows 11 build 22621 and later](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type), blur and Acrylic both request Desktop Acrylic. Mica requests the main window material. OS settings determine the visible effect. |
@@ -617,6 +617,8 @@ Use `window.SetTaskbarOverlayIconAsync("icons/busy.ico")` to set an overlay, or 
 ### Request Windows window attention
 
 Call `await window.RequestUserAttentionAsync(WindowAttention.Informational)` from your C# host to flash the taskbar button up to four times. Use `WindowAttention.Critical` to flash the caption and taskbar until the window receives focus. Pass `null` to stop flashing. Requests leave foreground focus where it is. The method returns `false` when a Windows window is unavailable.
+
+Local pages with the `DesktopAccess.Taskbar` grant can call `await desktop.taskbar.requestUserAttention('informational')`, pass `'critical'` for sustained flashing, or pass `null` to stop. The result is a boolean, with `false` when a Windows window is unavailable. The existing `desktop.taskbar.flash(enabled)` call still accepts a boolean.
 
 ### Hide a window from the taskbar
 

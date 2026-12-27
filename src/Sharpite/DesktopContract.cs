@@ -213,6 +213,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("taskbar.setBadge", "text: string"),
         new("taskbar.setOverlayIcon", "name: string | null", "boolean"),
         new("taskbar.flash", "enabled: boolean"),
+        new("taskbar.requestUserAttention", "attention: 'critical' | 'informational' | null", "boolean"),
         new("appActions.list", Result: "string[]"),
         new("appActions.getInitial", Result: "string | null"),
         new("appActions.setVisible", "ids: readonly string[]"),

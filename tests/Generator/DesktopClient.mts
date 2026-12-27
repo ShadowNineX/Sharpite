@@ -138,6 +138,7 @@ const examples = {
   taskbar: {
     setProgress: [[37, 'paused'], null], setIndeterminateProgress: noArgs, clearProgress: noArgs,
     setBadge: [['9+'], null], setOverlayIcon: [['busy'], true], flash: [[false], null],
+    requestUserAttention: [['critical'], true],
   },
   appActions: {
     list: [[], ['compose', 'open']], getInitial: [[], 'compose'],
