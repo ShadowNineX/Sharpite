@@ -1,5 +1,5 @@
 //! Standalone GTK 4 and WebKitGTK 6 smoke probe.
-use crate::{abi::sp_asset_stream, gio_asset_stream, gtk::*};
+use crate::{abi::sp_asset_stream, gtk::*, webkit_asset_response::response};
 use std::{
     cell::Cell,
     ffi::{c_char, c_void, CStr},
@@ -9,15 +9,28 @@ use std::{
 
 const PAGE: &CStr = c"sharpite://localhost/index.html";
 const DENIED: &CStr = c"sharpite://localhost/denied.css";
+const SCRIPT: &CStr = c"sharpite://localhost/probe.js";
+const STATUS: &CStr = c"sharpite://localhost/status";
+const STATUS_BODY: &[u8] = b"qualified";
 const HTML: &[u8] = br#"<!doctype html><meta charset="utf-8"><title>Sharpite GTK 4 probe</title>
-<script>
+<script>window.inlineScriptRan = true;</script>
+<script src="/probe.js"></script>"#;
+const JAVASCRIPT: &[u8] = br#"(async () => {
+  if (window.inlineScriptRan) throw new Error('inline script escaped CSP');
+  const response = await fetch('/status');
+  if (response.status !== 202 || response.headers.get('x-sharpite-probe') !== 'shared response' ||
+      await response.text() !== 'qualified') throw new Error('unexpected status response');
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = 'sharpite://localhost/denied.css';
-  link.onload = () => window.webkit.messageHandlers.sharpite.postMessage('unexpected stylesheet');
-  link.onerror = () => window.webkit.messageHandlers.sharpite.postMessage(location.href);
+  const rejected = new Promise((resolve, reject) => {
+    link.onload = () => reject(new Error('unexpected stylesheet'));
+    link.onerror = resolve;
+  });
   document.head.append(link);
-</script>"#;
+  await rejected;
+  window.webkit.messageHandlers.sharpite.postMessage(location.href);
+})().catch(error => window.webkit.messageHandlers.sharpite.postMessage(String(error)));"#;
 
 struct StreamStats {
     bytes: AtomicUsize,
@@ -78,30 +91,53 @@ unsafe extern "C" fn asset(request: *mut WebKitURISchemeRequest, data: gpointer)
     let uri = webkit_uri_scheme_request_get_uri(request);
     if webkit_uri_scheme_request_get_web_view(request) == probe.view {
         if g_strcmp0(uri, PAGE.as_ptr()) == 0 && !probe.served.replace(true) {
-            let stream = gio_asset_stream::new_stream(sp_asset_stream {
+            let stream = sp_asset_stream {
                 ctx: (&STREAM as *const StreamStats).cast_mut().cast(),
                 length: HTML.len() as i64,
                 read: Some(read_html),
                 close: Some(close_html),
                 cancel: None,
-            });
-            webkit_uri_scheme_request_finish(
-                request,
-                stream,
-                HTML.len() as _,
+            };
+            response(
+                request.cast(),
+                200,
                 c"text/html".as_ptr(),
+                c"Content-Security-Policy: default-src 'self'; script-src 'self'; frame-src 'none'; frame-ancestors 'none'\r\n".as_ptr(),
+                null(),
+                0,
+                &stream,
             );
-            g_object_unref(stream.cast());
+            return;
+        }
+        if g_strcmp0(uri, SCRIPT.as_ptr()) == 0 {
+            response(
+                request.cast(),
+                200,
+                c"text/javascript".as_ptr(),
+                null(),
+                JAVASCRIPT.as_ptr().cast(),
+                JAVASCRIPT.len() as i32,
+                null(),
+            );
+            return;
+        }
+        if g_strcmp0(uri, STATUS.as_ptr()) == 0 {
+            response(
+                request.cast(),
+                202,
+                c"text/plain".as_ptr(),
+                c"X-Sharpite-Probe: shared response\r\n".as_ptr(),
+                STATUS_BODY.as_ptr().cast(),
+                STATUS_BODY.len() as i32,
+                null(),
+            );
             return;
         }
         if g_strcmp0(uri, DENIED.as_ptr()) == 0 {
             probe.rejected.set(true);
         }
     }
-    let domain = g_quark_from_static_string(c"org.sharpite.gtk4.probe".as_ptr());
-    let error = g_error_new_literal(domain, 1, c"URI outside the probe asset scope".as_ptr());
-    webkit_uri_scheme_request_finish_error(request, error);
-    g_error_free(error);
+    response(request.cast(), 404, null(), null(), null(), 0, null());
 }
 
 unsafe extern "C" fn message(
@@ -119,6 +155,12 @@ unsafe extern "C" fn message(
                 && g_strcmp0(uri, PAGE.as_ptr()) == 0
                 && g_strcmp0(reply, PAGE.as_ptr()) == 0,
         );
+        if !probe.completed.get() && !reply.is_null() {
+            eprintln!(
+                "GTK 4 probe result: {}",
+                CStr::from_ptr(reply).to_string_lossy()
+            );
+        }
         g_free(reply.cast());
     }
     if !probe.completed.get() {
@@ -221,6 +263,10 @@ unsafe fn smoke() -> Result<(), &'static str> {
         webkit_web_context_get_security_manager(context),
         c"sharpite".as_ptr(),
     );
+    webkit_security_manager_register_uri_scheme_as_cors_enabled(
+        webkit_web_context_get_security_manager(context),
+        c"sharpite".as_ptr(),
+    );
     webkit_web_context_register_uri_scheme(
         context,
         c"sharpite".as_ptr(),
@@ -259,7 +305,7 @@ unsafe fn smoke() -> Result<(), &'static str> {
         return Err("unexpected GIO asset stream read or close count");
     }
     println!(
-        "PASS: GTK 4 and WebKitGTK 6 on {} streamed the local page, closed the GIO asset once, rejected an unregistered path and received a JSCValue message",
+        "PASS: GTK 4 and WebKitGTK 6 on {} streamed the page, closed the asset once, enforced CSP and scope, and returned HTTP status and headers",
         backend.to_string_lossy()
     );
     Ok(())

@@ -7,19 +7,21 @@ fn main() {
     let mut bindings = bindgen::Builder::default()
         .header_contents(
             "sharpite_gtk4.h",
-            "#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n#include <jsc/jsc.h>",
+            "#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n#include <jsc/jsc.h>\n#include <libsoup/soup.h>",
         )
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .allowlist_function("gtk_(init_check|window_(new|set_title|set_default_size|set_child|present|destroy))")
         .allowlist_function("gdk_display_get_default")
-        .allowlist_function("webkit_(network_session_new_ephemeral|web_context_(get_default|get_security_manager|register_uri_scheme)|security_manager_register_uri_scheme_as_secure)")
-        .allowlist_function("webkit_(uri_scheme_request_(get_uri|get_web_view|finish|finish_error)|web_view_(get_type|get_uri|get_user_content_manager|load_uri)|user_content_manager_register_script_message_handler)")
+        .allowlist_function("webkit_(network_session_new_ephemeral|web_context_(get_default|get_security_manager|register_uri_scheme)|security_manager_register_uri_scheme_as_(secure|cors_enabled))")
+        .allowlist_function("webkit_(uri_scheme_request_(get_uri|get_web_view|finish_with_response|finish_error)|uri_scheme_response_(new|set_(content_type|http_headers|status))|web_view_(get_type|get_uri|get_user_content_manager|load_uri)|user_content_manager_register_script_message_handler)")
         .allowlist_function("jsc_value_(is_string|to_string)")
         .allowlist_function("g_(object_(new|ref|ref_sink|unref)|type_(name_from_instance|class_peek_parent|register_static_simple)|signal_(connect_data|handler_disconnect))")
         .allowlist_function("g_(error_(new_literal|free)|quark_from_static_string|free|strcmp0|main_loop_(new|run|quit|unref)|source_remove|timeout_add(_seconds)?)")
         .allowlist_function("g_(input_stream_get_type|cancellable_(set_error_if_cancelled|connect|disconnect)|io_error_quark|set_error_literal)")
+        .allowlist_function("g_(memdup2|memory_input_stream_new_from_data|str_has_prefix|strchug|strchomp|strsplit|strfreev)")
+        .allowlist_function("soup_(message_headers_(new|append)|status_get_phrase)")
         .allowlist_type("G(InputStreamClass|IOErrorEnum)")
-        .allowlist_var("G_IO_ERROR_FAILED")
+        .allowlist_var("G_IO_ERROR_FAILED|SOUP_MESSAGE_HEADERS_RESPONSE")
         .prepend_enum_name(false)
         .generate_comments(false)
         .layout_tests(false);
@@ -30,6 +32,7 @@ fn main() {
         "gio-2.0",
         "gobject-2.0",
         "glib-2.0",
+        "libsoup-3.0",
     ] {
         let library = pkg_config::probe_library(package)
             .unwrap_or_else(|error| panic!("Expected development files for {package}: {error}"));

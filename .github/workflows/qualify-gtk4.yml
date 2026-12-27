@@ -8,6 +8,7 @@ on:
       - rust/gtk4/**
       - rust/src/abi.rs
       - rust/src/gio_asset_stream.rs
+      - rust/src/webkit_asset_response.rs
       - rust/Cargo.lock
       - rust/Cargo.toml
 permissions:

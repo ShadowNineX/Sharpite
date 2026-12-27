@@ -3,8 +3,8 @@
 mod abi;
 
 #[cfg(target_os = "linux")]
-#[path = "../src/gio_asset_stream.rs"]
-mod gio_asset_stream;
+#[path = "../src/webkit_asset_response.rs"]
+mod webkit_asset_response;
 
 #[cfg(target_os = "linux")]
 #[allow(
