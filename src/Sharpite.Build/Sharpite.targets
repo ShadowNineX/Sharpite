@@ -10,6 +10,8 @@
     <_SpTools Condition="'$(_SpSource)' != 'true'">$(MSBuildThisFileDirectory)../tools/</_SpTools>
     <_SpGenerator>$(_SpTools)generator/Sharpite.Generator.dll</_SpGenerator>
     <_SpRunner>$(_SpTools)runner/Sharpite.Cli.dll</_SpRunner>
+    <_SpDotnetHost Condition="'$(DOTNET_HOST_PATH)' != ''">$(DOTNET_HOST_PATH)</_SpDotnetHost>
+    <_SpDotnetHost Condition="'$(_SpDotnetHost)' == ''">dotnet</_SpDotnetHost>
     <!-- Roslyn in the build SDK can be compiled for the packing OS. Resolve
          it from the consumer's compiler installation on each build host. -->
     <_SpCompilerDeps>$(MSBuildSDKsPath)/../Roslyn/bincore/csc.deps.json</_SpCompilerDeps>
@@ -183,7 +185,7 @@
     <Error Condition="!Exists('$(_SpCompilerDeps)')" Code="SHARPITE002" Text="Cannot locate the .NET SDK C# compiler dependencies at $(_SpCompilerDeps). Run 'sharpite doctor' to check the selected SDK." />
     <Error Condition="!Exists('$(_SpGenerator)')" Code="SHARPITE002" Text="Cannot locate the binding generator at $(_SpGenerator). Restore the Sharpite package or build the generator from source." />
     <!-- Preserve the actual contract error in quiet builds and the IDE error list. -->
-    <Exec Command="dotnet exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;"
+    <Exec Command="&quot;$(_SpDotnetHost)&quot; exec --depsfile &quot;$(_SpCompilerDeps)&quot; &quot;$(_SpGenerator)&quot; &quot;$(_SpOut)/sources.txt&quot; &quot;$(_SpOut)/refs.txt&quot; &quot;$(_SpOut)&quot; &quot;$(DefineConstants)&quot;"
           EnvironmentVariables="SHARPITE_BINDINGS_DIRECTORY=$([MSBuild]::Escape($(_SpClientDir)));SHARPITE_BINDINGS_FORMAT=$([MSBuild]::Escape($(_SpClientFormat)))"
           ConsoleToMSBuild="true" IgnoreExitCode="true" StandardErrorImportance="Low" StandardOutputImportance="Low">
       <Output TaskParameter="ConsoleOutput" ItemName="_SpBindingDiagnostic" />
@@ -213,7 +215,7 @@
       <_SpObfuscate Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteObfuscateJavaScript)' == 'true'">true</_SpObfuscate>
       <_SpMinify Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true' and '$(SharpiteMinifyHtmlCss)' == 'true'">true</_SpMinify>
     </PropertyGroup>
-    <Exec Command="dotnet &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;"
+    <Exec Command="&quot;$(_SpDotnetHost)&quot; &quot;$(_SpRunner)&quot; assets &quot;$(MSBuildProjectDirectory)&quot; &quot;$(_SpOut)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(SharpiteAssetMode)&quot; &quot;$(SharpiteSpa)&quot; &quot;$(_SpDebug)&quot; &quot;$(_SpObfuscate)&quot; &quot;$(_SpMinify)&quot; &quot;$(_SpObfuscator)&quot;"
           EnvironmentVariables="SHARPITE_FRONTEND_DIRECTORY=$([MSBuild]::Escape($(SharpiteFrontendDirectory)));SHARPITE_AUTOMATION_BUILD=$(SharpiteAutomation)"
           IgnoreExitCode="true" StandardErrorImportance="High">
       <Output TaskParameter="ExitCode" PropertyName="_SpAssetsExitCode" />

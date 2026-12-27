@@ -88,3 +88,13 @@ if (!(Test-Path "$supportDesk/SupportDesk.csproj") -or
     throw 'The team template did not rename the project and namespace or regenerate bindings.'
 }
 Write-Host 'PASS: team template installation, dry run, project and namespace replacement, and generated bindings.'
+
+if ($IsWindows) {
+    $sdkHost = (Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source
+    $originalPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+        & $sdkHost build $supportDesk --no-restore -warnaserror -p:UseSharedCompilation=false
+    } finally { $env:PATH = $originalPath }
+    Write-Host 'PASS: installed bindings and asset tooling used the SDK host without dotnet on PATH.'
+}
