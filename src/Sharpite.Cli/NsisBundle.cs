@@ -13,6 +13,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const string WebView2Installer = "webview2-evergreen.exe";
     private const string HeaderImage = "installer-header.bmp";
     private const string SidebarImage = "installer-sidebar.bmp";
+    private const string InstallerIcon = "installer.ico";
+    private const string UninstallerIcon = "uninstaller.ico";
     private const string LicenseFile = "installer-license.txt";
     private const int BitmapByteLimit = 16 * 1024 * 1024;
     private const int BitmapDimensionLimit = 4096;
@@ -50,6 +52,16 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 StageBitmap(sidebar, manifestDirectory, Path.Combine(working, SidebarImage), "nsis.sidebarImage");
             if (nsis.LicenseFile is { } license)
                 StageLicense(license, manifestDirectory, working);
+            if (nsis.InstallerIcon is { } installerIcon)
+            {
+                var installerIconPath = ResolveRegularAsset(installerIcon, manifestDirectory, ".ico", "nsis.installerIcon", "ICO");
+                File.Copy(installerIconPath, Path.Combine(working, InstallerIcon));
+            }
+            if (nsis.UninstallerIcon is { } uninstallerIcon)
+            {
+                var uninstallerIconPath = ResolveRegularAsset(uninstallerIcon, manifestDirectory, ".ico", "nsis.uninstallerIcon", "ICO");
+                File.Copy(uninstallerIconPath, Path.Combine(working, UninstallerIcon));
+            }
         }
         var sources = Directory.CreateDirectory(Path.Combine(working, "payload"));
         for (int i = 0; i < files.RelativeFiles.Count; i++)
@@ -288,7 +300,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
             VIAddVersionKey /LANG=1033 "ProductVersion" "{{app.Version}}"
             VIAddVersionKey /LANG=1033 "LegalCopyright" ""
             """);
-        if (files.IconPath is not null) nsi.AppendLine("Icon \"product.ico\"\nUninstallIcon \"product.ico\"");
+        string? installerIcon = app.Nsis?.InstallerIcon is not null ? InstallerIcon : files.IconPath is not null ? "product.ico" : null;
+        string? uninstallerIcon = app.Nsis?.UninstallerIcon is not null ? UninstallerIcon : files.IconPath is not null ? "product.ico" : null;
+        if (installerIcon is not null) nsi.AppendLine($"Icon \"{installerIcon}\"");
+        if (uninstallerIcon is not null) nsi.AppendLine($"UninstallIcon \"{uninstallerIcon}\"");
         if (app.Nsis?.HeaderImage is not null)
             nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
         if (app.Nsis?.SidebarImage is not null)

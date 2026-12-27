@@ -12,6 +12,43 @@ public sealed class NsisLicenseTests : IDisposable
 {
     private readonly DirectoryInfo scratch = Directory.CreateTempSubdirectory("sharpite-test-nsis-license-");
 
+    /// <summary>Installer and uninstaller icons override their own executable independently.</summary>
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    public void GeneratesIndependentIconOverrides(bool installer, bool uninstaller, bool applicationIcon)
+    {
+        var options = JsonSerializer.Serialize(new
+        {
+            installerIcon = installer ? "setup.ico" : null,
+            uninstallerIcon = uninstaller ? "remove.ico" : null
+        });
+        var application = JsonSerializer.Deserialize<WindowsInstallManifest>($$"""
+            {
+                "id": "fixture", "name": "Icon Test", "publisher": "Fixture",
+                "version": "1.0.0", "executable": "app.exe", "nsis": {{options}}
+            }
+            """, BundleFiles.ManifestJson)!;
+        var staging = scratch.CreateSubdirectory("package");
+        string? icon = applicationIcon ? Path.Combine(scratch.FullName, "product.ico") : null;
+        using var files = new WindowsInstallerFiles(application, scratch.FullName, staging, scratch.FullName,
+            "x64", ["app.exe"], icon, null, null);
+
+        var script = NsisBundle.Generate(files, TestContext.Current.CancellationToken);
+
+        var expectedInstaller = installer ? "installer.ico" : applicationIcon ? "product.ico" : null;
+        var expectedUninstaller = uninstaller ? "uninstaller.ico" : applicationIcon ? "product.ico" : null;
+        var lines = script.ReplaceLineEndings("\n").Split('\n');
+        Assert.Equal(expectedInstaller is null ? [] : [$"Icon \"{expectedInstaller}\""],
+            lines.Where(line => line.StartsWith("Icon ", StringComparison.Ordinal)));
+        Assert.Equal(expectedUninstaller is null ? [] : [$"UninstallIcon \"{expectedUninstaller}\""],
+            lines.Where(line => line.StartsWith("UninstallIcon ", StringComparison.Ordinal)));
+    }
+
     /// <summary>A license is opt-in and its page references only the fixed staged filename.</summary>
     [Theory]
     [InlineData("", false)]

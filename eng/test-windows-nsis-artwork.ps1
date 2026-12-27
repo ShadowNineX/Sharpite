@@ -37,6 +37,32 @@ function New-TestBitmap([string] $Path, [int] $Width, [int] $Height, [byte] $Blu
     } finally { $writer.Dispose() }
 }
 
+function New-TestIcon([string] $Path, [byte] $Red, [byte] $Green, [byte] $Blue) {
+    $writer = [IO.BinaryWriter]::new([IO.File]::Create($Path))
+    try {
+        # ICONDIR and one 1×1, 32-bit DIB entry.
+        $writer.Write([uint16] 0)
+        $writer.Write([uint16] 1)
+        $writer.Write([uint16] 1)
+        $writer.Write([byte[]] @(1, 1, 0, 0))
+        $writer.Write([uint16] 1)
+        $writer.Write([uint16] 32)
+        $writer.Write([uint32] 48)
+        $writer.Write([uint32] 22)
+        # BITMAPINFOHEADER, one BGRA pixel and its four-byte transparency mask.
+        $writer.Write([uint32] 40)
+        $writer.Write([int32] 1)
+        $writer.Write([int32] 2)
+        $writer.Write([uint16] 1)
+        $writer.Write([uint16] 32)
+        $writer.Write([uint32] 0)
+        $writer.Write([uint32] 4)
+        foreach ($index in 1..4) { $writer.Write([uint32] 0) }
+        $writer.Write([byte[]] @($Blue, $Green, $Red, 255))
+        $writer.Write([uint32] 0)
+    } finally { $writer.Dispose() }
+}
+
 function Confirm-Image([string] $Folder, [string] $Resource, [string] $Source) {
     $expected = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
     $matches = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter $Resource |
@@ -55,8 +81,12 @@ Copy-Item -LiteralPath (Join-Path $PublishedDirectory $Executable) -Destination 
 $header = Join-Path $artwork 'header.bmp'
 $sidebar = Join-Path $artwork 'side bar.bmp'
 $license = Join-Path $artwork 'license terms.txt'
+$installerIcon = Join-Path $artwork 'installer.ico'
+$uninstallerIcon = Join-Path $artwork 'uninstaller.ico'
 New-TestBitmap $header 150 57 143
 New-TestBitmap $sidebar 164 314 189
+New-TestIcon $installerIcon 220 40 40
+New-TestIcon $uninstallerIcon 40 80 220
 [IO.File]::WriteAllText($license, "Sharpite qualification fixture`nEssai de fenêtre — 日本語`n", [Text.UTF8Encoding]::new($false))
 
 $build = Join-Path $probe 'cli'
@@ -75,6 +105,8 @@ $manifest = @{
         licenseFile = Join-Path $artworkFolder 'license terms.txt'
         languages = @('English', 'French', 'Japanese')
         displayLanguageSelector = $true
+        installerIcon = Join-Path $artworkFolder 'installer.ico'
+        uninstallerIcon = Join-Path $artworkFolder 'uninstaller.ico'
     }
 }
 foreach ($scope in 'currentUser', 'perMachine') {
@@ -127,7 +159,7 @@ try {
 Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
 if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
-Write-Output 'PASS: both NSIS scopes compiled custom artwork, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
+Write-Output 'PASS: both NSIS scopes compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
 # GitHub Actions uses the last native exit code as the PowerShell step result.
 # The final compiler rejection above is expected and has already been checked.
 $global:LASTEXITCODE = 0
