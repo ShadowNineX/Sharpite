@@ -2,6 +2,10 @@
 
 These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## GTK 4 and WebKitGTK 6 qualification
+
+The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust probe exercises a real native window, one local `sharpite://` page, an unregistered asset rejection and a JavaScript reply through the WebKitGTK 6 API. The CI workflow checks X11 and Wayland on x64 and ARM64. Runtime results are pending. Sharpite packages continue to use GTK 3 and WebKitGTK 4.1. The probe does not qualify GTK 4 window controls, service APIs or packaging. [Wails platform requirements](https://v3.wails.io/status/) · [Probe source](../../rust/gtk4/probe.rs) · [Qualification workflow](../../.github/workflows/qualify-gtk4.yml).
+
 ## Installed packages at c60c63b
 
 The installed packages passed both hostname permission cases and compared platform, OS architecture, version, locale, newline and executable extension with the running .NET host. Each native target passed the custom store codec restart and window grant checks, and exercised build hooks through Debug, Release, deliberate failure and a watched development restart. The Windows x64 job also ran both OS information cases through a self-contained x86 app under WOW64. [Installed test entry point](../../eng/test-packages.ps1) · [Store codec probe](../../eng/test-installed-store.ps1) · [Build hook probe](../../eng/test-installed-build-hooks.ps1).

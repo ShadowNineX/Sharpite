@@ -18,7 +18,10 @@ $xml.Save("$scratch/Consumer.csproj")
 Set-Content "$scratch/backend/Program.cs" @'
 using System.Net;
 using Sharpite;
-using var app = SharpiteApp.CreateBuilder(args).UseLocalhost().Expose<Smoke, Smoke>().Build();
+using var app = SharpiteApp.CreateBuilder(args).UseLocalhost()
+    .Identity("org.sharpite.probe.localhost." + Guid.NewGuid().ToString("N"), "Localhost probe")
+    .MainWindow(window => window.AllowDesktop(DesktopAccess.WebViewData))
+    .Expose<Smoke, Smoke>().Build();
 app.Run();
 public sealed class Smoke(SharpiteApp app)
 {
@@ -50,16 +53,37 @@ public sealed class Smoke(SharpiteApp app)
     public void Finish(bool pass)
     {
         Environment.ExitCode = pass ? 0 : 1;
-        Console.WriteLine(pass ? "PASS: installed localhost origin, bridge and request policy" : "FAIL: localhost verification");
+        Console.WriteLine(pass ? "PASS: installed localhost origin, bridge, request policy and profile cookie clearing" : "FAIL: localhost verification");
         app.Quit();
     }
 }
 '@
 Set-Content "$scratch/frontend/index.html" '<!doctype html><meta charset="utf-8"><script type="module" src="./verify.js"></script>'
 Set-Content "$scratch/frontend/verify.js" @'
-import { smoke } from './sharpite/bindings.js';
+import { desktop, smoke } from './sharpite/bindings.js';
+async function verifyCookieClear() {
+    const cookie = 'sharpite_cookie_probe=1';
+    const storage = 'sharpite_storage_probe';
+    const hasCookie = () => document.cookie.split('; ').includes(cookie);
+    document.cookie = cookie + '; Path=/; SameSite=Strict';
+    localStorage.setItem(storage, 'kept');
+    if (!hasCookie()) throw new Error('The local profile did not store the test cookie.');
+
+    await desktop.storage.clear('cookies');
+    const deadline = performance.now() + 5000;
+    while (hasCookie() && performance.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 50));
+    if (hasCookie()) throw new Error('The local profile retained its test cookie.');
+    if (localStorage.getItem(storage) !== 'kept') throw new Error('Cookie clearing removed local storage.');
+    localStorage.removeItem(storage);
+}
 let ok = false;
-try { ok = location.protocol === 'http:' && location.hostname === '127.0.0.1' && await smoke.verify(location.origin); }
+try {
+    if (location.protocol === 'http:' && location.hostname === '127.0.0.1' && await smoke.verify(location.origin)) {
+        await verifyCookieClear();
+        ok = true;
+    }
+}
 finally { await smoke.finish(ok); }
 '@
 dotnet build "$scratch/Consumer.csproj" -p:UseSharedCompilation=false

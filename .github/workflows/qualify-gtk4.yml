@@ -1,0 +1,61 @@
+name: Qualify GTK 4 and WebKitGTK 6
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-gtk4.yml
+      - eng/test-gtk4.sh
+      - rust/gtk4/**
+permissions:
+  contents: read
+
+jobs:
+  webview:
+    name: GTK 4 WebKitGTK 6 on ${{ matrix.os }}
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install GTK 4 and WebKitGTK 6 development packages
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth weston dbus-x11
+      - name: Exercise the probe on X11
+        env:
+          GDK_BACKEND: x11
+          XDG_SESSION_TYPE: x11
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash eng/test-gtk4.sh
+      - name: Exercise the probe on Wayland
+        env:
+          GDK_BACKEND: wayland
+          XDG_SESSION_TYPE: wayland
+          WAYLAND_DISPLAY: sharpite-gtk4
+        run: |
+          unset DISPLAY WAYLAND_SOCKET
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR
+          printf '%s\n' '[core]' 'backend=headless' 'renderer=pixman' 'xwayland=false' >"$XDG_RUNTIME_DIR/weston.ini"
+          weston --config="$XDG_RUNTIME_DIR/weston.ini" --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$XDG_RUNTIME_DIR/weston.log" 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" || true' EXIT
+          for attempt in {1..100}; do
+            [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+            kill -0 "$compositor" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+            cat "$XDG_RUNTIME_DIR/weston.log" >&2
+            exit 1
+          fi
+          dbus-run-session -- bash eng/test-gtk4.sh
