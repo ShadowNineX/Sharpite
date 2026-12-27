@@ -344,18 +344,22 @@ public sealed partial class Window
 
     private bool ApplyInputEnabled(bool enabled) => Native.Windows && WindowsWindow.SetInputEnabled(Id, enabled);
 
-    /// <summary>Reads the window's native capture protection state when Windows reports one.</summary>
-    /// <returns>The native state, or null if Windows cannot report it for this window.</returns>
+    /// <summary>Reads the window's native capture protection or sharing policy.</summary>
+    /// <remarks>On macOS this reports the legacy sharing policy, not whether screen capture is blocked.</remarks>
+    /// <returns>The native state, or null if the window or platform cannot report it.</returns>
     public Task<bool?> GetContentProtectedAsync() => app.OnUiAsync(ReadContentProtected);
 
-    /// <summary>Asks Windows to exclude this window from supported screen captures.</summary>
+    /// <summary>Requests a native capture protection or sharing policy for this window.</summary>
+    /// <remarks>On macOS the legacy sharing policy is not a reliable way to prevent capture, including by ScreenCaptureKit.</remarks>
     /// <param name="enabled">Whether to request exclusion.</param>
-    /// <returns>Whether Windows accepted the setting.</returns>
+    /// <returns>Whether the native adapter accepted the setting.</returns>
     public Task<bool> SetContentProtectedAsync(bool enabled) => app.OnUiAsync(() => ApplyContentProtected(enabled));
 
-    private bool? ReadContentProtected() => Native.Windows ? WindowsContentProtection.Get(Id) : null;
+    private bool? ReadContentProtected() => Native.Windows ? WindowsContentProtection.Get(Id)
+        : OperatingSystem.IsMacOS() ? Native.MacContentProtectionGet(Id) : null;
 
-    private bool ApplyContentProtected(bool enabled) => Native.Windows && WindowsContentProtection.Set(Id, enabled);
+    private bool ApplyContentProtected(bool enabled) => Native.Windows ? WindowsContentProtection.Set(Id, enabled)
+        : OperatingSystem.IsMacOS() && Native.MacContentProtectionSet(Id, enabled);
 
     /// <summary>Reads whether the Windows window permits native minimize commands.</summary>
     /// <returns>The configured state, or null if the window or platform is unavailable.</returns>

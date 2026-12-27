@@ -647,6 +647,12 @@ Use `await window.SetContentProtectedAsync(true)` to ask Windows to exclude the 
 
 Grant `AllowWindowContentProtectionChanges()` to make the equivalent local-page methods available for their own window. Windows versions before Windows 10 version 2004 fall back to displaying the window's content only on a monitor. Windows enforces this policy for supported capture APIs. [Microsoft capture affinity documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
 
+### Request the legacy macOS window sharing policy
+
+On macOS, the same methods set and read the window's AppKit sharing policy. Passing `true` requests `NSWindowSharingNone`; passing `false` restores the standard read-only sharing policy. The local-page methods require the same `AllowWindowContentProtectionChanges()` grant. A successful result reports the native property value, not whether capture is blocked.
+
+Apple describes `NSWindowSharingNone` as a legacy value and advises against using it to hide content from capture. Modern capture tools, including ScreenCaptureKit, may still capture the window. Do not rely on this setting to protect sensitive content or prevent privileged capture. See [Apple's sharing policy documentation](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none?changes=__6&language=objc) and the [Tauri ScreenCaptureKit issue](https://github.com/tauri-apps/tauri/issues/14200).
+
 ### Control the Windows title-bar buttons
 
 Use `SetMinimizableAsync`, `SetMaximizableAsync` and `SetClosableAsync` to change the corresponding controls in the native Windows frame. Each setter returns whether the frame accepted the request. The matching `GetMinimizableAsync`, `GetMaximizableAsync` and `GetClosableAsync` methods read the policy of an open window.

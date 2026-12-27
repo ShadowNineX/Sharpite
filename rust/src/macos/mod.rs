@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 mod app;
 mod assets;
+mod content_protection;
 mod delegate;
 mod dock;
 mod notch;

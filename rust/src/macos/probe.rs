@@ -1,5 +1,5 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
-use super::{delegate, entry, notch, webview, window};
+use super::{content_protection, delegate, entry, notch, webview, window};
 use crate::abi::*;
 use objc2::{
     class, msg_send,
@@ -310,6 +310,17 @@ pub(super) unsafe fn run() {
     assert!(normal_ui.is_null());
     create(703, 240, 160, 0);
     let permission_window = entry(703).expect("permission window");
+    assert_eq!(content_protection::sp_mac_content_protection_get(-1), -1);
+    assert_eq!(content_protection::sp_mac_content_protection_set(-1, 1), 0);
+    assert_eq!(content_protection::sp_mac_content_protection_get(1), 0);
+    assert_eq!(content_protection::sp_mac_content_protection_get(703), 0);
+    assert_eq!(content_protection::sp_mac_content_protection_set(1, 2), 0);
+    assert_eq!(content_protection::sp_mac_content_protection_set(1, 1), 1);
+    assert_eq!(content_protection::sp_mac_content_protection_get(1), 1);
+    assert_eq!(content_protection::sp_mac_content_protection_get(703), 0);
+    assert_eq!(content_protection::sp_mac_content_protection_set(1, 0), 1);
+    assert_eq!(content_protection::sp_mac_content_protection_get(1), 0);
+    println!("PASS: macOS legacy window sharing policy; capture behavior not asserted");
     let permission_ui: *mut AnyObject = msg_send![permission_window.view, UIDelegate];
     let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
     let supported: Bool = msg_send![process, isOperatingSystemAtLeastVersion: objc2_foundation::NSOperatingSystemVersion { majorVersion: 12, minorVersion: 0, patchVersion: 0 }];
