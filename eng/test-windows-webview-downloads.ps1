@@ -62,10 +62,11 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        bool hosted = args.Length == 2 && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        bool hosted = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
-        bool local = args.Length == 3 && args[2] == "--local-profile";
-        if ((!hosted && !local) || args[1] != RuntimeInformation.RuntimeIdentifier)
+        bool local = args.Length == 4 && args[3] == "--local-profile";
+        if ((!hosted && !local) || args.Length != (local ? 4 : 3) ||
+            args[1] != RuntimeInformation.RuntimeIdentifier || args[2] is not ("prepare" or "run"))
             throw new InvalidOperationException("Run the download probe with matching architecture and a disposable profile.");
         var root = Path.GetFullPath(args[0]);
         var profile = Directory.CreateDirectory(Path.Combine(root, "browser-profile")).FullName;
@@ -73,6 +74,16 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", profile);
         Environment.SetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", null);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", null);
+        if (args[2] == "prepare")
+        {
+            PrepareDownloadProfile(profile, downloads);
+            Console.WriteLine("PASS: setup browser saved the download directory and released the fixture profile");
+        }
+        else RunProbe(downloads);
+    }
+
+    private static void PrepareDownloadProfile(string profile, string downloads)
+    {
         if (OleInitialize(0) < 0) throw new InvalidOperationException("Could not initialize the fixture UI apartment.");
         nint parent = 0;
         CoreWebView2Controller? controller = null;
@@ -105,14 +116,13 @@ internal static partial class Program
             if (parent != 0) DestroyWindow(parent);
             OleUninitialize();
         }
-        RunProbe(downloads);
     }
 
     private static void RunProbe(string downloads)
     {
         using var app = SharpiteApp.CreateBuilder()
             .Identity("org.sharpite.probe.downloads." + Guid.NewGuid().ToString("N"), "WebView2 download probe")
-            .MainWindow(w => w.Profile("shared").Navigate("/?blocked").DisableWebView2Downloads())
+            .MainWindow(w => w.Profile("shared").Navigate("/?blocked").DisableBrowserDownloads())
             .Window("ordinary", w => w.Profile("shared").Navigate("/?ordinary"))
             .UseAssetMiddleware(next => (window, request, token) =>
             {
@@ -252,6 +262,8 @@ if ($RuntimeIdentifier) {
 }
 $exe = "$output/DownloadProbe.exe"
 if ($BuildOnly) { $exe; return }
-$arguments = @($probe, $rid)
-if ($WithLocalProfile) { $arguments += '--local-profile' }
-Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 115
+foreach ($phase in 'prepare', 'run') {
+    $arguments = @($probe, $rid, $phase)
+    if ($WithLocalProfile) { $arguments += '--local-profile' }
+    Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75
+}

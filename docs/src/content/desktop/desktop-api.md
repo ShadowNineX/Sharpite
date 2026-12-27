@@ -92,9 +92,13 @@ builder.Window("private", w => w.UseWebView2InPrivateMode());
 
 InPrivate mode requires the Windows system webview and a runtime that supports InPrivate controller options. Sharpite verifies the setting before loading the page. It uses a separate WebView2 user data folder, which WebView2 may create on disk. A window sharing the same private profile can share the browsing session. Sharpite omits Windows account sign-in for InPrivate windows. [WebView2 profile documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/multi-profile-support).
 
-## Block browser downloads in WebView2
+## Block browser downloads
 
-Set `DisableWebView2Downloads()` in the window options to cancel downloads started by the page. Sharpite installs the policy before the page loads and reports a startup error if the runtime cannot register it. The setting is per window. App-owned HTTP transfers use their own permissions. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
+Set `DisableBrowserDownloads()` in the window options to cancel downloads started by that webview on Windows WebView2 or Linux WebKitGTK. Sharpite registers the policy before navigation. Other windows can download through the same browser profile. App-owned HTTP transfers use their own permissions. [WebKitGTK download event](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebContext.download-started.html).
+
+### Block browser downloads in WebView2
+
+The Windows-specific `DisableWebView2Downloads()` option uses the same WebView2 policy. Existing apps can continue using it. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
 
 ## Disable macOS link previews
 

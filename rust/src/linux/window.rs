@@ -969,6 +969,7 @@ unsafe fn create_webview(
         std::ptr::null::<std::ffi::c_char>(),
     )
     .cast();
+    let downloads_blocked = downloads::take_blocked((*w).id);
     #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
     if controlled {
         webdriver::enable(context, (*w).view, (*w).window);
@@ -981,7 +982,8 @@ unsafe fn create_webview(
     if !options.user_agent.is_null() {
         webkit_settings_set_user_agent(settings, options.user_agent);
     }
-    if (!options.javascript && webkit_settings_get_enable_javascript(settings) != 0)
+    if (downloads_blocked && !downloads::block_for_view(context, (*w).view))
+        || (!options.javascript && webkit_settings_get_enable_javascript(settings) != 0)
         || (!options.user_agent.is_null()
             && g_strcmp0(webkit_settings_get_user_agent(settings), options.user_agent) != 0)
     {

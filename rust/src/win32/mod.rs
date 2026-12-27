@@ -95,7 +95,7 @@ impl Window {
 
 fn initialization_error(fixed: bool, reason: &str, result: HRESULT) -> String {
     if !fixed {
-        return reason.into();
+        return format!("{reason} (0x{:08X})", result.0);
     }
     format!("{reason} for the Fixed Version runtime (0x{:08X}). Check the runtime files, architecture and permissions, and the writable WebView2 profile.",result.0)
 }

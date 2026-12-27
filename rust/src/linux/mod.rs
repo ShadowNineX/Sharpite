@@ -4,6 +4,7 @@ use std::ptr::null_mut;
 
 mod assets;
 mod clipboard;
+mod downloads;
 mod platform;
 #[cfg(feature = "native-probes")]
 mod probe;
