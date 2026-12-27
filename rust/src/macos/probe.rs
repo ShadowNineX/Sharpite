@@ -1,12 +1,14 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
-use super::{content_protection, delegate, entry, link_preview, notch, webview, window};
+use super::{
+    content_protection, delegate, entry, first_mouse, link_preview, notch, webview, window,
+};
 use crate::abi::*;
 use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
 use objc2_app_kit::NSWindowCollectionBehavior;
-use objc2_foundation::{NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     ffi::{c_char, c_void},
     ptr,
@@ -14,6 +16,23 @@ use std::{
     time::{Duration, Instant},
 };
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+unsafe fn first_mouse_event(window: *mut AnyObject) -> *mut AnyObject {
+    let number: isize = msg_send![window, windowNumber];
+    let event: *mut AnyObject = msg_send![class!(NSEvent),
+        mouseEventWithType: 1usize,
+        location: NSPoint::new(1.0, 1.0),
+        modifierFlags: 0usize,
+        timestamp: 0.0f64,
+        windowNumber: number,
+        context: ptr::null_mut::<AnyObject>(),
+        eventNumber: 1isize,
+        clickCount: 1isize,
+        pressure: 1.0f32
+    ];
+    assert!(!event.is_null(), "could not construct mouse event");
+    event
+}
 extern "C" {
     fn sp_init(events: sp_event_fn, assets: sp_asset_fn, uploads: sp_upload_fn) -> i32;
     fn sp_mac_auth_status(credentials: i32, touch_id: *mut i32) -> i32;
@@ -316,13 +335,28 @@ pub(super) unsafe fn run() {
     assert_eq!(link_preview::sp_mac_link_preview_prepare(703), 0);
     assert_eq!(link_preview::sp_mac_link_preview_prepare(704), 1);
     assert_eq!(link_preview::sp_mac_link_preview_prepare(704), 0);
+    assert_eq!(first_mouse::sp_mac_first_mouse_prepare(0), 0);
+    assert_eq!(first_mouse::sp_mac_first_mouse_prepare(703), 0);
+    assert_eq!(first_mouse::sp_mac_first_mouse_prepare(704), 1);
+    assert_eq!(first_mouse::sp_mac_first_mouse_prepare(704), 0);
     create(704, 240, 160, 0);
     link_preview::sp_mac_link_preview_cancel(704);
+    first_mouse::sp_mac_first_mouse_cancel(704);
     assert!(!link_preview::disabled(704));
+    assert!(!first_mouse::enabled(704));
     let preview_window = entry(704).expect("link preview window");
     let allowed: Bool = msg_send![preview_window.view, allowsLinkPreview];
     let peer_allowed: Bool = msg_send![permission_window.view, allowsLinkPreview];
     assert!(!allowed.as_bool() && peer_allowed.as_bool());
+    let peer = permission_window.view;
+    let peer_event = first_mouse_event(permission_window.window);
+    let opted_in_event = first_mouse_event(preview_window.window);
+    let expected: Bool = msg_send![super(peer,class!(WKWebView)),acceptsFirstMouse:peer_event];
+    let default_first: Bool = msg_send![peer,acceptsFirstMouse:peer_event];
+    let accepted: Bool = msg_send![preview_window.view,acceptsFirstMouse:opted_in_event];
+    assert_eq!(default_first.as_bool(), expected.as_bool());
+    assert!(accepted.as_bool());
+    println!("PASS: macOS first-mouse selector preserves default and enables one window");
     webview::sp_close(704);
     drop(preview_window);
     println!("PASS: macOS link preview policy is per window");

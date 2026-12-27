@@ -542,10 +542,21 @@ unsafe extern "C-unwind" fn perform(this: Obj, _: Sel, sender: Obj) -> Bool {
     msg_send![super(this,class!(WKWebView)),performDragOperation:sender]
 }
 
+unsafe extern "C-unwind" fn accepts_first_mouse(this: Obj, _: Sel, event: Obj) -> Bool {
+    if owner(this).is_some_and(|w| w.accept_first_mouse) {
+        return Bool::YES;
+    }
+    msg_send![super(this,class!(WKWebView)),acceptsFirstMouse:event]
+}
+
 pub(super) unsafe fn view_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut b = ClassBuilder::new(c"SharpiteWebView", class!(WKWebView)).unwrap();
+        b.add_method(
+            sel!(acceptsFirstMouse:),
+            accepts_first_mouse as unsafe extern "C-unwind" fn(_, _, _) -> _,
+        );
         b.add_method(
             sel!(draggingEntered:),
             dragging as unsafe extern "C-unwind" fn(_, _, _) -> _,

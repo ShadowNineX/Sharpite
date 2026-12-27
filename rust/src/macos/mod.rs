@@ -12,6 +12,7 @@ mod assets;
 mod content_protection;
 mod delegate;
 mod dock;
+mod first_mouse;
 mod link_preview;
 mod notch;
 #[cfg(feature = "native-probes")]
@@ -36,6 +37,7 @@ struct WindowEntry {
     fullscreen_transition: Cell<bool>,
     focusable: Cell<bool>,
     accepts_files: Cell<bool>,
+    accept_first_mouse: bool,
     backdrop: Cell<*mut AnyObject>,
     notch: bool,
 }

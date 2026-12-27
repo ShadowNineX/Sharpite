@@ -76,6 +76,7 @@ public sealed partial class Window
         webPermissions = options.WebPermissions;
         webView2Options = options.WebView2Options;
         macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
+        macAcceptFirstMouse = options.MacAcceptFirstMouse;
         webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
     }
@@ -105,6 +106,7 @@ public sealed partial class Window
         try
         {
             PrepareMacLinkPreview();
+            PrepareMacFirstMouse();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
@@ -114,7 +116,7 @@ public sealed partial class Window
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
         }
-        finally { CancelMacLinkPreview(); CancelMacNotch(); }
+        finally { CancelMacFirstMouse(); CancelMacLinkPreview(); CancelMacNotch(); }
     }
 
     internal bool CanNavigate(string url) =>

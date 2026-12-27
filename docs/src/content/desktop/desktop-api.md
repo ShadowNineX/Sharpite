@@ -108,6 +108,12 @@ Call `DisableWebView2BrowserAcceleratorKeys()` on a window's options to disable 
 
 This setting requires the Windows system webview and a WebView2 runtime that supports `ICoreWebView2Settings3`. Sharpite applies and checks it before the first navigation; an unsupported runtime or adapter reports a startup error. See [Microsoft's accelerator-key documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings3?view=webview2-1.0.3719.77).
 
+## Accept the first click in a macOS webview
+
+Call `AcceptMacFirstMouse()` on a window's options to let the initial click on an inactive window also reach its webview. Pass `false` to restore the normal WKWebView behavior in the window configuration. Other windows keep their own settings.
+
+The opt-in requires the macOS system webview and a matching native adapter. AppKit decides which view receives each mouse event; this option does not synthesize input. See [Apple's first-mouse documentation](https://developer.apple.com/documentation/appkit/nsview/acceptsfirstmouse%28for%3A%29?changes=_5_1%2C_5_1&language=objc%2Cobjc).
+
 ## Disable browser zoom shortcuts in WebView2
 
 ```csharp

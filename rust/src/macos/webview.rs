@@ -247,6 +247,7 @@ unsafe fn create_window(
         fullscreen_transition: Cell::new(false),
         focusable: Cell::new(true),
         accepts_files: Cell::new(false),
+        accept_first_mouse: first_mouse::enabled(id),
         backdrop: Cell::new(null_mut()),
         notch: panel,
     });
