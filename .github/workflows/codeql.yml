@@ -1,0 +1,40 @@
+name: CodeQL analysis
+on:
+  push:
+    branches: [main, codex/sharpite-parity]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '36 9 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze ${{ matrix.language }}
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, csharp, javascript-typescript, rust]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          # Branch qualification runs before changing the repository's default setup.
+          upload: ${{ github.ref == 'refs/heads/codex/sharpite-parity' && 'never' || 'always' }}
+          upload-database: false
