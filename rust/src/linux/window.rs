@@ -2,6 +2,10 @@ use super::*;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
+#[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
+#[path = "webdriver.rs"]
+mod webdriver;
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_chromium_mode() -> i32 {
     if matches!(EVENTS, Some(_)) {
@@ -946,6 +950,10 @@ unsafe fn create_webview(
         }
     }
     assets::register_resource_schemes(context);
+    #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
+    let controlled = webdriver::requested();
+    #[cfg(not(all(feature = "linux-webdriver-test", debug_assertions)))]
+    let controlled = false;
     (*w).view = g_object_new(
         webkit_web_view_get_type(),
         b"web-context\0".as_ptr().cast(),
@@ -954,9 +962,17 @@ unsafe fn create_webview(
             .as_ptr()
             .cast::<std::ffi::c_char>(),
         manager,
+        b"is-controlled-by-automation\0"
+            .as_ptr()
+            .cast::<std::ffi::c_char>(),
+        controlled as i32,
         std::ptr::null::<std::ffi::c_char>(),
     )
     .cast();
+    #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
+    if controlled {
+        webdriver::enable(context, (*w).view, (*w).window);
+    }
     g_object_unref(manager.cast());
     let settings = webkit_web_view_get_settings((*w).view);
     if !options.javascript {

@@ -94,6 +94,16 @@ pwsh ./eng/test-windows-webdriver.ps1 -EdgeDriverPath C:/tools/msedgedriver.exe
 
 The probe builds a disposable app under `artifacts/`, creates a WebDriver session, checks a trusted click and a generated binding call, and closes the session. Pass `-RuntimeIdentifier win-x86`, `win-x64`, or `win-arm64` to publish a self-contained test app for that architecture. The driver executable must itself run on the test machine; its architecture and the app's architecture are separate choices.
 
+## Qualify WebDriver on Linux
+
+The repository includes an opt-in WebKitGTK WebDriver qualification for a single local window. Install a `WebKitWebDriver` compatible with the installed WebKitGTK 4.1 runtime, the Linux build prerequisites, and Python 3. On a graphical Linux desktop, run:
+
+```sh
+bash ./eng/test-linux-webdriver.sh /path/to/WebKitWebDriver
+```
+
+The script builds a separate debug native adapter with the default-off `linux-webdriver-test` feature, creates an isolated app and XDG profile under `artifacts/`, and starts a local-only WebDriver service. It verifies a trusted click, a generated binding call, and session teardown. The adapter enables WebKit automation only when `SHARPITE_LINUX_WEBDRIVER=1`; normal adapters do not include this test feature. Do not ship the test adapter or expose its driver service to untrusted clients. This fixture covers one window and the system WebKitGTK backend; it is not the standard build or publish workflow.
+
 ## Select tools and windows
 
 | Tool | Example arguments |

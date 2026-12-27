@@ -45,6 +45,10 @@ The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows 
 
 The [profile clearing fixture](../../eng/test-windows-webview-clear-all.ps1) passed on Windows x64 WebView2 and with a self-contained x86 app and x86 native adapter under WOW64. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. Windows ARM64 remains open.
 
+## Linux WebDriver
+
+On Ubuntu 26.04 x64 under WSLg and D-Bus, the WebKitGTK 2.52.6 adapter and matching WebKitWebDriver completed a W3C session, delivered a trusted click, returned a generated native binding response and deleted the session. The app used a fresh XDG profile. This run used the [fixture's WebDriver client](../../eng/test-linux-webdriver.sh), a WSL-built test adapter and an app cross-published from Windows. The driver used Mesa software fallback. Fresh default and release native adapters lacked the test opt-in switch. Native Linux SDK orchestration and ARM64 remain open.
+
 ## GTK 4 and WebKitGTK 6 qualification
 
 The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust probe exercises a real native window, one local `sharpite://` page, an unregistered asset rejection and a JavaScript reply through the WebKitGTK 6 API. The CI workflow checks X11 and Wayland on x64 and ARM64. The Ubuntu 24.04 [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286610) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52035641191/job/160892286721) jobs passed on both `GdkX11Display` and `GdkWaylandDisplay` with WebKit sandboxing enabled. Sharpite packages continue to use GTK 3 and WebKitGTK 4.1. The probe does not qualify GTK 4 window controls, service APIs or packaging. [Wails platform requirements](https://v3.wails.io/status/) · [Probe source](../../rust/gtk4/probe.rs) · [Qualification workflow](../../.github/workflows/qualify-gtk4.yml).
