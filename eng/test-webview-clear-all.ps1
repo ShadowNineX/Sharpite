@@ -1,12 +1,11 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
-    [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
+    [ValidateSet('win-x64', 'win-x86', 'win-arm64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows) { throw 'This probe requires Windows WebView2.' }
-if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profiles.' }
+if (!$BuildOnly -and $IsWindows -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profiles.' }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $id = [Guid]::NewGuid().ToString('N')
@@ -14,6 +13,7 @@ $probe = Join-Path $root "artifacts/clear-all-$id"
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'ClearAllProbe.csproj'
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+([IO.File]::ReadAllText($project)).Replace('</Project>', '<ItemGroup><ProjectReference Include="../../src/Sharpite.WebHost/Sharpite.WebHost.csproj" /></ItemGroup></Project>') | Set-Content $project
 Set-Content "$probe/Program.cs" ((@'
 using Sharpite;
 using Sharpite.Samples;
@@ -23,7 +23,9 @@ var architecture = args.FirstOrDefault(value => value.StartsWith("--architecture
 if (architecture is not null &&
     !architecture["--architecture=".Length..].Equals(RuntimeInformation.ProcessArchitecture.ToString(), StringComparison.OrdinalIgnoreCase))
     throw new PlatformNotSupportedException($"Expected {architecture}, got {RuntimeInformation.ProcessArchitecture}.");
-using var app = SharpiteApp.CreateBuilder(args)
+var builder = SharpiteApp.CreateBuilder(args);
+if (!OperatingSystem.IsWindows()) builder.UseLocalhost();
+using var app = builder
     .Identity("org.sharpite.probe.clear.PROBE_ID", "Clear profile probe")
     .CaptureFrontendErrors()
     .MainWindow(w => w.Profile("alpha").Navigate("/?seed-a"))
@@ -56,6 +58,7 @@ public static class Probe
     [JsFunction]
     public static void Observed(string phase) => App.Dispatch(() =>
     {
+        Console.WriteLine($"Profile probe: {phase}");
         if (phase != expected) { Smoke.Fail($"Expected {expected}, got {phase}"); return; }
         switch (phase)
         {
@@ -76,9 +79,8 @@ public static class Probe
     }
 }
 '@).Replace('PROBE_ID', $id))
-Set-Content "$probe/frontend/index.html" @'
-<!doctype html><meta charset="utf-8"><title>Clear profile probe</title>
-<script type="module">
+Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Clear profile probe</title><script type="module" src="./main.js"></script>'
+Set-Content "$probe/frontend/main.js" @'
 import { desktop, observed, failed } from '/sharpite/bindings.js';
 const phase = location.search.slice(1);
 try {
@@ -107,7 +109,7 @@ const readCookie = () => document.cookie.split('; ').find(x => x.startsWith(key 
 if (phase === 'seed-a' || phase === 'seed-b') {
   const value = phase === 'seed-a' ? 'alpha' : 'beta';
   localStorage.setItem(key, value);
-  document.cookie = key + '=' + value + '; Max-Age=86400; Path=/; Secure; SameSite=Lax';
+  document.cookie = key + '=' + value + '; Max-Age=86400; Path=/; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
   await transaction('readwrite', store => store.put(value, key));
 }
 const expected = phase === 'cleared' ? '' : phase === 'seed-b' || phase === 'separate' ? 'beta' : 'alpha';
@@ -119,8 +121,7 @@ if (phase === 'shared') {
   await desktop.storage.clearAll();
   location.search = '?cleared';
 }
-} catch (error) { await failed(`${phase}: ${error?.stack ?? error}`); }
-</script>
+} catch (error) { await failed(`${phase}: ${error?.message ?? error} ${error?.stack ?? ''}`); }
 '@
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
@@ -128,11 +129,23 @@ $arguments = @()
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
-    $arguments += "--architecture=$($RuntimeIdentifier.Substring(4))"
+    $arguments += "--architecture=$(($RuntimeIdentifier -split '-')[-1])"
 } else {
     $output = "$probe/bin/Release/net11.0"
     dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q
 }
-$exe = "$output/ClearAllProbe.exe"
+$exe = "$output/ClearAllProbe$(if ($IsWindows -or $RuntimeIdentifier -like 'win-*') { '.exe' })"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 100
+$oldData = $env:XDG_DATA_HOME
+$oldCache = $env:XDG_CACHE_HOME
+try {
+    if (!$IsWindows -and !$IsMacOS) {
+        $env:XDG_DATA_HOME = "$probe/data"
+        $env:XDG_CACHE_HOME = "$probe/cache"
+        New-Item -ItemType Directory -Force $env:XDG_DATA_HOME, $env:XDG_CACHE_HOME | Out-Null
+    }
+    Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 100
+} finally {
+    $env:XDG_DATA_HOME = $oldData
+    $env:XDG_CACHE_HOME = $oldCache
+}

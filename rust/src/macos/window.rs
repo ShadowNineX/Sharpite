@@ -408,15 +408,44 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, text: *const c_cha
             if a & 2 != 0 {
                 let _: () = msg_send![types, addObject: WKWebsiteDataTypeCookies];
             }
-            let config: *mut AnyObject = msg_send![view, configuration];
-            let store: *mut AnyObject = msg_send![config, websiteDataStore];
-            let past: *mut AnyObject = msg_send![class!(NSDate), distantPast];
-            let done = RcBlock::new(|| {});
-            let _: () = msg_send![store, removeDataOfTypes: types, modifiedSince: past, completionHandler: &*done];
+            return clear_website_data(view, types, || {});
         }
         SP_BACKDROP => return backdrop(id, a, text),
         _ => return 0,
     }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_clear_all(
+    id: i32,
+    ticket: i64,
+    callback: Option<unsafe extern "C" fn(i64, i32)>,
+) -> i32 {
+    let (Some(window), Some(callback)) = (entry(id), callback) else {
+        return 0;
+    };
+    let types: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+    clear_website_data(window.view, types, move || callback(ticket, 0))
+}
+
+unsafe fn clear_website_data(
+    view: *mut AnyObject,
+    types: *mut AnyObject,
+    completion: impl Fn() + 'static,
+) -> i32 {
+    if view.is_null() || types.is_null() {
+        return 0;
+    }
+    let config: *mut AnyObject = msg_send![view, configuration];
+    let store: *mut AnyObject = msg_send![config, websiteDataStore];
+    if store.is_null() {
+        return 0;
+    }
+    let past: *mut AnyObject = msg_send![class!(NSDate), distantPast];
+    let done = RcBlock::new(completion);
+    let _: () =
+        msg_send![store, removeDataOfTypes: types, modifiedSince: past, completionHandler: &*done];
     1
 }
 

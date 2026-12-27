@@ -11,9 +11,9 @@ public sealed partial class SharpiteApp
 
 public sealed partial class Window
 {
-    /// <summary>Clears all browsing data in this window's WebView2 profile.</summary>
-    /// <remarks>Windows WebView2 only. Other windows sharing the profile are affected. The task completes when WebView2 reports completion. Closing the window or stopping the app cancels the wait; if no callback arrives within two minutes, the wait times out. Neither condition cancels a submitted clearing operation.</remarks>
-    /// <returns>A task completed after WebView2 finishes clearing the profile.</returns>
+    /// <summary>Clears all browsing data in this window's webview profile.</summary>
+    /// <remarks>Supported by the Windows, Linux, and macOS system webviews. Other windows sharing the profile are affected. The task completes when the webview reports completion. Closing the window or stopping the app cancels the wait; if no callback arrives within two minutes, the wait times out. Neither condition cancels a submitted clearing operation.</remarks>
+    /// <returns>A task completed after the webview finishes clearing the profile.</returns>
     public async Task ClearAllWebViewDataAsync()
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(app.StoppedToken);
@@ -24,8 +24,8 @@ public sealed partial class Window
         }
         var completion = await app.OnUiAsync(() =>
         {
-            if (!Native.Windows || app.Backend != WebViewBackend.System)
-                throw new PlatformNotSupportedException("Clearing all profile data requires Windows WebView2.");
+            if (app.Backend != WebViewBackend.System || !(Native.Windows || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+                throw new PlatformNotSupportedException("Clearing all profile data requires a supported desktop system webview.");
             Closed += OnClosed;
             return Native.ClearAllWebViewData(Id, lifetime.Token);
         }).ConfigureAwait(false);
@@ -62,7 +62,7 @@ internal static partial class Native
             {
                 throw new PlatformNotSupportedException("The native adapter does not support full profile clearing.", ex);
             }
-            if (!started) throw new PlatformNotSupportedException("WebView2 could not start clearing profile data.");
+            if (!started) throw new PlatformNotSupportedException("The webview could not start clearing profile data.");
             var result = await completion.Task.WaitAsync(TimeSpan.FromMinutes(2), stopped).ConfigureAwait(false);
             Marshal.ThrowExceptionForHR(result);
         }

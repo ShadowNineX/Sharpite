@@ -41,13 +41,15 @@ The Windows x64 solution checkpoint at `c63d678` with the local workspace change
 
 The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows x64 build 26300 with matching WebView2 Evergreen and x64 Microsoft EdgeDriver 159.0.4402.78. A second run with `-RuntimeIdentifier win-x86` passed with a self-contained x86 apphost under WOW64 and the same x64 driver. Both used a disposable profile, opened a W3C session, found a button, checked a trusted WebDriver click, verified a generated C# binding call and deleted the session. The source checkout was based on `55bd8c7`. Windows ARM64 remains open.
 
-## Windows browser profile clearing
+## Desktop browser profile clearing
 
-The [profile clearing fixture](../../eng/test-windows-webview-clear-all.ps1) passed on Windows x64 WebView2 and with a self-contained x86 app and x86 native adapter under WOW64. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. Windows ARM64 remains open.
+The [profile clearing fixture](../../eng/test-webview-clear-all.ps1) passed on Windows x64 WebView2, with a self-contained x86 app and x86 native adapter under WOW64, and on Ubuntu 26.04 x64 WebKitGTK over WSLg. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. The Linux probe used a private HTTP loopback origin and the desktop .NET 11.0.101 SDK.
+
+The WKWebView adapter passed locked Rust cross-checks for `aarch64-apple-darwin` and `x86_64-apple-darwin`. Native macOS execution and the Windows and Linux ARM64 profile checks remain open.
 
 ## Linux WebDriver
 
-On Ubuntu 26.04 x64 under WSLg and D-Bus, the WebKitGTK 2.52.6 adapter and matching WebKitWebDriver completed a W3C session, delivered a trusted click, returned a generated native binding response and deleted the session. The app used a fresh XDG profile. This run used the [fixture's WebDriver client](../../eng/test-linux-webdriver.sh), a WSL-built test adapter and an app cross-published from Windows. The driver used Mesa software fallback. Fresh default and release native adapters lacked the test opt-in switch. Native Linux SDK orchestration and ARM64 remain open.
+On Ubuntu 26.04 x64 under WSLg and D-Bus, the [complete Linux fixture](../../eng/test-linux-webdriver.sh) built the opt-in adapter and an isolated app with .NET SDK 11.0.101 and Bun 1.4.5. WebKitGTK and WebKitWebDriver 2.52.6 opened a W3C session, delivered a trusted click, returned a generated native binding response and deleted the session. The app used a fresh XDG profile and Mesa software fallback. Fresh default and feature-enabled Release adapters lacked the test opt-in switch. Native Linux ARM64 remains open.
 
 ## GTK 4 and WebKitGTK 6 qualification
 
