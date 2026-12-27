@@ -83,6 +83,41 @@ For an existing app, move the C# files anywhere under the project root. The SDK 
 
 Keep the project file at the root. Use your chosen folder wherever this guide says `frontend/`. You can also [choose where the generated client goes](../reference/tooling.md#export-bindings-to-a-directory).
 
+## Create a team starter
+
+Start with an installed Sharpite template. Use a distinct project name as a placeholder so `dotnet new` can replace it in project files, namespaces and asset names.
+
+```sh
+dotnet new sharpite -n MyTeamStarter --frontend html --no-restore
+```
+
+Customize the generated backend and frontend. Keep the project's Sharpite package versions and build properties, and remove any machine-specific settings, credentials or build output. In `MyTeamStarter/.template.config/template.json`, add your team's template identity and short name.
+
+```json
+{
+  "$schema": "https://json.schemastore.org/template",
+  "author": "My Team",
+  "identity": "Example.Team.SharpiteStarter",
+  "name": "Team Sharpite Starter",
+  "description": "Creates the team's Sharpite desktop app.",
+  "shortName": "team-sharpite",
+  "sourceName": "MyTeamStarter",
+  "classifications": ["Desktop", "Sharpite"],
+  "tags": { "language": "C#", "type": "project" }
+}
+```
+
+From the folder containing `MyTeamStarter`, install the local template. Preview the generated files, then create and build a test app in a separate folder.
+
+```sh
+dotnet new install ./MyTeamStarter
+dotnet new team-sharpite -n SupportDesk --dry-run
+dotnet new team-sharpite -n SupportDesk -o SupportDesk
+dotnet build SupportDesk
+```
+
+Use the [.NET template packaging guide](https://learn.microsoft.com/en-us/dotnet/core/tutorials/cli-templates-create-template-pack) when you want to share a versioned template package with your team.
+
 ## Pick a browser
 
 Sharpite uses the system webview unless you select another backend. For a [prebuilt Chromium browser](../desktop/chromium.md) on Windows or Linux x64, combine the two options when creating the project.

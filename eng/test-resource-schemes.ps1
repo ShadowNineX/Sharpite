@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Chromium, [switch] $Development, [switch] $BuildOnly)
+param([switch] $Chromium, [switch] $Development, [switch] $BuildOnly, [string] $RuntimeIdentifier)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -10,11 +10,16 @@ New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/ResourceProbe.csproj"
 Set-Content "$probe/Program.cs" @'
 using System.Net;
+using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
 
 Probe.Chromium = args.Contains("--chromium");
 Probe.Development = args.Contains("--development");
+const string ridArgument = "--expect-rid=";
+var expectedRid = args.FirstOrDefault(arg => arg.StartsWith(ridArgument, StringComparison.Ordinal))?[ridArgument.Length..];
+if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedRid)
+    throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
 var builder = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.schemes." + Guid.NewGuid().ToString("N"), "Resource schemes probe")
     .Window("resource", window => window.NavigateResource("widgets", "/shell").Profile("resources"))
@@ -66,6 +71,8 @@ using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
     {
         Environment.ExitCode = 0;
         Console.WriteLine("PASS: named resource origins, browser requests, scheme page and cancellation");
+        if (expectedRid is not null)
+            Console.WriteLine($"Resource scheme process architecture: {RuntimeInformation.ProcessArchitecture} ({RuntimeInformation.RuntimeIdentifier}).");
     }
     else Console.Error.WriteLine(error);
     app.Quit();
@@ -149,11 +156,22 @@ try {
 
 $configuration = if ($Development) { 'Debug' } else { 'Release' }
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/ResourceProbe.csproj" -c $configuration -m:1 -p:UseSharedCompilation=false -v:q @options
-$suffix = if ($IsWindows) { '.exe' } else { '' }
-$program = "$probe/bin/$configuration/net11.0/ResourceProbe$suffix"
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish "$probe/ResourceProbe.csproj" -c $configuration -r $RuntimeIdentifier --self-contained true -o $output `
+        -m:1 -p:UseSharedCompilation=false -v:q @options
+} else {
+    $output = "$probe/bin/$configuration/net11.0"
+    dotnet build "$probe/ResourceProbe.csproj" -c $configuration -m:1 -p:UseSharedCompilation=false -v:q @options
+}
+$suffix = if ($RuntimeIdentifier) { if ($RuntimeIdentifier.StartsWith('win-')) { '.exe' } } elseif ($IsWindows) { '.exe' }
+$program = "$output/ResourceProbe$suffix"
 if ($BuildOnly) { $program; return }
-$flags = @(if ($Chromium) { '--chromium' }; if ($Development) { '--development' })
+$flags = @(
+    if ($Chromium) { '--chromium' }
+    if ($Development) { '--development' }
+    if ($RuntimeIdentifier) { "--expect-rid=$RuntimeIdentifier" }
+)
 if (!$Development) {
     Invoke-SharpiteSmoke $program $flags
     return

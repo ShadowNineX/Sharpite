@@ -21,6 +21,7 @@ try {
     ./eng/test-webview-navigation.ps1 -RuntimeIdentifier win-x86
     ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
     ./eng/test-user-agent.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-resource-schemes.ps1 -RuntimeIdentifier win-x86
 } finally {
     Pop-Location
 }

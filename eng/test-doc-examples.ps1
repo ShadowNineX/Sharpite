@@ -71,3 +71,20 @@ $(Get-GuideExample 'desktop/desktop-api' 'Multiple windows' 'csharp' 1)
 "@
 dotnet build $windows -warnaserror
 Write-Host 'PASS: Razor, standalone and service bindings, round trips, declared errors, multiple windows and file picker examples.'
+
+$starter = "$OutputDirectory/MyTeamStarter"
+$supportDesk = "$OutputDirectory/SupportDesk"
+dotnet new sharpite -n MyTeamStarter --frontend html --no-restore --no-update-check -o $starter
+New-Item -ItemType Directory -Path "$starter/.template.config" | Out-Null
+Set-Content "$starter/.template.config/template.json" (Get-GuideExample $guide 'Create a team starter' 'json')
+dotnet new install $starter
+dotnet new team-sharpite -n SupportDesk --dry-run --no-update-check -o $supportDesk
+if (Test-Path "$supportDesk/SupportDesk.csproj") { throw 'Team template dry run wrote a project.' }
+dotnet new team-sharpite -n SupportDesk --no-update-check -o $supportDesk
+dotnet build $supportDesk -warnaserror
+if (!(Test-Path "$supportDesk/SupportDesk.csproj") -or
+    !(Select-String -Quiet -SimpleMatch 'namespace SupportDesk;' "$supportDesk/backend/Greetings.cs") -or
+    !(Test-Path "$supportDesk/obj/Sharpite/types/bindings.d.ts")) {
+    throw 'The team template did not rename the project and namespace or regenerate bindings.'
+}
+Write-Host 'PASS: team template installation, dry run, project and namespace replacement, and generated bindings.'
