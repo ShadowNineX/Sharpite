@@ -1,6 +1,6 @@
 # Desktop evidence for the Wails 3.2 and Tauri 2.13 baseline
 
-These are observed runs of the [capability matrix](feature-parity.md), observed on 2026-12-25 and 2026-12-26 UTC. The revision is the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
+These runs support the [capability matrix](feature-parity.md). Each revision identifies the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
 ## GTK 4 and WebKitGTK 6 qualification
 
@@ -25,6 +25,8 @@ The source probes passed HTTP request and file transfer checks on Windows and Li
 The [HTML demo smoke](../../samples/Sharpite.Demo/frontend/main.js) checks stream ordering, completion, cancellation and typed failures. It also checks a patterned 600 KiB binary reply, a sliced binary POST, an empty body and binary stream round trips. The [desktop source runs](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366) passed on Windows WebView2 x64, ARM64 and x86 under WOW64, and on Linux WebKitGTK x64 and ARM64. The macOS smoke enables the raw binary transport and passed on [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/52034465408/job/160888458187) and [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/52034465408/job/160888458533). The 600 KiB transfer exceeds the 512 KiB inline limit. The bundled x64 Chromium smoke passed on [Windows](https://github.com/ShadowNineX/Sharpite/actions/runs/51894704366/job/160444040111) and on [Linux](https://github.com/ShadowNineX/Sharpite/actions/runs/52034465435/job/160888458733), where the managed and Native AOT demos also ran on Wayland.
 
 The [named scheme probe](../../eng/test-resource-schemes.ps1) checks CORS preflights, binary POST, HEAD, response headers, generated bindings and cancellation. The same source runs passed on Windows and Linux x64 and ARM64, both Mac architectures and the two x64 Chromium hosts. The probe also passed locally under Windows x86 WebView2, asserting the process architecture and returning the full 350,003-byte POST body. Linux named scheme CI used X11. The native Wayland demo runs exercise binary IPC through packaged app routes. The dedicated named scheme probe on Wayland and the maintained Linux and macOS development-mode runs remain to be qualified.
+
+The expanded packaged demo returns a 600 KiB item through a binary stream and checks every byte. It passed locally in a self-contained Windows x64 WebView2 app and in a Linux x64 WebKitGTK app under private WSL X11. The dedicated [Wayland qualification script](../../eng/test-wayland.sh) now runs the named scheme probe and checks the native GDK Wayland display marker.
 
 ## Workspace visibility qualification
 

@@ -95,3 +95,9 @@ jobs:
             }
           }
           if ($failed) { throw "Installer verification failed for $failed" }
+      - name: Apply a signed per-user MSI update from the installed application
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-windows-msi-update.ps1 -Architecture ${{ matrix.target }} -WithCiGuest

@@ -50,10 +50,25 @@ smoke() {
   fi
 }
 
+resource_schemes() {
+  local backend=$1
+  local log="$out/resource-schemes-$backend.log"
+  local args=()
+  if [[ $backend == chromium ]]; then args+=(-Chromium); fi
+  if ! pwsh -NoProfile -File ./eng/test-resource-schemes.ps1 "${args[@]}" >"$log" 2>&1 ||
+     ! grep -Fxq 'PASS: named resource origins, browser requests, scheme page and cancellation' "$log" ||
+     ! grep -Fxq 'Sharpite GTK display: GdkWaylandDisplay' "$log"; then
+    tail -50 "$log" >&2
+    return 1
+  fi
+  grep '^PASS:' "$log"
+}
+
 if [[ ${1:-} == --system-only ]]; then
   smoke managed system samples/Sharpite.Demo/bin/Debug/net11.0/Sharpite.Demo --no-tray --two-windows --test-size-constraints
   smoke aot system artifacts/demo-aot/Sharpite.Demo --no-tray --two-windows --borderless --test-size-constraints
   smoke interop system samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0/Sharpite.RazorInteropDemo
+  resource_schemes system
   exit 0
 fi
 
@@ -64,6 +79,7 @@ for backend in system chromium; do
   smoke managed "$backend" "$apps/Sharpite.Demo/Sharpite.Demo" --no-tray --two-windows --test-size-constraints
   smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless --test-size-constraints
   smoke interop "$backend" "$apps/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo"
+  resource_schemes "$backend"
 done
 
 # Only after the Wayland-only runs finish, provide an independent X display.

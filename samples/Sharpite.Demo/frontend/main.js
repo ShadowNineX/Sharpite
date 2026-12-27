@@ -95,13 +95,14 @@ async function checkRoundTrip() {
   if (!await demoService.checkBytes(rawLength, padded.subarray(1, -1)) ||
       !await demoService.checkBytes(0, new ArrayBuffer(0)))
     throw new Error("Binary upload did not preserve the byte view");
+  const echoPayload = rawLength > 512 * 1024 ? raw : raw.slice(0, 257);
   const echoed = [];
-  for await (const chunk of demoService.echoByteChunks(raw.slice(0, 257))) {
+  for await (const chunk of demoService.echoByteChunks(echoPayload)) {
     if (!(chunk instanceof ArrayBuffer) || new Uint8Array(chunk).some((value, i) => value !== i % 251))
       throw new Error("Binary stream did not preserve the uploaded payload");
     echoed.push(chunk.byteLength);
   }
-  if (echoed.join(",") !== "0,257") throw new Error("Unexpected uploaded stream chunk sizes");
+  if (echoed.join(",") !== `0,${echoPayload.byteLength}`) throw new Error("Unexpected uploaded stream chunk sizes");
   const rawChunks = [];
   for await (const chunk of demoService.readByteChunks()) {
     if (!(chunk instanceof ArrayBuffer) || new Uint8Array(chunk).some((value, i) => value !== i % 251))
@@ -212,7 +213,9 @@ async function checkRoundTrip() {
   await expectDenied(desktop.browser.openUrl("invalid"));
   await demoService.sendPulse();
   const selected = await demoService.readSelection();
-  await completeSmokeTest([greeting.textContent, lastSource, selected].join("|"));
+  const result = [greeting.textContent, lastSource, selected];
+  if (echoPayload.byteLength === 600 * 1024) result.push("binary-stream-614400");
+  await completeSmokeTest(result.join("|"));
 }
 async function checkSizeConstraints(platform) {
   const state = await desktop.window.getState();

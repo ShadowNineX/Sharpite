@@ -234,9 +234,13 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
         var args = app.GetInitialArguments();
         try
         {
-            if (value == "Hello, Sharpite!|C#|Sharpite")
+            const string mainResult = "Hello, Sharpite!|C#|Sharpite";
+            const string largeStreamResult = mainResult + "|binary-stream-614400";
+            if (value is mainResult or largeStreamResult)
             {
                 await CheckDesktopAsync(smoke, args);
+                if (value == largeStreamResult)
+                    Console.WriteLine("PASS: packaged binary stream returned a validated 600 KiB item");
                 if (args.Contains("--two-windows"))
                 {
                     smoke.WaitingFor("the preview and viewer checks");
