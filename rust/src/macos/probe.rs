@@ -1,5 +1,5 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
-use super::{content_protection, delegate, entry, notch, webview, window};
+use super::{content_protection, delegate, entry, link_preview, notch, webview, window};
 use crate::abi::*;
 use objc2::{
     class, msg_send,
@@ -310,6 +310,22 @@ pub(super) unsafe fn run() {
     assert!(normal_ui.is_null());
     create(703, 240, 160, 0);
     let permission_window = entry(703).expect("permission window");
+    let default_preview: Bool = msg_send![permission_window.view, allowsLinkPreview];
+    assert!(default_preview.as_bool());
+    assert_eq!(link_preview::sp_mac_link_preview_prepare(0), 0);
+    assert_eq!(link_preview::sp_mac_link_preview_prepare(703), 0);
+    assert_eq!(link_preview::sp_mac_link_preview_prepare(704), 1);
+    assert_eq!(link_preview::sp_mac_link_preview_prepare(704), 0);
+    create(704, 240, 160, 0);
+    link_preview::sp_mac_link_preview_cancel(704);
+    assert!(!link_preview::disabled(704));
+    let preview_window = entry(704).expect("link preview window");
+    let allowed: Bool = msg_send![preview_window.view, allowsLinkPreview];
+    let peer_allowed: Bool = msg_send![permission_window.view, allowsLinkPreview];
+    assert!(!allowed.as_bool() && peer_allowed.as_bool());
+    webview::sp_close(704);
+    drop(preview_window);
+    println!("PASS: macOS link preview policy is per window");
     assert_eq!(content_protection::sp_mac_content_protection_get(-1), -1);
     assert_eq!(content_protection::sp_mac_content_protection_set(-1, 1), 0);
     assert_eq!(content_protection::sp_mac_content_protection_get(1), 0);

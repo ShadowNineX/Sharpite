@@ -96,6 +96,12 @@ InPrivate mode requires the Windows system webview and a runtime that supports I
 
 Set `DisableWebView2Downloads()` in the window options to cancel downloads started by the page. Sharpite installs the policy before the page loads and reports a startup error if the runtime cannot register it. The setting is per window. App-owned HTTP transfers use their own permissions. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
 
+## Disable macOS link previews
+
+Call `DisableMacLinkPreviews()` on a window's options to disable WKWebView link previews for that window. Other windows keep the system default, which allows force-click link previews. Pass `false` to restore the default in the window configuration.
+
+This setting requires the macOS system webview. Sharpite applies it before the initial navigation and reports a startup error if the native adapter cannot apply it. [Apple's WKWebView documentation](https://developer.apple.com/documentation/webkit/wkwebview/allowslinkpreview?changes=l_7&language=objc) describes the default behavior.
+
 ## Disable browser zoom shortcuts in WebView2
 
 ```csharp

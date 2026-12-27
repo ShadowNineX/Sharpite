@@ -12,6 +12,7 @@ mod assets;
 mod content_protection;
 mod delegate;
 mod dock;
+mod link_preview;
 mod notch;
 #[cfg(feature = "native-probes")]
 mod probe;

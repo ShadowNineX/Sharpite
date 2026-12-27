@@ -222,7 +222,10 @@ unsafe fn create_window(
     let view: Obj = msg_send![delegate::view_class(), alloc];
     let view: Obj = msg_send![view,initWithFrame:rect,configuration:config];
     let _: () = msg_send![config, release];
-    if view.is_null() || user_agent.is_some_and(|agent| !set_user_agent(view, agent)) {
+    if view.is_null()
+        || user_agent.is_some_and(|agent| !set_user_agent(view, agent))
+        || (link_preview::disabled(id) && !link_preview::apply(view))
+    {
         if panel {
             notch::closed(id);
         }

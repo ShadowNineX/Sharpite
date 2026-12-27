@@ -75,6 +75,7 @@ public sealed partial class Window
                 ? "https://sharpite.localhost/" : "sharpite://localhost/");
         webPermissions = options.WebPermissions;
         webView2Options = options.WebView2Options;
+        macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
         webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
     }
@@ -103,6 +104,7 @@ public sealed partial class Window
         PrepareMacNotch();
         try
         {
+            PrepareMacLinkPreview();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
@@ -112,7 +114,7 @@ public sealed partial class Window
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
         }
-        finally { CancelMacNotch(); }
+        finally { CancelMacLinkPreview(); CancelMacNotch(); }
     }
 
     internal bool CanNavigate(string url) =>
