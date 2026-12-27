@@ -346,6 +346,31 @@ For private repositories, supply a runtime `AccessToken` callback with contents 
 
 Use an ordered list in `UseUpdateSources` or `AppUpdater.FromSources` to fall back to another source after a missing release or a network failure. `UpdateSource.Https` wraps a static manifest URL. `UpdateSource.Resolve` receives the app ID, target and installed version, and can return a signed manifest URL from your own release service. The check stops at the first verified newer release or reports a signature or metadata error. All configured sources use the same pinned publisher key.
 
+### Discover a signed release through Wails
+
+`WailsUpdateSource` is an opt-in discovery adapter for the [Wails update manifest protocol](https://wails.io/reference/update-manifest/). It maps Sharpite targets to Wails platform/architecture values, requests the endpoint with `platform`, `arch`, `version` and optional `channel`, then looks for this publisher-owned sidecar mapping:
+
+```json
+{
+  "metadata": {
+    "sharpite": {
+      "manifest": "https://updates.example/releases/latest-linux-x64-appimage.json",
+      "target": "linux-x64-appimage",
+      "artifact": "https://updates.example/releases/Sharpite-1.4.0-linux-x64.AppImage"
+    }
+  }
+}
+```
+
+Configure it alongside other ordered sources:
+
+```csharp
+builder.UseUpdateSources(publisherPublicKeyPem,
+    [new WailsUpdateSource(new Uri("https://updates.example/check/{{platform}}/{{arch}}"), "stable")]);
+```
+
+Configure one Sharpite target per discovery endpoint. When two packages share a platform and architecture, use distinct endpoint paths for their signed sidecars. Sharpite verifies the HTTPS sidecar with its pinned P-256 key and checks the signed app ID, target, release version and artifact URL. If the Wails artifact specifies a size, it must match the signed size. The download uses the signed size and SHA-256 digest. Sharpite requires a sidecar to authenticate the release. `204 No Content` and `404 Not Found` mean no release.
+
 ## Discover updates from an AppCast
 
 `AppCastUpdateSource` discovers releases from an HTTPS Sparkle RSS feed. Add a Sharpite target and a link to the signed manifest on each enclosure. The enclosure URL must match the artifact URL inside that manifest.

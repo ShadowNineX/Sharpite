@@ -119,6 +119,8 @@ public sealed class AppUpdater
             throw new InvalidDataException("The signed release version does not match the discovery metadata.");
         if (location.ArtifactUri is { } artifact && uri != artifact)
             throw new InvalidDataException("The signed artifact URL does not match the discovery metadata.");
+        if (location.ArtifactSize is { } size && manifest.Size != size)
+            throw new InvalidDataException("The signed artifact size does not match the discovery metadata.");
         token.ThrowIfCancellationRequested();
         return version.CompareTo(installedVersion) > 0
             ? new AppUpdate(this, manifest.Version, manifest.Size, manifest.Notes, uri, hash, source) : null;

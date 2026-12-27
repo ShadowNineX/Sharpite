@@ -31,6 +31,12 @@ public abstract class UpdateSource
         return new ResolvedSource(resolve);
     }
 
+    /// <summary>Discovers a Sharpite-signed sidecar through a Wails update manifest.</summary>
+    /// <param name="endpoint">The Wails manifest URL, optionally containing Wails placeholders.</param>
+    /// <param name="channel">The optional Wails channel to request.</param>
+    /// <returns>A source that treats Wails metadata as discovery only.</returns>
+    public static UpdateSource Wails(Uri endpoint, string? channel = null) => new WailsUpdateSource(endpoint, channel);
+
     internal abstract ValueTask<UpdateManifestLocation?> LocateAsync(UpdateCheck check, UpdateHttp http, CancellationToken token);
     internal virtual ConfigureUpdateRequest? ConfigureArtifactRequest(Uri uri) => null;
     internal virtual bool CanFallbackAfterHttpError(HttpStatusCode? status) => true;
@@ -62,4 +68,4 @@ public abstract class UpdateSource
 }
 
 internal sealed record UpdateManifestLocation(Uri Uri, ConfigureUpdateRequest? Configure = null, string? ReleaseVersion = null,
-    bool AllowMissing = false, Uri? ArtifactUri = null);
+    bool AllowMissing = false, Uri? ArtifactUri = null, long? ArtifactSize = null);

@@ -9,7 +9,7 @@ internal delegate ValueTask ConfigureUpdateRequest(HttpRequestMessage request, C
 internal sealed class UpdateHttp(HttpClient client)
 {
     internal async Task<HttpResponseMessage> GetAsync(Uri uri, CancellationToken token,
-        ConfigureUpdateRequest? configure = null, HttpStatusCode? allow = null)
+        ConfigureUpdateRequest? configure = null, HttpStatusCode? allow = null, HttpStatusCode? additionalAllow = null)
     {
         for (var redirects = 0; ; redirects++)
         {
@@ -21,7 +21,8 @@ internal sealed class UpdateHttp(HttpClient client)
                 if (redirects == 0) await configure(request, token).ConfigureAwait(false);
             }
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.OK || redirects == 0 && response.StatusCode == allow) return response;
+            if (response.StatusCode == HttpStatusCode.OK || redirects == 0 &&
+                (response.StatusCode == allow || response.StatusCode == additionalAllow)) return response;
             using (response)
             {
                 if (redirects == 5 || response.StatusCode is not
