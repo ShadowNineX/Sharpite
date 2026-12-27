@@ -27,6 +27,8 @@ try {
         ./eng/test-windows-webview-downloads.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-zoom.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-accelerators.ps1 -RuntimeIdentifier win-x86
+        ./eng/test-windows-webview-background.ps1 -RuntimeIdentifier win-x86
+        ./eng/test-windows-native-owner.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-dialog-severity.ps1 -RuntimeIdentifier win-x86
     }
     ./eng/test-resource-schemes.ps1 -RuntimeIdentifier win-x86

@@ -850,6 +850,57 @@ fn user_agent_rejects_non_ascii_controls_and_bad_lengths() {
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_set_background_color(
+    id: i32,
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+) -> i32 {
+    let w = lookup(id);
+    if w.is_null() || (*w).view.is_null() {
+        return 0;
+    }
+    let color = GdkRGBA {
+        red: f64::from(red) / 255.0,
+        green: f64::from(green) / 255.0,
+        blue: f64::from(blue) / 255.0,
+        alpha: f64::from(alpha) / 255.0,
+    };
+    webkit_web_view_set_background_color((*w).view, &color);
+    let mut actual = GdkRGBA {
+        red: 0.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 0.0,
+    };
+    webkit_web_view_get_background_color((*w).view, &mut actual);
+    ((actual.red - color.red).abs() < 0.00001
+        && (actual.green - color.green).abs() < 0.00001
+        && (actual.blue - color.blue).abs() < 0.00001
+        && (actual.alpha - color.alpha).abs() < 0.00001) as i32
+}
+
+// Test-only observation of the actual WebKit property; never exported by normal builds.
+#[cfg(feature = "webview-background-test")]
+#[no_mangle]
+pub unsafe extern "C" fn sp_test_webview_background_color(id: i32) -> i64 {
+    let w = lookup(id);
+    if w.is_null() || (*w).view.is_null() {
+        return -1;
+    }
+    let mut color = GdkRGBA {
+        red: 0.0,
+        green: 0.0,
+        blue: 0.0,
+        alpha: 0.0,
+    };
+    webkit_web_view_get_background_color((*w).view, &mut color);
+    let byte = |v: f64| (v * 255.0).round() as u32;
+    i64::from(byte(color.red) << 24 | byte(color.green) << 16 | byte(color.blue) << 8 | byte(color.alpha))
+}
+
 unsafe fn create_webview(
     w: *mut SharpiteWindow,
     url: *const std::ffi::c_char,

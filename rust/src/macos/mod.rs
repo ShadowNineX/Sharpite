@@ -23,6 +23,7 @@ mod services;
 mod web_inspector;
 mod webview;
 mod window;
+mod window_background;
 #[cfg(feature = "native-probes")]
 pub(super) unsafe fn run_probe() {
     probe::run()

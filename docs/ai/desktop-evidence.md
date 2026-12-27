@@ -54,6 +54,18 @@ The [Linux download fixture](../../eng/test-linux-webview-downloads.ps1) passed 
 
 The [opt-in native delegate probe](../../rust/src/macos/probe.rs) compiled with locked dependencies for Intel and Apple Silicon. It checks selector isolation, navigation action classification, displayable inline responses, and attachment and non-displayable responses. The [loopback app fixture](../../eng/test-macos-webview-downloads.ps1) compiled in build-only mode. Verify native attachment cancellation and ordinary peer startup on both macOS architectures.
 
+## System webview background changes
+
+The [WebView2 fixture](../../eng/test-windows-webview-background.ps1) passed in isolated same-profile windows on Windows x64 and a self-contained Windows x86 app under WOW64. The controller readback matched opaque colors, Windows alpha normalization and zero alpha in the transparent window. An opaque window rejected the zero-alpha request.
+
+The [WebKitGTK fixture](../../eng/test-linux-webview-background.sh) passed on Ubuntu 26.04 WSLg x64 with private XDG storage. It checked the default native colors, changed RGBA on each same-profile window, checked the peer's unchanged native property after each change and restored the transparent window to zero alpha. Native ARM64 runs and compositor pixel verification remain open.
+
+The AppKit window background adapter and its [property probe](../../rust/src/macos/probe.rs) passed locked Rust cross-checks for Intel and Apple Silicon. The probe checks opaque and semi-transparent colors, peer isolation, and a missing window. Native macOS execution and compositing remain open.
+
+## Native Windows ownership
+
+The [owner fixture](../../eng/test-windows-native-owner.ps1) passed in x64 WebView2 and with a self-contained x86 app under WOW64. It checked `GW_OWNER` and top-level style for a window opened by trusted C# using an HWND from the same UI thread. Destroying the owner emitted one `Closed` event and removed the window without raising `Closing`. Destroying a second owner before WebView2 startup also removed its window, and late callbacks did not restore it. Native ARM64 remains open.
+
 ## Desktop browser profile clearing
 
 The [profile clearing fixture](../../eng/test-webview-clear-all.ps1) passed on Windows x64 WebView2, with a self-contained x86 app and x86 native adapter under WOW64, and on Ubuntu 26.04 x64 WebKitGTK over WSLg. It checked the default frontend denial, seeded cookies, localStorage and IndexedDB in two disposable profiles, saw the first profile's data from a second window, awaited clearing and verified the result after navigation. All three kinds of data were absent from the first profile and still present in the second. The Linux probe used a private HTTP loopback origin and the desktop .NET 11.0.101 SDK.
@@ -141,6 +153,8 @@ At d9a1a14, the [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/ru
 The local Windows x64 Sandbox runs at `c4df6ef` passed NSIS 3.13 and WiX 5.0.2 installation, WebView2 launch, shell protocol and explicit document delivery, payload replacement, app-owned data preservation and uninstall in both scopes. NSIS also passed custom Start menu folder placement. The guests ran with networking disabled and Microsoft Fixed Version WebView2 159.0.4402.72 on the guest disk. The first MSI install took 123 seconds in each guest, exceeding the original 60-second cutoff. Use the [installer fixture](../../eng/test-windows-installers.ps1) with `-WithSandbox -SandboxWebView2Runtime <extracted-runtime-directory>` to repeat the run. The separate offline Evergreen installer returned `0x80040902` inside the guest. [Microsoft Fixed Version instructions](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#the-fixed-version-distribution-mode).
 
 Using the NSIS hook implementation from `38e4ec5`, new Windows x64 Sandbox runs checked the exact hook markers for both scopes. The initial setup recorded preinstall and postinstall. Upgrade recorded the new preinstall, the previous uninstall hooks during pruning, and the new postinstall. Final removal recorded the new build's uninstall hooks. The setup also compiled the pre-finish hook. The [installer fixture](../../eng/test-windows-installers.ps1) saves the ordered runtime markers as `nsis-hooks.txt`.
+
+The [NSIS compiler fixture](../../eng/test-windows-nsis-artwork.ps1) built LZMA, zlib, bzip2 and uncompressed current-user packages with NSIS 3.13. On Windows x64 Sandbox, each package installed the same apphost SHA-256 and then removed the apphost and uninstaller. To repeat the check, use a fresh guest, install each `compression-*.exe` in turn, compare the installed apphost against the fixture's `payload` copy, and remove that installation before testing the next package.
 
 At 3c6a5ab, the [Intel](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296610) and [Apple Silicon](https://github.com/ShadowNineX/Sharpite/actions/runs/51881270849/job/160408296659) jobs passed the [universal app check](../../eng/macos/test-universal.sh) with ad-hoc signing. This checks local native launch on each Mac. Developer ID, notarization and store submission require separate evidence.
 

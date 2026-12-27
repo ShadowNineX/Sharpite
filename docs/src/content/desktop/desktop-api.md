@@ -102,6 +102,14 @@ On macOS 11.3 and later, WKWebView cancels actions marked as downloads, attachme
 
 The Windows-specific `DisableWebView2Downloads()` option uses the same WebView2 policy. Existing apps can continue using it. [WebView2 download event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_4#add_downloadstarting).
 
+## Change the system webview background
+
+After the window is ready, call `await window.SetWebViewBackgroundColorAsync(31, 77, 149)` from C# to set the color beneath page content in WebView2 on Windows or WebKitGTK on Linux. An opaque CSS background covers this color. Windows uses opaque color for any nonzero alpha. Linux retains the supplied alpha, with visible transparency depending on the window and compositor. Use `TransparentBackground()` in the window options before setting the alpha to zero. [WebView2 background color](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller2#put_defaultbackgroundcolor) · [WebKitGTK background color](https://webkitgtk.org/reference/webkit2gtk/stable/method.WebView.set_background_color.html).
+
+## Change the native window background on macOS
+
+In an app using WKWebView, call `await window.SetWindowBackgroundColorAsync(31, 77, 149)` once the window is ready. This sets the AppKit window's sRGB color. Configure `TransparentBackground()` when creating the window to use a non-opaque color or let the native color show through transparent page content. [AppKit window background color](https://developer.apple.com/documentation/appkit/nswindow/backgroundcolor).
+
 ## Disable macOS link previews
 
 Call `DisableMacLinkPreviews()` on a window's options to disable WKWebView link previews for that window. Other windows keep the system default, which allows force-click link previews. Pass `false` to restore the default in the window configuration.

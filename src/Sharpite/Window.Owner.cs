@@ -13,6 +13,7 @@ public sealed partial class WindowOptions
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (name == Name) throw new ArgumentException("A window cannot own itself.", nameof(name));
+        if (NativeOwnerHandle != 0) throw new InvalidOperationException("Choose either a Sharpite owner or a native owner.");
         OwnerName = name;
         return this;
     }

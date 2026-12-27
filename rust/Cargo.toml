@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 native-probes = []
 linux-fixtures = []
 linux-webdriver-test = []
+webview-background-test = []
 
 [[bin]]
 name = "native-probe"

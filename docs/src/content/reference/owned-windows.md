@@ -15,3 +15,9 @@ While the app is running, call `app.OpenWindow("colors", w => w.OwnedBy("palette
 Windows uses a Win32 owner. GTK sets the transient parent, so placement and stacking depend on the window manager. AppKit adds a child above its parent and moves the child with it. These are separate native windows. No page, event subscription, binding authorization or desktop grant is inherited from the owner.
 
 Canceling the owner's `Closing` event keeps the relationship. A close that hides the main window in the tray also retains ownership. On an accepted close Sharpite detaches the companions and requests a normal close for each. A companion can cancel its own close and continue independently with a null owner. App shutdown bypasses these cancellation handlers.
+
+## Use a native Windows owner
+
+Trusted host code can call `app.OpenWindow("tool", w => w.OwnedByNativeWindow(ownerHwnd))` on the Sharpite UI thread. The handle must identify a live top-level window created by the same process on that thread; it must not be a Sharpite window. Use `OwnedBy` for an owner managed by Sharpite. A native owner requires WebView2 and cannot be combined with `OwnedBy`.
+
+The host must keep the owner alive through creation and must not supply a stale or recycled handle. Windows can destroy the owned window when the native owner is destroyed; this is a forced close that bypasses the owned window's cancellable `Closing` event. Its `Closed` event still reports removal. `Window.Owner` tracks Sharpite windows and is null for a native owner. This API creates an owned top-level window, not a child embedded in the owner's client area. Cross-thread and cross-process HWNDs and Chromium are unsupported.

@@ -211,6 +211,33 @@ pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn sp_webview_set_background_color(
+    id: i32,
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+) -> i32 {
+    let Some(w) = window(id) else { return 0 };
+    let Some(controller) = w.controller() else { return 0 };
+    let color = COREWEBVIEW2_COLOR {
+        R: red,
+        G: green,
+        B: blue,
+        A: if alpha == 0 { 0 } else { 255 },
+    };
+    controller
+        .cast::<ICoreWebView2Controller2>()
+        .and_then(|c| {
+            c.SetDefaultBackgroundColor(color)?;
+            let mut actual = COREWEBVIEW2_COLOR::default();
+            c.DefaultBackgroundColor(&mut actual)?;
+            Ok(actual.R == color.R && actual.G == color.G && actual.B == color.B && actual.A == color.A)
+        })
+        .is_ok_and(|matches| matches) as i32
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sp_control(
     id: i32,
     command: i32,

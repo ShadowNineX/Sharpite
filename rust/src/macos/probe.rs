@@ -1,7 +1,7 @@
 //! Opt-in native AppKit integration probe; called on the main thread by the CI runner.
 use super::{
     content_protection, delegate, download_policy, entry, first_mouse, inactive_scheduling,
-    link_preview, notch, web_inspector, webview, window,
+    link_preview, notch, web_inspector, webview, window, window_background,
 };
 use crate::abi::*;
 use objc2::{
@@ -453,6 +453,19 @@ pub(super) unsafe fn run() {
     assert_eq!(content_protection::sp_mac_content_protection_set(1, 0), 1);
     assert_eq!(content_protection::sp_mac_content_protection_get(1), 0);
     println!("PASS: macOS legacy window sharing policy; capture behavior not asserted");
+    let set_background = window_background::sp_window_set_background_color;
+    let peer_color: *mut AnyObject = msg_send![permission_window.window, backgroundColor];
+    assert_eq!(set_background(-1, 0, 0, 0, 255), 0);
+    assert_eq!(set_background(1, 31, 77, 149, 255), 1);
+    assert_eq!(set_background(1, 180, 90, 45, 128), 1);
+    let color: *mut AnyObject = msg_send![win, backgroundColor];
+    let alpha: f64 = msg_send![color, alphaComponent];
+    assert!((alpha - 128.0 / 255.0).abs() < 0.00001);
+    let unchanged: *mut AnyObject = msg_send![permission_window.window, backgroundColor];
+    let peer_unaffected: Bool = msg_send![unchanged, isEqual: peer_color];
+    assert!(peer_unaffected.as_bool());
+    assert_eq!(set_background(1, 0, 0, 0, 0), 1);
+    println!("PASS: macOS AppKit window background supports RGBA and is per window");
     let permission_ui: *mut AnyObject = msg_send![permission_window.view, UIDelegate];
     let process: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
     let inspectable: Bool = msg_send![process, isOperatingSystemAtLeastVersion:
