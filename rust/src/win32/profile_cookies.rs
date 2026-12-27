@@ -99,6 +99,62 @@ unsafe fn list_done(
     reply(ticket, ptr::null(), status);
 }
 
+struct CookieIdentity {
+    name: String,
+    domain: String,
+    path: String,
+}
+
+impl CookieIdentity {
+    unsafe fn matches(&self, cookie: &ICoreWebView2Cookie) -> windows::core::Result<bool> {
+        Ok(string(|p| cookie.Name(p))? == self.name
+            && string(|p| cookie.Domain(p))?.eq_ignore_ascii_case(&self.domain)
+            && string(|p| cookie.Path(p))? == self.path)
+    }
+
+    unsafe fn visit(
+        &self,
+        list: ICoreWebView2CookieList,
+        mut matching: impl FnMut(&ICoreWebView2Cookie) -> windows::core::Result<()>,
+    ) -> windows::core::Result<()> {
+        let mut count = 0;
+        list.Count(&mut count)?;
+        for index in 0..count {
+            let cookie = list.GetValueAtIndex(index)?;
+            if self.matches(&cookie)? {
+                matching(&cookie)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+unsafe fn delete_exact(
+    window: Weak<Window>,
+    manager: ICoreWebView2CookieManager,
+    identity: CookieIdentity,
+    ticket: i64,
+    reply: Reply,
+) -> i32 {
+    let delete_manager = manager.clone();
+    let list_handler = wv::GetCookiesCompletedHandler::create(Box::new(move |result, list| {
+        let status = (|| -> Result<(), i32> {
+            result.map_err(|error| error.code().0)?;
+            if !window.upgrade().is_some_and(|w| w.active()) {
+                return Err(E_FAIL);
+            }
+            identity
+                .visit(list.ok_or(E_FAIL)?, |cookie| {
+                    delete_manager.DeleteCookie(cookie)
+                })
+                .map_err(|error| error.code().0)
+        })();
+        reply(ticket, ptr::null(), status.err().unwrap_or(0));
+        Ok(())
+    }));
+    manager.GetCookies(PCWSTR::null(), &list_handler).is_ok() as i32
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_webview_cookies(
     id: i32,
@@ -148,6 +204,19 @@ pub unsafe extern "C" fn sp_webview_cookies(
     if name.is_empty() || domain.is_empty() || path.is_empty() {
         return 0;
     }
+    if operation == 3 {
+        return delete_exact(
+            std::rc::Rc::downgrade(&window),
+            manager,
+            CookieIdentity {
+                name: name.into(),
+                domain: domain.into(),
+                path: path.into(),
+            },
+            ticket,
+            reply,
+        );
+    }
     let name = HSTRING::from(name);
     let domain = HSTRING::from(domain);
     let path = HSTRING::from(path);
@@ -185,7 +254,6 @@ pub unsafe extern "C" fn sp_webview_cookies(
                     manager.AddOrUpdateCookie(&created)
                 })
         }
-        3 => manager.DeleteCookiesWithDomainAndPath(&name, &domain, &path),
         _ => return 0,
     };
     reply(

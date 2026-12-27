@@ -65,7 +65,28 @@ public sealed partial class Window
     /// <param name="cancellationToken">Cancels the caller's wait. A submitted change may still finish.</param>
     /// <returns>A task completed after the system webview processes the request.</returns>
     public Task DeleteWebViewCookieAsync(string name, string domain, string path = "/", CancellationToken cancellationToken = default) =>
-        UseProfileCookiesAsync(ProfileCookieOperation.Delete, null, NormalizeCookie(new(name, "", domain, path)), cancellationToken);
+        DeleteProfileCookieAsync(NormalizeCookie(new(name, "", domain, path)), cancellationToken);
+
+    private async Task DeleteProfileCookieAsync(WebViewCookie target, CancellationToken cancellationToken)
+    {
+        await UseProfileCookiesAsync(ProfileCookieOperation.Delete, null, target, cancellationToken).ConfigureAwait(false);
+        if (!Native.Windows) return;
+
+        // A successful WebView2 deletion request can precede the update to the browser's cookie store.
+        using var confirmation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        confirmation.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            while ((await GetWebViewCookiesAsync(cancellationToken: confirmation.Token).ConfigureAwait(false))
+                .Any(c => c.Name == target.Name && c.Path == target.Path &&
+                    string.Equals(c.Domain, target.Domain, StringComparison.OrdinalIgnoreCase)))
+                await Task.Delay(50, confirmation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (confirmation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("WebView2 did not confirm the requested cookie deletion.", ex);
+        }
+    }
 
     private static WebViewCookie NormalizeCookie(WebViewCookie cookie)
     {
