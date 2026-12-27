@@ -103,6 +103,27 @@ function Install-Package($Case, [string] $Phase) {
     }
 }
 
+function Get-HookMarkerPath($Case) {
+    if ($Case.format -ne 'nsis') { return $null }
+    if ($Case.hookMarkerFile -cnotmatch '^SharpiteInstallerHooks-[0-9a-f]{8}\.log$') {
+        throw 'Invalid NSIS hook marker filename.'
+    }
+    $marker = Join-Path ([IO.Path]::GetTempPath()) $Case.hookMarkerFile
+    if (Test-Path -LiteralPath $marker) { throw 'The NSIS hook marker already exists.' }
+    return $marker
+}
+
+function Assert-HookMarkers([string] $Marker, [string[]] $Expected, [string] $Phase) {
+    if (!$Marker) { return }
+    if (!(Test-Path -LiteralPath $Marker -PathType Leaf)) {
+        throw "NSIS hook marker file was not created during $Phase."
+    }
+    $actual = @(Get-Content -LiteralPath $Marker)
+    if (($actual -join "`n") -cne ($Expected -join "`n")) {
+        throw "NSIS hook order during $Phase was '$($actual -join ',')', expected '$($Expected -join ',')'."
+    }
+}
+
 function Open-Command([Microsoft.Win32.RegistryKey] $Root, [string] $Path) {
     $key = $Root.OpenSubKey("$Path\shell\open\command")
     if ($key) { try { return $key.GetValue('') } finally { $key.Dispose() } }
@@ -252,9 +273,15 @@ function Test-Installer($Case) {
     $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
     $protocol = "$classes\$($Case.schemes[0])"
     $extension = $Case.fileAssociations[0].extensions[0]
+    $hookMarker = Get-HookMarkerPath $Case
+    $firstHooks = @('nsis-first-preinstall', 'nsis-first-postinstall')
+    $upgradeHooks = $firstHooks + @('nsis-second-preinstall', 'nsis-first-preuninstall',
+        'nsis-first-postuninstall', 'nsis-second-postinstall')
+    $finalHooks = $upgradeHooks + @('nsis-second-preuninstall', 'nsis-second-postuninstall')
     Write-Phase "Starting $($Case.format) first install."
     Install-Package $Case 'first'
     Write-Phase "Finished $($Case.format) first install; checking registration."
+    Assert-HookMarkers $hookMarker $firstHooks 'fresh install'
     $entry = Find-UninstallEntry $root $uninstall $Case
     if (!$entry) { throw "$($Case.format) uninstall entry was not found in $hive $view." }
     if ($entry.Publisher -ne $Case.publisher -or $entry.DisplayVersion -ne '1.0.0') {
@@ -298,6 +325,7 @@ function Test-Installer($Case) {
     Write-Phase "Starting $($Case.format) upgrade."
     Install-Package $Case 'second'
     Write-Phase "Finished $($Case.format) upgrade; checking payload."
+    Assert-HookMarkers $hookMarker $upgradeHooks 'upgrade'
     $entry = Find-UninstallEntry $root $uninstall $Case
     if ($entry.DisplayVersion -ne '1.1.0' -or !(Test-Path -LiteralPath "$appDirectory/only-second-version.txt") -or
         (Test-Path -LiteralPath "$appDirectory/only-first-version.txt") -or !(Test-Path -LiteralPath $keep) -or
@@ -336,10 +364,18 @@ function Test-Installer($Case) {
             if (Open-Command $root $protocol) { 'protocol handler' }
             if (Find-Association $root $classes $extension $command) { 'file association' }
             if ($Case.format -eq 'nsis' -and (Test-Path -LiteralPath $uninstaller)) { 'uninstaller' }
+            if ($hookMarker -and @(Get-Content -LiteralPath $hookMarker -ErrorAction SilentlyContinue).Count -lt $finalHooks.Count) {
+                'hook completion'
+            }
         )
         if (!$remaining.Count) { break }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $limit)
+    if ($hookMarker) {
+        Assert-HookMarkers $hookMarker $finalHooks 'ordinary uninstall'
+        Copy-Item -LiteralPath $hookMarker -Destination (Join-Path $resultDirectory 'nsis-hooks.txt')
+        Write-Phase 'PASS: NSIS hook order at install, upgrade pruning and uninstall.'
+    }
     if ($remaining.Count) {
         throw "$($Case.format) left installed components behind: $($remaining -join ', ')."
     }
@@ -356,6 +392,9 @@ try {
     Initialize-ShellProbe
     # Windows PowerShell emits the entire JSON array as one pipeline item.
     $cases = Get-Content -LiteralPath "$inputDirectory/cases.json" -Raw | ConvertFrom-Json
+    if (!$cases -or $cases.Count -gt 2 -or @($cases.format | Sort-Object -Unique).Count -ne $cases.Count) {
+        throw 'Expected one or two distinct installer cases.'
+    }
     if ($CiInputDirectory) {
         if ($cases.Count -ne 2 -or @($cases.format | Sort-Object -Unique).Count -ne 2) { throw 'Expected the two generated installer cases.' }
         foreach ($case in $cases) {
@@ -366,6 +405,8 @@ try {
                 $case.publisher -cne 'Sharpite Test Publisher' -or $case.executable -cne 'Sharpite.Demo.exe' -or
                 ($case.format -eq 'nsis' -and $case.startMenuFolder -cne ('Sharpite$Installer-' + $fixtureNonce)) -or
                 ($case.format -eq 'msi' -and $null -ne $case.startMenuFolder) -or
+                ($case.format -eq 'nsis' -and $case.hookMarkerFile -cne ('SharpiteInstallerHooks-' + $fixtureNonce + '.log')) -or
+                ($case.format -eq 'msi' -and $null -ne $case.hookMarkerFile) -or
                 @($case.schemes).Count -ne 1 -or $case.schemes[0] -cne "sharpite-$($case.format)-$fixtureNonce" -or
                 @($case.fileAssociations).Count -ne 1 -or @($case.fileAssociations[0].extensions).Count -ne 1 -or
                 $case.fileAssociations[0].extensions[0] -cne "sp$($case.format[0])$fixtureNonce") {
@@ -402,8 +443,13 @@ try {
         $packageDirectory = Join-Path ([IO.Path]::GetTempPath()) "sharpite-installers-$([Guid]::NewGuid().ToString('N'))"
         $msiLogDirectory = $packageDirectory
         New-Item -ItemType Directory -Path $packageDirectory | Out-Null
-        foreach ($name in 'nsis-first.exe', 'nsis-second.exe', 'msi-first.msi', 'msi-second.msi') {
-            Copy-Item -LiteralPath (Join-Path $inputDirectory $name) -Destination $packageDirectory
+        foreach ($case in $cases) {
+            foreach ($name in $case.first, $case.second) {
+                if ($name -cnotmatch '^(nsis-(first|second)\.exe|msi-(first|second)\.msi)$') {
+                    throw 'Unexpected installer filename in the Sandbox fixture.'
+                }
+                Copy-Item -LiteralPath (Join-Path $inputDirectory $name) -Destination $packageDirectory
+            }
         }
         if (Test-Path -LiteralPath (Join-Path $inputDirectory 'webview2/msedgewebview2.exe') -PathType Leaf) {
             Write-Phase 'Staging the Fixed Version WebView2 Runtime in Windows Sandbox.'
@@ -420,8 +466,9 @@ try {
             "$($case.format): $_"
         }
     }
+    $formats = ($cases | ForEach-Object { $_.format.ToUpperInvariant() }) -join ' and '
     $message = if ($failures) { 'FAIL: ' + ($failures -join ' | ') }
-        else { "PASS: NSIS and MSI install, Start menu, shell protocol and document delivery, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
+        else { "PASS: $formats install, Start menu, shell protocol and document delivery, upgrade, WebView2 startup, and uninstall in $environmentLabel." }
 } catch {
     if ($ShellHelper) { throw }
     $message = "FAIL: $_"

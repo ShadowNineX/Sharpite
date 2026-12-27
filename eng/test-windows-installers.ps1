@@ -98,6 +98,7 @@ $newFile = Join-Path $payload 'only-second-version.txt'
 Set-Content -LiteralPath $oldFile -Value 'first'
 $licenseFile = 'nsis license.txt'
 [IO.File]::WriteAllText((Join-Path $fixture $licenseFile), "Sharpite installation and upgrade fixture`nConditions de l’essai`n", [Text.UTF8Encoding]::new($false))
+$hookMarkerFile = "SharpiteInstallerHooks-$nonce.log"
 $formats = foreach ($format in 'nsis', 'msi') {
     $ext = if ($format -eq 'nsis') { 'exe' } else { 'msi' }
     @{
@@ -108,6 +109,7 @@ $formats = foreach ($format in 'nsis', 'msi') {
         executable = $executable
         scope = $Scope
         startMenuFolder = if ($format -eq 'nsis') { 'Sharpite$Installer-' + $nonce } else { $null }
+        hookMarkerFile = if ($format -eq 'nsis') { $hookMarkerFile } else { $null }
         architecture = $architecture
         upgradeCode = [Guid]::NewGuid().ToString()
         schemes = @("sharpite-$format-$nonce")
@@ -126,11 +128,39 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
         Remove-Item -LiteralPath $oldFile
         Set-Content -LiteralPath $newFile -Value 'second'
     }
+    $hookFile = Join-Path $fixture "nsis-hooks-$($phase.key).nsh"
+    $hookMacros = foreach ($hook in 'preinstall', 'postinstall', 'preuninstall', 'postuninstall') {
+        $macro = @'
+!macro NSIS_HOOK___NAME__
+  Push $0
+  ClearErrors
+  FileOpen $0 "$TEMP\__MARKER__" a
+  IfErrors hook___HOOK___open_failed
+  FileSeek $0 0 END
+  IfErrors hook___HOOK___write_failed
+  FileWrite $0 "nsis-__PHASE__-__HOOK__$\r$\n"
+  IfErrors hook___HOOK___write_failed
+  FileClose $0
+  Pop $0
+  Goto hook___HOOK___done
+hook___HOOK___write_failed:
+  FileClose $0
+hook___HOOK___open_failed:
+  Pop $0
+  Abort
+hook___HOOK___done:
+!macroend
+'@
+        $macro.Replace('__NAME__', $hook.ToUpperInvariant()).Replace('__HOOK__', $hook).
+            Replace('__MARKER__', $hookMarkerFile).Replace('__PHASE__', $phase.key)
+    }
+    Set-Content -LiteralPath $hookFile -Value $hookMacros -Encoding utf8NoBOM
     foreach ($case in $formats) {
         $manifest = $case.Clone()
         $manifest.Remove('format')
         $manifest.Remove('architecture')
         $manifest.Remove('startMenuFolder')
+        $manifest.Remove('hookMarkerFile')
         $manifest.Remove('first')
         $manifest.Remove('second')
         $manifest.version = $phase.version
@@ -140,6 +170,7 @@ foreach ($phase in @{ key = 'first'; version = '1.0.0' }, @{ key = 'second'; ver
                 languages = @('English', 'French')
                 displayLanguageSelector = $true
                 startMenuFolder = $case.startMenuFolder
+                installerHooks = (Split-Path -Leaf $hookFile)
             }
         }
         $manifestPath = Join-Path $fixture "$($case.format)-$($phase.key).json"
