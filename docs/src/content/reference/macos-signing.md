@@ -40,4 +40,14 @@ xcrun stapler validate /path/to/Signed.dmg
 
 Review the notary log for warnings and test the final download using Gatekeeper. Submission, stapling and publication are separate owner actions. See Apple's [custom notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for logs and nested distribution containers.
 
+## Verify an already notarized DMG
+
+Run the verifier on macOS against an existing signed, stapled artifact. It uses no Apple account or signing identity.
+
+```sh
+sh eng/macos/test-notarized-dmg.sh /path/to/Signed.dmg
+```
+
+The verifier checks the DMG signature and stapled ticket and asks Gatekeeper to assess the DMG's primary signature. It mounts the image read-only and checks the app's signature and Gatekeeper assessment. Both assessments must report `source=Notarized Developer ID`. The app uses the ticket on the distribution image. Test launching a downloaded copy on a clean Mac as a separate step. [Apple distribution testing and stapling](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+
 For an isolated ad-hoc check, `sh eng/macos/test-sign.sh /path/to/Sharpite\ Demo.app` signs a new copy with test JIT entitlements, verifies nested signatures and runs the demo smoke test. Ad-hoc signing does not establish Developer ID, notarization or Gatekeeper acceptance. Run the test on each target architecture with a graphical session.
