@@ -163,6 +163,7 @@ public sealed class FeatureTests
                 .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
                 .AllowWindowBottomPlacementChanges()
                 .AllowWindowFullscreenPlacement()
+                .AllowFullWebViewDataClearing()
                 .AllowNotificationPermissionChecks()
                 .AllowTaskbarOverlayIcon("busy", "busy.ico")
                 .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
