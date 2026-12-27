@@ -11,12 +11,12 @@ public enum TitleBarTheme
     Dark
 }
 
-/// <summary>How Windows signals that a window needs attention.</summary>
+/// <summary>The level of attention to request from the desktop shell.</summary>
 public enum WindowAttention
 {
-    /// <summary>Flashes the caption and taskbar button until the window receives focus.</summary>
+    /// <summary>Requests sustained attention where the shell distinguishes levels.</summary>
     Critical = 1,
-    /// <summary>Flashes the taskbar button up to four times.</summary>
+    /// <summary>Requests a brief indication where the shell distinguishes levels.</summary>
     Informational = 2
 }
 
@@ -373,16 +373,30 @@ public sealed partial class Window
     /// <summary>Requests or cancels desktop attention.</summary>
     public Task FlashAsync(bool enabled = true) => app.DispatchAsync(() => Extra(Feature.Flash, enabled ? 1 : 0));
 
-    /// <summary>Requests Windows attention for this window without bringing it to the foreground.</summary>
-    /// <param name="attention">The requested attention level, or null to stop flashing.</param>
-    /// <returns>Whether a Windows window handled the request. An already focused window needs no new flash.</returns>
+    /// <summary>Requests desktop attention for this window without bringing it to the foreground.</summary>
+    /// <param name="attention">The requested attention level, or null to withdraw a request.</param>
+    /// <returns>Whether the native window handled the request. A focused window needs no new indication.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The attention level is undefined.</exception>
     /// <exception cref="InvalidOperationException">The app is not running.</exception>
     public Task<bool> RequestUserAttentionAsync(WindowAttention? attention)
     {
         if (attention is { } level && !Enum.IsDefined(level)) throw new ArgumentOutOfRangeException(nameof(attention));
-        return app.OnUiAsync(() => Native.Windows &&
-            WindowsTaskbar.RequestUserAttention(Native.sp_win32_window(Id), attention));
+        return app.OnUiAsync(() => ApplyUserAttention(attention));
+    }
+
+    private bool ApplyUserAttention(WindowAttention? attention)
+    {
+        if (Native.Windows)
+            return WindowsTaskbar.RequestUserAttention(Native.sp_win32_window(Id), attention);
+        if (!TryInspect(out var info)) return false;
+        if (attention is not null && info.Focused != 0) return true;
+        int mode = attention switch
+        {
+            null => 0,
+            WindowAttention.Critical => 2,
+            _ => 1,
+        };
+        return Native.sp_extra(Id, Feature.Flash, mode, "") != 0;
     }
 
     /// <summary>Changes the native backdrop. Use a transparent window to see through the web content.</summary>

@@ -388,10 +388,10 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, text: *const c_cha
                 if request.get() != 0 {
                     let _: () = msg_send![app, cancelUserAttentionRequest: request.get()];
                 }
-                let value = if a == 0 {
-                    0
-                } else {
-                    msg_send![app, requestUserAttention: 10usize]
+                let value = match a {
+                    0 => 0,
+                    2 => msg_send![app, requestUserAttention: 0usize], // NSCriticalRequest
+                    _ => msg_send![app, requestUserAttention: 10usize], // NSInformationalRequest
                 };
                 request.set(value);
             });

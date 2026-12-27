@@ -620,11 +620,13 @@ Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.
 
 Use `window.SetTaskbarOverlayIconAsync("icons/busy.ico")` to set an overlay, or pass `null` to clear it. To let a local page select an app-owned icon, configure `AllowTaskbarOverlayIcon("busy", "icons/busy.ico")` and call `desktop.taskbar.setOverlayIcon("busy")`. A page can only select registered names or clear its own overlay. Icons and text badges share the shell overlay slot, so the latest successful update takes precedence.
 
-### Request Windows window attention
+### Request desktop attention
 
-Call `await window.RequestUserAttentionAsync(WindowAttention.Informational)` from your C# host to flash the taskbar button up to four times. Use `WindowAttention.Critical` to flash the caption and taskbar until the window receives focus. Pass `null` to stop flashing. Requests leave foreground focus where it is. The method returns `false` when a Windows window is unavailable.
+Call `await window.RequestUserAttentionAsync(WindowAttention.Informational)` from your C# host for a brief notification, or pass `WindowAttention.Critical` for sustained attention. Pass `null` to withdraw a request. Requests leave foreground focus where it is. The method returns `false` when the native window is unavailable.
 
-Local pages with the `DesktopAccess.Taskbar` grant can call `await desktop.taskbar.requestUserAttention('informational')`, pass `'critical'` for sustained flashing, or pass `null` to stop. The result is a boolean, with `false` when a Windows window is unavailable. The existing `desktop.taskbar.flash(enabled)` call still accepts a boolean.
+Local pages with the `DesktopAccess.Taskbar` grant can call `await desktop.taskbar.requestUserAttention('informational')`, pass `'critical'`, or pass `null`. The existing `desktop.taskbar.flash(enabled)` call still accepts a boolean.
+
+Windows flashes the taskbar briefly for informational requests and flashes the caption and taskbar for critical requests until the window receives focus. On macOS, AppKit requests attention through the app’s Dock icon. On Linux GTK 3, both levels set the same urgency hint. Whether it is visible depends on the window manager and session.
 
 ### Hide a window from the taskbar
 
