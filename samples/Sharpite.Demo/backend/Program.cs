@@ -3,12 +3,13 @@ using System.Runtime.CompilerServices;
 using Sharpite;
 using Sharpite.Samples;
 
+var smokeDocumentExtension = ReadSmokeDocumentExtension(args);
 var installerProbe = InstallerActivationProbe.Read();
 var builder = SharpiteApp.CreateBuilder(args)
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .Identity("org.sharpite.demo", "Sharpite Demo")
     .DeepLink("sharpite-demo")
-    .HandleFileExtension("spdoc")
+    .HandleFileExtension(smokeDocumentExtension ?? "spdoc")
     .RecoverWebViews()
     .MainWindow(window => window.Title("Sharpite Demo").Size(1120, 770).MinSize(400, 320)
         .Borderless(args.Contains("--borderless"))
@@ -65,6 +66,21 @@ else
         app.Quit();
     };
     app.Run();
+}
+
+static string? ReadSmokeDocumentExtension(string[] args)
+{
+    const string prefix = "--smoke-document-extension=";
+    var option = args.FirstOrDefault(argument => argument.StartsWith(prefix, StringComparison.Ordinal));
+    if (option is null) return null;
+    if (!OperatingSystem.IsMacOS() || !args.Contains("--smoke"))
+        throw new ArgumentException("--smoke-document-extension requires a macOS smoke run.");
+
+    var extension = option[prefix.Length..];
+    if (extension.Length is < 3 or > 16 || !extension.StartsWith("sp", StringComparison.Ordinal) ||
+        extension[2..].Any(character => character is < '0' or > '9'))
+        throw new ArgumentException("--smoke-document-extension must be sp followed by one to fourteen digits.");
+    return extension;
 }
 
 internal sealed record InstallerActivationProbe(string Scheme, string Extension, string Results)

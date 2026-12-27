@@ -8,6 +8,12 @@ work=$(mktemp -d artifacts/macos-bundle.XXXXXX)
 work=$(cd "$work" && pwd -P)
 app="$work/Sharpite Demo.app"
 exe=Sharpite.Demo
+nonce=$(od -An -N4 -tu4 /dev/urandom | tr -d '[:space:]')
+app_id="org.sharpite.demo.test$nonce"
+scheme=sharpite-demo
+extension="sp$nonce"
+uti="$app_id.$extension"
+smoke_extension="--smoke-document-extension=$extension"
 
 printf '%s\n' 'A bundled resource' > "$work/help.txt"
 cat > "$work/extra.plist" <<'EOF'
@@ -15,7 +21,11 @@ cat > "$work/extra.plist" <<'EOF'
 <plist version="1.0"><dict><key>NSHumanReadableCopyright</key><string>Sharpite contributors</string></dict></plist>
 EOF
 "$@" icons src/Sharpite.Build/sharpite.png -o "$work/icons"
-sed 's|"schemes":|"icon": "icons/icon.icns", "infoPlist": "extra.plist", "resources": ["help.txt"], "schemes":|' "$sample" > "$work/app.json"
+sed \
+  -e "s|\"identifier\": \"org.sharpite.demo\"|\"identifier\": \"$app_id\"|" \
+  -e "s|\"spdoc\"|\"$extension\"|g" \
+  -e 's|"schemes":|"icon": "icons/icon.icns", "infoPlist": "extra.plist", "resources": ["help.txt"], "schemes":|' \
+  "$sample" > "$work/app.json"
 "$@" bundle app --input "$input" --manifest "$work/app.json" --output "$app"
 test -x "$app/Contents/MacOS/$exe"
 cmp "$input/$exe" "$app/Contents/MacOS/$exe"
@@ -24,12 +34,12 @@ test ! -f "$input/frontend/.sharpite-assets" || cmp "$input/frontend/.sharpite-a
 cmp "$work/help.txt" "$app/Contents/Resources/help.txt"
 cmp "$work/icons/icon.icns" "$app/Contents/Resources/AppIcon.icns"
 grep -q '<string>AppIcon.icns</string>' "$app/Contents/Info.plist"
-grep -q '<string>org.sharpite.demo</string>' "$app/Contents/Info.plist"
-grep -q '<string>sharpite-demo</string>' "$app/Contents/Info.plist"
+grep -q "<string>$app_id</string>" "$app/Contents/Info.plist"
+grep -q "<string>$scheme</string>" "$app/Contents/Info.plist"
 grep -q '<key>NSHumanReadableCopyright</key>' "$app/Contents/Info.plist"
 grep -q '<key>CFBundleDocumentTypes</key>' "$app/Contents/Info.plist"
 grep -q '<key>UTExportedTypeDeclarations</key>' "$app/Contents/Info.plist"
-grep -q '<string>spdoc</string>' "$app/Contents/Info.plist"
+grep -q "<string>$extension</string>" "$app/Contents/Info.plist"
 
 if "$@" bundle app --input "$input" --manifest "$work/app.json" --output "$app" > "$work/rejected.log" 2>&1; then
     echo 'The bundler overwrote an existing application.' >&2
@@ -67,15 +77,27 @@ trap detach EXIT
 
 install="$work/Applications/Sharpite Demo.app"
 mkdir "$work/Applications"
-document="$work/Open with spaces #1.spdoc"
+document="$work/Open with spaces #1.$extension"
 printf 'A Sharpite document\n' > "$document"
+cat > "$work/default-application.swift" <<'EOF'
+import AppKit
+
+let document = URL(fileURLWithPath: CommandLine.arguments[1])
+let expected = URL(fileURLWithPath: CommandLine.arguments[2]).resolvingSymlinksInPath()
+let actual = NSWorkspace.shared.urlForApplication(toOpen: document)?.resolvingSymlinksInPath()
+guard actual?.path == expected.path else {
+    let message = "Unexpected default application: \(actual?.path ?? "none")\n"
+    FileHandle.standardError.write(Data(message.utf8))
+    exit(1)
+}
+EOF
 launch() {
     launch_name=$1
     : > "$work/$launch_name.stdout"
     : > "$work/$launch_name.stderr"
     /usr/bin/open -n -W -a "$install" --stdout "$work/$launch_name.stdout" \
-        --stderr "$work/$launch_name.stderr" -u 'sharpite-demo://open/package' \
-        --args --smoke --no-tray --test-packaged-activation
+        --stderr "$work/$launch_name.stderr" -u "$scheme://open/package" \
+        --args --smoke "$smoke_extension" --no-tray --test-packaged-activation
     if ! grep '^PASS: ' "$work/$launch_name.stdout"; then
         cat "$work/$launch_name.stdout" "$work/$launch_name.stderr" >&2
         return 1
@@ -85,9 +107,21 @@ open_document() {
     : > "$work/document.stdout"
     : > "$work/document.stderr"
     /usr/bin/open -n -W -a "$install" --stdout "$work/document.stdout" \
-        --stderr "$work/document.stderr" "$document" --args --smoke --no-tray --test-file-activation
+        --stderr "$work/document.stderr" "$document" --args --smoke "$smoke_extension" --no-tray --test-file-activation
     if ! grep '^PASS: ' "$work/document.stdout"; then
         cat "$work/document.stdout" "$work/document.stderr" >&2
+        return 1
+    fi
+}
+open_document_default() {
+    phase=$1
+    xcrun swift "$work/default-application.swift" "$document" "$install"
+    : > "$work/$phase-default-document.stdout"
+    : > "$work/$phase-default-document.stderr"
+    /usr/bin/open -n -W --stdout "$work/$phase-default-document.stdout" \
+        --stderr "$work/$phase-default-document.stderr" "$document" --args --smoke "$smoke_extension" --no-tray --test-file-activation
+    if ! grep '^PASS: ' "$work/$phase-default-document.stdout"; then
+        cat "$work/$phase-default-document.stdout" "$work/$phase-default-document.stderr" >&2
         return 1
     fi
 }
@@ -95,12 +129,13 @@ open_document() {
 plist="$app/Contents/Info.plist"
 plutil -lint "$plist"
 test "$(plutil -extract CFBundleExecutable raw -o - "$plist")" = "$exe"
-test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$plist")" = sharpite-demo
-test "$(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw -o - "$plist")" = org.sharpite.demo.spdoc
-test "$(plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw -o - "$plist")" = org.sharpite.demo.spdoc
+test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$plist")" = "$scheme"
+test "$(plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw -o - "$plist")" = "$uti"
+test "$(plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw -o - "$plist")" = "$uti"
 test "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" != ''
 ditto "$app" "$install"
 launch initial
+open_document_default initial
 open_document
 
 sed 's/"1.0.0"/"1.0.1"/' "$work/app.json" > "$work/update.json"
@@ -121,6 +156,7 @@ hdiutil detach "$mount" -quiet
 mounted=0
 test "$(plutil -extract CFBundleShortVersionString raw -o - "$install/Contents/Info.plist")" = 1.0.1
 launch upgraded
+open_document_default upgraded
 open_document
 mv "$install" "$work/Removed release.app"
 test ! -e "$install"

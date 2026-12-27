@@ -35,6 +35,8 @@ On Ubuntu 26.04.1 x64 in WSL with the .NET 11.0.0 Linux runtime, the CLI accepte
 
 The complete icon fixture also passed on Ubuntu against the extracted 0.1.6 CLI NuGet package using PowerShell 7.7.1. The archive included the Windows x86, x64, and ARM64, Linux x64 and ARM64, and universal macOS renderer binaries. The separate framework package loaded its MSBuild runner without bundling the native renderer.
 
+The Windows x64 solution checkpoint at `c63d678` with the local workspace changes passed 732 managed tests and both TypeScript projects' type checks. The extracted Windows CLI passed the same icon fixture. The extracted framework runner assembled the demo's external frontend assets.
+
 ## Windows WebDriver
 
 The [WebDriver fixture](../../eng/test-windows-webdriver.ps1) passed on Windows x64 build 26300 with matching WebView2 Evergreen and x64 Microsoft EdgeDriver 159.0.4402.78. A second run with `-RuntimeIdentifier win-x86` passed with a self-contained x86 apphost under WOW64 and the same x64 driver. Both used a disposable profile, opened a W3C session, found a button, checked a trusted WebDriver click, verified a generated C# binding call and deleted the session. The source checkout was based on `55bd8c7`. Windows ARM64 remains open.

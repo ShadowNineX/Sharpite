@@ -136,12 +136,15 @@ async function checkRoundTrip() {
   }
   const args = await desktop.activation.getInitialArguments();
   if (!args.includes("--smoke")) throw new Error("Missing arguments");
+  const extensionOption = '--smoke-document-extension=';
+  const extensionArgument = args.find(argument => argument.startsWith(extensionOption));
+  const documentExtension = extensionArgument ? extensionArgument.slice(extensionOption.length) : 'spdoc';
   if (args.includes("--test-size-constraints")) await checkSizeConstraints(info.platform);
   if (args.includes("--test-packaged-activation") &&
       !(await desktop.activation.getInitialDeepLinks()).includes("sharpite-demo://open/package"))
     throw new Error("Missing packaged launch link");
   if (args.includes("--test-file-activation")) {
-    const matches = path => path.split(/[/\\]/).pop() === 'Open with spaces #1.spdoc';
+    const matches = path => path.split(/[/\\]/).pop() === `Open with spaces #1.${documentExtension}`;
     if (!(await desktop.activation.getInitialFiles()).some(matches)) {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => { unsubscribe(); reject(new Error('Missing opened document')); }, 5000);
