@@ -4,6 +4,15 @@ using System.Runtime.Versioning;
 
 namespace Sharpite;
 
+[Flags]
+internal enum WebView2StartOptions
+{
+    None = 0,
+    SingleSignOn = 1,
+    DisableGeneralAutofill = 2,
+    FluentOverlayScrollbars = 4,
+}
+
 internal static partial class Native
 {
     [SupportedOSPlatformGuard("windows10.0.14393")]
@@ -28,6 +37,10 @@ internal static partial class Native
     internal static partial int sp_webview_attach_without_autofill(int id, nint parent, string url, string initJs,
         int transparent, int borderless, string folder, int width, int height, string? runtime, int singleSignOn);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int sp_webview_attach_with_options(int id, nint parent, string url, string initJs,
+        int transparent, int borderless, string folder, int width, int height, string? runtime, WebView2StartOptions options);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_detach(int id);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)] internal static partial void sp_webview_bounds(int id, int moved, int width, int height);
@@ -37,8 +50,8 @@ internal static partial class Native
 
     internal static int sp_create_window(int id, string title, int width, int height, string url,
         string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0,
-        bool disableGeneralAutofill = false) => Windows
-        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, disableGeneralAutofill)
+        WebView2StartOptions webView2Options = WebView2StartOptions.None) => Windows
+        ? WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId, webView2Options)
         : sp_create_window_native(id, title, width, height, url, initJs, transparent, borderless, profile, theme);
 
     internal static void sp_maximize_region(int id, int left, int top, int right, int bottom, int toggle)

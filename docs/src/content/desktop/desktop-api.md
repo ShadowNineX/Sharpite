@@ -74,6 +74,16 @@ builder.MainWindow(w => w.DisableWebView2GeneralAutofill());
 
 WebView2 applies the setting to the whole browsing profile. Sharpite uses a separate profile key so windows with normal autofill keep their own settings and site data. Windows with the same app ID, profile name and browser policies can share the disabled profile. The option affects suggestions for fields such as names, addresses and phone numbers. Password handling remains governed by WebView2's separate password setting. An adapter or runtime that cannot apply the option reports a startup error. [WebView2 settings](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings4).
 
+## Use WebView2 overlay scrollbars
+
+Opt in before opening a window with the Windows system webview.
+
+```csharp
+builder.MainWindow(w => w.UseWebView2OverlayScrollbars());
+```
+
+Fluent scrollbars overlay the page and leave its full layout width available. Page CSS can change their appearance. WebView2 runtime version 125.0.2535.41 or later supports this style. Older runtimes can retain their default scrollbars. Sharpite separates the browsing profile by scrollbar choice, so two windows with different choices can run side by side. [WebView2 environment option](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environmentoptions8) · [Tauri scrollbar configuration](https://v2.tauri.app/reference/config/#scrollbarstyle).
+
 ## Native title bar colors
 
 Framed windows follow the system app theme by default. To give one window a fixed appearance, choose `TitleBarTheme.Light` or `TitleBarTheme.Dark` when you create it.

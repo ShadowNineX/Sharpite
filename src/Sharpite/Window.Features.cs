@@ -80,7 +80,7 @@ public sealed partial class WindowOptions
 
     /// <summary>Shares a persistent profile only with windows using this app ID and profile name.</summary>
     /// <remarks>Windows and Linux isolate configured browser permissions by policy and origin.
-    /// WebView2 also isolates windows that disable general autofill.</remarks>
+    /// WebView2 also isolates windows by their autofill and scrollbar choices.</remarks>
     public WindowOptions Profile(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -88,7 +88,7 @@ public sealed partial class WindowOptions
         return this;
     }
 
-    internal bool WebView2GeneralAutofillDisabled { get; private set; }
+    internal WebView2StartOptions WebView2Options { get; private set; }
 
     /// <summary>Disables WebView2 general autofill for this window's browsing profile.</summary>
     /// <param name="disabled">Whether to use a profile with general autofill disabled.</param>
@@ -97,7 +97,19 @@ public sealed partial class WindowOptions
     /// Password saving is controlled by a separate WebView2 setting.</remarks>
     public WindowOptions DisableWebView2GeneralAutofill(bool disabled = true)
     {
-        WebView2GeneralAutofillDisabled = disabled;
+        if (disabled) WebView2Options |= WebView2StartOptions.DisableGeneralAutofill;
+        else WebView2Options &= ~WebView2StartOptions.DisableGeneralAutofill;
+        return this;
+    }
+
+    /// <summary>Requests Fluent overlay scrollbars for the Windows system webview.</summary>
+    /// <param name="enabled">Whether to request overlay scrollbars.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>The option uses a separate browsing profile. Older WebView2 runtimes can retain their default scrollbars.</remarks>
+    public WindowOptions UseWebView2OverlayScrollbars(bool enabled = true)
+    {
+        if (enabled) WebView2Options |= WebView2StartOptions.FluentOverlayScrollbars;
+        else WebView2Options &= ~WebView2StartOptions.FluentOverlayScrollbars;
         return this;
     }
 
@@ -145,7 +157,11 @@ public sealed partial class Window
     /// <summary>Gets the configured persistent profile name or null for the backend default.</summary>
     public string? Profile => Options.ProfileName;
 
-    internal string ProfileKey => webView2GeneralAutofillDisabled
+    internal string ProfileKey => (webView2Options & WebView2StartOptions.FluentOverlayScrollbars) != 0
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-overlay-scrollbars\0" + AutofillProfileKey)
+        : AutofillProfileKey;
+
+    private string AutofillProfileKey => (webView2Options & WebView2StartOptions.DisableGeneralAutofill) != 0
         ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-no-autofill\0" + BaseProfileKey)
         : BaseProfileKey;
 

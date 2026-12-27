@@ -110,4 +110,22 @@ public sealed class WebViewPermissionTests
         if (!OperatingSystem.IsWindows())
             Assert.Throws<PlatformNotSupportedException>(() => isolated.CreateShell());
     }
+
+    /// <summary>Scrollbar settings compose with autofill without sharing an incompatible WebView2 data directory.</summary>
+    [Fact]
+    public async Task ScrollbarStyleUsesASeparateProfile()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("main").Profile("shared");
+        var standard = new Window(app, 1, options, null, null).ProfileKey;
+        Assert.Same(options, options.UseWebView2OverlayScrollbars());
+        var overlay = new Window(app, 2, options, null, null).ProfileKey;
+        options.DisableWebView2GeneralAutofill();
+        var combined = new Window(app, 3, options, null, null).ProfileKey;
+        options.UseWebView2OverlayScrollbars(false);
+        var autofillDisabled = new Window(app, 4, options, null, null).ProfileKey;
+        Assert.Equal(4, new[] { standard, overlay, combined, autofillDisabled }.Distinct().Count());
+        options.UseWebView2OverlayScrollbars();
+        Assert.Equal(combined, new Window(app, 5, options, null, null).ProfileKey);
+    }
 }

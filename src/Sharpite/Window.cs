@@ -44,7 +44,7 @@ public sealed partial class Window
     internal int Id { get; }
     internal bool LoadFailed { get; private set; }
     internal WindowOptions Options { get; }
-    private readonly bool webView2GeneralAutofillDisabled;
+    private readonly WebView2StartOptions webView2Options;
     internal string BindingOrigin => location is null ? "" : WebOrigin.Key(location);
     /// <summary>Gets the configured window name.</summary>
     public string Name => Options.Name;
@@ -70,7 +70,7 @@ public sealed partial class Window
             directDevelopmentServer ?? new Uri(OperatingSystem.IsWindows() || app.Backend == WebViewBackend.Chromium
                 ? "https://sharpite.localhost/" : "sharpite://localhost/");
         webPermissions = options.WebPermissions;
-        webView2GeneralAutofillDisabled = options.WebView2GeneralAutofillDisabled;
+        webView2Options = options.WebView2Options;
         permissionOrigin = options.Remote ?? BaseUri;
     }
 
@@ -89,8 +89,8 @@ public sealed partial class Window
     internal Action? CreateShell()
     {
         CheckWebViewPermissions();
-        if (webView2GeneralAutofillDisabled && (!Native.Windows || app.Backend != WebViewBackend.System))
-            throw new PlatformNotSupportedException("Disabling WebView2 general autofill requires the Windows system webview.");
+        if (webView2Options != WebView2StartOptions.None && (!Native.Windows || app.Backend != WebViewBackend.System))
+            throw new PlatformNotSupportedException("WebView2 window options require the Windows system webview.");
         if (app.Chromium is not null && (Options.Transparent || IsMacNotch))
             throw new PlatformNotSupportedException("Transparent windows require the System backend.");
         PrepareMacNotch();
@@ -100,7 +100,7 @@ public sealed partial class Window
             var (script, origins) = BuildBridge();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
-                webView2GeneralAutofillDisabled) == 0)
+                webView2Options) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;

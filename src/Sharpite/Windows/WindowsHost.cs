@@ -66,7 +66,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
 
     internal static int Create(int id, string title, int width, int height, string url, string initJs,
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
-        bool disableGeneralAutofill = false)
+        WebView2StartOptions webView2Options = WebView2StartOptions.None)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id) return 0;
@@ -82,7 +82,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             {
                 if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
                     url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime, webView2SingleSignOn,
-                    disableGeneralAutofill) == 0) return 0;
+                    webView2Options) == 0) return 0;
             }
             created = true;
             return 1;

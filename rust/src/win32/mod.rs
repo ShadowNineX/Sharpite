@@ -288,6 +288,12 @@ pub unsafe extern "C" fn sp_reload(id: i32) {
     }
 }
 
+const ATTACH_SSO: i32 = 1 << 0;
+const ATTACH_DISABLE_GENERAL_AUTOFILL: i32 = 1 << 1;
+const ATTACH_FLUENT_OVERLAY_SCROLLBARS: i32 = 1 << 2;
+const ATTACH_KNOWN_FLAGS: i32 =
+    ATTACH_SSO | ATTACH_DISABLE_GENERAL_AUTOFILL | ATTACH_FLUENT_OVERLAY_SCROLLBARS;
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_webview_attach(
     id: i32,
@@ -311,8 +317,7 @@ pub unsafe extern "C" fn sp_webview_attach(
         width,
         height,
         PCWSTR::null(),
-        false,
-        false,
+        0,
     )
 }
 #[no_mangle]
@@ -342,8 +347,7 @@ pub unsafe extern "C" fn sp_webview_attach_with_runtime(
         width,
         height,
         runtime,
-        false,
-        false,
+        0,
     )
 }
 #[no_mangle]
@@ -370,8 +374,7 @@ pub unsafe extern "C" fn sp_webview_attach_with_sso(
         width,
         height,
         runtime,
-        true,
-        false,
+        ATTACH_SSO,
     )
 }
 
@@ -389,9 +392,11 @@ pub unsafe extern "C" fn sp_webview_attach_without_autofill(
     runtime: PCWSTR,
     sso: i32,
 ) -> i32 {
-    if !(0..=1).contains(&sso) {
-        return 0;
-    }
+    let sso = match sso {
+        0 => 0,
+        1 => ATTACH_SSO,
+        _ => return 0,
+    };
     attach(
         id,
         parent,
@@ -403,8 +408,36 @@ pub unsafe extern "C" fn sp_webview_attach_without_autofill(
         width,
         height,
         runtime,
-        sso == 1,
-        true,
+        sso | ATTACH_DISABLE_GENERAL_AUTOFILL,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_attach_with_options(
+    id: i32,
+    parent: usize,
+    url: PCWSTR,
+    script: PCWSTR,
+    transparent: i32,
+    borderless: i32,
+    folder: PCWSTR,
+    width: i32,
+    height: i32,
+    runtime: PCWSTR,
+    flags: i32,
+) -> i32 {
+    attach(
+        id,
+        parent,
+        url,
+        script,
+        transparent,
+        borderless,
+        folder,
+        width,
+        height,
+        runtime,
+        flags,
     )
 }
 
@@ -420,11 +453,11 @@ unsafe fn attach(
     width: i32,
     height: i32,
     runtime: PCWSTR,
-    sso: bool,
-    disable_general_autofill: bool,
+    flags: i32,
 ) -> i32 {
     let fixed = !runtime.is_null();
-    if id <= 0
+    if flags & !ATTACH_KNOWN_FLAGS != 0
+        || id <= 0
         || parent == 0
         || url.is_null()
         || script.is_null()
@@ -435,10 +468,17 @@ unsafe fn attach(
     {
         return 0;
     }
-    let options: Option<ICoreWebView2EnvironmentOptions> = sso.then(|| {
+    let sso = flags & ATTACH_SSO != 0;
+    let fluent_scrollbars = flags & ATTACH_FLUENT_OVERLAY_SCROLLBARS != 0;
+    let options: Option<ICoreWebView2EnvironmentOptions> = (sso || fluent_scrollbars).then(|| {
         let opt = wv::CoreWebView2EnvironmentOptions::default();
         opt.set_target_compatible_browser_version(env!("WEBVIEW2_TARGET_VERSION").into());
-        opt.set_allow_single_sign_on_using_os_primary_account(true);
+        if sso {
+            opt.set_allow_single_sign_on_using_os_primary_account(true);
+        }
+        if fluent_scrollbars {
+            opt.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
+        }
         opt.into()
     });
     let w = Rc::new(Window {
@@ -448,7 +488,7 @@ unsafe fn attach(
         script: HSTRING::from_wide(script.as_wide()),
         transparent: transparent != 0,
         borderless: borderless != 0,
-        disable_general_autofill,
+        disable_general_autofill: flags & ATTACH_DISABLE_GENERAL_AUTOFILL != 0,
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,

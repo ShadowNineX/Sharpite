@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $Chromium, [switch] $BuildOnly)
+param([switch] $Chromium, [switch] $BuildOnly, [string] $RuntimeIdentifier)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/smoke.ps1"
@@ -8,16 +8,20 @@ $probe = Join-Path $root "artifacts/navigation-$([Guid]::NewGuid().ToString('N')
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/NavigationProbe.csproj"
 Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
 
+if (args.Contains("--expect-x86") && RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The navigation probe requires an x86 process.");
 var chromium = args.Contains("--chromium");
 var disableAutofill = OperatingSystem.IsWindows() && !chromium;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.navigation." + Guid.NewGuid().ToString("N"), "Navigation probe")
     .UseBackend(chromium ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(w => w.AllowDesktop(DesktopAccess.WebView | DesktopAccess.Window)
-        .DisableWebView2GeneralAutofill(disableAutofill))
+        .DisableWebView2GeneralAutofill(disableAutofill)
+        .UseWebView2OverlayScrollbars(disableAutofill))
     .Window("denied", w =>
     {
         w.Navigate("/denied.html");
@@ -38,6 +42,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 60, error => {
 });
 Probe.App = app;
 Probe.Smoke = smoke;
+Probe.ExpectOverlay = disableAutofill;
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 app.WindowReady += w => { if (w.Name == "main") smoke.Begin("navigation and webview controls"); };
 app.Run();
@@ -46,12 +51,23 @@ app.Run();
 public static class Probe {
     internal static SharpiteApp App = null!;
     internal static SmokeTest Smoke = null!;
+    internal static bool ExpectOverlay;
     internal static string StageName = "startup";
     private static readonly TaskCompletionSource Armed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource Canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource Peer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     /// <summary>Report the current probe stage.</summary>
     [JsFunction] public static void Stage(string name) { StageName = name; Console.WriteLine("Navigation probe: " + name); }
+    /// <summary>Check that an overflowing Windows overlay scrollbar leaves the full client width.</summary>
+    [JsFunction] public static bool CheckScrollbar(int width, int clientWidth) {
+        if (!ExpectOverlay) return true;
+        if (width <= 0 || clientWidth != width) {
+            Stage($"overlay scrollbar reserved {width - clientWidth} CSS pixels");
+            return false;
+        }
+        Console.WriteLine("PASS: WebView2 overlay scrollbar leaves the full client width");
+        return true;
+    }
     /// <summary>Check the native state once the engine applies an asynchronous change.</summary>
     [JsFunction] public static async Task<bool> State(int zoom, bool back, bool forward) {
         WindowState? last = null;
@@ -107,7 +123,7 @@ try {
 } catch { await peerResult(false); }
 '@
 Set-Content "$probe/frontend/probe.js" @'
-import {desktop, stage, state, openSecond, hostForward, hold, waitArmed, waitCanceled, finish} from './sharpite/bindings.js';
+import {desktop, stage, state, checkScrollbar, openSecond, hostForward, hold, waitArmed, waitCanceled, finish} from './sharpite/bindings.js';
 const page = document.body.dataset.page;
 const phaseKey = 'sharpite-navigation-probe-phase';
 let running = false;
@@ -124,6 +140,16 @@ async function run() {
     const phase = Number(sessionStorage.getItem(phaseKey) || '0');
     await stage(page + ' phase ' + phase);
     if (page === 'first' && phase === 0) {
+      const scroller = document.createElement('div');
+      scroller.style.cssText = 'width:100px;height:40px;overflow-y:scroll';
+      const content = document.createElement('div');
+      content.style.height = '200px';
+      scroller.append(content);
+      document.body.append(scroller);
+      const scrollbarOk = scroller.scrollHeight > scroller.clientHeight &&
+        await checkScrollbar(scroller.offsetWidth, scroller.clientWidth);
+      scroller.remove();
+      if (!scrollbarOk) throw Error('unexpected scrollbar layout');
       await verify(100, false, false);
       await desktop.webView.setZoom(25); await verify(25, false, false);
       await desktop.webView.zoomIn(); await verify(35, false, false);
@@ -167,8 +193,17 @@ addEventListener('pageshow', event => { if (event.persisted) void run(); });
 void run();
 '@
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/NavigationProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @options
-$exe = "$probe/bin/Release/net11.0/NavigationProbe$(if ($IsWindows) { '.exe' })"
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish "$probe/NavigationProbe.csproj" -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q @options
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build "$probe/NavigationProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @options
+}
+$exe = "$output/NavigationProbe$(if ($IsWindows) { '.exe' })"
 if ($BuildOnly) { $exe; return }
-$arguments = @(if ($Chromium) { '--chromium' })
+$arguments = @(
+    if ($Chromium) { '--chromium' }
+    if ($RuntimeIdentifier -eq 'win-x86') { '--expect-x86' }
+)
 Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 90
