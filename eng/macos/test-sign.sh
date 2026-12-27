@@ -18,6 +18,16 @@ EOF
 SHARPITE_SIGN_IDENTITY=- SHARPITE_SIGN_ENTITLEMENTS="$work/entitlements.plist" \
   sh "$root/eng/macos/sign.sh" app "$source" "$work/Signed.app"
 codesign --verify --deep --strict --verbose=2 "$work/Signed.app"
+codesign --display --verbose=4 "$work/Signed.app" 2> "$work/signature.txt"
+grep -Eq 'flags=0x[[:xdigit:]]+\(([^)]*,)?runtime([,)]|$)' "$work/signature.txt" || {
+  echo 'The signed app does not have the hardened runtime flag.' >&2; exit 1;
+}
+codesign --display --entitlements - --xml "$work/Signed.app" > "$work/signed-entitlements.plist"
+plutil -lint "$work/signed-entitlements.plist"
+for entitlement in com.apple.security.cs.allow-jit com.apple.security.cs.allow-unsigned-executable-memory; do
+  value=$(/usr/libexec/PlistBuddy -c "Print :$entitlement" "$work/signed-entitlements.plist")
+  test "$value" = true || { echo "The signature is missing the enabled entitlement $entitlement." >&2; exit 1; }
+done
 after=$(shasum -a 256 "$source/Contents/MacOS/$exe" | cut -d ' ' -f 1)
 test "$before" = "$after" || { echo 'Input executable changed.' >&2; exit 1; }
 if SHARPITE_SIGN_IDENTITY=- sh "$root/eng/macos/sign.sh" app "$source" "$work/Signed.app" > "$work/rejected.log" 2>&1; then
@@ -38,3 +48,34 @@ grep -F 'PASS: native webview, generated C# call, broadcast and typed frontend r
   echo 'Signed app smoke marker missing.' >&2; exit 1;
 }
 echo "Ad-hoc signed app smoke passed; artifacts: $work"
+
+# Qualify the signed disk image and its payload with local, ad-hoc signatures.
+image_root="$work/image"
+mount="$work/mounted"
+mkdir "$image_root" "$mount"
+ditto "$work/Signed.app" "$image_root/Signed.app"
+unsigned="$work/Unsigned.dmg"
+signed="$work/Signed.dmg"
+hdiutil create -quiet -srcfolder "$image_root" -format UDZO -volname 'Sharpite signing probe' "$unsigned"
+image_hash=$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)
+SHARPITE_SIGN_IDENTITY=- sh "$root/eng/macos/sign.sh" dmg "$unsigned" "$signed"
+test "$image_hash" = "$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)" || {
+  echo 'Signing changed the input disk image.' >&2; exit 1;
+}
+codesign --verify --strict --verbose=2 "$signed"
+hdiutil verify "$signed" -quiet
+mounted=0
+detach() {
+  if [ "$mounted" -eq 1 ]; then hdiutil detach "$mount" -quiet; fi
+}
+trap detach EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+hdiutil attach "$signed" -readonly -nobrowse -mountpoint "$mount" -quiet
+mounted=1
+codesign --verify --deep --strict --verbose=2 "$mount/Signed.app"
+cmp "$work/Signed.app/Contents/MacOS/$exe" "$mount/Signed.app/Contents/MacOS/$exe"
+cmp "$work/Signed.app/Contents/Info.plist" "$mount/Signed.app/Contents/Info.plist"
+detach
+mounted=0
+echo 'PASS: ad-hoc hardened runtime and JIT entitlements, signed disk image and mounted signed app payload'
