@@ -190,6 +190,7 @@ public sealed partial class GeneratorTests
             const state: Promise<WindowState> = desktop.window.getState();
             await desktop.window.setIgnoreCursorEvents(false);
             await desktop.window.setFocusable(true);
+            await desktop.window.setVisibleOnAllWorkspaces(true);
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());
             const args: string[] = await desktop.activation.getInitialArguments();

@@ -82,6 +82,137 @@ pub unsafe extern "C" fn sp_show(id: i32) {
         g_object_unref(widget.cast());
     }
 }
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    use std::{
+        ffi::{c_char, c_ulong, CStr},
+        time::{Duration, Instant},
+    };
+
+    unsafe extern "C" fn event(_: i32, _: i32, _: *const c_char, _: *const c_char) -> i32 {
+        0
+    }
+
+    unsafe extern "C" fn asset(
+        _: i32,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        _: *mut c_void,
+        _: sp_asset_reply_fn,
+    ) {
+    }
+
+    unsafe extern "C" fn upload(
+        _: i32,
+        _: *const c_char,
+        _: *mut c_void,
+        _: sp_read_body_fn,
+    ) -> i32 {
+        0
+    }
+
+    unsafe fn cardinal(display: *mut Display, xid: Window, name: &CStr) -> Option<u32> {
+        let field = XInternAtom(display, name.as_ptr(), 0);
+        let cardinal = XInternAtom(display, c"CARDINAL".as_ptr(), 0);
+        let (mut value_type, mut bits, mut len, mut after, mut ptr) = (0, 0, 0, 0, null_mut());
+        let status = XGetWindowProperty(
+            display,
+            xid,
+            field,
+            0,
+            1,
+            0,
+            cardinal,
+            &mut value_type,
+            &mut bits,
+            &mut len,
+            &mut after,
+            &mut ptr,
+        );
+        let value = if status == 0
+            && value_type == cardinal
+            && bits == 32
+            && len == 1
+            && after == 0
+            && !ptr.is_null()
+        {
+            // Xlib represents 32-bit properties in a native unsigned long array.
+            Some(*ptr.cast::<c_ulong>() as u32)
+        } else {
+            None
+        };
+        if !ptr.is_null() {
+            XFree(ptr.cast());
+        }
+        value
+    }
+
+    fn wait_for(description: &str, observed: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            unsafe { g_main_context_iteration(null_mut(), 0) };
+            if observed() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "Expected {description}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 display with an EWMH window manager"]
+    fn workspace_hint_tracks_openbox_desktop() {
+        assert_eq!(
+            std::env::var("SHARPITE_TEST_X11_WORKSPACES").as_deref(),
+            Ok("1")
+        );
+        unsafe {
+            // Exercise the real GTK shell without starting a browser process.
+            assert_eq!(sp_chromium_mode(), 1);
+            assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+            let d = gdk_x11_display_get_xdisplay(gdk_display_get_default());
+            let root = XDefaultRootWindow(d);
+            wait_for("the window manager to advertise multiple desktops", || {
+                cardinal(d, root, c"_NET_NUMBER_OF_DESKTOPS").is_some_and(|count| count >= 2)
+            });
+            assert_eq!(
+                sp_create_window(
+                    1,
+                    c"Workspace test".as_ptr(),
+                    360,
+                    180,
+                    c"about:blank".as_ptr(),
+                    c"".as_ptr(),
+                    0,
+                    0,
+                    c"".as_ptr(),
+                    0
+                ),
+                1
+            );
+            let window = gtk_widget_get_window((*lookup(1)).window);
+            assert!(!window.is_null());
+            let xid = gdk_x11_window_get_xid(window);
+            let desktop = || cardinal(d, xid, c"_NET_WM_DESKTOP");
+            let current = || cardinal(d, root, c"_NET_CURRENT_DESKTOP");
+            let on_current = || current().is_some_and(|expected| desktop() == Some(expected));
+            wait_for("the new window to be on the current desktop", on_current);
+            assert_eq!(sp_extra(1, SP_VISIBLE_ON_ALL_WORKSPACES, 2, null()), 0);
+            assert_eq!(sp_extra(1, SP_VISIBLE_ON_ALL_WORKSPACES, 1, null()), 1);
+            wait_for("the window to report all desktops (0xffffffff)", || {
+                desktop() == Some(u32::MAX)
+            });
+            assert_eq!(sp_extra(1, SP_VISIBLE_ON_ALL_WORKSPACES, 0, null()), 1);
+            wait_for("the window to leave all-desktop mode", on_current);
+            sp_close(1);
+            println!("PASS: Openbox moved the GTK window onto all X11 workspaces and back");
+        }
+    }
+}
 #[no_mangle]
 pub unsafe extern "C" fn sp_hide(id: i32) {
     let w = lookup(id);
@@ -1800,6 +1931,27 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi
             }
             gtk_window_set_accept_focus((*w).window.cast(), a);
             gtk_window_set_focus_on_map((*w).window.cast(), a);
+            1
+        }
+        SP_VISIBLE_ON_ALL_WORKSPACES => {
+            let widget = (*w).window;
+            if !matches!(a, 0 | 1)
+                || g_type_check_instance_is_a(
+                    gtk_widget_get_display(widget).cast(),
+                    gdk_x11_display_get_type(),
+                ) == 0
+                || gdk_x11_screen_supports_net_wm_hint(
+                    gtk_widget_get_screen(widget),
+                    gdk_atom_intern_static_string(c"_NET_WM_DESKTOP".as_ptr()),
+                ) == 0
+            {
+                return 0;
+            }
+            if a == 1 {
+                gtk_window_stick(widget.cast());
+            } else {
+                gtk_window_unstick(widget.cast());
+            }
             1
         }
         SP_OWNER => {

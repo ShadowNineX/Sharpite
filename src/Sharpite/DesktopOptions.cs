@@ -121,6 +121,15 @@ public sealed partial class WindowOptions
 {
     internal bool WindowDecorations;
     internal bool WindowInputChanges;
+    internal bool WindowWorkspaceChanges;
+
+    /// <summary>Allows a local page to request that its window appear on all workspaces.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowWorkspaceChanges()
+    {
+        WindowWorkspaceChanges = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to change focus eligibility and pointer pass-through for this window.</summary>
     /// <remarks>Keep a way to restore interaction outside the page, such as a tray action.</remarks>

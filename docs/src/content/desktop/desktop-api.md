@@ -556,6 +556,12 @@ Call `builder.KeepRunningWithoutWindows()` before building the app. Closing the 
 
 Users need a way to reopen a window or exit. For example, expose both actions in a tray menu. `Quit()`, `Exit(code)` and restart still shut down the running instance. If you also use `UseTray()`, its default hide-on-close behavior for the main window takes precedence. Choose `HideOnClose(false)` when the window should close and release its document.
 
+### Show a window on all workspaces
+
+Call `await window.SetVisibleOnAllWorkspacesAsync(true)` to request visibility across macOS Spaces or Linux X11 workspaces. Pass `false` to restore ordinary placement. The result reports whether the adapter accepted the request. Linux requires an X11 window manager that supports workspace hints. Windows, native Wayland and macOS notch panels return `false`.
+
+Grant `AllowWindowWorkspaceChanges()` to let a trusted local page call `desktop.window.setVisibleOnAllWorkspaces(visible)` on its own window. The grant is separate from general window controls.
+
 ### Close to the tray
 
 `UseTray()` adds Open and Quit. When a tray is available, closing the main window hides it. Use `HideOnClose(false)` for normal close behavior. Supplying a menu replaces the defaults, so you can rename or omit either action. Give users a way to restore a hidden window and quit the app.

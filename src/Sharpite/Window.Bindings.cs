@@ -68,6 +68,8 @@ public sealed partial class Window
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
         "window" when name is "window.setIgnoreCursorEvents" or "window.setFocusable" =>
             IsLocalDesktopPage && Options.WindowInputChanges,
+        "window" when name == "window.setVisibleOnAllWorkspaces" =>
+            IsLocalDesktopPage && Options.WindowWorkspaceChanges,
         _ => Permits(Capability(group, name))
     };
 
@@ -212,6 +214,7 @@ public sealed partial class Window
             case "window.setDecorations": SetDecorations(Flag()); break;
             case "window.setIgnoreCursorEvents": SetIgnoreCursorEvents(Flag()); break;
             case "window.setFocusable": SetFocusable(Flag()); break;
+            case "window.setVisibleOnAllWorkspaces": return Boolean(ApplyWorkspaceVisibility(Flag()));
             case "window.toggleFullscreen": ToggleFullscreen(); break;
             case "webView.setZoom": SetZoom(Number()); break;
             case "webView.zoomIn": ZoomIn(); break;

@@ -5,6 +5,7 @@ use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
+use objc2_app_kit::NSWindowCollectionBehavior;
 use objc2_foundation::{NSRect, NSSize, NSString};
 use std::{
     ffi::{c_char, c_void},
@@ -199,6 +200,38 @@ unsafe fn create(id: i32, width: i32, height: i32, borderless: i32) {
         1
     );
 }
+unsafe fn probe_all_workspaces(id: i32, win: *mut AnyObject) {
+    let apply = |value| window::sp_extra(id, SP_VISIBLE_ON_ALL_WORKSPACES, value, ptr::null());
+    let read = || -> NSWindowCollectionBehavior { msg_send![win, collectionBehavior] };
+    let original = read();
+    let baseline = (original
+        - (NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::MoveToActiveSpace
+            | NSWindowCollectionBehavior::ParticipatesInCycle))
+        | NSWindowCollectionBehavior::IgnoresCycle;
+    let _: () = msg_send![win, setCollectionBehavior: baseline];
+    assert_eq!(apply(1), 1);
+    assert_eq!(
+        read(),
+        baseline | NSWindowCollectionBehavior::CanJoinAllSpaces
+    );
+    assert_eq!(apply(2), 0);
+    assert_eq!(
+        read(),
+        baseline | NSWindowCollectionBehavior::CanJoinAllSpaces
+    );
+    assert_eq!(apply(0), 1);
+    assert_eq!(read(), baseline);
+
+    let move_to_active = baseline | NSWindowCollectionBehavior::MoveToActiveSpace;
+    let _: () = msg_send![win, setCollectionBehavior: move_to_active];
+    assert_eq!(apply(1), 0);
+    assert_eq!(read(), move_to_active);
+    assert_eq!(apply(0), 1);
+    assert_eq!(read(), move_to_active);
+    let _: () = msg_send![win, setCollectionBehavior: original];
+    println!("PASS: macOS all-workspaces visibility preserves other collection behaviors");
+}
 pub(super) unsafe fn run() {
     let main: Bool = msg_send![class!(NSThread), isMainThread];
     assert!(main.as_bool());
@@ -244,6 +277,10 @@ pub(super) unsafe fn run() {
     assert_eq!(window::sp_control(701, SP_POSITION, 0, 0, c"".as_ptr()), 0);
     assert_eq!(window::sp_set_size_constraints(701, 10, 10, 20, 20), 0);
     assert_eq!(window::sp_extra(701, SP_BACKDROP, 1, c"7".as_ptr()), 0);
+    assert_eq!(
+        window::sp_extra(701, SP_VISIBLE_ON_ALL_WORKSPACES, 0, ptr::null()),
+        0
+    );
     assert_eq!(notch::sp_notch_show(701), 1);
     assert!(visible(owner.window));
     assert_eq!(notch::sp_notch_hide(701), 1);
@@ -268,6 +305,7 @@ pub(super) unsafe fn run() {
     let owner = entry(1).expect("window");
     let win = owner.window;
     let view = owner.view;
+    probe_all_workspaces(1, win);
     let normal_ui: *mut AnyObject = msg_send![view, UIDelegate];
     assert!(normal_ui.is_null());
     create(703, 240, 160, 0);

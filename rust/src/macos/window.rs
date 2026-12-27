@@ -6,6 +6,7 @@ use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
+use objc2_app_kit::NSWindowCollectionBehavior;
 use objc2_foundation::{NSOperatingSystemVersion, NSPoint, NSRect, NSSize, NSString};
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
@@ -316,6 +317,24 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, text: *const c_cha
             if a == 0 && key.as_bool() {
                 let _: () = msg_send![win, resignKeyWindow];
             }
+        }
+        SP_VISIBLE_ON_ALL_WORKSPACES => {
+            if !(0..=1).contains(&a) || w.notch {
+                return 0;
+            }
+            let current: NSWindowCollectionBehavior = msg_send![win, collectionBehavior];
+            // Preserve a policy that moves the window to the active Space.
+            if a == 1 && current.contains(NSWindowCollectionBehavior::MoveToActiveSpace) {
+                return 0;
+            }
+            let mut behavior = current;
+            behavior.set(NSWindowCollectionBehavior::CanJoinAllSpaces, a == 1);
+            if behavior == current {
+                return 1;
+            }
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
+            let actual: NSWindowCollectionBehavior = msg_send![win, collectionBehavior];
+            return i32::from(actual == behavior);
         }
         SP_OWNER => {
             let parent = if a == 0 { None } else { entry(a) };

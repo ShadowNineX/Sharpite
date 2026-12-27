@@ -296,6 +296,16 @@ public sealed partial class Window
     public void Focus() => app.Dispatch(() => Control(WindowControl.Focus));
     /// <summary>Requests placement above ordinary windows.</summary>
     public void SetAlwaysOnTop(bool enabled) => app.Dispatch(() => Control(WindowControl.Topmost, enabled ? 1 : 0));
+    /// <summary>Requests visibility on all desktop workspaces, or restores ordinary workspace placement.</summary>
+    /// <param name="visible">Whether the window should appear on all workspaces.</param>
+    /// <returns>Whether the native adapter accepted the request. X11 window managers may override it.</returns>
+    /// <remarks>Supported on macOS and Linux X11. Windows and native Wayland return false.</remarks>
+    public Task<bool> SetVisibleOnAllWorkspacesAsync(bool visible) =>
+        app.OnUiAsync(() => ApplyWorkspaceVisibility(visible));
+
+    private bool ApplyWorkspaceVisibility(bool visible) =>
+        !OperatingSystem.IsWindows() && Native.sp_extra(Id, Feature.VisibleOnAllWorkspaces, visible ? 1 : 0, "") != 0;
+
     /// <summary>Enables or disables interactive resizing.</summary>
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>
