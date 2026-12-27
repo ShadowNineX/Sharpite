@@ -2,6 +2,7 @@ param(
     [string]$Cli = (Join-Path $PSScriptRoot '../src/Sharpite.Cli/bin/Debug/net11.0/Sharpite.Cli.dll')
 )
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $root = Join-Path $PSScriptRoot '..'
 $work = Join-Path $root ('artifacts/icon-test-' + [guid]::NewGuid().ToString('N'))
 $output = Join-Path $work 'icons'
@@ -12,7 +13,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
 function Read-Big32([byte[]]$bytes, [int]$offset) {
     return [int64]$bytes[$offset] * 16777216 + [int64]$bytes[$offset + 1] * 65536 + [int64]$bytes[$offset + 2] * 256 + $bytes[$offset + 3]
 }
-function Check-Png([byte[]]$bytes, [int]$size) {
+function Check-Png([byte[]]$bytes, [int]$size, [string]$pixels) {
     if ($bytes.Length -lt 33 -or [Convert]::ToHexString($bytes[0..7]) -ne '89504E470D0A1A0A' -or
         (Read-Big32 $bytes 16) -ne $size -or (Read-Big32 $bytes 20) -ne $size) { throw "Invalid ${size}px PNG." }
     $compressed = [IO.MemoryStream]::new()
@@ -30,6 +31,7 @@ function Check-Png([byte[]]$bytes, [int]$size) {
     $raw = [IO.MemoryStream]::new()
     $z.CopyTo($raw); $z.Dispose(); $compressed.Dispose()
     if ($raw.Length -ne ($size * 4 + 1) * $size) { throw 'Invalid decompressed PNG size.' }
+    if ($pixels -and [Convert]::ToHexString($raw.ToArray()) -cne $pixels) { throw 'Unexpected fitted PNG pixels.' }
     $raw.Dispose()
 }
 $ico = [IO.File]::ReadAllBytes((Join-Path $output 'icon.ico'))
@@ -59,4 +61,26 @@ foreach ($size in @(16, 24, 32, 48, 64, 128, 256, 512, 1024)) {
 if ($LASTEXITCODE -eq 0) { throw 'Existing output was accepted.' }
 & dotnet $Cli icons (Join-Path $root 'README.md') --output (Join-Path $work 'bad') 2>$null
 if ($LASTEXITCODE -eq 0 -or (Test-Path (Join-Path $work 'bad'))) { throw 'Invalid input was accepted.' }
+
+# 4 × 2 RGB input with red, green, blue and yellow columns.
+$rectangle = Join-Path $work 'rectangle.png'
+[IO.File]::WriteAllBytes($rectangle, [Convert]::FromBase64String(
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAFElEQVR4nGP4z8DAAMb//0MZUA4Aep8J984HxOcAAAAASUVORK5CYII='))
+$contained = Join-Path $work 'contained'
+& dotnet $Cli icons $rectangle --output $contained --fit contain --png 4 -p 7 -p 4
+if ($LASTEXITCODE -ne 0 -or ((Get-ChildItem $contained -Name | Sort-Object) -join ',') -cne '4x4.png,7x7.png') {
+    throw 'Expected exactly the requested PNG sizes.'
+}
+$emptyRow = '00' * 17
+$colorRow = '00FF0000FF00FF00FF0000FFFFFFFF00FF'
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $contained '4x4.png'))) 4 ($emptyRow + $colorRow + $colorRow + $emptyRow)
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $contained '7x7.png'))) 7
+$covered = Join-Path $work 'covered'
+& dotnet $Cli icons $rectangle --output $covered --fit cover --png 2
+if ($LASTEXITCODE -ne 0) { throw 'Cover generation failed.' }
+Check-Png ([IO.File]::ReadAllBytes((Join-Path $covered '2x2.png'))) 2 ('0000FF00FF0000FFFF' * 2)
+& dotnet $Cli icons $rectangle --output (Join-Path $work 'no-fit') --png 2 2>$null
+if ($LASTEXITCODE -eq 0 -or (Test-Path (Join-Path $work 'no-fit'))) { throw 'Rectangle was accepted without a fit.' }
+& dotnet $Cli icons $rectangle --output (Join-Path $work 'bad-size') --fit cover --png 1025 2>$null
+if ($LASTEXITCODE -eq 0 -or (Test-Path (Join-Path $work 'bad-size'))) { throw 'Unsupported PNG size was accepted.' }
 Write-Host "Icon checks passed: $work"

@@ -77,6 +77,9 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/prepare-windows-packaging.ps1 -DotnetX64 $env:DOTNET_ROOT
+      - name: Compile NSIS setup artwork for both installer scopes
+        shell: pwsh
+        run: ./eng/test-windows-nsis-artwork.ps1 -PublishedDirectory artifacts/demo-install
       - name: Check both installer scopes on the disposable desktop
         shell: pwsh
         env:

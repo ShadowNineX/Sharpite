@@ -115,6 +115,19 @@ Use the published apphost filename for `executable`. The bundler reads the archi
 
 In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
 
+To customize the NSIS setup artwork, add an `nsis` object to the installer manifest. Either field can be omitted. Relative paths resolve from the manifest directory.
+
+```json
+{
+  "nsis": {
+    "headerImage": "art/setup-header.bmp",
+    "sidebarImage": "art/setup-sidebar.bmp"
+  }
+}
+```
+
+For the standard Modern UI layout, use a 150 × 57 pixel header and a 164 × 314 pixel welcome sidebar. Both images must be BMP files, at most 4096 pixels per side and 16 MiB per file. [NSIS Modern UI documentation](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).
+
 Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssociations` are optional. Use app-specific URI schemes so the installer can pass its registration conflict checks. Match the declarations to `builder.DeepLink(...)` and `HandleFileExtension(...)` so your app can receive those launches. [Activation and file handling](../desktop/activation.md).
 
 Ship the completed publish, including external frontend assets, sidecars and any bundled browser files. For a System app, provision Evergreen WebView2 with the installer option below, make it available on target machines separately, or [bundle a Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime). Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).

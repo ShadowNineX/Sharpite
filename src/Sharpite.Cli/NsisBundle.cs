@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +11,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const string CompiledInstaller = "sharpite-package.exe";
     private const string Uninstaller = "uninstall.exe";
     private const string WebView2Installer = "webview2-evergreen.exe";
+    private const string HeaderImage = "installer-header.bmp";
+    private const string SidebarImage = "installer-sidebar.bmp";
+    private const int BitmapByteLimit = 16 * 1024 * 1024;
+    private const int BitmapDimensionLimit = 4096;
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -21,6 +26,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
             throw new InvalidDataException($"The NSIS installer reserves '{Uninstaller}' at the top level of the publish directory.");
         string destination = files.ResolveDestination(output, ".exe", "-setup");
         string working = Directory.CreateDirectory(Path.Combine(files.StagingDirectory, "nsis")).FullName;
+        if (files.Manifest.Nsis is { } artwork)
+        {
+            string manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
+            if (artwork.HeaderImage is { } header)
+                StageBitmap(header, manifestDirectory, Path.Combine(working, HeaderImage), "nsis.headerImage");
+            if (artwork.SidebarImage is { } sidebar)
+                StageBitmap(sidebar, manifestDirectory, Path.Combine(working, SidebarImage), "nsis.sidebarImage");
+        }
         var sources = Directory.CreateDirectory(Path.Combine(working, "payload"));
         for (int i = 0; i < files.RelativeFiles.Count; i++)
         {
@@ -44,6 +57,73 @@ internal sealed class NsisBundle(ProcessRunner processes)
         await PublishAsync(Path.Combine(working, CompiledInstaller), destination, token);
         Console.WriteLine(destination);
         return 0;
+    }
+
+    private static void StageBitmap(string value, string directory, string destination, string setting)
+    {
+        if (string.IsNullOrWhiteSpace(value)) throw new ArgumentException($"Set {setting} to a BMP file path.");
+        var path = Path.GetFullPath(value, directory);
+        if (!Path.GetExtension(path).Equals(".bmp", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Set {setting} to a regular BMP file.");
+        path = Path.Combine(BundleFiles.ResolveDirectory(Path.GetDirectoryName(path)!), Path.GetFileName(path));
+        if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            throw new ArgumentException($"Set {setting} to a regular BMP file.");
+
+        using var source = File.OpenRead(path);
+        ValidateBitmap(source, setting);
+        source.Position = 0;
+        using var staged = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        source.CopyTo(staged);
+    }
+
+    private static void ValidateBitmap(Stream source, string setting)
+    {
+        if (source.Length > BitmapByteLimit)
+            throw new InvalidDataException($"{setting} must be a BMP file no larger than 16 MiB.");
+        Span<byte> header = stackalloc byte[26];
+        if (source.Length < header.Length)
+            throw new InvalidDataException($"{setting} is not a complete BMP file.");
+        source.ReadExactly(header);
+        uint fileLength = BinaryPrimitives.ReadUInt32LittleEndian(header[2..]);
+        uint pixelOffset = BinaryPrimitives.ReadUInt32LittleEndian(header[10..]);
+        uint dibLength = BinaryPrimitives.ReadUInt32LittleEndian(header[14..]);
+        bool coreHeader = dibLength == 12;
+        if (header[0] != (byte)'B' || header[1] != (byte)'M' || fileLength > source.Length ||
+            (!coreHeader && dibLength < 40) || pixelOffset < 14L + dibLength || pixelOffset >= fileLength)
+            throw new InvalidDataException($"{setting} is not a complete BMP file.");
+
+        int width, height, planes, depth;
+        uint compression = 0, imageSize = 0;
+        if (coreHeader)
+        {
+            width = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]);
+            height = BinaryPrimitives.ReadUInt16LittleEndian(header[20..]);
+            planes = BinaryPrimitives.ReadUInt16LittleEndian(header[22..]);
+            depth = BinaryPrimitives.ReadUInt16LittleEndian(header[24..]);
+        }
+        else
+        {
+            width = BinaryPrimitives.ReadInt32LittleEndian(header[18..]);
+            height = BinaryPrimitives.ReadInt32LittleEndian(header[22..]);
+            Span<byte> format = stackalloc byte[12];
+            source.ReadExactly(format);
+            planes = BinaryPrimitives.ReadUInt16LittleEndian(format);
+            depth = BinaryPrimitives.ReadUInt16LittleEndian(format[2..]);
+            compression = BinaryPrimitives.ReadUInt32LittleEndian(format[4..]);
+            imageSize = BinaryPrimitives.ReadUInt32LittleEndian(format[8..]);
+        }
+        long heightMagnitude = Math.Abs((long)height);
+        if (width is < 1 or > BitmapDimensionLimit || heightMagnitude is < 1 or > BitmapDimensionLimit)
+            throw new InvalidDataException($"{setting} must have BMP dimensions from 1 to {BitmapDimensionLimit} pixels.");
+        if (planes != 1 || (depth is not (1 or 4 or 8 or 16 or 24 or 32) && !(depth == 0 && compression is 4 or 5)))
+            throw new InvalidDataException($"{setting} does not have a supported BMP pixel layout.");
+
+        // RGB and bitfield rows are padded to the next four-byte boundary.
+        long bytesRequired = compression is 0 or 3 or 6
+            ? ((width * depth + 31L) / 32 * 4) * heightMagnitude
+            : imageSize;
+        if (bytesRequired == 0 || Math.Max(bytesRequired, imageSize) > fileLength - pixelOffset)
+            throw new InvalidDataException($"{setting} has an incomplete BMP pixel payload.");
     }
 
     private static async Task PublishAsync(string compiled, string destination, CancellationToken token)
@@ -126,6 +206,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
             VIAddVersionKey /LANG=1033 "LegalCopyright" ""
             """);
         if (files.IconPath is not null) nsi.AppendLine("Icon \"product.ico\"\nUninstallIcon \"product.ico\"");
+        if (app.Nsis?.HeaderImage is not null)
+            nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
+        if (app.Nsis?.SidebarImage is not null)
+            nsi.AppendLine($"!define MUI_WELCOMEFINISHPAGE_BITMAP \"{SidebarImage}\"");
         nsi.AppendLine($$"""
             !insertmacro MUI_PAGE_WELCOME
             !insertmacro MUI_PAGE_INSTFILES

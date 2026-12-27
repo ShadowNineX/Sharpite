@@ -7,7 +7,10 @@ namespace Sharpite.Cli;
 
 internal sealed record WindowsInstallManifest(string Id, string Name, string Publisher, string Version,
     string Executable, Guid? UpgradeCode = null, string Scope = "currentUser", string? Icon = null,
-    string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null);
+    string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null,
+    WindowsNsisArtwork? Nsis = null);
+
+internal sealed record WindowsNsisArtwork(string? HeaderImage = null, string? SidebarImage = null);
 
 internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
     string? MinimumVersion = null);

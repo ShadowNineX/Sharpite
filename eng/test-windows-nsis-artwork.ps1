@@ -1,0 +1,125 @@
+#Requires -Version 7.3
+param(
+    [Parameter(Mandatory)] [string] $PublishedDirectory,
+    [string] $Executable = 'Sharpite.Demo.exe',
+    [string] $ArchiveTool
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$IsWindows) { throw 'Run this NSIS compiler probe on Windows.' }
+if (!(Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'Put makensis.exe on PATH before running this probe.'
+}
+if (!$ArchiveTool) {
+    $ArchiveTool = (Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+
+function New-TestBitmap([string] $Path, [int] $Width, [int] $Height, [byte] $Blue) {
+    $stride = [int] (4 * [Math]::Ceiling(3 * $Width / 4))
+    $pixels = [byte[]]::new($stride * $Height)
+    for ($index = 0; $index -lt $pixels.Length; $index += $stride) { $pixels[$index] = $Blue }
+    $writer = [IO.BinaryWriter]::new([IO.File]::Create($Path))
+    try {
+        $writer.Write([uint16] 0x4d42)
+        $writer.Write([uint32] (54 + $pixels.Length))
+        $writer.Write([uint32] 0)
+        $writer.Write([uint32] 54)
+        $writer.Write([uint32] 40)
+        $writer.Write([int32] $Width)
+        $writer.Write([int32] $Height)
+        $writer.Write([uint16] 1)
+        $writer.Write([uint16] 24)
+        $writer.Write([uint32] 0)
+        $writer.Write([uint32] $pixels.Length)
+        foreach ($index in 1..4) { $writer.Write([uint32] 0) }
+        $writer.Write($pixels)
+    } finally { $writer.Dispose() }
+}
+
+function Confirm-Image([string] $Folder, [string] $Resource, [string] $Source) {
+    $expected = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash
+    $matches = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Filter $Resource |
+        Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $expected })
+    if (!$matches.Count) { throw "The NSIS package lacks the expected $Resource bytes." }
+}
+
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root "artifacts/nsis-artwork-$([Guid]::NewGuid().ToString('N'))"
+$payload = Join-Path $probe 'payload'
+$artworkFolder = 'artwork ${NSISDIR}'
+$artwork = Join-Path $probe $artworkFolder
+New-Item -ItemType Directory -Path $payload, $artwork | Out-Null
+# The apphost supplies the target architecture. This compile-only fixture does not run it.
+Copy-Item -LiteralPath (Join-Path $PublishedDirectory $Executable) -Destination $payload
+$header = Join-Path $artwork 'header.bmp'
+$sidebar = Join-Path $artwork 'side bar.bmp'
+New-TestBitmap $header 150 57 143
+New-TestBitmap $sidebar 164 314 189
+
+$build = Join-Path $probe 'cli'
+dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $build -p:UseSharedCompilation=false -warnaserror -v:q
+$cli = Join-Path $build 'Sharpite.Cli.dll'
+$manifestFile = Join-Path $probe 'manifest.json'
+$manifest = @{
+    id = 'org.sharpite.probe.nsis.artwork'
+    name = 'Sharpite NSIS Artwork Probe'
+    publisher = 'Sharpite Test Publisher'
+    version = '1.0.0'
+    executable = $Executable
+    nsis = @{
+        headerImage = Join-Path $artworkFolder 'header.bmp'
+        sidebarImage = Join-Path $artworkFolder 'side bar.bmp'
+    }
+}
+foreach ($scope in 'currentUser', 'perMachine') {
+    $manifest.scope = $scope
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
+    $package = Join-Path $probe "$scope.exe"
+    dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
+    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "The $scope package was not built." }
+    if ($ArchiveTool) {
+        $extracted = Join-Path $probe "$scope-files"
+        & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
+        Confirm-Image $extracted 'modern-header.bmp' $header
+        Confirm-Image $extracted 'modern-wizard.bmp' $sidebar
+    }
+}
+
+function Confirm-RejectedImage([string] $File, [string] $Message) {
+    $manifest.nsis.headerImage = $File
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
+    $invalid = Join-Path $probe "$File.exe"
+    $PSNativeCommandUseErrorActionPreference = $false
+    $diagnostic = dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $invalid 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0 -or !$diagnostic.Contains($Message, [StringComparison]::Ordinal) -or
+        (Test-Path -LiteralPath $invalid)) {
+        throw "The NSIS builder did not reject $File with the expected diagnostic."
+    }
+}
+
+Set-Content -LiteralPath (Join-Path $probe 'invalid.bmp') -Value 'Not a bitmap'
+Confirm-RejectedImage 'invalid.bmp' 'nsis.headerImage is not a complete BMP file'
+New-TestBitmap (Join-Path $probe 'wide.bmp') 4097 1 32
+Confirm-RejectedImage 'wide.bmp' 'must have BMP dimensions from 1 to 4096 pixels'
+
+Copy-Item -LiteralPath $header -Destination (Join-Path $probe 'large.bmp')
+$large = [IO.File]::OpenWrite((Join-Path $probe 'large.bmp'))
+try { $large.SetLength(16MB + 1) } finally { $large.Dispose() }
+Confirm-RejectedImage 'large.bmp' 'must be a BMP file no larger than 16 MiB'
+
+# Claim a smaller file length and leave one byte of declared pixel data.
+Copy-Item -LiteralPath $header -Destination (Join-Path $probe 'truncated.bmp')
+$truncated = [IO.BinaryWriter]::new([IO.File]::OpenWrite((Join-Path $probe 'truncated.bmp')))
+try {
+    $truncated.BaseStream.SetLength(55)
+    $truncated.BaseStream.Position = 2
+    $truncated.Write([uint32] 55)
+    # A zero biSizeImage is valid for an uncompressed BMP.
+    $truncated.BaseStream.Position = 34
+    $truncated.Write([uint32] 0)
+} finally { $truncated.Dispose() }
+Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
+
+if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
+Write-Output 'PASS: both NSIS scopes compiled custom artwork and invalid BMP inputs were rejected.'

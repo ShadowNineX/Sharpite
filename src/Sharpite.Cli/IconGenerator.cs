@@ -9,11 +9,14 @@ internal static class IconGenerator
 {
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
-    internal static int Generate(string input, string output, string name)
+    internal static int Generate(string input, string output, string name, string? fit, int[] pngSizes)
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
             name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')))
             throw new ArgumentException("Icon name must contain only ASCII letters, digits, '.', '-' or '_'.");
+        var sizes = pngSizes.Distinct().Order().ToArray();
+        if (sizes.Length > 32 || sizes.Any(size => size is < 1 or > 1024))
+            throw new ArgumentException("Request up to 32 distinct PNG sizes between 1 and 1024 pixels.");
         output = Path.GetFullPath(output);
         if (Directory.Exists(output) || File.Exists(output))
             throw new IOException("Icon output must be a new directory; choose a different --output.");
@@ -21,7 +24,16 @@ internal static class IconGenerator
         if (source.Length > 96 * 1024 * 1024) throw new InvalidDataException("Icon source exceeds 96 MiB.");
         var bytes = new byte[(int)source.Length];
         source.ReadExactly(bytes);
-        var image = ReadPng(bytes);
+        var image = ReadPng(bytes, fit);
+        if (sizes.Length != 0)
+        {
+            Directory.CreateDirectory(output);
+            foreach (var size in sizes)
+                File.WriteAllBytes(Path.Combine(output, $"{size}x{size}.png"),
+                    EncodePng(Resize(image.Pixels, image.Size, size), size));
+            Console.WriteLine($"Generated PNG icons in {output}");
+            return 0;
+        }
         var layers = LinuxPackageFiles.IconSizes.ToDictionary(size => size, size => EncodePng(Resize(image.Pixels, image.Size, size), size));
         Directory.CreateDirectory(output);
         File.WriteAllBytes(Path.Combine(output, "icon.ico"), Ico(layers));
@@ -36,11 +48,11 @@ internal static class IconGenerator
         return 0;
     }
 
-    private static (int Size, byte[] Pixels) ReadPng(byte[] bytes)
+    private static (int Size, byte[] Pixels) ReadPng(byte[] bytes, string? fit)
     {
         if (bytes.Length < 8 || !bytes.AsSpan(0, 8).SequenceEqual(Signature)) throw new InvalidDataException("Input must be a PNG.");
         using var idat = new MemoryStream();
-        int width = 0, channels = 0, offset = 8;
+        int width = 0, height = 0, channels = 0, offset = 8;
         bool header = false, end = false, data = false;
         while (offset <= bytes.Length - 12)
         {
@@ -56,10 +68,15 @@ internal static class IconGenerator
                 if (header || offset != 8 || count != 13) throw new InvalidDataException("Invalid PNG header.");
                 var w = BinaryPrimitives.ReadUInt32BigEndian(content);
                 var h = BinaryPrimitives.ReadUInt32BigEndian(content[4..]);
-                if (w == 0 || w != h || w > 4096 || content[8] != 8 || content[9] is not (2 or 6) ||
+                if (w is 0 or > 4096 || h is 0 or > 4096 || content[8] != 8 || content[9] is not (2 or 6) ||
                     content[10] != 0 || content[11] != 0 || content[12] != 0)
-                    throw new InvalidDataException("Use a square, non-interlaced 8-bit RGB or RGBA PNG up to 4096 pixels.");
-                width = (int)w; channels = content[9] == 6 ? 4 : 3; header = true;
+                    throw new InvalidDataException("Use a non-interlaced 8-bit RGB or RGBA PNG up to 4096 pixels per side.");
+                if (w != h && fit is null)
+                    throw new InvalidDataException("Use a square PNG or select --fit contain or --fit cover.");
+                width = (int)w;
+                height = (int)h;
+                channels = content[9] == 6 ? 4 : 3;
+                header = true;
             }
             else if (type.SequenceEqual("IDAT"u8))
             {
@@ -77,17 +94,26 @@ internal static class IconGenerator
         }
         if (!end || offset != bytes.Length) throw new InvalidDataException("Incomplete PNG.");
         int stride = checked(width * channels);
-        var raw = new byte[checked((stride + 1) * width)];
+        var raw = new byte[checked((stride + 1) * height)];
         idat.Position = 0;
         using (var z = new ZLibStream(idat, CompressionMode.Decompress))
         {
             z.ReadExactly(raw);
             if (z.ReadByte() != -1) throw new InvalidDataException("Unexpected PNG image data.");
         }
-        var pixels = new byte[checked(width * width * 4)];
+        // A square buffer lets the existing alpha-aware resampler treat a transparent
+        // border and a centered crop just like a square source image.
+        int size = fit == "cover" ? Math.Min(width, height) : Math.Max(width, height);
+        int copyWidth = Math.Min(width, size);
+        int copyHeight = Math.Min(height, size);
+        int sourceX = (width - copyWidth) / 2;
+        int sourceY = (height - copyHeight) / 2;
+        int destinationX = (size - copyWidth) / 2;
+        int destinationY = (size - copyHeight) / 2;
+        var pixels = new byte[checked(size * size * 4)];
         var prior = new byte[stride];
         var row = new byte[stride];
-        for (int y = 0; y < width; y++)
+        for (int y = 0; y < height; y++)
         {
             int start = y * (stride + 1); byte filter = raw[start];
             if (filter > 4) throw new InvalidDataException("Unsupported PNG filter.");
@@ -97,15 +123,24 @@ internal static class IconGenerator
                 int predictor = filter switch { 0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2, _ => Paeth(a, b, c) };
                 row[x] = unchecked((byte)(raw[start + 1 + x] + predictor));
             }
-            for (int x = 0; x < width; x++)
+            if (y >= sourceY && y < sourceY + copyHeight)
             {
-                int source = x * channels, target = (y * width + x) * 4;
-                row.AsSpan(source, 3).CopyTo(pixels.AsSpan(target));
-                pixels[target + 3] = channels == 4 ? row[source + 3] : (byte)255;
+                int target = ((destinationY + y - sourceY) * size + destinationX) * 4;
+                int offsetInRow = sourceX * channels;
+                if (channels == 4)
+                    row.AsSpan(offsetInRow, copyWidth * 4).CopyTo(pixels.AsSpan(target));
+                else
+                {
+                    for (int x = 0; x < copyWidth; x++)
+                    {
+                        row.AsSpan(offsetInRow + x * 3, 3).CopyTo(pixels.AsSpan(target + x * 4));
+                        pixels[target + x * 4 + 3] = 255;
+                    }
+                }
             }
             (prior, row) = (row, prior);
         }
-        return (width, pixels);
+        return (size, pixels);
     }
 
     private static int Paeth(int a, int b, int c)
