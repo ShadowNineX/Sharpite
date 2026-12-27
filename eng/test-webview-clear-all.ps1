@@ -28,7 +28,7 @@ if (!OperatingSystem.IsWindows()) builder.UseLocalhost();
 using var app = builder
     .Identity("org.sharpite.probe.clear.PROBE_ID", "Clear profile probe")
     .CaptureFrontendErrors()
-    .MainWindow(w => w.Profile("alpha").Navigate("/?seed-a"))
+    .MainWindow(w => w.Profile("alpha").Navigate("/?seed-a").AllowDesktop(DesktopAccess.WebViewData))
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 70, error =>
@@ -74,8 +74,11 @@ public static class Probe
     {
         expected = phase;
         Smoke.WaitingFor(phase);
-        App.OpenWindow(name, w => w.Profile(profile).Navigate("/?" + phase)
-            .AllowDesktop(DesktopAccess.WebViewData));
+        App.OpenWindow(name, w =>
+        {
+            w.Profile(profile).Navigate("/?" + phase).AllowDesktop(DesktopAccess.WebViewData);
+            if (name == "peer") w.AllowFullWebViewDataClearing();
+        });
     }
 }
 '@).Replace('PROBE_ID', $id))
@@ -85,6 +88,7 @@ import { desktop, observed, failed } from '/sharpite/bindings.js';
 const phase = location.search.slice(1);
 try {
 if (phase === 'seed-a') {
+  if (await desktop.storage.getProfile() !== 'alpha') throw new Error('The legacy storage grant must remain available.');
   let denied = false;
   try { await desktop.storage.clearAll(); }
   catch (error) { denied = String(error).includes('forbidden'); }

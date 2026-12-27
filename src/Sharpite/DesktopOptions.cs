@@ -129,7 +129,16 @@ public sealed partial class WindowOptions
     internal bool WindowBottomPlacementChanges;
     internal bool WindowFullscreenPlacement;
     internal bool NotificationPermissionChecks;
+    internal bool FullWebViewDataClearing;
     internal readonly Dictionary<string, string> TaskbarOverlayIcons = new(StringComparer.Ordinal);
+
+    /// <summary>Allows a local page to clear all data in its webview profile, including data shared with other windows.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowFullWebViewDataClearing()
+    {
+        FullWebViewDataClearing = true;
+        return this;
+    }
 
     /// <summary>Allows a local page to select an app-registered Windows taskbar overlay icon.</summary>
     /// <param name="name">The name the page passes to the taskbar binding.</param>

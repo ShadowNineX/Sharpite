@@ -126,6 +126,7 @@ public sealed class DesktopContractTests
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.Notifications => ["desktop:notifications.show", "desktop:notifications.send"],
                 DesktopAccess.Taskbar => methods.Where(m => m.Name != "taskbar.setOverlayIcon").Select(m => m.WireName).ToArray(),
+                DesktopAccess.WebViewData => ["desktop:storage.getProfile", "desktop:storage.clear"],
                 DesktopAccess.UpdaterCheck => ["desktop:updater.isAvailable", "desktop:updater.check"],
                 DesktopAccess.UpdaterInstall => ["desktop:updater.download", "desktop:updater.discard", "desktop:updater.install"],
                 _ => methods.Select(m => m.WireName).ToArray()
@@ -141,6 +142,32 @@ public sealed class DesktopContractTests
                 document.Receive(new("unsubscribe", route));
                 Assert.False(document.Observes(route));
             }
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Full profile clearing is independent of the legacy storage grant and never available remotely.</summary>
+    [Theory]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, false)]
+    public async Task FullProfileClearingRequiresItsOwnLocalGrant(bool remote, bool legacyGrant, bool fullGrant, bool allowed)
+    {
+        const string clearAll = "desktop:storage.clearAll";
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("test");
+        if (legacyGrant) options.AllowDesktop(DesktopAccess.WebViewData);
+        if (fullGrant) options.AllowFullWebViewDataClearing();
+        if (remote) options.Navigate("https://example.invalid").AllowOrigin("https://example.invalid", clearAll);
+        var owner = new Window(app, 1, options, null, null);
+        var document = new Document(app.Services, app.Exports, remote ? new HashSet<string> { clearAll } : null,
+            "test", _ => { }, _ => { }, owner: owner);
+        try
+        {
+            Assert.Equal(allowed, owner.ResolveDesktop(clearAll, document) is not null);
+            Assert.Equal(!remote && legacyGrant, owner.ResolveDesktop("desktop:storage.getProfile", document) is not null);
+            Assert.Equal(!remote && legacyGrant, owner.ResolveDesktop("desktop:storage.clear", document) is not null);
         }
         finally { await document.EndAsync(); }
     }
@@ -221,6 +248,7 @@ public sealed class DesktopContractTests
             .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowWindowBottomPlacementChanges()
             .AllowWindowFullscreenPlacement()
+            .AllowFullWebViewDataClearing()
             .AllowNotificationPermissionChecks()
             .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()

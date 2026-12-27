@@ -87,6 +87,8 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.NotificationPermissionChecks,
         "taskbar" when name == "taskbar.setOverlayIcon" =>
             IsLocalDesktopPage && Options.TaskbarOverlayIcons.Count != 0,
+        "storage" when name == "storage.clearAll" =>
+            IsLocalDesktopPage && Options.FullWebViewDataClearing,
         _ => Permits(Capability(group, name))
     };
 
