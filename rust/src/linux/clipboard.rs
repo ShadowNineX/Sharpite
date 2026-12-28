@@ -3,15 +3,26 @@ use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
 unsafe fn clipboard() -> *mut GtkClipboard {
-    gtk_clipboard_get(gdk_atom_intern_static_string(
-        b"CLIPBOARD\0".as_ptr().cast(),
-    ))
+    let display = gdk_display_get_default();
+    // GTK's Wayland clipboard requires a seat, even when a window can render without one.
+    if display.is_null() || gdk_display_get_default_seat(display).is_null() {
+        return null_mut();
+    }
+    gtk_clipboard_get_for_display(
+        display,
+        gdk_atom_intern_static_string(b"CLIPBOARD\0".as_ptr().cast()),
+    )
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_clipboard_read(ctx: *mut c_void, reply: sp_reply_fn) {
     let Some(reply) = reply else { return };
-    let text = gtk_clipboard_wait_for_text(clipboard());
+    let c = clipboard();
+    if c.is_null() {
+        reply(ctx, 204, null(), null(), 0);
+        return;
+    }
+    let text = gtk_clipboard_wait_for_text(c);
     if text.is_null() {
         reply(ctx, 204, null(), null(), 0);
     } else {
