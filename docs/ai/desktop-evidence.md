@@ -172,6 +172,8 @@ The [Windows lease fixture](../../tests/Sharpite.Tests/Windows/WindowsCursorConf
 
 The [print fixture](../../eng/test-linux-print.sh) passed on Linux x64 WebKitGTK under private Xvfb and Weston. It confirmed the native dialog is transient for the granted owner, denied a peer without the WebView grant, and cancelled with no file. An accepted run used the GTK virtual file printer, produced a one-page PDF and verified its text by reading the PDF's font mapping. All print output remained in the fixture directory. Native Linux ARM64 and the other desktop engines remain open.
 
+The [Windows print preview fixture](../../eng/test-windows-webview-print.ps1) built on x64. On a disposable runner it opens WebView2 print preview through a granted page, denies a peer, identifies the fixture-owned Cancel control, and closes the preview twice without submitting a job. A live result is still pending.
+
 ## Browser profile cookie operations
 
 The [cookie fixture](../../eng/test-webview-profile-cookies.ps1) passed in isolated WebView2 profiles on Windows x64 and x86 under WOW64 and in WebKitGTK under private Weston Wayland and Xvfb/Openbox X11 on Ubuntu 26.04 WSL x64. It verified session and persistent cookies, Secure, HTTP-only and SameSite attributes, per-URL and whole-profile reading, updates, and exact name/domain/path removal. Same-profile windows shared updates and a separate profile saw none of the fixture cookies. It used synthetic domains and did not connect to them. Linux exact deletion uses the cookie returned by WebKit to avoid successful no-op deletion of a fabricated cookie.
