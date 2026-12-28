@@ -80,6 +80,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal static readonly DesktopMethod[] All =
     [
         new("app.getInfo", Result: "AppInfo"),
+        new("app.getFrameworkVersion", Result: "string"),
         new("app.show"), new("app.hide"), new("app.quit"), new("app.exit", "code?: number"), new("app.restart"),
         new(ShellExecute, "name: string, options?: ShellOptions", "ShellOutput", WireArity: 2),
         new(ShellSpawn, "name: string, options?: ShellOptions", "HostProcess", WireArity: 2),

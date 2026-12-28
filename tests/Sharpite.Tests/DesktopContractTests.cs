@@ -109,7 +109,7 @@ public sealed class DesktopContractTests
             Assert.NotEmpty(methods);
             var expected = access switch
             {
-                DesktopAccess.AppInfo => ["desktop:app.getInfo"],
+                DesktopAccess.AppInfo => ["desktop:app.getInfo", "desktop:app.getFrameworkVersion"],
                 DesktopAccess.AppLifecycle => ["desktop:app.show", "desktop:app.hide", "desktop:app.quit"],
                 DesktopAccess.AppExit => ["desktop:app.exit"],
                 DesktopAccess.AppRestart => ["desktop:app.restart"],

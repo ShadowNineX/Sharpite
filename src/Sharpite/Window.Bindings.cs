@@ -109,7 +109,7 @@ public sealed partial class Window
 
     private static DesktopAccess Capability(string group, string name) => group switch
         {
-            "app" when name == "app.getInfo" => DesktopAccess.AppInfo,
+            "app" when name is "app.getInfo" or "app.getFrameworkVersion" => DesktopAccess.AppInfo,
             "app" when name is "app.show" or "app.hide" or "app.quit" => DesktopAccess.AppLifecycle,
             "app" when name == "app.exit" => DesktopAccess.AppExit,
             "app" when name == "app.restart" => DesktopAccess.AppRestart,
@@ -251,6 +251,7 @@ public sealed partial class Window
         switch (method)
         {
             case "app.getInfo": return JsonSerializer.SerializeToElement(app.Info, DesktopJson.Default.AppInfo);
+            case "app.getFrameworkVersion": return StringResult(SharpiteApp.FrameworkVersion);
             case "app.show": app.Show(); break;
             case "app.hide": app.Hide(); break;
             case "app.quit": app.Quit(); break;

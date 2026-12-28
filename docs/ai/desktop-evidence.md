@@ -186,7 +186,11 @@ The [app-owned schema and match binding recipe](../src/content/reference/cli-mat
 
 ## Display lookup by desktop coordinates
 
-The [geometry tests](../../tests/Sharpite.Tests/DisplayAtTests.cs) passed on Windows x64, covering left and top inclusion, right and bottom exclusion, negative origins, overflow-safe endpoints, overlaps and off-display points. The [live fixture](../../eng/test-fullscreen-monitor.ps1) passed with `-DisplayLookupOnly` on Windows x64 WebView2 and self-contained x86 under WOW64. It compared each display center with actual system display geometry, required `null` off-screen, and denied a peer with the window grant but without the display grant.
+The [geometry tests](../../tests/Sharpite.Tests/DisplayAtTests.cs) passed on Windows x64, covering left and top inclusion, right and bottom exclusion, negative origins, overflow-safe endpoints, overlaps and off-display points. The [live fixture](../../eng/test-fullscreen-monitor.ps1) at `c090bd8` passed with `-DisplayLookupOnly` on Windows x64 WebView2, self-contained x86 under WOW64, and Linux x64 WebKitGTK over private X11 and Weston Wayland. It compared each display center with actual system display geometry, required `null` off-screen, and denied a peer with the window grant but without the display grant.
+
+## Framework version metadata
+
+The [framework version test](../../tests/Sharpite.Tests/FrameworkVersionTests.cs) distinguished the Sharpite release version, configured application version, and .NET runtime version. The default Windows x64 build and a separate `SharpiteReleaseVersion=0.1.6-rc.3` build passed, with the prerelease suffix preserved and the source revision omitted. The [live version fixture](../../eng/test-desktop-paths.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. The granted page received the host's version, and the ungranted peer was denied.
 
 ## Native cursor appearance
 

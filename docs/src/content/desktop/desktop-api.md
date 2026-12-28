@@ -355,7 +355,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `AllowWebSocket` | `webSocket.connect(url, options?)` | `WindowOptions.AllowWebSocket` and `DenyWebSocket` scope host connections for the local page. |
 | `Notifications` | `notifications.show(title, message)`, `notifications.send(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Use `send` or `NotifyAsync` for [submission feedback](#notification-feedback). |
 | `Displays` | `screen.getDisplays()`, `screen.getDisplayAt(x, y)` | `window.GetDisplaysAsync()` lists displays and `window.GetDisplayAtAsync(x, y)` locates one by desktop coordinates. |
-| `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
+| `AppInfo` | `app.getInfo()`, `app.getFrameworkVersion()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. `SharpiteApp.FrameworkVersion` gives the framework version. |
 | `OsInfo` | `os.getInfo()` | `app.OsInfo` includes the OS family, architecture, version, current culture, newline and executable extension. Linux reports the kernel version. An invariant culture returns `null`. |
 | `HostName` | `os.getHostName()` | `OsInfo.GetHostName()` returns the local machine's host name or `null` if unavailable. Grant this separately when a trusted local page needs the host name. |
 | `AppLifecycle` | `app.show()`, `app.hide()`, `app.quit()` | `app.Show()`, `app.Hide()`, `app.Quit()` affect the whole application. |
@@ -510,6 +510,8 @@ If the frontend sets its own Content Security Policy, allow the asset origin in 
 ## Desktop integration
 
 Use a stable ID for profile storage, activation, saved placement and the optional sign-in startup entry. The identity returned by `desktop.app.getInfo()` includes the ID, display name and version. `AssemblyTitle` and `SharpiteIcon` control the built application's Windows shell metadata. `builder.Icon(path)` overrides the running window and default tray icon using an ICO on Windows or PNG elsewhere. Resolve relative paths from the app base directory and ship the file with the app.
+
+Use `SharpiteApp.FrameworkVersion` in C# or `await desktop.app.getFrameworkVersion()` from a local page granted `DesktopAccess.AppInfo` to identify the installed Sharpite framework. The returned version includes any prerelease suffix and omits build metadata such as the source revision. The application version and .NET runtime version remain available through `app.Info.Version` and `app.Info.RuntimeVersion`.
 
 ```csharp
 using Sharpite;

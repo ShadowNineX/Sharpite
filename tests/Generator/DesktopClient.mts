@@ -31,6 +31,7 @@ const examples = {
     show: noArgs, hide: noArgs, quit: noArgs, exit: [[42], null], restart: noArgs,
     getInfo: [[], { id: 'test.app', name: 'Example', version: '1.2.3', platform: 'linux',
       architecture: 'x64', runtimeVersion: '11.0', backend: 'Chromium' }],
+    getFrameworkVersion: [[], '0.1.6'],
   },
   os: {
     getInfo: [[], { platform: 'linux', family: 'unix', architecture: 'x64', version: '6.17.0', locale: null,

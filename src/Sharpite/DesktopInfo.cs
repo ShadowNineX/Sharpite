@@ -136,6 +136,10 @@ public sealed record DesktopPaths(string? Home, string? Desktop, string? Documen
 
 public sealed partial class SharpiteApp
 {
+    /// <summary>Gets the version of the Sharpite framework assembly, including any prerelease suffix.</summary>
+    /// <remarks>The version omits build metadata such as the source revision.</remarks>
+    public static string FrameworkVersion { get; } = GetFrameworkVersion();
+
     /// <summary>Gets the application identity and runtime information.</summary>
     public AppInfo Info { get; }
 
@@ -191,6 +195,13 @@ public sealed partial class SharpiteApp
 
     private static string? Folder(Environment.SpecialFolder folder) =>
         Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } path ? path : null;
+
+    private static string GetFrameworkVersion()
+    {
+        var assembly = typeof(SharpiteApp).Assembly;
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return version is { Length: > 0 } ? version.Split('+', 2)[0] : assembly.GetName().Version?.ToString() ?? "";
+    }
 
     private static AppInfo GetInfo(SharpiteBuilder builder)
     {

@@ -24,7 +24,7 @@ if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedR
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.paths." + Guid.NewGuid().ToString("N"), "Desktop paths probe")
     .CaptureFrontendErrors()
-    .MainWindow(window => window.AllowDesktop(DesktopAccess.Paths))
+    .MainWindow(window => window.AllowDesktop(DesktopAccess.Paths | DesktopAccess.AppInfo))
     .Window("peer", window => window.Navigate("/?peer"))
     .Build();
 Environment.ExitCode = 1;
@@ -33,6 +33,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 45, error =>
     if (error is null)
     {
         Console.WriteLine("PASS: desktop paths, packaged sidecar resolution and local window grant");
+        Console.WriteLine("PASS: the granted page read the Sharpite framework version and the ungranted peer was denied");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -60,7 +61,7 @@ public static class Probe
 
     /// <summary>Compares the generated calls with the physical publish layout and host API.</summary>
     [JsFunction]
-    public static async Task Verify(string sidecar, string resource, string? appCache, string? downloads)
+    public static async Task Verify(string sidecar, string resource, string? appCache, string? downloads, string frameworkVersion)
     {
         await peer.Task.WaitAsync(TimeSpan.FromSeconds(15));
         var executable = OperatingSystem.IsWindows() ? "catalog-info.exe" : "catalog-info";
@@ -72,6 +73,8 @@ public static class Probe
         if (paths.Resource != resource || resource != Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory) ||
             appCache != paths.AppCache || downloads != paths.Downloads)
             throw new InvalidOperationException("The generated path metadata did not match the host.");
+        if (frameworkVersion != SharpiteApp.FrameworkVersion || string.IsNullOrWhiteSpace(frameworkVersion) || frameworkVersion.Contains('+'))
+            throw new InvalidOperationException("The generated framework version did not match the host release version.");
         if (paths.Cache is null || paths.AppCache is null || !Path.IsPathFullyQualified(paths.Cache) ||
             Path.GetDirectoryName(Path.GetDirectoryName(paths.AppCache)) != paths.Cache)
             throw new InvalidOperationException("The app cache did not resolve under its native user cache root.");
@@ -98,6 +101,8 @@ try {
   if (location.search === '?peer') {
     if (!await denied(paths.get()) || !await denied(paths.resolveSidecar('catalog-info')))
       throw new Error('The peer unexpectedly had Paths access');
+    if (!await denied(desktop.app.getFrameworkVersion()))
+      throw new Error('The peer unexpectedly had AppInfo access');
     await peerDenied();
   } else {
     const sidecar = await paths.resolveSidecar('catalog-info');
@@ -106,7 +111,7 @@ try {
     if (await paths.resolveSidecar('../outside').then(() => true, () => false))
       throw new Error('The sidecar resolver accepted a directory');
     const { resource, appCache, downloads } = await paths.get();
-    await verify(sidecar, resource, appCache, downloads);
+    await verify(sidecar, resource, appCache, downloads, await desktop.app.getFrameworkVersion());
   }
 } catch (error) {
   await failed(String(error?.stack ?? error));
