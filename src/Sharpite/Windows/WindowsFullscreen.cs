@@ -13,7 +13,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal bool SetFullscreenOnMonitor(int x, int y)
     {
-        if (Handle.IsNull || fullscreenTransition) return false;
+        if (Handle.IsNull || fullscreenTransition || shadowTransition) return false;
         var monitor = PInvoke.MonitorFromPoint(new() { X = x, Y = y }, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL);
         return ReadMonitor(monitor) is { } bounds && ContainsFullscreenPoint(bounds, x, y) &&
             ChangeFullscreen(bounds);
@@ -21,7 +21,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     private bool SetFullscreen(bool enabled)
     {
-        if (fullscreenTransition) return false;
+        if (fullscreenTransition || shadowTransition) return false;
         if (enabled == Fullscreen) return true;
         if (Handle.IsNull) return false;
         if (!enabled) return ChangeFullscreen(null);

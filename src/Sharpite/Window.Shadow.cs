@@ -6,6 +6,7 @@ namespace Sharpite;
 public sealed partial class WindowOptions
 {
     internal bool? MacWindowShadow { get; private set; }
+    internal bool? WindowsWindowShadow { get; private set; }
     internal bool WindowShadowChanges { get; private set; }
 
     /// <summary>Sets the native AppKit window shadow before the window opens.</summary>
@@ -14,6 +15,15 @@ public sealed partial class WindowOptions
     public WindowOptions UseMacWindowShadow(bool? enabled)
     {
         MacWindowShadow = enabled;
+        return this;
+    }
+
+    /// <summary>Sets the Win32 frame shadow policy before the window opens.</summary>
+    /// <param name="enabled">Whether an undecorated window should use its system shadow frame, or null for the default.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions UseWindowsWindowShadow(bool? enabled)
+    {
+        WindowsWindowShadow = enabled;
         return this;
     }
 
@@ -28,11 +38,11 @@ public sealed partial class WindowOptions
 
 public sealed partial class Window
 {
-    /// <summary>Reads whether the native window draws a shadow.</summary>
+    /// <summary>Reads the native window shadow policy.</summary>
     /// <returns>The native setting, or null when unavailable.</returns>
     public Task<bool?> GetShadowAsync() => app.OnUiAsync(ReadShadow);
 
-    /// <summary>Changes the native window shadow on macOS.</summary>
+    /// <summary>Changes the native window shadow policy on Windows or macOS.</summary>
     /// <returns>Whether the native window applied the request.</returns>
     public Task<bool> SetShadowAsync(bool enabled) => app.OnUiAsync(() => ApplyShadow(enabled));
 
@@ -56,7 +66,9 @@ public sealed partial class Window
 
     private bool? ReadShadow()
     {
-        if (!OperatingSystem.IsMacOS() || IsMacNotch || !app.IsCurrentWindow(this)) return null;
+        if (!app.IsCurrentWindow(this)) return null;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return WindowsHost.Find(Id)?.Shadow;
+        if (!OperatingSystem.IsMacOS() || IsMacNotch) return null;
         try
         {
             return Native.sp_window_get_shadow(Id) switch { 0 => false, 1 => true, _ => null };
@@ -66,7 +78,9 @@ public sealed partial class Window
 
     private bool ApplyShadow(bool enabled)
     {
-        if (!OperatingSystem.IsMacOS() || IsMacNotch || !app.IsCurrentWindow(this)) return false;
+        if (!app.IsCurrentWindow(this)) return false;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return WindowsHost.Find(Id)?.SetShadow(enabled) == true;
+        if (!OperatingSystem.IsMacOS() || IsMacNotch) return false;
         try { return Native.sp_window_set_shadow(Id, enabled ? 1 : 0) != 0; }
         catch (EntryPointNotFoundException) { return false; }
     }

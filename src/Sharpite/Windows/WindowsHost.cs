@@ -68,12 +68,13 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     internal static int Create(int id, string title, int width, int height, string url, string initJs,
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, string? userAgent = null, nint nativeOwner = 0,
-        NativeChildBounds? nativeChild = null)
+        NativeChildBounds? nativeChild = null, bool? initialShadow = null)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id || (ownerId != 0 && nativeOwner != 0)) return 0;
         if (nativeOwner != 0 && (Chromium || !WindowsNativeOwner.IsValid(nativeOwner))) return 0;
-        if (nativeChild is { } child && (Chromium || nativeOwner != 0 || ownerId != 0 || !WindowsNativeChild.IsValid(child.Parent))) return 0;
+        if (nativeChild is { } child && (Chromium || nativeOwner != 0 || ownerId != 0 || initialShadow is not null ||
+            !WindowsNativeChild.IsValid(child.Parent))) return 0;
         var owner = nativeOwner != 0 ? (HWND)nativeOwner : ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
         if (ownerId != 0 && owner.IsNull) return 0;
         var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme);
@@ -81,7 +82,9 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         bool created = false;
         try
         {
-            if (!(nativeChild is { } bounds ? frame.CreateNativeChild(title, bounds) : frame.Create(title, width, height, Chromium, owner)) || !frames.ContainsKey(id)) return 0;
+            bool frameCreated = nativeChild is { } bounds ? frame.CreateNativeChild(title, bounds)
+                : frame.Create(title, width, height, Chromium, owner, initialShadow);
+            if (!frameCreated || !frames.ContainsKey(id)) return 0;
             if (nativeOwner != 0 && (!ReferenceEquals(Find(id), frame) || !WindowsNativeOwner.IsValid(nativeOwner) || !frame.HasOwner(owner))) return 0;
             if (!Chromium)
             {

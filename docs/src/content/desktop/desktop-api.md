@@ -281,6 +281,12 @@ Use `UseMacWindowShadow(false)` in the window options to create an AppKit window
 
 Give a trusted local page `AllowWindowShadowChanges()` to use `desktop.window.setShadow()` and `desktop.window.getShadow()` in that window. The setter returns whether AppKit applied the value. The getter returns `null` when the setting is unavailable. [Apple NSWindow shadow](https://developer.apple.com/documentation/appkit/nswindow/hasshadow).
 
+## Set a Windows frame shadow
+
+On an undecorated Windows window, configure `UseWindowsWindowShadow(true)` before startup or call `await window.SetShadowAsync(true)` at runtime. Windows uses a native frame around the client area and can add a visible border and rounded corners. Decorated windows keep the system shadow. The setter retains an explicit preference for the window when it returns to an undecorated frame after a decoration change or fullscreen.
+
+`GetShadowAsync()` and the granted `desktop.window.getShadow()` report the current frame policy. The desktop compositor controls its visible appearance. Use `AllowWindowShadowChanges()` to grant the local frontend setter and getter. [Tauri Windows shadow behavior](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_shadow) · [Microsoft window corners](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-rounded-corners).
+
 ## Navigate an open window
 
 Use the C# host to direct an existing window to a new page. For example, inside a menu callback, call `app.MainWindow.Navigate("/orders.html?filter=ready")`. This asks the native browser to navigate and leaves the window's configuration in effect. Wait for `app.WindowReady` before sending events to the new document. A committed replacement cancels requests from the retired document.

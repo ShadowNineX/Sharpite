@@ -34,6 +34,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private bool ignoringCursor;
     private bool? taskbarVisible;
     private bool taskbarTabAdded, changingTaskbar, taskbarRefreshQueued;
+    private bool? shadow;
+    private bool shadowTransition;
     private TitleBarTheme theme;
     private int minWidth, minHeight, maxWidth, maxHeight, savedStyle;
     private WindowSizeConstraints? contentSizeLimits;
@@ -77,7 +79,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         return true;
     }
 
-    internal bool Create(string title, int width, int height, bool chromium, HWND owner = default)
+    internal bool Create(string title, int width, int height, bool chromium, HWND owner = default, bool? initialShadow = null)
     {
         int dpi = (int)PInvoke.GetDpiForSystem();
         width = PInvoke.MulDiv(width, dpi, 96);
@@ -106,6 +108,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             if (result.Value < 0) { PInvoke.DestroyWindow(Handle); return false; }
         }
         if (Decorated) ApplyTheme(theme);
+        if (initialShadow is { } requested && !SetShadow(requested)) return false;
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_SHOW);
         return true;
     }
@@ -206,6 +209,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             case WindowControl.MinSize: minWidth = a; minHeight = b; return true;
             case WindowControl.MaxSize: maxWidth = a; maxHeight = b; return true;
             case WindowControl.Resizable:
+                if (shadowTransition) return false;
                 Resizable = a != 0;
                 if (Fullscreen)
                     savedStyle = ApplyCaptionButtonPreferences(Resizable ? savedStyle | frameMask : savedStyle & ~frameMask);
@@ -226,12 +230,12 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         }
     }
 
-    private static int DecorationStyle(int style, bool decorated) =>
-        (style & ~(Caption | Popup)) | (decorated ? Caption : Popup);
+    private int DecorationStyle(int style, bool decorated) =>
+        (style & ~(Caption | Popup)) | (decorated || shadow == true ? Caption : Popup);
 
     private bool SetDecorations(bool decorated)
     {
-        if (Handle.IsNull) return false;
+        if (Handle.IsNull || shadowTransition) return false;
         if (Decorated == decorated) return true;
         if (Fullscreen)
         {
@@ -266,6 +270,74 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             }
         }
         WindowsHost.Emit(Id, 15);
+        return true;
+    }
+
+    // The requested native-frame policy. DWM can still suppress the rendered shadow or rounding.
+    internal bool? Shadow => Handle.IsNull || IsNativeChild || Fullscreen
+        ? null
+        : Decorated || shadow == true;
+
+    internal bool SetShadow(bool enabled) =>
+        SetShadow(enabled, target => ReferenceEquals(WindowsHost.Find(target), this));
+
+    internal bool SetShadow(bool enabled, Func<HWND, bool> ownsTarget)
+    {
+        HWND target = Handle;
+        if (target.IsNull || IsNativeChild || shadowTransition || fullscreenTransition || !ownsTarget(target)) return false;
+        if (shadow == enabled) return true;
+
+        var previous = shadow;
+        if (Decorated || Fullscreen || (!enabled && previous is null))
+        {
+            shadow = enabled;
+            if (Fullscreen) savedStyle = DecorationStyle(savedStyle, Decorated);
+            return true;
+        }
+
+        if (enabled && !TryShadowInsets((int)PInvoke.GetDpiForWindow(target), out _)) return false;
+        const WINDOW_LONG_PTR_INDEX index = WINDOW_LONG_PTR_INDEX.GWL_STYLE;
+        int previousStyle = PInvoke.GetWindowLong(target, index);
+        shadowTransition = true;
+        try
+        {
+            shadow = enabled;
+            int style = DecorationStyle(previousStyle, false);
+            PInvoke.SetWindowLong(target, index, style);
+            if (Current() && PInvoke.GetWindowLong(target, index) == style && RefreshDecorations() && Current())
+            {
+                RefreshMaximizeRegion();
+                WindowsHost.Emit(Id, 15);
+                return true;
+            }
+
+            shadow = previous;
+            if (Current())
+            {
+                PInvoke.SetWindowLong(target, index, previousStyle);
+                if (Current()) RefreshDecorations();
+            }
+            return false;
+        }
+        finally { shadowTransition = false; }
+
+        bool Current() => Handle == target && ownsTarget(target);
+    }
+
+    private bool UsesShadowFrame => !Decorated && !Fullscreen && shadow == true;
+
+    private static bool TryShadowInsets(int dpi, out RECT insets)
+    {
+        insets = default;
+        RECT sizingFrame = default;
+        if (dpi <= 0 || !PInvoke.AdjustWindowRectExForDpi(ref sizingFrame, WINDOW_STYLE.WS_THICKFRAME,
+            false, 0, (uint)dpi)) return false;
+        insets.left = -sizingFrame.left;
+        insets.right = sizingFrame.right;
+        insets.bottom = sizingFrame.bottom;
+        // A top non-client strip lets Windows 11 draw its border. Windows 10 needs zero here
+        // to keep its native title bar out of a window with app-drawn decorations.
+        insets.top = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? PInvoke.MulDiv(1, dpi, 96) : 0;
         return true;
     }
 
@@ -328,6 +400,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private bool TryInsets(int dpi, out int horizontal, out int vertical)
     {
         horizontal = vertical = 0;
+        if (UsesShadowFrame)
+        {
+            if (!TryShadowInsets(dpi, out var insets)) return false;
+            horizontal = insets.left + insets.right;
+            vertical = insets.top + insets.bottom;
+            return true;
+        }
         if (!Decorated || Fullscreen) return true;
         RECT rect = default;
         var style = (WINDOW_STYLE)PInvoke.GetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
@@ -383,11 +462,14 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if (msg == PInvoke.WM_NCHITTEST && !Decorated && Resizable && !Fullscreen && !PInvoke.IsZoomed(Handle) && PInvoke.GetWindowRect(Handle, out var bounds))
         {
             int x = unchecked((short)(long)(nint)lp), y = unchecked((short)((long)(nint)lp >> 16));
-            int edge = PInvoke.MulDiv(6, (int)PInvoke.GetDpiForWindow(Handle), 96);
-            bool left = x < bounds.left + edge, right = x >= bounds.right - edge;
+            int dpi = (int)PInvoke.GetDpiForWindow(Handle);
+            int edge = PInvoke.MulDiv(6, dpi, 96);
+            RECT insets = default;
+            if (UsesShadowFrame) TryShadowInsets(dpi, out insets);
+            bool left = x < bounds.left + Math.Max(edge, insets.left), right = x >= bounds.right - Math.Max(edge, insets.right);
             if (y < bounds.top + edge)
                 return (LRESULT)(nint)(left ? PInvoke.HTTOPLEFT : right ? PInvoke.HTTOPRIGHT : PInvoke.HTTOP);
-            if (y >= bounds.bottom - edge)
+            if (y >= bounds.bottom - Math.Max(edge, insets.bottom))
                 return (LRESULT)(nint)(left ? PInvoke.HTBOTTOMLEFT : right ? PInvoke.HTBOTTOMRIGHT : PInvoke.HTBOTTOM);
             return (LRESULT)(nint)(left ? PInvoke.HTLEFT : right ? PInvoke.HTRIGHT : PInvoke.HTCLIENT);
         }
@@ -398,12 +480,26 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             if (PInvoke.GetClientRect(Handle, out var area)) PInvoke.FillRect((HDC)(nint)(nuint)wp, &area, (HBRUSH)(nint)PInvoke.GetStockObject(GET_STOCK_OBJECT_FLAGS.BLACK_BRUSH));
             return (LRESULT)1;
         }
-        if (msg == PInvoke.WM_NCCALCSIZE && (!Decorated || Fullscreen) && (nuint)wp != 0)
+        if (msg == PInvoke.WM_NCCALCSIZE && (!Decorated || Fullscreen) && (nint)lp != 0 &&
+            ((nuint)wp != 0 || UsesShadowFrame))
         {
             if (PInvoke.IsZoomed(Handle) && !Fullscreen)
             {
                 MONITORINFO m = new() { cbSize = (uint)sizeof(MONITORINFO) };
                 if (PInvoke.GetMonitorInfo(PInvoke.MonitorFromWindow(Handle, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST), ref m)) *(RECT*)(nint)lp = m.rcWork;
+            }
+            else if (UsesShadowFrame && TryShadowInsets((int)PInvoke.GetDpiForWindow(Handle), out var insets))
+            {
+                // RECT is the first field of NCCALCSIZE_PARAMS and the entire payload when wParam is zero.
+                ref var client = ref *(RECT*)(nint)lp;
+                if ((long)client.right - client.left > insets.left + insets.right &&
+                    (long)client.bottom - client.top > insets.top + insets.bottom)
+                {
+                    client.left += insets.left;
+                    client.top += insets.top;
+                    client.right -= insets.right;
+                    client.bottom -= insets.bottom;
+                }
             }
             return (LRESULT)0;
         }

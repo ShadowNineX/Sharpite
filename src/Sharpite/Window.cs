@@ -117,6 +117,8 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("A native window owner requires the Windows system webview.");
         if (nativeOwnerHandle != 0 && Native.Windows && !WindowsNativeOwner.IsValid(nativeOwnerHandle))
             throw new ArgumentException("The native owner must be a live, non-Sharpite top-level window on this process's UI thread.");
+        if (Options.WindowsWindowShadow is not null && !Native.Windows)
+            throw new PlatformNotSupportedException("The Win32 startup shadow setting requires Windows.");
         if (nativeChild is { } child)
         {
             if (!Native.Windows || app.Backend != WebViewBackend.System)
@@ -126,7 +128,7 @@ public sealed partial class Window
             if (Owner is not null || Options.Transparent || Options.Items is not null || Options.Origin is not null ||
                 Options.Centered || Options.Topmost || Options.FixedSize || Options.StartFullscreen ||
                 Options.Minimum != default || Options.Maximum != default || Options.ContentSizeLimits is not null ||
-                Options.RememberedParts != WindowStateParts.None || Options.Surface != WindowBackdrop.None)
+                Options.RememberedParts != WindowStateParts.None || Options.Surface != WindowBackdrop.None || Options.WindowsWindowShadow is not null)
                 throw new InvalidOperationException("Native child embedding cannot use top-level window options.");
         }
         if (Owner?.nativeChild is not null)
@@ -153,7 +155,8 @@ public sealed partial class Window
             privateBrowserSessionPrepared = PreparePrivateBrowserSession();
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
-                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild) == 0)
+                webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild,
+                Options.WindowsWindowShadow) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             shellCreated = true;
             // Defer creating the cross-process child until shell setup has succeeded.
