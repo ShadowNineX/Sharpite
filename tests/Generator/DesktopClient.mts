@@ -20,6 +20,8 @@ const state: WindowState = {
   zoom: 125, canGoBack: true, canGoForward: false,
 };
 const bounds = { x: 0, y: 0, width: 1280, height: 1024 };
+const display = { name: 'Display', bounds, workArea: { ...bounds, height: 960 },
+  scalePercent: 150, isPrimary: true, isCurrent: false };
 const noArgs: [[], null] = [[], null];
 
 // The mapped type requires one correctly typed example for every declaration.
@@ -53,8 +55,8 @@ const examples = {
     executeWithResult: [['library', 'insert', { title: 'Notebook' }], { rowsAffected: 1, lastInsertId: '9007199254740993' }],
   },
   screen: {
-    getDisplays: [[], [{ name: 'Display', bounds, workArea: { ...bounds, height: 960 },
-      scalePercent: 150, isPrimary: true, isCurrent: false }]],
+    getDisplays: [[], [display]],
+    getDisplayAt: [[120, 45], display],
   },
   window: {
     getState: [[], state],
