@@ -94,6 +94,14 @@ public sealed partial class SharpiteApp
         if (!windows.TryGetValue(id, out var window)) return kind == 2 ? 1 : 0;
         switch (kind)
         {
+            case Native.DocumentTitleChangedEvent:
+                if (DocumentTitleChanged is not null)
+                    Post(() =>
+                    {
+                        if (ReferenceEquals(window, windows.GetValueOrDefault(id)))
+                            DocumentTitleChanged?.Invoke(window, value);
+                    });
+                break;
             case 2: return window.CanNavigate(value) ? 0 : 1;
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;

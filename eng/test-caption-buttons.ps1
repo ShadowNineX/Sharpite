@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly)
+param([switch] $BuildOnly, [string] $RuntimeIdentifier)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -10,8 +10,14 @@ New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'CaptionButtonsProbe.csproj'
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
 Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
+
+const string runtimeArgument = "--expect-rid=";
+var expectedRuntime = args.FirstOrDefault(value => value.StartsWith(runtimeArgument, StringComparison.Ordinal))?[runtimeArgument.Length..];
+if (expectedRuntime is not null && RuntimeInformation.RuntimeIdentifier != expectedRuntime)
+    throw new PlatformNotSupportedException($"Expected {expectedRuntime}, got {RuntimeInformation.RuntimeIdentifier}.");
 
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.caption." + Guid.NewGuid().ToString("N"), "Caption button probe")
@@ -122,7 +128,15 @@ try {
 }
 '@
 
-dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q
-$exe = "$probe/bin/Release/net11.0/CaptionButtonsProbe$(if ($IsWindows) { '.exe' })"
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q
+}
+$suffix = if ($RuntimeIdentifier) { if ($RuntimeIdentifier.StartsWith('win-')) { '.exe' } } elseif ($IsWindows) { '.exe' }
+$exe = "$output/CaptionButtonsProbe$suffix"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe @() -TimeoutSeconds 80
+$arguments = @(if ($RuntimeIdentifier) { "--expect-rid=$RuntimeIdentifier" })
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 80

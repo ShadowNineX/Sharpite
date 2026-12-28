@@ -203,6 +203,7 @@ public sealed partial class GeneratorTests
             const closable: boolean | null = await desktop.window.getClosable();
             await desktop.window.setAlwaysOnBottom(true);
             const alwaysOnBottom: boolean | null = await desktop.window.getAlwaysOnBottom();
+            const simpleFullscreen: boolean = await desktop.window.setSimpleFullscreen(true);
             await desktop.window.setFullscreenOnMonitor(-1920, 0);
             const remove: () => void = desktop.window.onChanged(s => s.width.toFixed());
             desktop.theme.onChanged(theme => theme.toUpperCase());

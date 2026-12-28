@@ -23,6 +23,9 @@ public sealed partial class SharpiteApp
     }
     /// <summary>Occurs when a window finishes navigating to its current document.</summary>
     public event Action<Window>? WindowReady;
+    /// <summary>Occurs on the UI thread when a desktop webview reports a changed document title.</summary>
+    /// <remarks>The title comes from the page. The window caption is controlled separately by the app.</remarks>
+    public event Action<Window, string>? DocumentTitleChanged;
 
     /// <summary>Opens a named window while the event loop is running.</summary>
     /// <param name="name">Unique name of the new window.</param>

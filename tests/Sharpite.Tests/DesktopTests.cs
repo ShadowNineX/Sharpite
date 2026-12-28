@@ -129,6 +129,7 @@ public sealed class DesktopTests
         var capture = Create("capture", w => w.AllowWindowContentProtectionChanges());
         var buttons = Create("buttons", w => w.AllowWindowCaptionButtonChanges());
         var bottom = Create("bottom", w => w.AllowWindowBottomPlacementChanges());
+        var simpleFullscreen = Create("simple-fullscreen", w => w.AllowWindowSimpleFullscreen());
         var fullscreen = Create("fullscreen", w => w.AllowWindowFullscreenPlacement());
         var permission = Create("permissions", w => w.AllowNotificationPermissionChecks());
         var taskbarIcon = Create("taskbar-icon", w => w.AllowTaskbarOverlayIcon("busy", "busy.ico"));
@@ -136,10 +137,12 @@ public sealed class DesktopTests
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
             .AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
-            .AllowWindowBottomPlacementChanges().AllowWindowFullscreenPlacement().AllowNotificationPermissionChecks()
+            .AllowWindowBottomPlacementChanges().AllowWindowSimpleFullscreen().AllowWindowFullscreenPlacement()
+            .AllowNotificationPermissionChecks()
             .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, bottom, fullscreen, permission, taskbarIcon, viewer, remote], app.Windows);
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, bottom, simpleFullscreen,
+            fullscreen, permission, taskbarIcon, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
             var replies = new List<Envelope>();
@@ -156,6 +159,7 @@ public sealed class DesktopTests
                     method.Name is "window.getMinimizable" or "window.setMinimizable" or "window.getMaximizable" or
                         "window.setMaximizable" or "window.getClosable" or "window.setClosable" ? window == buttons :
                     method.Name is "window.getAlwaysOnBottom" or "window.setAlwaysOnBottom" ? window == bottom :
+                    method.Name == "window.setSimpleFullscreen" ? window == simpleFullscreen :
                     method.Name == "window.setFullscreenOnMonitor" ? window == fullscreen :
                     method.Name is "notifications.getPermission" or "notifications.requestPermission" ? window == permission :
                     method.Name == "taskbar.setOverlayIcon" ? window == taskbarIcon :

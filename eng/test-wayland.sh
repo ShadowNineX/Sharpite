@@ -76,6 +76,8 @@ if [[ ${1:-} == --system-only ]]; then
   smoke aot system artifacts/demo-aot/Sharpite.Demo --no-tray --two-windows --borderless --test-size-constraints
   smoke interop system samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0/Sharpite.RazorInteropDemo
   resource_schemes system
+  pwsh -NoProfile -File ./eng/test-document-title.ps1
+  pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple
   exit 0
 fi
 
@@ -87,6 +89,11 @@ for backend in system chromium; do
   smoke aot "$backend" "$apps/demo-aot/Sharpite.Demo" --no-tray --two-windows --borderless --test-size-constraints
   smoke interop "$backend" "$apps/Sharpite.RazorInteropDemo/Sharpite.RazorInteropDemo"
   resource_schemes "$backend"
+  if [[ $backend == chromium ]]; then
+    pwsh -NoProfile -File ./eng/test-document-title.ps1 -Chromium
+  else
+    pwsh -NoProfile -File ./eng/test-document-title.ps1
+  fi
 done
 
 # Only after the Wayland-only runs finish, provide an independent X display.

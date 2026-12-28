@@ -41,7 +41,12 @@ pub unsafe extern "C" fn sp_window_keep_below(id: i32, value: i32) -> i32 {
     if !(-1..=1).contains(&value) || MainThreadMarker::new().is_none() || is_quitting() {
         return 0;
     }
-    let Some(w) = entry(id).filter(|w| !w.notch && !w.fullscreen_transition.get()) else {
+    let Some(w) = entry(id).filter(|w| {
+        !w.notch
+            && !w.fullscreen_transition.get()
+            && !w.simple_fullscreen.active()
+            && !w.simple_fullscreen.changing()
+    }) else {
         return 0;
     };
     let style: usize = msg_send![w.window, styleMask];

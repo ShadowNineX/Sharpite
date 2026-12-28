@@ -26,6 +26,7 @@ mod profile_cookies;
 #[cfg(feature = "native-probes")]
 mod probe;
 mod services;
+mod simple_fullscreen;
 mod web_inspector;
 mod webview;
 mod window;
@@ -55,6 +56,7 @@ struct WindowEntry {
     fullscreen_pending: Cell<Option<bool>>,
     fullscreen_request: Cell<Option<u64>>,
     fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,
+    simple_fullscreen: simple_fullscreen::State,
     focusable: Cell<bool>,
     input_blocker: input_enabled::InputBlocker,
     accepts_files: Cell<bool>,

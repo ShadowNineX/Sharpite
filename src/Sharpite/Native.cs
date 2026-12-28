@@ -7,6 +7,7 @@ namespace Sharpite;
 internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
 {
     private const string Library = "sharpite_native";
+    internal const int DocumentTitleChangedEvent = 30;
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]

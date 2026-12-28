@@ -46,6 +46,10 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [LibraryImport(Library)]
     internal static partial int sp_window_fullscreen_on_monitor(int id, int x, int y);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)]
+    internal static partial int sp_window_simple_fullscreen(int id, int enabled);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int sp_caption_button(int id, int button, int value);

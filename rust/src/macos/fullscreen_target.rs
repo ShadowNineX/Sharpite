@@ -115,6 +115,8 @@ pub unsafe extern "C" fn sp_window_fullscreen_on_monitor(id: i32, x: i32, y: i32
     let Some(w) = entry(id) else { return 0 };
     if is_quitting()
         || w.notch
+        || w.simple_fullscreen.active()
+        || w.simple_fullscreen.changing()
         || w.fullscreen_transition.get()
         || w.fullscreen_original_origin.get().is_some()
     {

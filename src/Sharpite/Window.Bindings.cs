@@ -81,6 +81,8 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowCaptionButtonChanges,
         "window" when name is "window.getAlwaysOnBottom" or "window.setAlwaysOnBottom" =>
             IsLocalDesktopPage && Options.WindowBottomPlacementChanges,
+        "window" when name == "window.setSimpleFullscreen" =>
+            IsLocalDesktopPage && Options.WindowSimpleFullscreen,
         "window" when name == "window.setFullscreenOnMonitor" =>
             IsLocalDesktopPage && Options.WindowFullscreenPlacement,
         "notifications" when name is "notifications.getPermission" or "notifications.requestPermission" =>
@@ -280,6 +282,7 @@ public sealed partial class Window
             case "window.setAlwaysOnBottom": return Boolean(ApplyAlwaysOnBottom(Flag()));
             case "window.setResizable": SetResizable(Flag()); break;
             case "window.setFullscreen": SetFullscreen(Flag()); break;
+            case "window.setSimpleFullscreen": return Boolean(ApplySimpleFullscreen(Flag()));
             case "window.setFullscreenOnMonitor": return Boolean(ApplyFullscreenOnMonitor(Number(), Number(1)));
             case "window.setDecorations": SetDecorations(Flag()); break;
             case "window.setIgnoreCursorEvents": SetIgnoreCursorEvents(Flag()); break;

@@ -22,4 +22,5 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
         pwsh -NoProfile -File "$2/eng/test-workspaces.ps1" -ExpectBottomPlacement
+        pwsh -NoProfile -File "$2/eng/test-fullscreen-monitor.ps1" -Simple
     ' sh "$scratch" "$root"

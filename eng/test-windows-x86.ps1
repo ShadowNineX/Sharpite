@@ -19,9 +19,12 @@ try {
     $http = ./eng/test-http.ps1 -BuildOnly -RuntimeIdentifier win-x86 | Select-Object -Last 1
     Invoke-SharpiteSmoke "$http/HttpProbe.exe" @() -TimeoutSeconds 125
     ./eng/test-webview-navigation.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-caption-buttons.ps1 -RuntimeIdentifier win-x86
     ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
     ./eng/test-user-agent.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-document-title.ps1 -RuntimeIdentifier win-x86
     ./eng/test-webview-clear-all.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-fullscreen-monitor.ps1 -Simple -RuntimeIdentifier win-x86
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
         ./eng/test-webview-profile-cookies.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-inprivate.ps1 -RuntimeIdentifier win-x86

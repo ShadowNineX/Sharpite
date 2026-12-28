@@ -11,6 +11,7 @@ pub(super) struct Handlers {
     process: i64,
     history: i64,
     zoom: i64,
+    title: Option<i64>,
     permission: Option<i64>,
     download: Option<i64>,
 }
@@ -26,6 +27,9 @@ impl Handlers {
         let _ = web.remove_ProcessFailed(self.process);
         let _ = web.remove_HistoryChanged(self.history);
         let _ = controller.remove_ZoomFactorChanged(self.zoom);
+        if let Some(token) = self.title {
+            let _ = web.remove_DocumentTitleChanged(token);
+        }
         if let Some(token) = self.permission {
             let _ = web.remove_PermissionRequested(token);
         }
@@ -280,6 +284,21 @@ unsafe fn register(
         }),
         &mut h.zoom,
     )?;
+    let mut title_token = 0;
+    if web
+        .add_DocumentTitleChanged(
+            &callback!(DocumentTitleChangedEventHandler, |w, sender, _args| {
+                let web = sender.ok_or(E_POINTER)?;
+                if let Ok(title) = string(|value| web.DocumentTitle(value)) {
+                    w.emit(SP_DOCUMENT_TITLE_CHANGED, &title, "");
+                }
+            }),
+            &mut title_token,
+        )
+        .is_ok()
+    {
+        h.title = Some(title_token);
+    }
     web.add_ProcessFailed(
         &callback!(ProcessFailedEventHandler, |w, _sender, args| {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();

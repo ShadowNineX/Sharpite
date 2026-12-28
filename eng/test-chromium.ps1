@@ -68,6 +68,7 @@ try {
     & "$PSScriptRoot/test-resident-app.ps1" -Chromium
     & "$PSScriptRoot/test-workspaces.ps1" -Chromium
     & "$PSScriptRoot/test-static-webview.ps1" -Chromium
+    & "$PSScriptRoot/test-document-title.ps1" -Chromium
     if ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
         & "$PSScriptRoot/test-windows-window-policies.ps1" -Chromium
         & "$PSScriptRoot/test-windows-dialog-severity.ps1" -Chromium

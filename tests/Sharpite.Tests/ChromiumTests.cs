@@ -103,6 +103,7 @@ public sealed class ChromiumTests
         var packet = new BrowserPacket(BrowserCommand.Asset, 9, 17, "ÅÄÖ 日本語", [0, 10, 13, 26, 255]);
         packet.Write(writer);
         (packet with { WindowId = 3, Number = 19, Data = [] }).Write(writer);
+        new BrowserPacket(BrowserCommand.DocumentTitleChanged, 3, 0, "窓 📄", []).Write(writer);
         stream.Position = 0;
         var first = BrowserPacket.Read(reader);
         Assert.Equal(101, (int)first.Command);
@@ -113,6 +114,11 @@ public sealed class ChromiumTests
         Assert.Equal(3, next.WindowId);
         Assert.Equal(19, next.Number);
         Assert.Empty(next.Data);
+        var title = BrowserPacket.Read(reader);
+        Assert.Equal(30, (int)title.Command);
+        Assert.Equal(3, title.WindowId);
+        Assert.Equal("窓 📄", title.Text);
+        Assert.Empty(title.Data);
         Assert.Throws<EndOfStreamException>(() => BrowserPacket.Read(reader));
     }
 
@@ -128,6 +134,20 @@ public sealed class ChromiumTests
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         using var reader = new BinaryReader(stream);
         foreach (var field in new[] { 101, 2, 1, first, second }) writer.Write(field);
+        stream.Position = 0;
+        Assert.Throws<InvalidDataException>(() => BrowserPacket.Read(reader));
+    }
+
+    /// <summary>Title notifications carry title text with no request ticket or binary payload.</summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void RejectsUnexpectedDocumentTitleFields(int number, int dataLength)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+        using var reader = new BinaryReader(stream);
+        foreach (var field in new[] { 30, 2, number, 0, dataLength }) writer.Write(field);
         stream.Position = 0;
         Assert.Throws<InvalidDataException>(() => BrowserPacket.Read(reader));
     }

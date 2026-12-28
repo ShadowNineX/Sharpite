@@ -193,6 +193,7 @@ fn profile(key: String, development: bool) -> Option<RequestContext> {
 fn create(frame: Packet) -> Option<()> {
     let id = frame.window;
     let without_javascript = frame.kind == wire::OPEN_WITHOUT_JAVASCRIPT;
+    let report_title = frame.number & wire::OPEN_REPORT_DOCUMENT_TITLES != 0;
     if without_javascript && !frame.data.is_empty() {
         return None;
     }
@@ -260,7 +261,7 @@ fn create(frame: Packet) -> Option<()> {
     };
     let development = options.bool(Some(&CefString::from("viteAssetMiddleware"))) != 0;
     let mut context = profile(text("profile"), development)?;
-    let mut client = client::new(id, parent, &options, surface.clone());
+    let mut client = client::new(id, parent, &options, surface.clone(), report_title);
     STATE.with_borrow_mut(|s| {
         s.opening.insert(id, Vec::new());
         if let Some(surface) = surface {

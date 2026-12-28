@@ -2,10 +2,10 @@ using System.Text;
 
 namespace Sharpite;
 
-// Must match rust/chromium/src/wire.rs. Events 3 through 19 reuse the desktop ABI.
+// Must match rust/chromium/src/wire.rs. Shared desktop events reuse the native ABI.
 internal enum BrowserCommand
 {
-    Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19,
+    Ready = 3, Message = 4, Committed = 11, Failed, Provisional, Lost = 19, DocumentTitleChanged = 30,
     Open = 100, Asset, Resize, Close, Send, Reload, Zoom, Back, Forward, Print, Inspect, Clear, History, Fatal, Finalizing,
     Paint, Input, Cursor, Upload, FileAsset, AssetBodyRead, AssetBodyRelease, AssetMiddleware, AssetMiddlewareCancel,
     Navigate, OpenWithoutJavaScript
@@ -41,6 +41,8 @@ internal readonly record struct BrowserPacket(BrowserCommand Command, int Window
             throw new InvalidDataException("Invalid Chromium middleware request length.");
         if (command == BrowserCommand.AssetMiddlewareCancel && (first != 0 || second != 0))
             throw new InvalidDataException("Invalid Chromium middleware cancellation.");
+        if (command == BrowserCommand.DocumentTitleChanged && (number != 0 || second != 0))
+            throw new InvalidDataException("Invalid Chromium document title event.");
         var text = new byte[first];
         var data = new byte[second];
         reader.BaseStream.ReadExactly(text);

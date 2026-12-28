@@ -75,7 +75,8 @@ public sealed partial class SharpiteApp
                 if (windows.ContainsKey(id)) WaylandSurface.Receive(packet);
                 break;
             case BrowserCommand.Ready or BrowserCommand.Message or BrowserCommand.Committed or
-                BrowserCommand.Failed or BrowserCommand.Provisional or BrowserCommand.Lost:
+                BrowserCommand.Failed or BrowserCommand.Provisional or BrowserCommand.Lost or
+                BrowserCommand.DocumentTitleChanged:
                 if (command == BrowserCommand.Failed) Chromium!.Attached(id, success: false);
                 // Match the native OnEvent boundary. App callbacks can throw
                 // without invalidating the browser transport or other windows.

@@ -2,8 +2,20 @@ use crate::{browser, policy::Policy, wayland::Surface, wire};
 use cef::*;
 use std::sync::Arc;
 
-pub fn new(id: i32, parent: usize, options: &DictionaryValue, surface: Option<Surface>) -> Client {
-    DesktopClient::new(id, parent, Arc::new(Policy::new(id, options)), surface)
+pub fn new(
+    id: i32,
+    parent: usize,
+    options: &DictionaryValue,
+    surface: Option<Surface>,
+    report_title: bool,
+) -> Client {
+    DesktopClient::new(
+        id,
+        parent,
+        Arc::new(Policy::new(id, options)),
+        surface,
+        report_title,
+    )
 }
 
 wrap_client! {
@@ -12,6 +24,7 @@ wrap_client! {
         parent: usize,
         policy: Arc<Policy>,
         surface: Option<Surface>,
+        report_title: bool,
     }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
@@ -21,7 +34,8 @@ wrap_client! {
             Some(Loading::new(self.id))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
-            self.surface.as_ref().map(Surface::display_handler)
+            (self.report_title || self.surface.is_some())
+                .then(|| Display::new(self.id, self.surface.clone(), self.report_title))
         }
         fn render_handler(&self) -> Option<RenderHandler> {
             self.surface.as_ref().map(Surface::render_handler)
@@ -42,6 +56,72 @@ wrap_client! {
             self.policy.message(browser, frame, source, message)
         }
     }
+}
+
+wrap_display_handler! {
+    struct Display {
+        id: i32,
+        surface: Option<Surface>,
+        report_title: bool,
+    }
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if self.report_title {
+                let title = title.map(ToString::to_string).unwrap_or_default();
+                wire::signal(wire::DOCUMENT_TITLE_CHANGED, self.id, &title);
+            }
+        }
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: CursorHandle,
+            kind: CursorType,
+            _info: Option<&CursorInfo>,
+        ) -> i32 {
+            self.surface.as_ref().map_or(0, |surface| surface.cursor_changed(kind))
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn title_events_require_host_opt_in_without_affecting_wayland_cursor() {
+    let title = CefString::from("窓 📄");
+    let legacy = Display::new(1, Some(Surface::new(1, 100, 100, 1)), false);
+    legacy.on_title_change(None, Some(&title));
+    let current = Display::new(2, None, true);
+    current.on_title_change(None, Some(&title));
+    let null_cursor = CursorHandle::default();
+    assert_eq!(
+        legacy.on_cursor_change(None, null_cursor, CursorType::HAND, None),
+        1
+    );
+    assert_eq!(
+        current.on_cursor_change(None, null_cursor, CursorType::HAND, None),
+        0
+    );
+    wire::SENT.with_borrow_mut(|out| {
+        let packets = std::mem::take(out);
+        assert_eq!(packets.len(), 2);
+        assert_eq!(
+            packets[0],
+            wire::Frame {
+                kind: wire::DOCUMENT_TITLE_CHANGED,
+                window: 2,
+                text: "窓 📄".into(),
+                ..wire::Frame::default()
+            }
+        );
+        assert_eq!(
+            packets[1],
+            wire::Frame {
+                kind: wire::CURSOR,
+                window: 1,
+                text: "pointer".into(),
+                ..wire::Frame::default()
+            }
+        );
+    });
 }
 
 wrap_life_span_handler! {

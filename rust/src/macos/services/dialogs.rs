@@ -133,6 +133,26 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
     use objc2_app_kit::{NSAlertSecondButtonReturn, NSModalPanelRunLoopMode};
     use std::{cell::Cell, rc::Rc};
 
+    unsafe fn button_with_cell(view: *mut AnyObject, cell: *mut AnyObject) -> *mut AnyObject {
+        let is_button: Bool = msg_send![view, isKindOfClass: class!(NSButton)];
+        if is_button.as_bool() {
+            let actual_cell: *mut AnyObject = msg_send![view, cell];
+            if actual_cell == cell {
+                return view;
+            }
+        }
+        let children: *mut AnyObject = msg_send![view, subviews];
+        let count: usize = msg_send![children, count];
+        for index in 0..count {
+            let child: *mut AnyObject = msg_send![children, objectAtIndex: index];
+            let button = button_with_cell(child, cell);
+            if !button.is_null() {
+                return button;
+            }
+        }
+        ptr::null_mut()
+    }
+
     const ID: i32 = 734;
     let title = c"Sharpite alert fixture";
     let body = c"AppKit severity and response fixture";
@@ -204,18 +224,26 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
                 } else if observed.get().is_none() {
                     let buttons: *mut AnyObject = msg_send![pointer, buttons];
                     let count: usize = msg_send![buttons, count];
-                    if choice < count {
-                        let button: *mut AnyObject = msg_send![buttons, objectAtIndex: choice];
-                        observed.set(Some(count));
-                        let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
+                    let (button, count) = if choice < count {
+                        (msg_send![buttons, objectAtIndex: choice], count)
                     } else if count == 0 && !confirm {
                         // AppKit provides the localized default button even when
                         // the alert's array of explicitly added buttons is empty.
                         let cell: *mut AnyObject = msg_send![window, defaultButtonCell];
-                        if !cell.is_null() {
-                            observed.set(Some(1));
-                            let _: () = msg_send![cell, performClick: ptr::null_mut::<AnyObject>()];
-                        }
+                        let content: *mut AnyObject = msg_send![window, contentView];
+                        let button = if cell.is_null() || content.is_null() {
+                            ptr::null_mut()
+                        } else {
+                            button_with_cell(content, cell)
+                        };
+                        (button, 1)
+                    } else {
+                        (ptr::null_mut(), 0)
+                    };
+                    if !button.is_null() {
+                        let tag: isize = msg_send![button, tag];
+                        observed.set(Some((count, tag)));
+                        let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
                     }
                 }
             }
@@ -225,14 +253,16 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
         let _: () = msg_send![loop_, addTimer: timer, forMode: NSModalPanelRunLoopMode];
         let response = run(ID, window, pointer);
         let _: () = msg_send![timer, invalidate];
-        assert_eq!(observed.get(), Some(if confirm { 2 } else { 1 }));
+        let (count, tag) = observed.get().expect("native alert button");
+        assert_eq!(count, if confirm { 2 } else { 1 });
         assert_eq!(
             response,
             if choice == 0 {
                 NSAlertFirstButtonReturn
             } else {
                 NSAlertSecondButtonReturn
-            }
+            },
+            "AppKit response for {expected_style:?}, confirm={confirm}, choice={choice}, tag={tag}"
         );
         assert!(
             available(ID),

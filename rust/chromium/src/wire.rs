@@ -11,6 +11,7 @@ pub const COMMITTED: i32 = 11;
 pub const FAILED: i32 = 12;
 pub const PROVISIONAL: i32 = 13;
 pub const LOST: i32 = 19;
+pub const DOCUMENT_TITLE_CHANGED: i32 = 30;
 pub const OPEN: i32 = 100;
 pub const ASSET: i32 = 101;
 pub const RESIZE: i32 = 102;
@@ -37,6 +38,9 @@ pub const ASSET_MIDDLEWARE: i32 = 122;
 pub const ASSET_MIDDLEWARE_CANCEL: i32 = 123;
 pub const NAVIGATE: i32 = 124;
 pub const OPEN_WITHOUT_JAVASCRIPT: i32 = 125;
+
+// Optional events are enabled per browser by the Open packet's number field.
+pub const OPEN_REPORT_DOCUMENT_TITLES: i32 = 1;
 
 const MAX_TEXT: usize = 4 * 1024 * 1024;
 const MAX_DATA: usize = 64 * 1024 * 1024;

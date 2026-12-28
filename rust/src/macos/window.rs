@@ -1,5 +1,8 @@
 //! Window inspection and display geometry, in AppKit desktop points.
-use super::{app, caption, emit, entry, fullscreen_target, is_quitting, services, window_order};
+use super::{
+    app, caption, emit, entry, fullscreen_target, is_quitting, services, simple_fullscreen,
+    window_order,
+};
 use crate::abi::*;
 use block2::RcBlock;
 use objc2::{
@@ -70,7 +73,7 @@ pub(super) unsafe fn apply_decorations(id: i32) {
     };
     let window = w.window;
     let style: usize = msg_send![window, styleMask];
-    if w.fullscreen_transition.get() || style & FULLSCREEN != 0 {
+    if w.fullscreen_transition.get() || w.simple_fullscreen.active() || style & FULLSCREEN != 0 {
         return;
     }
     let next = if w.decorated.get() {
@@ -112,6 +115,23 @@ unsafe fn constrained(window: *mut AnyObject, size: NSSize) -> NSSize {
     )
 }
 
+pub(super) unsafe fn constrained_frame(window: *mut AnyObject, frame: NSRect) -> NSRect {
+    let content: NSRect = msg_send![window, contentRectForFrameRect: frame];
+    let size = constrained(window, content.size);
+    if size == content.size {
+        return frame;
+    }
+    let adjusted: NSRect =
+        msg_send![window, frameRectForContentRect: NSRect::new(content.origin, size)];
+    NSRect::new(
+        NSPoint::new(
+            frame.origin.x,
+            frame.origin.y + frame.size.height - adjusted.size.height,
+        ),
+        adjusted.size,
+    )
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_set_size_constraints(
     id: i32,
@@ -146,7 +166,12 @@ pub unsafe extern "C" fn sp_set_size_constraints(
     let style: usize = msg_send![win, styleMask];
     let zoomed: Bool = msg_send![win, isZoomed];
     let mini: Bool = msg_send![win, isMiniaturized];
-    if style & FULLSCREEN == 0 && !zoomed.as_bool() && !mini.as_bool() {
+    if style & FULLSCREEN == 0
+        && !w.simple_fullscreen.active()
+        && !w.simple_fullscreen.changing()
+        && !zoomed.as_bool()
+        && !mini.as_bool()
+    {
         let frame: NSRect = msg_send![win, frame];
         let rect: NSRect = msg_send![win, contentRectForFrameRect: frame];
         let clamped = constrained(win, rect.size);
@@ -189,6 +214,11 @@ pub unsafe extern "C" fn sp_control(
             _ => {}
         }
     }
+    if (w.simple_fullscreen.active() || w.simple_fullscreen.changing())
+        && matches!(command, SP_SIZE | SP_POSITION | SP_CENTER)
+    {
+        return 0;
+    }
     match command {
         SP_TITLE => {
             let title = native_string(text);
@@ -215,6 +245,9 @@ pub unsafe extern "C" fn sp_control(
         }
         SP_TOPMOST => return window_order::set_topmost(&w, a != 0),
         SP_RESIZABLE => {
+            if w.simple_fullscreen.defer_resizable(a != 0) {
+                return 1;
+            }
             let style: usize = msg_send![win, styleMask];
             let _: () = msg_send![win, setStyleMask: if a != 0 { style | RESIZABLE } else { style & !RESIZABLE }];
             caption::apply_zoom(&w);
@@ -231,7 +264,14 @@ pub unsafe extern "C" fn sp_control(
             }
         }
         SP_DECORATIONS_QUERY => return if w.decorated.get() { 1 } else { 2 },
-        SP_FULLSCREEN => fullscreen_target::request(&w, a != 0),
+        SP_FULLSCREEN => {
+            if w.simple_fullscreen.changing()
+                || w.simple_fullscreen.active() && !simple_fullscreen::apply(&w, false)
+            {
+                return 0;
+            }
+            fullscreen_target::request(&w, a != 0);
+        }
         SP_MIN_SIZE => {
             let _: () = msg_send![win, setContentMinSize: NSSize::new(a as f64, b as f64)];
         }
@@ -724,7 +764,11 @@ pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
         focused: i32::from(focused.as_bool()),
         minimized: i32::from(minimized.as_bool()),
         maximized: i32::from(maximized.as_bool()),
-        fullscreen: i32::from(style & (1 << 14) != 0),
+        fullscreen: if w.simple_fullscreen.active() || w.simple_fullscreen.changing() {
+            2
+        } else {
+            i32::from(style & FULLSCREEN != 0)
+        },
         topmost: i32::from(window_order::is_topmost(level)),
         resizable: i32::from(style & (1 << 3) != 0),
         zoom: (zoom * 100.0 + 0.5) as i32,

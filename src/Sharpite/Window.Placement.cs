@@ -91,7 +91,7 @@ public sealed partial class Window
     {
         var parts = Options.RememberedParts;
         if (parts == WindowStateParts.None) return parts;
-        if (TryInspect(out var info)) TrackPlacement(Snapshot(info));
+        if (TryInspect(out var info)) TrackPlacement(Snapshot(info), info.Fullscreen == SimpleFullscreenState);
         if (!Options.RestoreStateOnStartup) return WindowStateParts.None;
         return RestorePlacement(parts, startup: true);
     }
@@ -177,16 +177,19 @@ public sealed partial class Window
         if (app.HasActiveTray) Hide();
     }
 
-    internal void TrackPlacement(WindowState state)
+    internal void TrackPlacement(WindowState state, bool simpleFullscreen = false)
     {
-        if (!restoringPlacement) placement = (placement ?? new()).Capture(state);
+        if (restoringPlacement) return;
+        placement = (placement ?? new()).Capture(state);
+        if (simpleFullscreen) placement = placement with { Fullscreen = false };
     }
 
     private void SavePlacement() => SavePlacement(ManualPlacementParts);
 
     private bool SavePlacement(WindowStateParts parts, bool preserveOtherParts = false)
     {
-        TrackPlacement(Inspect());
+        var current = InspectNative();
+        TrackPlacement(Snapshot(current), current.Fullscreen == SimpleFullscreenState);
         if (placement?.Select(ManualPlacementParts) is { Parts: not WindowStateParts.None } saved)
         {
             saved = saved.Select(parts);

@@ -85,7 +85,8 @@ public sealed partial class Window
     {
         var remember = Options.RememberedParts != WindowStateParts.None;
         // Keep the last normal bounds even if move and maximize notifications are coalesced.
-        if (remember && app.IsUiThread && !restoringPlacement && TryInspect(out var observed)) TrackPlacement(Snapshot(observed));
+        if (remember && app.IsUiThread && !restoringPlacement && TryInspect(out var observed))
+            TrackPlacement(Snapshot(observed), observed.Fullscreen == SimpleFullscreenState);
         if (changeQueued || (!remember && StateChanged is null && document?.ObservesWindow != true)) return;
         changeQueued = true;
         app.Post(() =>
@@ -93,7 +94,7 @@ public sealed partial class Window
             changeQueued = false;
             if (!TryInspect(out var info)) return;
             var state = Snapshot(info);
-            if (remember) TrackPlacement(state);
+            if (remember) TrackPlacement(state, info.Fullscreen == SimpleFullscreenState);
             if (state == lastState) return;
             lastState = state;
             document?.WindowChanged(state);
@@ -168,8 +169,12 @@ public sealed partial class Window
         return !OperatingSystem.IsWindows();
     }
 
-    private WindowState Inspect() => !TryInspect(out var i)
-        ? throw new InvalidOperationException("The window is no longer available.") : Snapshot(i);
+    private const int SimpleFullscreenState = 2;
+
+    private NativeWindowInfo InspectNative() => !TryInspect(out var i)
+        ? throw new InvalidOperationException("The window is no longer available.") : i;
+
+    private WindowState Inspect() => Snapshot(InspectNative());
 
     /// <summary>Reads the current native window and webview state on the UI thread.</summary>
     public Task<WindowState> GetStateAsync() => app.OnUiAsync(Inspect);
@@ -472,6 +477,32 @@ public sealed partial class Window
     public void SetResizable(bool enabled) => app.Dispatch(() => Control(WindowControl.Resizable, enabled ? 1 : 0));
     /// <summary>Enters or leaves fullscreen mode.</summary>
     public void SetFullscreen(bool enabled) => app.Dispatch(() => Control(WindowControl.Fullscreen, enabled ? 1 : 0));
+    /// <summary>Enters or leaves fullscreen in the current macOS Space.</summary>
+    /// <param name="enabled">Whether to enter fullscreen.</param>
+    /// <returns>Whether the native frame accepted the request.</returns>
+    /// <remarks>Windows and Linux use their ordinary fullscreen mode.</remarks>
+    public Task<bool> SetSimpleFullscreenAsync(bool enabled) => app.OnUiAsync(() => ApplySimpleFullscreen(enabled));
+
+    private bool ApplySimpleFullscreen(bool enabled)
+    {
+        if (nativeChild is not null) return false;
+        int value = enabled ? 1 : 0;
+        bool accepted;
+        if (Native.Windows)
+            accepted = WindowsHost.Find(Id)?.Control(WindowControl.Fullscreen, value, 0) == true;
+        else if (OperatingSystem.IsLinux())
+            accepted = Native.sp_control(Id, WindowControl.Fullscreen, value, 0, "") != 0;
+        else if (OperatingSystem.IsMacOS())
+        {
+            if (enabled && TryInspect(out var info) && info.Fullscreen == 0) TrackPlacement(Snapshot(info));
+            try { accepted = Native.sp_window_simple_fullscreen(Id, value) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+        else return false;
+        if (accepted) QueueStateChange();
+        return accepted;
+    }
+
     /// <summary>Requests fullscreen on the display that contains the supplied desktop point.</summary>
     /// <param name="x">Horizontal position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>
     /// <param name="y">Vertical position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>

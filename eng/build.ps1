@@ -49,6 +49,7 @@ try {
         if ($IsLinux -or $IsMacOS) { sh rust/test.sh unit }
         if ($IsMacOS) {
             Invoke-DesktopCheck 'macos-window-input' { sh rust/test.sh macos-input }
+            Invoke-DesktopCheck 'macos-simple-fullscreen' { sh rust/test.sh macos-simple-fullscreen }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
         }
         if ($IsLinux -and $env:DISPLAY) {
@@ -65,11 +66,15 @@ try {
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
         Invoke-DesktopCheck 'caption-buttons' { pwsh -NoProfile -File ./eng/test-caption-buttons.ps1 }
+        if (!$IsLinux -or $env:WAYLAND_DISPLAY) {
+            Invoke-DesktopCheck 'simple-fullscreen' { pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple }
+        }
         Invoke-DesktopCheck 'webview-navigation' { pwsh -NoProfile -File ./eng/test-webview-navigation.ps1 }
         Invoke-DesktopCheck 'resident-app' { pwsh -NoProfile -File ./eng/test-resident-app.ps1 }
         Invoke-DesktopCheck 'workspaces' { pwsh -NoProfile -File ./eng/test-workspaces.ps1 }
         Invoke-DesktopCheck 'static-webview' { pwsh -NoProfile -File ./eng/test-static-webview.ps1 }
         Invoke-DesktopCheck 'user-agent' { pwsh -NoProfile -File ./eng/test-user-agent.ps1 }
+        Invoke-DesktopCheck 'document-title' { pwsh -NoProfile -File ./eng/test-document-title.ps1 }
         if (($IsLinux -and ($env:DISPLAY -or $env:WAYLAND_DISPLAY)) -or
             ($IsMacOS -and [OperatingSystem]::IsMacOSVersionAtLeast(14)) -or
             ($IsWindows -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted')) {

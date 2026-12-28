@@ -127,6 +127,7 @@ public sealed partial class WindowOptions
     internal bool WindowContentProtectionChanges;
     internal bool WindowCaptionButtonChanges;
     internal bool WindowBottomPlacementChanges;
+    internal bool WindowSimpleFullscreen;
     internal bool WindowFullscreenPlacement;
     internal bool NotificationPermissionChecks;
     internal bool FullWebViewDataClearing;
@@ -161,6 +162,14 @@ public sealed partial class WindowOptions
     public WindowOptions AllowNotificationPermissionChecks()
     {
         NotificationPermissionChecks = true;
+        return this;
+    }
+
+    /// <summary>Allows a local page to enter or leave simple fullscreen in its own window.</summary>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWindowSimpleFullscreen()
+    {
+        WindowSimpleFullscreen = true;
         return this;
     }
 

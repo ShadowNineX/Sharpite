@@ -40,6 +40,9 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
     if selector == sel!(windowDidBecomeKey:) {
         services::window_became_key(w.id)
     }
+    if selector == sel!(windowDidBecomeKey:) || selector == sel!(windowDidResignKey:) {
+        simple_fullscreen::key_changed(&w);
+    }
     if selector == sel!(windowWillEnterFullScreen:) || selector == sel!(windowWillExitFullScreen:) {
         w.fullscreen_request.set(None);
         w.fullscreen_transition.set(true);
@@ -69,13 +72,23 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
 unsafe extern "C-unwind" fn observe(
     this: Obj,
     _: Sel,
-    _: Obj,
+    key_path: Obj,
     object: Obj,
     _: Obj,
     _: *mut c_void,
 ) {
-    if owner(this).is_some_and(|w| w.view == object) {
-        changed(this, sel!(windowDidResize:), null_mut())
+    let Some(w) = owner(this).filter(|w| w.view == object) else {
+        return;
+    };
+    if is_quitting() {
+        return;
+    }
+    let title_changed: Bool = msg_send![key_path, isEqualToString: &*NSString::from_str("title")];
+    if title_changed.as_bool() {
+        let title: Obj = msg_send![object, title];
+        emit(w.id, SP_DOCUMENT_TITLE_CHANGED, text(title), null());
+    } else {
+        changed(this, sel!(windowDidResize:), null_mut());
     }
 }
 
@@ -86,7 +99,7 @@ unsafe extern "C-unwind" fn should_close(this: Obj, _: Sel, _: Obj) -> Bool {
 }
 
 pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
-    for field in ["canGoBack", "canGoForward", "pageZoom"] {
+    for field in ["canGoBack", "canGoForward", "pageZoom", "title"] {
         let key = NSString::from_str(field);
         if add {
             let _: () = msg_send![w.view,addObserver:w.delegate,forKeyPath:&*key,options:0usize,context:null_mut::<c_void>()];
@@ -99,6 +112,7 @@ pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
 unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
     WINDOWS.with_borrow_mut(|v| v.remove(&w.id));
+    simple_fullscreen::closed(&w);
     input_enabled::detach(&w);
     if let Some(downloads) = &w.browser_downloads {
         downloads.close();

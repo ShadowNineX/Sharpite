@@ -938,6 +938,22 @@ unsafe extern "C" fn zoom_changed(_: *mut GObject, _: *mut GParamSpec, data: gpo
     }
 }
 
+unsafe extern "C" fn document_title_changed(
+    object: *mut GObject,
+    _: *mut GParamSpec,
+    data: gpointer,
+) {
+    if QUITTING == 0 {
+        let w = data as *mut SharpiteWindow;
+        emit(
+            (*w).id,
+            SP_DOCUMENT_TITLE_CHANGED,
+            webkit_web_view_get_title(object.cast()),
+            null(),
+        );
+    }
+}
+
 struct WebViewSettings {
     javascript: bool,
     user_agent: *const std::ffi::c_char,
@@ -1209,6 +1225,7 @@ unsafe fn create_webview(
         connect!((*w).view, b"permission-request\0", permission_request, w, 0);
     }
     connect!((*w).view, b"notify::zoom-level\0", zoom_changed, w, 0);
+    connect!((*w).view, b"notify::title\0", document_title_changed, w, 0);
     connect!(
         webkit_web_view_get_back_forward_list((*w).view),
         b"changed\0",

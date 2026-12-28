@@ -339,6 +339,7 @@ unsafe fn create_window(
         fullscreen_pending: Cell::new(None),
         fullscreen_request: Cell::new(None),
         fullscreen_original_origin: Cell::new(None),
+        simple_fullscreen: simple_fullscreen::State::default(),
         focusable: Cell::new(true),
         input_blocker: input_enabled::InputBlocker::default(),
         accepts_files: Cell::new(false),
@@ -513,7 +514,10 @@ pub unsafe extern "C" fn sp_reload(id: i32) {
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_window_action(id: i32, action: i32) {
-    let Some(w) = entry(id).filter(|w| !is_quitting() && !w.notch) else {
+    let Some(w) = entry(id).filter(|w| {
+        !is_quitting() && !w.notch && !w.simple_fullscreen.active()
+            && !w.simple_fullscreen.changing()
+    }) else {
         return;
     };
     let win = w.window;

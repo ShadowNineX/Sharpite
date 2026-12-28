@@ -265,6 +265,20 @@ Local windows accept root-relative paths on their existing asset origin. Private
 
 Use `await window.GetStateAsync()` to inspect `CanGoBack` and `CanGoForward` before calling `window.GoBack()` or `window.GoForward()`. These values describe native browser history. [Chromium may skip entries](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/docs/history_manipulation_intervention.md) created by scripts without user interaction. A page's `history.length` alone cannot tell you whether the browser's Back command is available.
 
+### Observe webview document titles
+
+Subscribe to `app.DocumentTitleChanged` before `app.Run()` to receive title changes from the top-level page. The handler receives the originating `Window` and the title as plain text on the UI thread.
+
+```csharp
+app.DocumentTitleChanged += (window, title) =>
+{
+    if (window.Name == "main")
+        window.SetTitle(title);
+};
+```
+
+Calling `SetTitle` is optional. The app controls the window caption, and each webview continues to report its own document title, including pages with JavaScript disabled.
+
 ## API reference
 
 Event subscriptions such as `onChanged` and `onDropped` return unsubscribe functions. Other JS methods return promises. The table omits the `desktop.` prefix. C# methods that change the window dispatch to the UI thread. Await `GetStateAsync()` to read a fresh snapshot. The OS may finish a requested transition later.
@@ -744,7 +758,9 @@ Use `await window.SetTaskbarVisibleAsync(false)` for a secondary window that use
 
 Grant `AllowWindowTaskbarChanges()` to let a trusted local page call `await desktop.window.setTaskbarVisible(false)` on its own window. Keep a way to reach the window, such as a menu command. The method reports whether the platform accepted the request. Windows and X11 window managers with taskbar hint support can accept it. macOS and native Wayland return `false`.
 
-### Disable input to a Windows window
+<a id="disable-input-to-a-windows-window"></a>
+
+### Disable window input
 
 Use `await window.SetInputEnabledAsync(false)` to suspend keyboard and pointer input to a window and its child controls. Restore input with `await window.SetInputEnabledAsync(true)` from the host or another window. `await window.GetInputEnabledAsync()` reads the native state and returns `null` if the window or platform is unavailable.
 
@@ -795,6 +811,12 @@ The GTK 3 and AppKit adapters use desktop points from `GetDisplaysAsync()`. A po
 On macOS, use a visible, titled and resizable window and leave fullscreen before selecting another display. Sharpite restores the earlier position when AppKit exits fullscreen after moving the window to the selected display. On Linux, display selection and windowed geometry after exit depend on the compositor or window manager.
 
 Grant `AllowWindowFullscreenPlacement()` for `desktop.window.setFullscreenOnMonitor(x, y)`. The page uses the separate `DesktopAccess.Displays` grant if it needs to look up displays itself. Keep an accessible way to leave fullscreen.
+
+### Enter fullscreen in the current macOS Space
+
+Use `await window.SetSimpleFullscreenAsync(true)` to fill the display of a visible, independent macOS window in its current Space. AppKit hides the menu bar and Dock while that window has keyboard focus. Pass `false` to restore the windowed frame, or use ordinary `SetFullscreen(false)` to leave either fullscreen mode. The same-space mode is available at runtime and restores windowed placement on the next launch.
+
+Windows and Linux use ordinary fullscreen for the same call. The result reports whether the native frame accepted the request. Read `GetStateAsync().IsFullscreen` for the current fullscreen state. Grant `AllowWindowSimpleFullscreen()` for `desktop.window.setSimpleFullscreen(enabled)` on a trusted local page. Keep a window or host action available to leave fullscreen.
 
 ### Close to the tray
 

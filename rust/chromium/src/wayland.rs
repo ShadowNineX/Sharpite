@@ -93,8 +93,29 @@ impl Surface {
     pub fn render_handler(&self) -> cef::RenderHandler {
         Render::new(self.clone())
     }
-    pub fn display_handler(&self) -> cef::DisplayHandler {
-        Display::new(self.clone())
+    pub fn cursor_changed(&self, kind: CursorType) -> i32 {
+        let name = match kind {
+            CursorType::CROSS => "crosshair",
+            CursorType::HAND => "pointer",
+            CursorType::IBEAM => "text",
+            CursorType::WAIT => "wait",
+            CursorType::HELP => "help",
+            CursorType::MOVE => "move",
+            CursorType::EASTRESIZE => "e-resize",
+            CursorType::WESTRESIZE => "w-resize",
+            CursorType::NORTHRESIZE => "n-resize",
+            CursorType::SOUTHRESIZE => "s-resize",
+            CursorType::NORTHEASTRESIZE => "ne-resize",
+            CursorType::NORTHWESTRESIZE => "nw-resize",
+            CursorType::SOUTHEASTRESIZE => "se-resize",
+            CursorType::SOUTHWESTRESIZE => "sw-resize",
+            CursorType::NORTHSOUTHRESIZE => "ns-resize",
+            CursorType::EASTWESTRESIZE => "ew-resize",
+            _ => "default",
+        };
+        let id = self.lock().id;
+        crate::wire::emit(crate::wire::CURSOR, id, name, Vec::new(), 0);
+        1
     }
 
     fn damage(&self, x: i64, y: i64, width: i64, height: i64) {
@@ -459,43 +480,6 @@ cef::wrap_render_handler! {
     }
 }
 
-cef::wrap_display_handler! {
-    struct Display {
-        surface: Surface,
-    }
-    impl DisplayHandler {
-        fn on_cursor_change(
-            &self,
-            _browser: Option<&mut Browser>,
-            _cursor: CursorHandle,
-            kind: CursorType,
-            _info: Option<&CursorInfo>,
-        ) -> i32 {
-            let name = match kind {
-                CursorType::CROSS => "crosshair",
-                CursorType::HAND => "pointer",
-                CursorType::IBEAM => "text",
-                CursorType::WAIT => "wait",
-                CursorType::HELP => "help",
-                CursorType::MOVE => "move",
-                CursorType::EASTRESIZE => "e-resize",
-                CursorType::WESTRESIZE => "w-resize",
-                CursorType::NORTHRESIZE => "n-resize",
-                CursorType::SOUTHRESIZE => "s-resize",
-                CursorType::NORTHEASTRESIZE => "ne-resize",
-                CursorType::NORTHWESTRESIZE => "nw-resize",
-                CursorType::SOUTHEASTRESIZE => "se-resize",
-                CursorType::SOUTHWESTRESIZE => "sw-resize",
-                CursorType::NORTHSOUTHRESIZE => "ns-resize",
-                CursorType::EASTWESTRESIZE => "ew-resize",
-                _ => "default",
-            };
-            let id = self.surface.lock().id;
-            crate::wire::emit(crate::wire::CURSOR, id, name, Vec::new(), 0);
-            1
-        }
-    }
-}
 cef::wrap_task! {
     struct Retry {
         surface: Surface,

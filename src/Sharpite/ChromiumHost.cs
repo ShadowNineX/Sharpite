@@ -249,7 +249,10 @@ internal sealed class ChromiumHost : IDisposable
         {
             if (opening.ContainsKey(id)) Fail(new TimeoutException("Chromium did not attach within 30 seconds."));
         }), null, TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan));
-        Send(window.PageJavaScriptDisabled ? BrowserCommand.OpenWithoutJavaScript : BrowserCommand.Open, id, text: text, data: data);
+        // Existing helpers ignore the Open value. New helpers publish titles only when requested.
+        const int reportDocumentTitles = 1; // OPEN_REPORT_DOCUMENT_TITLES in the helper
+        Send(window.PageJavaScriptDisabled ? BrowserCommand.OpenWithoutJavaScript : BrowserCommand.Open,
+            id, value: reportDocumentTitles, text: text, data: data);
     }
 
     // Chromium must finish attaching its child before the native parent can

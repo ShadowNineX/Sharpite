@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [string] $NativeAdapterDirectory)
+param([switch] $BuildOnly, [switch] $Simple, [string] $NativeAdapterDirectory, [string] $RuntimeIdentifier)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/smoke.ps1"
@@ -9,22 +9,33 @@ New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'FullscreenMonitorProbe.csproj'
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
 Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
 
-using var app = SharpiteApp.CreateBuilder()
+const string ridArgument = "--expect-rid=";
+var expectedRid = args.FirstOrDefault(value => value.StartsWith(ridArgument, StringComparison.Ordinal))?[ridArgument.Length..];
+if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedRid)
+    throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
+
+var simple = args.Contains("--simple", StringComparer.Ordinal);
+using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.fullscreen." + Guid.NewGuid().ToString("N"), "Fullscreen monitor probe")
     .CaptureFrontendErrors()
     .MainWindow(w => w.Size(360, 240).AllowDesktop(DesktopAccess.Displays | DesktopAccess.Window)
-        .AllowWindowFullscreenPlacement())
-    .Window("peer", w => w.Size(220, 150).Navigate("/?peer").AllowDesktop(DesktopAccess.Window))
+        .AllowWindowFullscreenPlacement().AllowWindowSimpleFullscreen()
+        .Navigate(simple ? "/?simple" : "/"))
+    .Window("peer", w => w.Size(220, 150).Navigate(simple ? "/?peer&simple" : "/?peer")
+        .AllowDesktop(DesktopAccess.Window))
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: selected display entered and left fullscreen, invalid point and ungranted peer rejected");
+        Console.WriteLine(simple
+            ? "PASS: simple fullscreen entry, exit, frame restore and ungranted peer rejection"
+            : "PASS: selected display entered and left fullscreen, invalid point and ungranted peer rejected");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -32,7 +43,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 });
 Probe.Smoke = smoke;
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-smoke.Begin("selected fullscreen display and peer permission");
+smoke.Begin(simple ? "simple fullscreen and peer permission" : "selected fullscreen display and peer permission");
 app.Run();
 
 /// <summary>Reports the foreground permission and fullscreen checks.</summary>
@@ -57,6 +68,7 @@ Set-Content "$probe/frontend/check.js" @'
 import { desktop, finish, peerDenied, waitForPeer } from './sharpite/bindings.js';
 
 const windowApi = desktop.window;
+const mode = new URLSearchParams(location.search);
 async function waitForFullscreen(expected) {
   for (let attempt = 0; attempt < 120; attempt++) {
     if ((await windowApi.getState()).isFullscreen === expected) return;
@@ -66,7 +78,10 @@ async function waitForFullscreen(expected) {
 }
 
 async function checkPeer() {
-  try { await windowApi.setFullscreenOnMonitor(0, 0); }
+  try {
+    if (mode.has('simple')) await windowApi.setSimpleFullscreen(true);
+    else await windowApi.setFullscreenOnMonitor(0, 0);
+  }
   catch (error) {
     if (error.message !== 'forbidden') throw error;
     await peerDenied();
@@ -95,8 +110,30 @@ async function checkFullscreen() {
   await finish(null);
 }
 
+async function checkSimpleFullscreen() {
+  await waitForPeer();
+  const normal = await windowApi.getState();
+  if (!await windowApi.setSimpleFullscreen(true)) throw new Error('Simple fullscreen entry was rejected');
+  await waitForFullscreen(true);
+  if (!await windowApi.setSimpleFullscreen(true)) throw new Error('Repeated simple fullscreen entry was rejected');
+  if (!await windowApi.setSimpleFullscreen(false)) throw new Error('Simple fullscreen exit was rejected');
+  await waitForFullscreen(false);
+  if (!await windowApi.setSimpleFullscreen(false)) throw new Error('Repeated simple fullscreen exit was rejected');
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const restored = await windowApi.getState();
+    if (restored.width === normal.width && restored.height === normal.height) {
+      await finish(null);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Simple fullscreen did not restore windowed size');
+}
+
 try {
-  await (location.search === '?peer' ? checkPeer() : checkFullscreen());
+  if (mode.has('peer')) await checkPeer();
+  else if (mode.has('simple')) await checkSimpleFullscreen();
+  else await checkFullscreen();
 } catch (error) {
   await finish(String(error?.message ?? error));
 }
@@ -105,7 +142,18 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $properties = @('-m:1', '-p:UseSharedCompilation=false', '-v:q')
 if ($NativeAdapterDirectory) { $properties += "-p:_SpNative=$((Resolve-Path -LiteralPath $NativeAdapterDirectory).Path)" }
-dotnet build $project -c Release @properties
-$exe = "$probe/bin/Release/net11.0/FullscreenMonitorProbe$(if ($IsWindows) { '.exe' })"
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output @properties
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build $project -c Release @properties
+}
+$suffix = if ($RuntimeIdentifier) { if ($RuntimeIdentifier.StartsWith('win-')) { '.exe' } } elseif ($IsWindows) { '.exe' }
+$exe = "$output/FullscreenMonitorProbe$suffix"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe @() -TimeoutSeconds 75
+$arguments = @(
+    if ($Simple) { '--simple' }
+    if ($RuntimeIdentifier) { "--expect-rid=$RuntimeIdentifier" }
+)
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75

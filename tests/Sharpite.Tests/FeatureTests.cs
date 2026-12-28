@@ -162,6 +162,7 @@ public sealed class FeatureTests
                 .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
                 .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
                 .AllowWindowBottomPlacementChanges()
+                .AllowWindowSimpleFullscreen()
                 .AllowWindowFullscreenPlacement()
                 .AllowFullWebViewDataClearing()
                 .AllowNotificationPermissionChecks()
