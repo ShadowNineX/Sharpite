@@ -192,6 +192,20 @@ The [geometry tests](../../tests/Sharpite.Tests/DisplayAtTests.cs) passed on Win
 
 The [framework version test](../../tests/Sharpite.Tests/FrameworkVersionTests.cs) distinguished the Sharpite release version, configured application version, and .NET runtime version. The default Windows x64 build and a separate `SharpiteReleaseVersion=0.1.6-rc.3` build passed, with the prerelease suffix preserved and the source revision omitted. The [live version fixture](../../eng/test-desktop-paths.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. The granted page received the host's version, and the ungranted peer was denied.
 
+## Lexical path utilities
+
+The [managed syntax tests](../../tests/Sharpite.Tests/DesktopPathTextTests.cs) passed all 30 Windows and POSIX cases on Windows x64. They cover drives, UNC shares, ordinary relative paths, aggregate input limits, and Windows device namespaces. All 43 desktop contract tests and all 25 generator tests passed. The [exhaustive TypeScript consumer](../../tests/Generator/DesktopClient.mts) exercises each path binding through the WebView2, WebKit and Chromium transport shims.
+
+The [published path fixture](../../eng/test-desktop-paths.ps1) passed in x64 WebView2 and self-contained x86 under WOW64 with existing compatible native adapters. Both verified native path separators and list delimiters, string operations, resolution from the host working directory, and denial to the ungranted peer. Linux and macOS live checks remain open.
+
+## Host PNG decoding
+
+The [RGBA and PNG tests](../../tests/Sharpite.Tests/DesktopImageTests.cs) passed on Windows x64 with .NET 11. The tests verify caller buffer isolation, rectangular image dimensions, all PNG filter algorithms, exact color and alpha bytes, validation of truncated and oversized input, and that CLI icon conversion retains its square, contain and cover behavior. Native Linux and macOS execution, ICO decoding, and a frontend API remain open.
+
+## NSIS custom installer translations
+
+All 37 [language fixture tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. NSIS 3.13 compiled fixed current-user, fixed per-machine and mixed-scope installers with UTF-8 German overrides. The compiler reported two language tables each in setup and uninstall. The fixture included literal quotes and dollar syntax, unknown and duplicate-key rejection, and English fallback. The compilation checks left installer execution and live language selection open.
+
 ## Native cursor appearance
 
 The [GTK native fixture](../../rust/src/linux/cursor_appearance.rs) passed on Ubuntu x64 under Xvfb and nested Weston with an input seat. It verified that the override targeted the owned surface, left the peer alone and restored the previous device cursor. A separate local WebKitGTK test moved an isolated pointer, observed crosshair and transparent cursor pixels through XFixes on X11, and tested browser click delivery. On native Wayland it observed the compositor detach the cursor surface while hidden. Both displays restored the selected icon on show and returned to the current CSS cursor on clear. Native Linux ARM64 and the separately owned X11 Chromium child remain open.
