@@ -27,3 +27,11 @@ From a host action, call `overlay.SetIgnoreCursorEvents(false)` and `overlay.Set
 | Linux native Wayland | A borderless GTK window can empty and restore its input region. The change takes effect when the compositor commits the surface. | The compositor owns keyboard focus. GTK 3's Wayland backend does not implement these focus hints. |
 
 These controls do not grant access to input in other applications. An overlay does not need to read any events delivered to the window underneath it.
+
+## Read or move the pointer
+
+`window.GetCursorPositionAsync()` reads the pointer in the same desktop coordinates as the display API. The result uses physical pixels on Windows and desktop points on Linux and macOS.
+
+`window.SetCursorPositionAsync(x, y)` uses logical coordinates from the top left of the content area. The window must be visible and active, and the pointer must already be inside it. Use the returned boolean to confirm the move. Native Wayland returns `null` for reads and `false` for moves.
+
+Grant `AllowCursorPositionRead()` or `AllowWindowCursorPositionChanges()` independently to a trusted local page. The corresponding calls are `desktop.window.getCursorPosition()` and `desktop.window.setCursorPosition(x, y)`.

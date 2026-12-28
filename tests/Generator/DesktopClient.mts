@@ -44,6 +44,7 @@ const examples = {
       downloads: '/example/downloads', music: null, videos: null,
       appData: '/example/data', localAppData: null, temp: '/example/tmp', resource: '/example/resources' }],
     resolveResource: [['icon.png'], '/example/resources/icon.png'],
+    resolveSidecar: [['catalog-info'], '/example/sidecars/catalog-info'],
   },
   sql: {
     select: [['library', 'entries', {}], [{ id: '1', name: 'Notebook' }]],
@@ -69,6 +70,7 @@ const examples = {
     setIgnoreCursorEvents: [[true], null], setFocusable: [[false], null], setVisibleOnAllWorkspaces: [[true], false],
     setTaskbarVisible: [[true], false],
     getInputEnabled: [[], null], setInputEnabled: [[false], false],
+    getCursorPosition: [[], { x: -120, y: 50 }], setCursorPosition: [[36.5, 54], true],
     getContentProtected: [[], null], setContentProtected: [[true], false],
     getMinimizable: [[], null], setMinimizable: [[false], false],
     getMaximizable: [[], null], setMaximizable: [[false], false],
@@ -76,6 +78,7 @@ const examples = {
     getAlwaysOnBottom: [[], null], setAlwaysOnBottom: [[true], false],
     setSimpleFullscreen: [[true], true], setFullscreenOnMonitor: [[-1920, 0], false],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
+    setMacTitleBarStyle: [['visible', { hideTitle: true, extendContent: true }], true],
     onChanged: ['window.changed', state],
   },
   webView: {

@@ -21,6 +21,13 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
           message_dialog_severity_uses_native_style_owner_and_buttons -- --ignored --nocapture --test-threads=1
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
+        timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
+          cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1
+        SHARPITE_TEST_INITIAL_ICON="$2/src/Sharpite.Build/sharpite.png" \
+          SHARPITE_TEST_REPLACEMENT_ICON="$2/docs/public/favicon.png" \
+          timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
+          linux::app_icon::tests::app_icon_updates_existing_and_future_windows_and_restores_startup \
+          -- --ignored --exact --nocapture --test-threads=1
         pwsh -NoProfile -File "$2/eng/test-workspaces.ps1" -ExpectBottomPlacement
         pwsh -NoProfile -File "$2/eng/test-fullscreen-monitor.ps1" -Simple
     ' sh "$scratch" "$root"

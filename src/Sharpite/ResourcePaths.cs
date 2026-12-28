@@ -20,6 +20,23 @@ internal static class ResourcePaths
         return path;
     }
 
+    internal static string ResolveSidecar(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        DesktopInput.FileName(name);
+        var windows = OperatingSystem.IsWindows();
+        var hasExtension = name.Length > 4 && name.EndsWith(".exe",
+            windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        var stem = hasExtension ? name[..^4] : name;
+        if (string.IsNullOrWhiteSpace(stem) || stem[^1] is ' ' or '.' ||
+            name.AsSpan().ContainsAny("<>\"|?*") || name.Any(char.IsControl))
+            throw new ArgumentException("Supply a portable sidecar file name.", nameof(name));
+
+        var fileName = windows ? name : stem;
+        if (windows && !hasExtension) fileName += ".exe";
+        return Path.Combine(AppContext.BaseDirectory, "sidecars", fileName);
+    }
+
     internal static string GetDirectory(string baseDirectory, bool macos)
     {
         baseDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory));

@@ -32,6 +32,15 @@ if [[ ${1:-} != --existing-display ]]; then
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    SHARPITE_TEST_INITIAL_ICON="$PWD/src/Sharpite.Build/sharpite.png" \
+    SHARPITE_TEST_REPLACEMENT_ICON="$PWD/docs/public/favicon.png" \
+    dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      linux::app_icon::tests::app_icon_updates_existing_and_future_windows_and_restores_startup \
+      -- --ignored --exact --nocapture --test-threads=1
 fi
 
 sh rust/test.sh desktop
@@ -76,6 +85,8 @@ if [[ ${1:-} == --system-only ]]; then
   smoke aot system artifacts/demo-aot/Sharpite.Demo --no-tray --two-windows --borderless --test-size-constraints
   smoke interop system samples/Sharpite.RazorInteropDemo/bin/Debug/net11.0/Sharpite.RazorInteropDemo
   resource_schemes system
+  pwsh -NoProfile -File ./eng/test-cursor-position.ps1 -ExpectUnavailable
+  pwsh -NoProfile -File ./eng/test-desktop-paths.ps1
   pwsh -NoProfile -File ./eng/test-document-title.ps1
   pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple
   exit 0

@@ -55,4 +55,33 @@ public sealed class ResourcePathTests
     [InlineData("a\0b")]
     public void RejectsPathsOutsideResourceDirectory(string relative) =>
         Assert.ThrowsAny<ArgumentException>(() => ResourcePaths.Resolve(relative));
+
+    /// <summary>Resolves a sidecar name under the published app rather than its resource directory.</summary>
+    [Theory]
+    [InlineData("catalog-info.v1", "catalog-info.v1")]
+    [InlineData("catalog-info.v1.exe", "catalog-info.v1")]
+    [InlineData("with spaces", "with spaces")]
+    public void ResolvesSidecarWithPlatformExtension(string name, string stem)
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        var executable = OperatingSystem.IsWindows() ? stem + ".exe" : stem;
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "sidecars", executable), app.ResolveSidecar(name));
+    }
+
+    /// <summary>Rejects input that does not name one portable sidecar file.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("../helper")]
+    [InlineData("nested/helper")]
+    [InlineData("nested\\helper")]
+    [InlineData("C:helper")]
+    [InlineData("helper:stream")]
+    [InlineData("helper?")]
+    [InlineData("helper.")]
+    [InlineData("helper .exe")]
+    [InlineData("..exe")]
+    [InlineData("a\0b")]
+    public void RejectsInvalidSidecarNames(string name) =>
+        Assert.ThrowsAny<ArgumentException>(() => ResourcePaths.ResolveSidecar(name));
 }

@@ -13,6 +13,7 @@ mod assets;
 mod browser_downloads;
 mod caption;
 mod content_protection;
+mod cursor;
 mod delegate;
 mod dock;
 mod download_policy;
@@ -28,6 +29,7 @@ mod probe;
 mod services;
 mod simple_fullscreen;
 mod tabbing;
+mod title_bar;
 mod web_inspector;
 mod webview;
 mod window;
@@ -51,6 +53,7 @@ struct WindowEntry {
     view: *mut AnyObject,
     delegate: *mut AnyObject,
     title_bar_theme: Cell<i32>,
+    title_bar: title_bar::State,
     decorated: Cell<bool>,
     caption_buttons: Cell<[Option<bool>; 3]>,
     fullscreen_transition: Cell<bool>,

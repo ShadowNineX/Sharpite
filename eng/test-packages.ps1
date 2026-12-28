@@ -379,6 +379,7 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
     pwsh -NoProfile -File "$root/eng/test-plugin-template.ps1" -Project "$app" -Version $Version -Templates "$packages/Sharpite.Templates.$Version.nupkg"
     pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version
+    pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version -Https
     pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-isolation.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-store.ps1" -Project "$app" -Version $Version
@@ -404,6 +405,8 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
         pwsh -NoProfile -File "$root/eng/test-installed-plugin.ps1" -Project "$app" -Version $Version -WindowsX86
         pwsh -NoProfile -File "$root/eng/test-plugin-template.ps1" -Project "$app" -Version $Version -Templates "$packages/Sharpite.Templates.$Version.nupkg" -WindowsX86
         pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-installed-server.ps1" -Project "$app" -Version $Version -WindowsX86 -Https
         pwsh -NoProfile -File "$root/eng/test-installed-store.ps1" -Project "$app" -Version $Version -WindowsX86
     }
 }

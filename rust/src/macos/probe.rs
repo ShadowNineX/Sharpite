@@ -376,6 +376,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
     match scope {
         "macos-input" => super::input_enabled::probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),
+        "macos-cursor-position" => super::cursor::probe(),
         _ => panic!("Unknown macOS probe: {scope}"),
     }
 }

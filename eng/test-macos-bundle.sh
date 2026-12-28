@@ -14,7 +14,13 @@ scheme=sharpite-demo
 extension="sp$nonce"
 uti="$app_id.$extension"
 smoke_extension="--smoke-document-extension=$extension"
+payload="$work/publish"
+sidecar=fixture-helper
 
+mkdir "$payload"
+cp -pR "$input/." "$payload/"
+mkdir -p "$payload/sidecars"
+printf '%s\n' 'A bundled sidecar fixture' > "$payload/sidecars/$sidecar"
 printf '%s\n' 'A bundled resource' > "$work/help.txt"
 cat > "$work/extra.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -26,12 +32,13 @@ sed \
   -e "s|\"spdoc\"|\"$extension\"|g" \
   -e 's|"schemes":|"icon": "icons/icon.icns", "infoPlist": "extra.plist", "resources": ["help.txt"], "schemes":|' \
   "$sample" > "$work/app.json"
-"$@" bundle app --input "$input" --manifest "$work/app.json" --output "$app"
+"$@" bundle app --input "$payload" --manifest "$work/app.json" --output "$app"
 test -x "$app/Contents/MacOS/$exe"
 cmp "$input/$exe" "$app/Contents/MacOS/$exe"
 test ! -f "$input/libsharpite_native.dylib" || cmp "$input/libsharpite_native.dylib" "$app/Contents/MacOS/libsharpite_native.dylib"
 test ! -f "$input/frontend/.sharpite-assets" || cmp "$input/frontend/.sharpite-assets" "$app/Contents/MacOS/frontend/.sharpite-assets"
 cmp "$work/help.txt" "$app/Contents/Resources/help.txt"
+cmp "$payload/sidecars/$sidecar" "$app/Contents/MacOS/sidecars/$sidecar"
 cmp "$work/icons/icon.icns" "$app/Contents/Resources/AppIcon.icns"
 grep -q '<string>AppIcon.icns</string>' "$app/Contents/Info.plist"
 grep -q "<string>$app_id</string>" "$app/Contents/Info.plist"
@@ -41,13 +48,13 @@ grep -q '<key>CFBundleDocumentTypes</key>' "$app/Contents/Info.plist"
 grep -q '<key>UTExportedTypeDeclarations</key>' "$app/Contents/Info.plist"
 grep -q "<string>$extension</string>" "$app/Contents/Info.plist"
 
-if "$@" bundle app --input "$input" --manifest "$work/app.json" --output "$app" > "$work/rejected.log" 2>&1; then
+if "$@" bundle app --input "$payload" --manifest "$work/app.json" --output "$app" > "$work/rejected.log" 2>&1; then
     echo 'The bundler overwrote an existing application.' >&2
     exit 1
 fi
 grep -q 'already exists' "$work/rejected.log"
-ln -s "$(cd "$input" && pwd -P)" "$work/publish-alias"
-if "$@" bundle app --input "$input" --manifest "$work/app.json" --output "$work/publish-alias/nested.app" > "$work/rejected.log" 2>&1; then
+ln -s "$payload" "$work/publish-alias"
+if "$@" bundle app --input "$payload" --manifest "$work/app.json" --output "$work/publish-alias/nested.app" > "$work/rejected.log" 2>&1; then
     echo 'The bundler wrote into its own input through an alias.' >&2
     exit 1
 fi
@@ -61,7 +68,7 @@ fi
 grep -q '64-bit x64 or ARM64 Mach-O executable' "$work/rejected.log"
 
 if [ "$(uname -s)" != Darwin ]; then
-    echo 'PASS: app bundle layout, resource copy, metadata and overwrite protection'
+    echo 'PASS: app bundle layout, resource and sidecar copy, metadata and overwrite protection'
     exit 0
 fi
 
@@ -97,8 +104,10 @@ launch() {
     : > "$work/$launch_name.stderr"
     /usr/bin/open -n -W -a "$install" --stdout "$work/$launch_name.stdout" \
         --stderr "$work/$launch_name.stderr" -u "$scheme://open/package" \
-        --args --smoke "$smoke_extension" --no-tray --test-packaged-activation
-    if ! grep '^PASS: ' "$work/$launch_name.stdout"; then
+        --args --smoke "$smoke_extension" --no-tray --test-packaged-activation \
+        "--smoke-sidecar-bundle=$install"
+    if ! grep -Fx 'OK: installed macOS bundle sidecar path and bytes' "$work/$launch_name.stdout" ||
+        ! grep '^PASS: ' "$work/$launch_name.stdout"; then
         cat "$work/$launch_name.stdout" "$work/$launch_name.stderr" >&2
         return 1
     fi
@@ -142,7 +151,7 @@ sed 's/"1.0.0"/"1.0.1"/' "$work/app.json" > "$work/update.json"
 mkdir "$work/update"
 update="$work/update/Sharpite Demo.app"
 dmg="$work/Sharpite Demo.dmg"
-"$@" bundle app --input "$input" --manifest "$work/update.json" --output "$update"
+"$@" bundle app --input "$payload" --manifest "$work/update.json" --output "$update"
 "$@" bundle dmg --input "$update" --output "$dmg" --volume-name 'Sharpite Demo update'
 hdiutil verify "$dmg" -quiet
 SHARPITE_SIGN_IDENTITY=- sh eng/macos/sign.sh dmg "$dmg" "$work/Signed.dmg"

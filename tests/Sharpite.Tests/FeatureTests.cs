@@ -161,6 +161,7 @@ public sealed class FeatureTests
             var options = new WindowOptions("test").AllowDesktop(all).AllowStore("preferences")
                 .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
                 .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
+                .AllowCursorPositionRead().AllowWindowCursorPositionChanges().AllowMacTitleBarStyleChanges()
                 .AllowWindowBottomPlacementChanges()
                 .AllowWindowSimpleFullscreen()
                 .AllowWindowFullscreenPlacement()

@@ -227,6 +227,22 @@ const state = await desktop.window.getState();
 
 On Windows and macOS, changing decorations in fullscreen updates the frame the window will use when it leaves fullscreen. On Windows, a WebView2 window that starts with native decorations uses Sharpite's local-page drag handling if it switches to a borderless frame at runtime.
 
+## Choose a macOS title-bar style
+
+Set `UseMacTitleBarStyle` when configuring a decorated macOS window. AppKit supplies the native close, minimize, and zoom controls.
+
+```csharp
+builder.MainWindow(w => w
+    .UseMacTitleBarStyle(MacTitleBarStyle.HiddenInsetUnified)
+    .AllowMacTitleBarStyleChanges());
+```
+
+`Visible` is the standard title bar. `Transparent` shows the window background and keeps the content below the title area. `Overlay` extends the content into the title area. `Hidden` also hides the title text. `HiddenInset` and `HiddenInsetUnified` use AppKit toolbar styles to inset the controls. Both inset styles require macOS 11 or later.
+
+Call `window.SetMacTitleBarStyleAsync(style, hideTitle, extendContent)` from the host. The last two arguments independently override the style's title-text and content-layout defaults. For example, choose `Visible` with `extendContent: true` to keep standard title-bar chrome and extend web content underneath it. The style remains configured when the frame is temporarily borderless.
+
+Grant `AllowMacTitleBarStyleChanges()` for `desktop.window.setMacTitleBarStyle(style, { hideTitle, extendContent })` on a trusted local page. Pass a boolean as the second argument to override title visibility alone.
+
 ## Place a window by its work area or tray icon
 
 Use a work-area anchor to place a normal window on its current display. The work area accounts for reserved desktop space such as the taskbar or Dock. Sharpite uses the visible frame and keeps it within the work area when it fits. Pass `false` as the second argument to preserve the requested alignment without constraining it.

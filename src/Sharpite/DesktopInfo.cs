@@ -154,6 +154,12 @@ public sealed partial class SharpiteApp
     /// <remarks>Resolution is lexical. This method does not open files or follow links.</remarks>
     public string ResolveResource(string relativePath) => ResourcePaths.Resolve(relativePath);
 
+    /// <summary>Resolves an executable name in the app's packaged sidecars directory.</summary>
+    /// <param name="name">The sidecar file name, optionally ending in .exe.</param>
+    /// <returns>The absolute path using the platform's executable suffix.</returns>
+    /// <remarks>Resolution is lexical. It does not check for a file or grant permission to execute it.</remarks>
+    public string ResolveSidecar(string name) => ResourcePaths.ResolveSidecar(name);
+
     private DesktopPaths GetPaths()
     {
         var roots = UserDirectories.Roots(Info.Id);

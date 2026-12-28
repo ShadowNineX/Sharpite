@@ -1,7 +1,7 @@
 //! Window inspection and display geometry, in AppKit desktop points.
 use super::{
     app, caption, emit, entry, fullscreen_target, is_quitting, services, simple_fullscreen,
-    window_order,
+    title_bar, window_order,
 };
 use crate::abi::*;
 use block2::RcBlock;
@@ -82,7 +82,11 @@ pub(super) unsafe fn apply_decorations(id: i32) {
         style & !(TITLED | CLOSABLE)
     };
     let next = caption::with_preferences(&w, next);
+    let next = title_bar::style_mask(next, w.title_bar.policy(), w.decorated.get());
     if style == next {
+        let toolbar = title_bar::detach_unused_toolbar(&w);
+        title_bar::apply_properties(&w);
+        title_bar::restore_toolbar_chrome(&w, toolbar);
         caption::apply_zoom(&w);
         return;
     }
@@ -90,7 +94,10 @@ pub(super) unsafe fn apply_decorations(id: i32) {
     let minimized: Bool = msg_send![window, isMiniaturized];
     let old: NSRect = msg_send![window, frame];
     let content: NSRect = msg_send![window, contentRectForFrameRect: old];
+    let toolbar = title_bar::detach_unused_toolbar(&w);
     let _: () = msg_send![window, setStyleMask: next];
+    title_bar::apply_properties(&w);
+    title_bar::restore_toolbar_chrome(&w, toolbar);
     if !zoomed.as_bool() && !minimized.as_bool() {
         let mut frame: NSRect = msg_send![window, frameRectForContentRect: content];
         frame.origin.x = old.origin.x;

@@ -52,6 +52,10 @@ try {
             Invoke-DesktopCheck 'macos-simple-fullscreen' { sh rust/test.sh macos-simple-fullscreen }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
             Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
+            Invoke-DesktopCheck 'macos-title-bar' { pwsh -NoProfile -File ./eng/test-macos-title-bar.ps1 }
+            if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
+                Invoke-DesktopCheck 'macos-cursor-position' { sh rust/test.sh macos-cursor-position }
+            }
         }
         if ($IsLinux -and $env:DISPLAY) {
             sh rust/linux-fixture.sh artifacts/title-bar-x11
@@ -67,6 +71,10 @@ try {
         Invoke-DesktopCheck 'desktop-sql' { pwsh -NoProfile -File ./eng/test-desktop-sql.ps1 }
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
         Invoke-DesktopCheck 'caption-buttons' { pwsh -NoProfile -File ./eng/test-caption-buttons.ps1 }
+        Invoke-DesktopCheck 'desktop-paths' { pwsh -NoProfile -File ./eng/test-desktop-paths.ps1 }
+        $cursorOptions = @(if ($IsLinux -and ($env:GDK_BACKEND -eq 'wayland' -or
+            (!$env:GDK_BACKEND -and $env:WAYLAND_DISPLAY -and !$env:DISPLAY))) { '-ExpectUnavailable' })
+        Invoke-DesktopCheck 'cursor-position' { pwsh -NoProfile -File ./eng/test-cursor-position.ps1 @cursorOptions }
         if (!$IsLinux -or $env:WAYLAND_DISPLAY) {
             Invoke-DesktopCheck 'simple-fullscreen' { pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple }
         }

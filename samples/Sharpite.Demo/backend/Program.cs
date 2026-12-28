@@ -292,6 +292,19 @@ public sealed class DemoService(SharpiteApp app) : IDemoService
                 throw new InvalidOperationException("The installed app did not resolve resources from its executable directory.");
             Console.WriteLine("OK: packaged app resource directory and resolution");
         }
+        const string sidecarArgument = "--smoke-sidecar-bundle=";
+        if (args.SingleOrDefault(arg => arg.StartsWith(sidecarArgument, StringComparison.Ordinal)) is { } sidecarBundle)
+        {
+            var install = sidecarBundle[sidecarArgument.Length..];
+            var executableDirectory = Path.Combine(install, "Contents", "MacOS");
+            var expected = Path.Combine(executableDirectory, "sidecars", "fixture-helper");
+            var resolved = app.ResolveSidecar("fixture-helper");
+            if (!OperatingSystem.IsMacOS() || Path.GetDirectoryName(Environment.ProcessPath) != executableDirectory ||
+                resolved != expected || app.ResolveSidecar("fixture-helper.exe") != expected ||
+                await File.ReadAllTextAsync(resolved, app.Stopping) != "A bundled sidecar fixture\n")
+                throw new InvalidOperationException("The fixture sidecar did not resolve from the installed macOS bundle.");
+            Console.WriteLine("OK: installed macOS bundle sidecar path and bytes");
+        }
         if (OperatingSystem.IsWindows() && args.Contains("--test-notification"))
         {
             smoke.WaitingFor("notification submission");

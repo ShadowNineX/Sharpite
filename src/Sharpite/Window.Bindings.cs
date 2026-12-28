@@ -11,6 +11,7 @@ namespace Sharpite;
 [JsonSerializable(typeof(OsInfo))]
 [JsonSerializable(typeof(WindowSizeConstraints))]
 [JsonSerializable(typeof(DisplayInfo[]))]
+[JsonSerializable(typeof(DesktopCursorPosition))]
 [JsonSerializable(typeof(IReadOnlyDictionary<string, JsonElement>), TypeInfoPropertyName = "StoreEntries")]
 [JsonSerializable(typeof(JsonStoreChange))]
 [JsonSerializable(typeof(DesktopHttpRequest))]
@@ -66,6 +67,7 @@ public sealed partial class Window
         "clipboard" when name is DesktopMethod.ClipboardImageBegin
             or DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort => IsLocalDesktopPage && Options.ClipboardImageWrite,
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
+        "window" when name == "window.setMacTitleBarStyle" => IsLocalDesktopPage && Options.MacTitleBarStyleChanges,
         "window" when name is "window.setIgnoreCursorEvents" or "window.setFocusable" =>
             IsLocalDesktopPage && Options.WindowInputChanges,
         "window" when name == "window.setVisibleOnAllWorkspaces" =>
@@ -74,6 +76,8 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowTaskbarChanges,
         "window" when name is "window.getInputEnabled" or "window.setInputEnabled" =>
             IsLocalDesktopPage && Options.WindowEnabledChanges,
+        "window" when name == "window.getCursorPosition" => IsLocalDesktopPage && Options.CursorPositionRead,
+        "window" when name == "window.setCursorPosition" => IsLocalDesktopPage && Options.WindowCursorMoves,
         "window" when name is "window.getContentProtected" or "window.setContentProtected" =>
             IsLocalDesktopPage && Options.WindowContentProtectionChanges,
         "window" when name is "window.getMinimizable" or "window.setMinimizable" or
@@ -251,6 +255,7 @@ public sealed partial class Window
             case "windows.close": return Boolean(app.CloseWindow(Text()));
             case "paths.get": return JsonSerializer.SerializeToElement(app.Paths, DesktopJson.Default.DesktopPaths);
             case "paths.resolveResource": return StringResult(app.ResolveResource(Text()));
+            case "paths.resolveSidecar": return StringResult(app.ResolveSidecar(Text()));
             case "screen.getDisplays": return JsonSerializer.SerializeToElement(Native.Displays(Id), DesktopJson.Default.DisplayInfoArray);
             case "window.getState": return JsonSerializer.SerializeToElement(Inspect(), BridgeJson.Default.WindowState);
             case "window.setTitle": SetTitle(Text()); break;
@@ -291,6 +296,10 @@ public sealed partial class Window
             case "window.setTaskbarVisible": return Boolean(ApplyTaskbarVisibility(Flag()));
             case "window.getInputEnabled": return OptionalBoolean(ReadInputEnabled());
             case "window.setInputEnabled": return Boolean(ApplyInputEnabled(Flag()));
+            case "window.getCursorPosition": return ReadCursorPosition() is { } cursor
+                ? JsonSerializer.SerializeToElement(cursor, DesktopJson.Default.DesktopCursorPosition)
+                : JsonElement.Parse("null");
+            case "window.setCursorPosition": return Boolean(ApplyCursorPosition(args[0].GetDouble(), args[1].GetDouble()));
             case "window.getContentProtected": return OptionalBoolean(ReadContentProtected());
             case "window.setContentProtected": return Boolean(ApplyContentProtected(Flag()));
             case "window.getMinimizable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Minimize));
@@ -400,6 +409,17 @@ public sealed partial class Window
                     _ => throw new ArgumentException("Unknown title bar theme.")
                 }));
                 break;
+            case "window.setMacTitleBarStyle":
+                return Boolean(ApplyMacTitleBarStyleFromPage(Text() switch
+                {
+                    "visible" => MacTitleBarStyle.Visible,
+                    "transparent" => MacTitleBarStyle.Transparent,
+                    "overlay" => MacTitleBarStyle.Overlay,
+                    "hidden" => MacTitleBarStyle.Hidden,
+                    "hiddenInset" => MacTitleBarStyle.HiddenInset,
+                    "hiddenInsetUnified" => MacTitleBarStyle.HiddenInsetUnified,
+                    _ => throw new ArgumentException("Unknown macOS title-bar style.")
+                }, count < 2 ? null : args[1]));
             case "window.setBackdrop":
                 Extra(Feature.Backdrop, Text() switch
                 {

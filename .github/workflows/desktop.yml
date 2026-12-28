@@ -178,6 +178,15 @@ jobs:
             }
           }
           if ($failed) { throw ($failed -join [Environment]::NewLine) }
+      - name: Verify native cursor movement on the disposable Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          ./eng/test-cursor-position.ps1 -WindowsMovement
+          if ('${{ matrix.rid }}' -eq 'win-x64') {
+            ./eng/test-cursor-position.ps1 -WindowsMovement -RuntimeIdentifier win-x86
+          }
       - name: Exercise WebView2 account opt-in with a local page
         if: runner.os == 'Windows'
         shell: pwsh

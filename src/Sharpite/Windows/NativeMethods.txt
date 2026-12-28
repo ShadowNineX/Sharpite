@@ -6,6 +6,7 @@ CLSID_WICPngDecoder
 COMDLG_FILTERSPEC
 CREATESTRUCTW
 CW_USEDEFAULT
+ClientToScreen
 CloseClipboard
 CoCreateInstance
 CoInitializeEx
@@ -60,6 +61,7 @@ GetAsyncKeyState
 GetCapture
 AdjustWindowRectExForDpi
 GetClientRect
+GetClipCursor
 GetClipboardData
 GetCursorPos
 GetDC
@@ -160,6 +162,7 @@ ReleaseStgMedium
 RevokeDragDrop
 SC_MAXIMIZE
 SC_RESTORE
+ScreenToClient
 SHCreateItemFromParsingName
 SHCreateMemStream
 SHGetKnownFolderPath
@@ -170,6 +173,7 @@ SendMessage
 SetBkMode
 SetCapture
 SetClipboardData
+SetCursorPos
 SetFileInformationByHandle
 SetForegroundWindow
 SetLayeredWindowAttributes
@@ -202,6 +206,7 @@ TryCreatePackageDependency
 UnregisterHotKey
 VIRTUAL_KEY
 WIN32_ERROR
+WindowFromPoint
 WINDOWPLACEMENT
 WM_ACTIVATE
 WM_APP

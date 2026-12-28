@@ -20,6 +20,8 @@ try {
     Invoke-SharpiteSmoke "$http/HttpProbe.exe" @() -TimeoutSeconds 125
     ./eng/test-webview-navigation.ps1 -RuntimeIdentifier win-x86
     ./eng/test-caption-buttons.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-cursor-position.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-desktop-paths.ps1 -RuntimeIdentifier win-x86
     ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
     ./eng/test-user-agent.ps1 -RuntimeIdentifier win-x86
     ./eng/test-document-title.ps1 -RuntimeIdentifier win-x86

@@ -295,7 +295,10 @@ pub(super) unsafe fn probe() {
     let peer = create(PEER);
     let main_window = native(&main);
     let peer_window = native(&peer);
-    assert_eq!(set(MAIN, 1), 0);
+    // The adapter shows ordinary windows during creation.
+    webview::sp_hide(MAIN);
+    until(&|| !main_window.isVisible());
+    assert_eq!(set(MAIN, 1), 0, "hidden window accepted simple fullscreen");
     webview::sp_show(MAIN);
     until(&|| main_window.isKeyWindow());
     main.fullscreen_transition.set(true);

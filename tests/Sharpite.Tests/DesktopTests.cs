@@ -126,6 +126,9 @@ public sealed class DesktopTests
         var workspace = Create("workspace", w => w.AllowWindowWorkspaceChanges());
         var taskbar = Create("taskbar", w => w.AllowWindowTaskbarChanges());
         var input = Create("input", w => w.AllowWindowEnabledChanges());
+        var cursorReader = Create("cursor-reader", w => w.AllowCursorPositionRead());
+        var cursorMover = Create("cursor-mover", w => w.AllowWindowCursorPositionChanges());
+        var macTitleBar = Create("mac-title-bar", w => w.AllowMacTitleBarStyleChanges());
         var capture = Create("capture", w => w.AllowWindowContentProtectionChanges());
         var buttons = Create("buttons", w => w.AllowWindowCaptionButtonChanges());
         var bottom = Create("bottom", w => w.AllowWindowBottomPlacementChanges());
@@ -136,12 +139,14 @@ public sealed class DesktopTests
         var viewer = Create("viewer", _ => { });
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
+            .AllowCursorPositionRead().AllowWindowCursorPositionChanges().AllowMacTitleBarStyleChanges()
             .AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowWindowBottomPlacementChanges().AllowWindowSimpleFullscreen().AllowWindowFullscreenPlacement()
             .AllowNotificationPermissionChecks()
             .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, capture, buttons, bottom, simpleFullscreen,
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, cursorReader, cursorMover, macTitleBar,
+            capture, buttons, bottom, simpleFullscreen,
             fullscreen, permission, taskbarIcon, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
         {
@@ -155,6 +160,9 @@ public sealed class DesktopTests
                     method.Name == "window.setVisibleOnAllWorkspaces" ? window == workspace :
                     method.Name == "window.setTaskbarVisible" ? window == taskbar :
                     method.Name is "window.getInputEnabled" or "window.setInputEnabled" ? window == input :
+                    method.Name == "window.getCursorPosition" ? window == cursorReader :
+                    method.Name == "window.setCursorPosition" ? window == cursorMover :
+                    method.Name == "window.setMacTitleBarStyle" ? window == macTitleBar :
                     method.Name is "window.getContentProtected" or "window.setContentProtected" ? window == capture :
                     method.Name is "window.getMinimizable" or "window.setMinimizable" or "window.getMaximizable" or
                         "window.setMaximizable" or "window.getClosable" or "window.setClosable" ? window == buttons :

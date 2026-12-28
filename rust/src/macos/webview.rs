@@ -267,11 +267,20 @@ unsafe fn create_window(
         NSSize::new(width.into(), height.into()),
     );
     let panel = notch::prepared(id);
+    let title_bar = title_bar::take(id);
+    if panel && title_bar.is_some() {
+        let _: () = msg_send![config, release];
+        return 0;
+    }
     let win: Obj = if panel {
         notch::create(id, rect)
     } else {
         let win: Obj = msg_send![delegate::window_class(), alloc];
-        let style = if borderless != 0 { 12usize } else { 15usize };
+        let style = title_bar::style_mask(
+            if borderless != 0 { 12usize } else { 15usize },
+            title_bar,
+            borderless == 0,
+        );
         msg_send![win,initWithContentRect:rect,styleMask:style,backing:2usize,defer:Bool::NO]
     };
     if win.is_null() {
@@ -341,6 +350,7 @@ unsafe fn create_window(
         view,
         delegate: handler,
         title_bar_theme: Cell::new(theme),
+        title_bar: title_bar::State::new(title_bar),
         decorated: Cell::new(borderless == 0),
         caption_buttons: Cell::new([None; 3]),
         fullscreen_transition: Cell::new(false),
@@ -371,6 +381,7 @@ unsafe fn create_window(
     let _: () = msg_send![win,setTitle:string(title)];
     window::set_title_bar_theme(win, theme);
     let _: () = msg_send![win,setContentView:view];
+    title_bar::apply_properties(&w);
     let _: () = msg_send![win,setDelegate:handler];
     WINDOWS.with_borrow_mut(|windows| windows.insert(id, w.clone()));
     let enabled = emit(id, SP_PERMISSION, c"enabled".as_ptr(), c"".as_ptr()) == 1;

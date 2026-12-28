@@ -190,6 +190,66 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
         -1
     );
 
+    let click_modal = |alert: *mut AnyObject,
+                       choice: usize,
+                       confirm: bool,
+                       invoke: &dyn Fn() -> isize| {
+        let observed = Rc::new(Cell::new(None));
+        let ticks = Rc::new(Cell::new(0));
+        let callback = RcBlock::new({
+            let observed = observed.clone();
+            let ticks = ticks.clone();
+            move |_: *mut AnyObject| {
+                let tracked = DIALOGS.with(|dialogs| dialogs.borrow().get(&ID).copied());
+                let modal: *mut AnyObject = msg_send![app, modalWindow];
+                if modal.is_null() || tracked != Some(modal) {
+                    return;
+                }
+                ticks.set(ticks.get() + 1);
+                if ticks.get() >= 100 {
+                    let _: () = msg_send![app, abortModal];
+                } else if observed.get().is_none() {
+                    let (buttons, count): (*mut AnyObject, usize) = if alert.is_null() {
+                        (ptr::null_mut(), 0)
+                    } else {
+                        let buttons: *mut AnyObject = msg_send![alert, buttons];
+                        (buttons, msg_send![buttons, count])
+                    };
+                    let (button, count) = if choice < count {
+                        (msg_send![buttons, objectAtIndex: choice], count)
+                    } else if count == 0 && !confirm {
+                        // The localized default may be absent from NSAlert.buttons.
+                        let cell: *mut AnyObject = msg_send![modal, defaultButtonCell];
+                        let content: *mut AnyObject = msg_send![modal, contentView];
+                        let button = if cell.is_null() || content.is_null() {
+                            ptr::null_mut()
+                        } else {
+                            button_with_cell(content, cell)
+                        };
+                        (button, 1)
+                    } else {
+                        (ptr::null_mut(), 0)
+                    };
+                    if !button.is_null() {
+                        let tag: isize = msg_send![button, tag];
+                        observed.set(Some((count, tag)));
+                        let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
+                    }
+                }
+            }
+        });
+        let timer: *mut AnyObject = msg_send![class!(NSTimer), timerWithTimeInterval: 0.02f64, repeats: Bool::YES, block: &*callback];
+        assert!(!timer.is_null());
+        let _: () = msg_send![loop_, addTimer: timer, forMode: NSModalPanelRunLoopMode];
+        let response = invoke();
+        let _: () = msg_send![timer, invalidate];
+        assert!(ticks.get() < 100, "native alert required a watchdog abort");
+        let (count, tag) = observed.get().expect("native alert button");
+        assert_eq!(count, if confirm { 2 } else { 1 });
+        assert!(available(ID), "modal tracking must clear after dismissal");
+        (response, tag)
+    };
+
     for (style, confirm, choice, expected_style) in [
         (None, false, 0usize, NSAlertStyle::Warning),
         (None, true, 1, NSAlertStyle::Warning),
@@ -209,64 +269,15 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
         assert_eq!(CStr::from_ptr(read_text(details)), body);
 
         let window: *mut AnyObject = msg_send![&*alert, window];
-        let observed = Rc::new(Cell::new(None));
-        let ticks = Cell::new(0);
-        let timer = RcBlock::new({
-            let observed = observed.clone();
-            move |_: *mut AnyObject| {
-                let modal: *mut AnyObject = msg_send![app, modalWindow];
-                if modal != window {
-                    return;
-                }
-                ticks.set(ticks.get() + 1);
-                if ticks.get() >= 100 {
-                    let _: () = msg_send![app, abortModal];
-                } else if observed.get().is_none() {
-                    let buttons: *mut AnyObject = msg_send![pointer, buttons];
-                    let count: usize = msg_send![buttons, count];
-                    let (button, count) = if choice < count {
-                        (msg_send![buttons, objectAtIndex: choice], count)
-                    } else if count == 0 && !confirm {
-                        // AppKit provides the localized default button even when
-                        // the alert's array of explicitly added buttons is empty.
-                        let cell: *mut AnyObject = msg_send![window, defaultButtonCell];
-                        let content: *mut AnyObject = msg_send![window, contentView];
-                        let button = if cell.is_null() || content.is_null() {
-                            ptr::null_mut()
-                        } else {
-                            button_with_cell(content, cell)
-                        };
-                        (button, 1)
-                    } else {
-                        (ptr::null_mut(), 0)
-                    };
-                    if !button.is_null() {
-                        let tag: isize = msg_send![button, tag];
-                        observed.set(Some((count, tag)));
-                        let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
-                    }
-                }
-            }
-        });
-        let timer: *mut AnyObject = msg_send![class!(NSTimer), timerWithTimeInterval: 0.02f64, repeats: Bool::YES, block: &*timer];
-        assert!(!timer.is_null());
-        let _: () = msg_send![loop_, addTimer: timer, forMode: NSModalPanelRunLoopMode];
-        let response = run(ID, window, pointer);
-        let _: () = msg_send![timer, invalidate];
-        let (count, tag) = observed.get().expect("native alert button");
-        assert_eq!(count, if confirm { 2 } else { 1 });
+        let (response, tag) = click_modal(pointer, choice, confirm, &|| run(ID, window, pointer));
+        let expected = match (confirm, choice) {
+            (false, _) => tag,
+            (true, 0) => NSAlertFirstButtonReturn,
+            (true, _) => NSAlertSecondButtonReturn,
+        };
         assert_eq!(
-            response,
-            if choice == 0 {
-                NSAlertFirstButtonReturn
-            } else {
-                NSAlertSecondButtonReturn
-            },
+            response, expected,
             "AppKit response for {expected_style:?}, confirm={confirm}, choice={choice}, tag={tag}"
-        );
-        assert!(
-            available(ID),
-            "modal tracking must be cleared after clicking"
         );
         if confirm {
             let buttons: *mut AnyObject = msg_send![&*alert, buttons];
@@ -277,6 +288,16 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
             }
         }
     }
+    // Both exported alert paths complete after a native dismissal. Alert
+    // callers ignore the button response, unlike confirmation callers.
+    click_modal(ptr::null_mut(), 0, false, &|| {
+        sp_alert(ID, title.as_ptr(), body.as_ptr());
+        0
+    });
+    let (result, _) = click_modal(ptr::null_mut(), 0, false, &|| {
+        sp_message_with_severity(ID, title.as_ptr(), body.as_ptr(), 0, 2) as isize
+    });
+    assert!(matches!(result, 0 | 1), "native severity alert failed");
     super::super::webview::sp_close(ID);
     println!("PASS: AppKit message severity, legacy warning defaults, response buttons and modal cleanup");
 }
