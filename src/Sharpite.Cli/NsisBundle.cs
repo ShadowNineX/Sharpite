@@ -6,7 +6,7 @@ using System.Text;
 namespace Sharpite.Cli;
 
 /// <summary>Builds a Windows setup executable with the stock NSIS toolchain.</summary>
-internal sealed class NsisBundle(ProcessRunner processes)
+internal sealed partial class NsisBundle(ProcessRunner processes)
 {
     private const string CompiledInstaller = "sharpite-package.exe";
     private const string Uninstaller = "uninstall.exe";
@@ -82,7 +82,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
         if (files.IconPath is { } icon) File.Copy(icon, Path.Combine(working, "product.ico"));
         if (files.WebView2InstallerPath is { } runtime)
             File.Copy(runtime, Path.Combine(working, WebView2Installer));
-        File.WriteAllText(Path.Combine(working, "setup.nsi"), Generate(files, token), new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(working, "setup.nsi"),
+            Generate(files, token, Path.GetDirectoryName(Path.GetFullPath(manifestPath))), new UTF8Encoding(true));
 
         string option = OperatingSystem.IsWindows() ? "/" : "-";
         var start = new ProcessStartInfo(compiler, [option + "NOCONFIG", option + "WX", option + "V3", "setup.nsi"])
@@ -270,10 +271,11 @@ internal sealed class NsisBundle(ProcessRunner processes)
         _ => throw new ArgumentException("Set nsis.compression to none, zlib, bzip2 or lzma.")
     };
 
-    internal static string Generate(WindowsInstallerFiles files, CancellationToken token)
+    internal static string Generate(WindowsInstallerFiles files, CancellationToken token, string? manifestDirectory = null)
     {
         var app = files.Manifest;
         var languages = GetLanguages(app.Nsis);
+        var text = new InstallerMessages(app.Nsis?.CustomLanguageFiles, languages, manifestDirectory);
         string compression = GetCompression(app.Nsis);
         bool languageSelector = app.Nsis?.DisplayLanguageSelector == true;
         string installMode = app.Nsis?.InstallMode ?? app.Scope;
@@ -373,9 +375,10 @@ internal sealed class NsisBundle(ProcessRunner processes)
         nsi.AppendLine("!insertmacro MUI_UNPAGE_CONFIRM");
         nsi.AppendLine("!insertmacro MUI_UNPAGE_INSTFILES");
         foreach (string language in languages) nsi.AppendLine($"!insertmacro MUI_LANGUAGE \"{language}\"");
+        text.AppendTranslations(nsi);
         if (languageSelector) nsi.AppendLine("!insertmacro MUI_RESERVEFILE_LANGDLL");
         if (mixed)
-            AppendMixedModeSupport(nsi, identity);
+            AppendMixedModeSupport(nsi, identity, text);
         nsi.AppendLine();
         nsi.AppendLine($$"""
             Function .onInit
@@ -399,7 +402,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ReadRegStr $0 ${ROOT} "${OWNER}" "Identity"
                 ${If} $0 != ""
                 ${AndIf} $0 != "{{identity}}"
-                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("upgradeIdentity")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
@@ -412,7 +415,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                         StrCpy $1 "{{RuntimeText(app.Id)}}"
                     ${EndIf}
                     ${If} $1 != "{{startMenuFolder}}"
-                        MessageBox MB_OK|MB_ICONSTOP "This installation uses a different Start menu folder. Uninstall it before changing nsis.startMenuFolder." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("startMenuFolderMismatch")}} /SD IDOK
                         SetErrorLevel 12
                         Abort
                     ${EndIf}
@@ -488,23 +491,23 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Call un.SharpiteIsElevated
                 ${If} $InstallMode == "CurrentUser"
                 ${AndIf} $0 == -1
-                    MessageBox MB_OK|MB_ICONSTOP "Uninstall could not verify the process token." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("uninstallToken")}} /SD IDOK
                     SetErrorLevel 16
                     Abort
                 ${ElseIf} $InstallMode == "CurrentUser"
                 ${AndIf} $0 == 1
-                    MessageBox MB_OK|MB_ICONSTOP "Current-user uninstall cannot continue from an elevated process." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("uninstallElevatedCurrentUser")}} /SD IDOK
                     SetErrorLevel 15
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
                 ${AndIf} $0 == -1
-                    MessageBox MB_OK|MB_ICONSTOP "Uninstall could not verify the process token." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("uninstallToken")}} /SD IDOK
                     SetErrorLevel 16
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
                 ${AndIf} $0 == 0
                 ${AndIf} $ElevationHandoff == 1
-                    MessageBox MB_OK|MB_ICONSTOP "The elevated uninstall handoff did not produce an elevated process." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("uninstallElevationFailed")}} /SD IDOK
                     SetErrorLevel 17
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
@@ -558,12 +561,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
                     ${EndIf}
                 """);
         nsi.AppendLine("FunctionEnd");
-        AppendPathCheck(nsi, "");
-        AppendPathCheck(nsi, "un.");
+        AppendPathCheck(nsi, "", text);
+        AppendPathCheck(nsi, "un.", text);
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
             AppendWebView2Prerequisite(nsi, machine, mixed, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
-        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, mixed, machine, x86, token);
-        AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, mixed, machine, x86, token);
+        AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, mixed, machine, x86, token, text);
+        AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, mixed, machine, x86, token, text);
         return nsi.ToString();
     }
 
@@ -573,7 +576,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
             yield return path[..separator];
     }
 
-    private static void AppendMixedModeSupport(StringBuilder nsi, string identity)
+    private static void AppendMixedModeSupport(StringBuilder nsi, string identity, InstallerMessages text)
     {
         nsi.AppendLine($$"""
 
@@ -598,7 +601,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${GetOptions} $1 "/SHARPITE_ELEVATED" $3
                 ${IfNot} ${Errors}
                     ${If} $3 != ""
-                        MessageBox MB_OK|MB_ICONSTOP "The elevation handoff marker cannot have a value." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("elevationMarkerValue")}} /SD IDOK
                         SetErrorLevel 1
                         Abort
                     ${EndIf}
@@ -608,7 +611,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${GetOptions} $1 "/SHARPITE_ID=" $3
                 ${IfNot} ${Errors}
                     ${If} $3 != "{{RuntimeText(identity)}}"
-                        MessageBox MB_OK|MB_ICONSTOP "The elevation handoff identity is invalid." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("elevationIdentity")}} /SD IDOK
                         SetErrorLevel 1
                         Abort
                     ${EndIf}
@@ -628,7 +631,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${GetOptions} $1 "/CurrentUser" $3
                 ${IfNot} ${Errors}
                     ${If} $3 != ""
-                        MessageBox MB_OK|MB_ICONSTOP "The /CurrentUser option cannot have a value." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("currentUserOptionValue")}} /SD IDOK
                         SetErrorLevel 1
                         Abort
                     ${EndIf}
@@ -640,12 +643,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${GetOptions} $1 "/AllUsers" $3
                 ${IfNot} ${Errors}
                     ${If} $3 != ""
-                        MessageBox MB_OK|MB_ICONSTOP "The /AllUsers option cannot have a value." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("allUsersOptionValue")}} /SD IDOK
                         SetErrorLevel 1
                         Abort
                     ${EndIf}
                     ${If} $2 == 1
-                        MessageBox MB_OK|MB_ICONSTOP "Choose only one install scope: /CurrentUser or /AllUsers." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("conflictingScopes")}} /SD IDOK
                         SetErrorLevel 1
                         Abort
                     ${EndIf}
@@ -663,11 +666,11 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ${If} $InstallModePage == error
                     Abort
                 ${EndIf}
-                ${NSD_CreateLabel} 0 2u 100% 30u "Choose whether to install this app for your account or for all users of this computer."
+                ${NSD_CreateLabel} 0 2u 100% 30u {{text.Get("scopePrompt")}}
                 Pop $0
-                ${NSD_CreateRadioButton} 15u 42u -15u 10u "Install for all users (administrator required)"
+                ${NSD_CreateRadioButton} 15u 42u -15u 10u {{text.Get("allUsersChoice")}}
                 Pop $InstallModePageAllUsers
-                ${NSD_CreateRadioButton} 15u 62u -15u 10u "Install for the current user"
+                ${NSD_CreateRadioButton} 15u 62u -15u 10u {{text.Get("currentUserChoice")}}
                 Pop $InstallModePageCurrentUser
                 ${If} $InstallMode == "AllUsers"
                     SendMessage $InstallModePageAllUsers ${BM_SETCHECK} ${BST_CHECKED} 0
@@ -741,7 +744,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Goto sharpite_uninstall_wait
                 """)}}
             sharpite_elevated_failed:
-                MessageBox MB_OK|MB_ICONSTOP "The operation did not complete with administrator approval." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP {{text.Get("administratorApproval")}} /SD IDOK
                 SetErrorLevel 18
                 Abort
             sharpite_elevated_done:
@@ -751,14 +754,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
             """);
     }
 
-    private static void AppendPathCheck(StringBuilder nsi, string prefix) => nsi.AppendLine($$"""
+    private static void AppendPathCheck(StringBuilder nsi, string prefix, InstallerMessages text) => nsi.AppendLine($$"""
 
         Function {{prefix}}CheckPath
             System::Call 'kernel32::GetFileAttributesW(w r10)i.r0'
             ${If} $0 != -1
                 IntOp $0 $0 & 0x400
                 ${If} $0 != 0
-                    MessageBox MB_OK|MB_ICONSTOP "Setup found a symbolic link or junction in an installation path." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("unsafePath")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
@@ -999,7 +1002,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
         """);
 
     private static void AppendInstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
-        string shortcut, string startMenu, string startMenuFolder, string appPath, string identity, bool mixed, bool machine, bool x86, CancellationToken token)
+        string shortcut, string startMenu, string startMenuFolder, string appPath, string identity, bool mixed, bool machine,
+        bool x86, CancellationToken token, InstallerMessages text)
     {
         var app = files.Manifest;
         string shortcutId = FileId(files.ShortcutName);
@@ -1020,31 +1024,31 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 ReadRegStr $1 HKLM "${OWNER}" "Identity"
                 ${If} $0 != ""
                 ${AndIf} $0 != "{{identity}}"
-                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("upgradeIdentity")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
                 ${If} $1 != ""
                 ${AndIf} $1 != "{{identity}}"
-                    MessageBox MB_OK|MB_ICONSTOP "This installation belongs to a different upgrade identity." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("upgradeIdentity")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
                 ${If} $0 != ""
                 ${AndIf} $1 != ""
-                    MessageBox MB_OK|MB_ICONSTOP "Multiple Sharpite installations use both Windows scopes. Uninstall one before continuing." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("bothScopesInstalled")}} /SD IDOK
                     SetErrorLevel 13
                     Abort
                 ${EndIf}
                 ${If} $0 != ""
                 ${AndIf} $InstallMode != "CurrentUser"
-                    MessageBox MB_OK|MB_ICONSTOP "An existing current-user installation was found. Rerun setup with /CurrentUser or uninstall it before changing scope." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("currentUserScopeExists")}} /SD IDOK
                     SetErrorLevel 14
                     Abort
                 ${EndIf}
                 ${If} $1 != ""
                 ${AndIf} $InstallMode != "AllUsers"
-                    MessageBox MB_OK|MB_ICONSTOP "An existing per-machine installation was found. Rerun setup with /AllUsers or uninstall it before changing scope." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("machineScopeExists")}} /SD IDOK
                     SetErrorLevel 14
                     Abort
                 ${EndIf}
@@ -1057,7 +1061,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                         StrCpy $1 "{{RuntimeText(app.Id)}}"
                     ${EndIf}
                     ${If} $1 != "{{startMenuFolder}}"
-                        MessageBox MB_OK|MB_ICONSTOP "This installation uses a different Start menu folder. Uninstall it before changing nsis.startMenuFolder." /SD IDOK
+                        MessageBox MB_OK|MB_ICONSTOP {{text.Get("startMenuFolderMismatch")}} /SD IDOK
                         SetErrorLevel 12
                         Abort
                     ${EndIf}
@@ -1068,23 +1072,23 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 Call SharpiteIsElevated
                 ${If} $InstallMode == "CurrentUser"
                 ${AndIf} $0 == -1
-                    MessageBox MB_OK|MB_ICONSTOP "Setup could not verify the process token." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("setupToken")}} /SD IDOK
                     SetErrorLevel 16
                     Abort
                 ${ElseIf} $InstallMode == "CurrentUser"
                 ${AndIf} $0 == 1
-                    MessageBox MB_OK|MB_ICONSTOP "Current-user setup cannot continue from an elevated process." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("setupElevatedCurrentUser")}} /SD IDOK
                     SetErrorLevel 15
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
                 ${AndIf} $0 == -1
-                    MessageBox MB_OK|MB_ICONSTOP "Setup could not verify the process token." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("setupToken")}} /SD IDOK
                     SetErrorLevel 16
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
                 ${AndIf} $0 == 0
                 ${AndIf} $ElevationHandoff == 1
-                    MessageBox MB_OK|MB_ICONSTOP "The elevated handoff did not produce an elevated process." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("setupElevationFailed")}} /SD IDOK
                     SetErrorLevel 17
                     Abort
                 ${ElseIf} $InstallMode == "AllUsers"
@@ -1217,14 +1221,14 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 """ : "")}}
                 Goto done
             unowned:
-                MessageBox MB_OK|MB_ICONSTOP "Setup found a file, shortcut or protocol already owned by another installation." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP {{text.Get("resourceConflict")}} /SD IDOK
                 SetErrorLevel 11
                 Abort
             prune_failed:
                 SetErrorLevel $0
                 Abort
             failed:
-                MessageBox MB_OK|MB_ICONSTOP "Setup could not write or update the installed files. Close the app and run setup again." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP {{text.Get("writeFailed")}} /SD IDOK
                 SetErrorLevel $FailureStage
                 Abort
             done:
@@ -1243,7 +1247,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
     }
 
     private static void AppendUninstall(StringBuilder nsi, WindowsInstallerFiles files, string[] paths, string[] folders,
-        string shortcut, string startMenu, bool mixed, bool machine, bool x86, CancellationToken token)
+        string shortcut, string startMenu, bool mixed, bool machine, bool x86, CancellationToken token, InstallerMessages text)
     {
         nsi.AppendLine("\nSection \"Uninstall\"");
         AppendSafetyChecks(nsi, files.Manifest, paths, folders, shortcut, startMenu, "un.", mixed, machine, x86);
@@ -1306,7 +1310,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
                 SetErrorLevel 0
                 Goto done
             failed:
-                MessageBox MB_OK|MB_ICONSTOP "Setup could not remove an installed file. Close the app and try again." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP {{text.Get("removeFailed")}} /SD IDOK
                 SetErrorLevel 34
                 Abort
             done:

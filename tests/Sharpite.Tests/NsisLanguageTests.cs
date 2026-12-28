@@ -244,6 +244,46 @@ public sealed class NsisLanguageTests : IDisposable
         Assert.Contains("startMenuFolder", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Uses the chosen language dictionary and keeps absent entries in English.</summary>
+    [Fact]
+    public void CompilesCustomTextAsLangStringsWithLiteralDollarAndQuote()
+    {
+        File.WriteAllText(Path.Combine(scratch.FullName, "de.json"),
+            JsonSerializer.Serialize(new { currentUserChoice = "Für \"mich\" (${NAME})" }));
+        var script = Generate("""
+            {"installMode":"both","languages":["English","German"],"customLanguageFiles":{"german":"de.json"}}
+            """);
+        Assert.Contains("LangString Sharpite_currentUserChoice ${LANG_GERMAN} \"Für $\\\"mich$\\\" (${SHARPITE_RUNTIME_DOLLAR}{NAME})\"", script);
+        Assert.Contains("LangString Sharpite_currentUserChoice ${LANG_ENGLISH} \"Install for the current user\"", script);
+        Assert.Contains("LangString Sharpite_allUsersChoice ${LANG_GERMAN} \"Install for all users (administrator required)\"", script);
+        Assert.Contains("\"$(Sharpite_currentUserChoice)\"", script);
+    }
+
+    /// <summary>Rejects repeated language names and translations for a language outside the configured list.</summary>
+    [Theory]
+    [InlineData("""{"German":"de.json","german":"de.json"}""")]
+    [InlineData("""{"French":"fr.json"}""")]
+    public void RejectsDuplicateAndUnconfiguredLanguageFiles(string fileMap)
+    {
+        File.WriteAllText(Path.Combine(scratch.FullName, "de.json"), "{}");
+        Assert.Throws<ArgumentException>(() => Generate($$"""
+            {"languages":["English","German"],"customLanguageFiles":{{fileMap}}}
+            """));
+    }
+
+    /// <summary>Rejects unknown keys, duplicate keys and strings that could span script lines.</summary>
+    [Theory]
+    [InlineData("""{"missingKey":"no"}""")]
+    [InlineData("""{"scopePrompt":"a","scopePrompt":"b"}""")]
+    [InlineData("""{"scopePrompt":"a\nb"}""")]
+    public void RejectsInvalidTranslationKeysAndValues(string messages)
+    {
+        File.WriteAllText(Path.Combine(scratch.FullName, "de.json"), messages);
+        Assert.Throws<InvalidDataException>(() => Generate("""
+            {"languages":["English","German"],"customLanguageFiles":{"German":"de.json"}}
+            """));
+    }
+
     private string Generate(string options, string scope = "currentUser")
     {
         var manifest = JsonSerializer.Deserialize<WindowsInstallManifest>($$"""
@@ -254,7 +294,7 @@ public sealed class NsisLanguageTests : IDisposable
             """, BundleFiles.ManifestJson)!;
         using var files = new WindowsInstallerFiles(manifest, scratch.FullName,
             scratch.CreateSubdirectory("package"), scratch.FullName, "x64", ["app.exe"], null, null, null);
-        return NsisBundle.Generate(files, TestContext.Current.CancellationToken).ReplaceLineEndings("\n");
+        return NsisBundle.Generate(files, TestContext.Current.CancellationToken, scratch.FullName).ReplaceLineEndings("\n");
     }
 
     private static string[] LanguageMacros(string script) => script.Split('\n')

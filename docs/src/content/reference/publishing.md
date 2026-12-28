@@ -142,6 +142,25 @@ Use an optional UTF-8 `licenseFile` to show a license page after the welcome pag
 
 Use `languages` to choose built-in NSIS language identifiers in fallback order. The default is English. NSIS picks the closest supported system language and uses the first language when it has no match. Set `displayLanguageSelector` with at least two languages to show a choice on each interactive setup run. Fixed-scope setup preselects the installed language when it is still supported. Mixed-scope setup records the language once it has verified the selected scope and process elevation. [NSIS language selection](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html#language-selection-dialog).
 
+Use `nsis.customLanguageFiles` to translate Sharpite's installer messages. Each key names a configured NSIS language and each value is the path to a UTF-8 JSON file relative to the manifest. For example, with `"languages": ["English", "French"]`, set `"customLanguageFiles": {"French": "installer-fr.json"}` and add these entries to that file.
+
+```json
+{
+  "scopePrompt": "Choisissez à qui cette application est destinée.",
+  "currentUserChoice": "Installer pour l’utilisateur actuel",
+  "allUsersChoice": "Installer pour tous les utilisateurs (administrateur requis)"
+}
+```
+
+Omitted entries use the English text. The built-in NSIS language tables still supply the standard installer pages. Each translated value must be one line of plain text, at most 240 characters. The compiler treats quotes and dollar signs as text.
+
+| Message | Translation keys |
+| --- | --- |
+| Scope selection and flags | `scopePrompt`, `currentUserChoice`, `allUsersChoice`, `currentUserOptionValue`, `allUsersOptionValue`, `conflictingScopes` |
+| Scope or identity conflicts | `upgradeIdentity`, `startMenuFolderMismatch`, `bothScopesInstalled`, `currentUserScopeExists`, `machineScopeExists` |
+| Administrator approval | `elevationMarkerValue`, `elevationIdentity`, `administratorApproval`, `setupToken`, `setupElevatedCurrentUser`, `setupElevationFailed`, `uninstallToken`, `uninstallElevatedCurrentUser`, `uninstallElevationFailed` |
+| Installation paths and files | `unsafePath`, `resourceConflict`, `writeFailed`, `removeFailed` |
+
 Set `nsis.startMenuFolder` to group the app shortcut under a folder in the selected scope’s Start menu Programs directory. The default folder is the app’s `id`. Supply one Windows folder name. Uninstall removes the shortcut and removes the folder if it is empty. Keep the same folder for upgrades and retries. To move the shortcut to a different folder, uninstall the existing version before installing with the new setting. [Tauri NSIS configuration](https://v2.tauri.app/reference/config/#nsisconfig).
 
 Set `nsis.installerIcon` and `nsis.uninstallerIcon` to separate `.ico` files for the setup and uninstaller executables. Each field falls back to the manifest `icon` when omitted. The app shortcut uses the manifest `icon`. [Tauri installer icon](https://v2.tauri.app/reference/config/#installericon) · [Tauri uninstaller icon](https://v2.tauri.app/reference/config/#uninstallericon).
