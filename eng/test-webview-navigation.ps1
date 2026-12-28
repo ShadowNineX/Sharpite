@@ -20,6 +20,7 @@ using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.navigation." + Guid.NewGuid().ToString("N"), "Navigation probe")
     .UseBackend(chromium ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(w => w.AllowDesktop(DesktopAccess.WebView | DesktopAccess.Window)
+        .UseBindingPolicy(Probe.Authorize)
         .DisableWebView2GeneralAutofill(disableAutofill)
         .UseWebView2OverlayScrollbars(disableAutofill))
     .Window("denied", w =>
@@ -34,6 +35,7 @@ Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 60, error => {
     if (error is null) {
         Console.WriteLine("PASS: webview zoom, history round trips, reload lifetime and peer permission");
+        Console.WriteLine("PASS: outbound events use the committed origin and respect a revoked grant");
         if (disableAutofill) Console.WriteLine("PASS: WebView2 general autofill disabled before navigation");
         Environment.ExitCode = 0;
     }
@@ -43,6 +45,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 60, error => {
 Probe.App = app;
 Probe.Smoke = smoke;
 Probe.ExpectOverlay = disableAutofill;
+Probe.ExpectedOrigin = OperatingSystem.IsWindows() || chromium ? "https://sharpite.localhost" : "sharpite://localhost";
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 app.WindowReady += w => { if (w.Name == "main") smoke.Begin("navigation and webview controls"); };
 app.Run();
@@ -52,10 +55,27 @@ public static class Probe {
     internal static SharpiteApp App = null!;
     internal static SmokeTest Smoke = null!;
     internal static bool ExpectOverlay;
+    internal static string ExpectedOrigin = "";
     internal static string StageName = "startup";
+    private static volatile bool noticesRevoked;
     private static readonly TaskCompletionSource Armed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource Canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource Peer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal static bool Authorize(BindingPolicyContext context)
+    {
+        if (context.Command is not ("identityNotice" or "identityFence")) return true;
+        if (context.WindowName != "main" || context.SourceOrigin != ExpectedOrigin) return false;
+        return context is not { Command: "identityNotice", Operation: "event" } || !noticesRevoked;
+    }
+
+    /// <summary>Send one authorized event, revoke it, then send another event the page still permits.</summary>
+    [JsFunction] public static async Task PublishIdentityEvents()
+    {
+        await App.BroadcastAsync(new IdentityNotice("allowed"));
+        noticesRevoked = true;
+        await App.BroadcastAsync(new IdentityNotice("revoked"));
+        await App.BroadcastAsync(new IdentityFence("complete"));
+    }
     /// <summary>Report the current probe stage.</summary>
     [JsFunction] public static void Stage(string name) { StageName = name; Console.WriteLine("Navigation probe: " + name); }
     /// <summary>Check that an overflowing Windows overlay scrollbar leaves the full client width.</summary>
@@ -106,10 +126,24 @@ public static class Probe {
         catch (TimeoutException) { Smoke.Fail("ungranted peer did not complete"); }
     }
 }
+
+/// <summary>Probe event with a revocable outbound grant.</summary>
+/// <param name="Value">The fixture value.</param>
+public sealed record IdentityNotice(string Value) : IEvent;
+
+/// <summary>Probe event sent after the preceding notifications.</summary>
+/// <param name="Value">The fixture value.</param>
+public sealed record IdentityFence(string Value) : IEvent;
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Navigation first</title><body data-page="first"><script type="module" src="./probe.js"></script>'
 Set-Content "$probe/frontend/second.html" '<!doctype html><meta charset="utf-8"><title>Navigation second</title><body data-page="second"><script type="module" src="./probe.js"></script>'
 Set-Content "$probe/frontend/denied.html" '<!doctype html><meta charset="utf-8"><title>Navigation denied</title><body><script type="module" src="./denied.js"></script>'
+Set-Content "$probe/frontend/frame.html" @'
+<!doctype html><meta charset="utf-8"><title>Embedded fixture</title>
+<script>
+parent.postMessage({kind: 'fixture-frame', bridge: Object.prototype.hasOwnProperty.call(window, '__sharpite')}, '*');
+</script>
+'@
 Set-Content "$probe/frontend/denied.js" @'
 import {desktop, peerResult} from './sharpite/bindings.js';
 const denied = promise => promise.then(() => false, error => error.message === 'forbidden');
@@ -123,10 +157,60 @@ try {
 } catch { await peerResult(false); }
 '@
 Set-Content "$probe/frontend/probe.js" @'
-import {desktop, stage, state, checkScrollbar, openSecond, hostForward, hold, waitArmed, waitCanceled, finish} from './sharpite/bindings.js';
+import {desktop, events, publishIdentityEvents, stage, state, checkScrollbar, openSecond, hostForward, hold, waitArmed, waitCanceled, finish} from './sharpite/bindings.js';
 const page = document.body.dataset.page;
 const phaseKey = 'sharpite-navigation-probe-phase';
 let running = false;
+async function verifyFrameBoundary() {
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.src = './frame.html';
+  let onMessage;
+  let onViolation;
+  let timeout;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      onMessage = event => {
+        if (event.source !== frame.contentWindow || event.data?.kind !== 'fixture-frame') return;
+        if (event.data.bridge === false) resolve('the embedded document had no bridge');
+        else reject(new Error('the embedded document received the local binding bridge'));
+      };
+      onViolation = event => {
+        if (event.disposition === 'enforce' && ['frame-src', 'child-src'].includes(event.effectiveDirective))
+          resolve('the default CSP blocked the embedded document');
+      };
+      addEventListener('message', onMessage);
+      document.addEventListener('securitypolicyviolation', onViolation);
+      timeout = setTimeout(() => reject(new Error('the embedded document did not report a bridge or CSP result')), 8000);
+      document.body.append(frame);
+    });
+    await stage(result);
+  } finally {
+    clearTimeout(timeout);
+    removeEventListener('message', onMessage);
+    document.removeEventListener('securitypolicyviolation', onViolation);
+    frame.remove();
+  }
+}
+async function verifyOutboundPolicy() {
+  const notices = [];
+  const offNotice = events.identityNotice.on(({value}) => notices.push(value));
+  let offFence;
+  let timeout;
+  try {
+    const fence = new Promise((resolve, reject) => {
+      offFence = events.identityFence.on(({value}) => resolve(value));
+      timeout = setTimeout(() => reject(new Error('outbound event policy did not deliver the authorized event')), 8000);
+    });
+    const [, value] = await Promise.all([publishIdentityEvents(), fence]);
+    if (value !== 'complete' || notices.length !== 1 || notices[0] !== 'allowed')
+      throw new Error('outbound event grants did not preserve the allowed event and suppress the revoked event');
+  } finally {
+    clearTimeout(timeout);
+    offFence();
+    offNotice();
+  }
+}
 async function verify(zoom, back, forward) {
   if (!await state(zoom, back, forward)) throw Error('native state mismatch');
   const current = await desktop.window.getState();
@@ -151,6 +235,8 @@ async function run() {
       scroller.remove();
       if (!scrollbarOk) throw Error('unexpected scrollbar layout');
       await verify(100, false, false);
+      await verifyOutboundPolicy();
+      await verifyFrameBoundary();
       await desktop.webView.setZoom(25); await verify(25, false, false);
       await desktop.webView.zoomIn(); await verify(35, false, false);
       await desktop.webView.setZoom(500); await verify(500, false, false);

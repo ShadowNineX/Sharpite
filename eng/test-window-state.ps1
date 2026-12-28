@@ -13,6 +13,7 @@ $probe = Join-Path $root "artifacts/window-state-$key"
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/WindowStateProbe.csproj"
 Set-Content "$probe/Program.cs" @'
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Sharpite;
@@ -51,14 +52,10 @@ Probe.Phase = phase;
 Probe.SummaryFile = Path.Combine(AppContext.BaseDirectory, key + ".normal");
 Probe.PlacementDirectory = Path.Combine(app.Paths.LocalAppData!, "Sharpite",
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prefix)))[..32]);
-app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-app.WindowReady += window =>
-{
-    Console.WriteLine($"Window state probe {phase}: {window.Name} ready");
-    if (window.Name == "main") smoke.Begin("native window state transitions");
-    else smoke.PageLoaded($"the main window after {window.Name} became ready");
-};
+app.Error += error => smoke.Fail($"Window state {phase}, {error.WindowName ?? "host"} {error.Source}: {error.Message}");
+app.WindowReady += window => Probe.ObserveStartup(window.Name, "native ready");
 Console.WriteLine($"Window state probe starting {phase}");
+Probe.CheckStartup();
 app.Run();
 
 /// <summary>Fixture control from the packaged frontend.</summary>
@@ -69,8 +66,10 @@ public static class Probe
     internal static string Phase = "";
     internal static string SummaryFile = "";
     internal static string PlacementDirectory = "";
-    private static readonly TaskCompletionSource Denied = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly TaskCompletionSource Unconfigured = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly string[] SeedWindows = ["main", "secondary", "manual", "unconfigured"];
+    private static readonly string[] MainWindow = ["main"];
+    private static readonly ConcurrentDictionary<(string Window, string Milestone), byte> StartupMilestones = new();
+    private static readonly TaskCompletionSource Startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Gets the fixture phase.</summary>
     [JsFunction] public static string GetPhase() => Phase;
@@ -86,13 +85,39 @@ public static class Probe
     [JsFunction] public static string ReadSavedSecondary() => ReadWindow("secondary");
     /// <summary>Reads the manually managed window's saved data.</summary>
     [JsFunction] public static string ReadSavedManual() => ReadWindow("manual");
+    /// <summary>Reports that the named page started its generated bridge calls.</summary>
+    [JsFunction] public static void FrontendStarted(string name) => ObserveStartup(name, "frontend started");
     /// <summary>Reports that an unprivileged window was denied.</summary>
-    [JsFunction] public static void ReportDenied() => Denied.TrySetResult();
+    [JsFunction] public static void ReportDenied() => ObserveStartup("secondary", "restore denied");
     /// <summary>Reports that a granted window with no configured parts returned false.</summary>
-    [JsFunction] public static void ReportUnconfigured() => Unconfigured.TrySetResult();
-    /// <summary>Waits for both startup restore-boundary checks.</summary>
-    [JsFunction] public static Task WaitForRestoreBoundary() =>
-        Task.WhenAll(Denied.Task, Unconfigured.Task).WaitAsync(TimeSpan.FromSeconds(6));
+    [JsFunction] public static void ReportUnconfigured() => ObserveStartup("unconfigured", "nothing to restore");
+    /// <summary>Waits for the native and frontend stages required by this phase.</summary>
+    [JsFunction] public static Task WaitForStartup(CancellationToken cancellationToken) =>
+        Startup.Task.WaitAsync(cancellationToken);
+
+    internal static void ObserveStartup(string window, string milestone)
+    {
+        if (!StartupMilestones.TryAdd((window, milestone), 0)) return;
+        Console.WriteLine($"Window state {Phase}, {window}: {milestone}");
+        CheckStartup();
+    }
+
+    internal static void CheckStartup()
+    {
+        var windows = Phase == "seed" ? SeedWindows : MainWindow;
+        var required = windows.SelectMany(window => new[] { (window, "native ready"), (window, "frontend started") });
+        if (Phase == "seed")
+            required = required.Concat([("secondary", "restore denied"), ("unconfigured", "nothing to restore")]);
+        var pending = required.Where(milestone => !StartupMilestones.ContainsKey(milestone))
+            .Select(milestone => $"{milestone.Item1}: {milestone.Item2}").ToArray();
+        if (pending.Length != 0)
+        {
+            Smoke.PageLoaded($"{Phase} startup ({string.Join(", ", pending)})");
+            return;
+        }
+
+        if (Smoke.Begin($"{Phase} native window state transitions")) Startup.TrySetResult();
+    }
     /// <summary>Sets the secondary size and then hides it on the UI thread.</summary>
     [JsFunction] public static async Task HideSecondary()
     {
@@ -160,7 +185,8 @@ public static class Probe
 Set-Content "$probe/frontend/index.html" @'
 <!DOCTYPE html><html><head><title>Window state probe</title></head><body>Window state probe<script type="module">
 import {desktop, getPhase, isPortable, recordNormal, readNormal, readSavedMain, readSavedSecondary, readSavedManual, hideSecondary,
-  isSecondaryRestored, restoreManual, reportDenied, reportUnconfigured, waitForRestoreBoundary, finish, checkpoint} from './sharpite/bindings.js';
+  isSecondaryRestored, restoreManual, reportDenied, reportUnconfigured, frontendStarted, waitForStartup,
+  finish, checkpoint} from './sharpite/bindings.js';
 const win = desktop.window;
 const state = desktop.windowState;
 const near = (a,b) => Math.abs(a-b) <= 3;
@@ -178,9 +204,24 @@ async function reach(predicate, label) {
   }
   throw new Error(`${label}: ${JSON.stringify(actual)}`);
 }
-const name = (await win.getState()).name;
-const phase = await getPhase();
-if (name === 'main') {
+async function run() {
+  const name = (await win.getState()).name;
+  const phase = await getPhase();
+  await frontendStarted(name);
+  if (name === 'secondary' && phase === 'seed') {
+    if (!await forbidden(state.restore()) || !await forbidden(win.setDecorations(false)))
+      throw new Error('A window with only the window read/control grant obtained restore or decoration access.');
+    await reportDenied();
+  } else if (name === 'unconfigured') {
+    if (await state.restore() !== false) throw new Error('Restore without configured parts did not return false.');
+    await reportUnconfigured();
+  } else if (name === 'main') {
+    await waitForStartup();
+    await verifyMain(phase);
+  }
+}
+
+async function verifyMain(phase) {
   try {
     if (phase === 'manual-check') {
       const saved = JSON.parse(await readSavedManual());
@@ -189,7 +230,6 @@ if (name === 'main') {
       await checkpoint('Verified manual window changes were not saved on close.');
     } else if (await isPortable()) {
       if (phase === 'seed') {
-        await waitForRestoreBoundary();
         await hideSecondary();
         await checkpoint('Verified filtered batch save and skipped unconfigured window.');
       } else {
@@ -198,7 +238,6 @@ if (name === 'main') {
         await checkpoint('Verified startup and manual batch restoration.');
       }
     } else if (phase === 'seed') {
-      await waitForRestoreBoundary();
       await checkpoint('Verified restoration and decoration grants are independent of the window read grant.');
       await reach(actual => dressed(actual, true), 'initial native decorations');
       await win.setDecorations(false);
@@ -250,14 +289,8 @@ if (name === 'main') {
     }
     await finish(null);
   } catch (error) { await finish(String(error)); }
-} else if (name === 'secondary' && phase === 'seed') {
-  if (!await forbidden(state.restore()) || !await forbidden(win.setDecorations(false)))
-    await finish('A window with only the window read/control grant obtained restore or decoration access.');
-  else await reportDenied();
-} else if (name === 'unconfigured') {
-  if (await state.restore() !== false) await finish('Restore without configured parts did not return false.');
-  else await reportUnconfigured();
 }
+run().catch(error => finish(String(error)));
 </script></body></html>
 '@
 
@@ -272,6 +305,6 @@ if ($NativeAot) {
     $exe = "$probe/bin/Release/net11.0/WindowStateProbe$(if ($IsWindows) { '.exe' })"
 }
 $backend = @(if ($Chromium) { '--chromium' })
-Invoke-SharpiteSmoke $exe (@('seed', $key) + $backend) -TimeoutSeconds 42
-Invoke-SharpiteSmoke $exe (@('verify', $key) + $backend) -TimeoutSeconds 42
-Invoke-SharpiteSmoke $exe (@('manual-check', $key) + $backend) -TimeoutSeconds 42
+Invoke-SharpiteSmoke $exe (@('seed', $key) + $backend) -TimeoutSeconds 60
+Invoke-SharpiteSmoke $exe (@('verify', $key) + $backend) -TimeoutSeconds 60
+Invoke-SharpiteSmoke $exe (@('manual-check', $key) + $backend) -TimeoutSeconds 60

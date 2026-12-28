@@ -9,7 +9,8 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $env:PATH = "$(Split-Path $cliPath -Parent)$([IO.Path]::PathSeparator)$env:PATH"
 $env:SHARPITE_COMPLETION_TEST_DIR = $work
 foreach ($shell in 'powershell', 'bash', 'zsh', 'fish', 'elvish') {
-    (& $cliPath completions $shell) | Set-Content -LiteralPath "$work/$shell.completion" -Encoding utf8
+    $script = (& $cliPath completions $shell) -join "`n"
+    [IO.File]::WriteAllText("$work/$shell.completion", "$script`n")
 }
 Invoke-Expression (Get-Content -LiteralPath "$work/powershell.completion" -Raw)
 function Candidates([string] $line) {
@@ -31,8 +32,19 @@ if ('--output' -cnotin @(& $cliPath __complete 'x--o' icons 'source image.png') 
 }
 Write-Host 'PASS: installed positional argument completion'
 
-if ($IsLinux -or $IsMacOS) {
-    Set-Content "$work/bash-test.sh" @'
+$bash = if ($IsWindows) {
+    # System32\bash.exe is the WSL launcher. Use the Bash that ships with Git
+    # for Windows so the generated script calls the installed Windows apphost.
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $gitBash = Join-Path (Split-Path (Split-Path $git.Source -Parent) -Parent) 'bin/bash.exe'
+        if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash }
+    }
+} else {
+    (Get-Command bash -CommandType Application | Select-Object -First 1).Source
+}
+if ($bash) {
+    $bashTest = @'
 set -eu
 source "$SHARPITE_COMPLETION_TEST_DIR/bash.completion"
 COMP_WORDS=(sharpite bundle appimage --r); COMP_CWORD=3; COMP_LINE='sharpite bundle appimage --r'; COMP_POINT=${#COMP_LINE}
@@ -49,8 +61,12 @@ _sharpite_complete
 [[ ${#COMPREPLY[@]} -eq 0 ]] || exit 3
 echo 'PASS: installed Bash completions'
 '@
-    if (!(Get-Command bash -ErrorAction SilentlyContinue)) { throw 'Bash is required on Linux and macOS.' }
-    bash "$work/bash-test.sh"
+    [IO.File]::WriteAllText("$work/bash-test.sh", ($bashTest -replace "`r`n", "`n") + "`n")
+    & $bash "$work/bash-test.sh"
+} elseif ($IsWindows) {
+    Write-Host 'SKIP: Git Bash is not installed.'
+}
+if ($IsLinux -or $IsMacOS) {
     $zsh = Get-Command zsh -ErrorAction SilentlyContinue
     if ($IsMacOS -and !$zsh) { throw 'Zsh is required on macOS.' }
     if ($zsh) {

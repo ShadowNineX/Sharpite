@@ -65,6 +65,17 @@ sharpite doctor --project "My App"
 sharpite dev --project "My App" -- "first argument"
 ```
 
+### Run a self-contained 32-bit Windows command
+
+From a Sharpite source checkout, publish the command for x86 and run it from your project directory.
+
+```powershell
+dotnet publish src/Sharpite.Cli -c Release -r win-x86 --self-contained true -p:UseAppHost=true -o artifacts/cli-win-x86
+./artifacts/cli-win-x86/Sharpite.Cli.exe --help
+```
+
+The .NET 11.0.101 tool installer does not create x86 shims. Use the published executable path for commands such as `completions powershell` when you need the CLI itself to run under WOW64.
+
 ## Enable shell completions
 
 Completion follows the installed command's option and argument definitions. For example, after typing `sharpite icons "source image.png" --o`, press Tab to complete `--output`. The `--` separator ends option suggestions.

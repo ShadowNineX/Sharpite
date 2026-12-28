@@ -186,6 +186,36 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/test-webview-permissions.ps1
+      - name: Qualify WebView2 WebDriver on Windows ARM64
+        if: matrix.rid == 'win-arm64'
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          $driver = Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe'
+          $driverInfo = (Get-Item -LiteralPath $driver).VersionInfo
+          $driverVersion = [version]::new($driverInfo.FileMajorPart, $driverInfo.FileMinorPart,
+              $driverInfo.FileBuildPart, $driverInfo.FilePrivatePart)
+          $runtime = $null
+          $client = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          foreach ($hive in [Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser) {
+            $view = if ($hive -eq [Microsoft.Win32.RegistryHive]::LocalMachine) {
+              [Microsoft.Win32.RegistryView]::Registry32
+            } else { [Microsoft.Win32.RegistryView]::Default }
+            $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+            try {
+              $key = $root.OpenSubKey($client)
+              try {
+                if ($key -and [version]::TryParse([string] $key.GetValue('pv'), [ref] $runtime) -and
+                    $runtime -gt [version]::new(0, 0, 0, 0)) { break }
+              } finally { if ($key) { $key.Dispose() } }
+            } finally { $root.Dispose() }
+          }
+          if (!$runtime -or $runtime.Build -lt 0 -or $driverVersion.ToString(3) -ne $runtime.ToString(3)) {
+            throw "The hosted EdgeDriver $driverVersion does not match the WebView2 Runtime $runtime."
+          }
+          Write-Host "Using hosted EdgeDriver $driverVersion and WebView2 Runtime $runtime."
+          ./eng/test-windows-webdriver.ps1 -EdgeDriverPath $driver -RuntimeIdentifier win-arm64
       - name: Build, test WebKitGTK, pack and publish Linux apps
         if: runner.os == 'Linux'
         env:
@@ -203,6 +233,27 @@ jobs:
         run: |
           sh rust/linux-fixture.sh artifacts/permission-probe
           dbus-run-session -- xvfb-run -a timeout -k 5s 60s ./artifacts/permission-probe
+      - name: Qualify WebKitGTK WebDriver on Linux ARM64
+        if: matrix.rid == 'linux-arm64'
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          runtime=$(dpkg-query -W -f='${Version}' libwebkit2gtk-4.1-0:arm64)
+          scratch=$(mktemp -d "$RUNNER_TEMP/webkit-webdriver.XXXXXXXX")
+          (cd "$scratch" && apt-get download "webkit2gtk-driver:arm64=$runtime")
+          archives=("$scratch"/webkit2gtk-driver_*_arm64.deb)
+          test "${#archives[@]}" -eq 1
+          test "$(dpkg-deb -f "${archives[0]}" Version)" = "$runtime"
+          test "$(dpkg-deb -f "${archives[0]}" Architecture)" = arm64
+          dpkg-deb -x "${archives[0]}" "$scratch/extracted"
+          printf 'Using privately extracted WebKitWebDriver %s (arm64).\n' "$runtime"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+            bash ./eng/test-linux-webdriver.sh "$scratch/extracted/usr/bin/WebKitWebDriver"
       - name: Exercise clipboard on the disposable Windows runner
         if: runner.os == 'Windows'
         shell: pwsh

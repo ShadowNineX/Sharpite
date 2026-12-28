@@ -25,7 +25,11 @@ Set-Content $project @'
 </Project>
 '@
 Set-Content "$probe/Program.cs" (@'
+using System.Runtime.InteropServices;
 using Sharpite;
+const string expectedRuntime = "PROBE_RID";
+if (expectedRuntime.Length > 0 && RuntimeInformation.RuntimeIdentifier != expectedRuntime)
+    throw new InvalidOperationException($"Expected {expectedRuntime}, got {RuntimeInformation.RuntimeIdentifier}.");
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.webdriver.PROBE_ID", "WebDriver probe")
     .MainWindow(w => w.Profile("webdriver-probe"))
@@ -39,7 +43,7 @@ public static class Probe
     [JsFunction]
     public static string Respond() => "bridge ok";
 }
-'@).Replace('PROBE_ID', $id)
+'@).Replace('PROBE_ID', $id).Replace('PROBE_RID', [string] $RuntimeIdentifier)
 Set-Content "$probe/frontend/index.html" @'
 <!doctype html><meta charset="utf-8"><title>WebDriver probe</title>
 <button id="button">Click</button><output id="result">waiting</output>
@@ -71,9 +75,11 @@ foreach ($name in @('WEBVIEW2_USER_DATA_FOLDER', 'WEBVIEW2_BROWSER_EXECUTABLE_FO
     'WEBVIEW2_RELEASE_CHANNEL_PREFERENCE', 'WEBVIEW2_CHANNEL_SEARCH_KIND', 'WEBVIEW2_RELEASE_CHANNELS',
     'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER', 'WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER')) { [void] $start.Environment.Remove($name) }
 $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = "$probe/profile"
+$start.Environment['MSEDGEDRIVER_TELEMETRY_OPTOUT'] = '1'
 $process = [Diagnostics.Process]::Start($start)
 $base = "http://127.0.0.1:$port"
 $session = $null
+$closeError = $null
 try {
     $ready = $false
     for ($i = 0; $i -lt 100; $i++) {
@@ -85,23 +91,24 @@ try {
     $response = Invoke-RestMethod "$base/session" -Method Post -ContentType 'application/json' -Body $capabilities -TimeoutSec 60
     $session = $response.value.sessionId
     if (!$session) { throw 'WebDriver did not return a session ID.' }
-    $null = Invoke-RestMethod "$base/session/$session/timeouts" -Method Post -ContentType 'application/json' -Body '{"implicit":10000}'
-    $button = Invoke-RestMethod "$base/session/$session/element" -Method Post -ContentType 'application/json' -Body '{"using":"css selector","value":"#ready"}'
+    $null = Invoke-RestMethod "$base/session/$session/timeouts" -Method Post -ContentType 'application/json' -Body '{"implicit":10000}' -TimeoutSec 15
+    $button = Invoke-RestMethod "$base/session/$session/element" -Method Post -ContentType 'application/json' -Body '{"using":"css selector","value":"#ready"}' -TimeoutSec 15
     $element = $button.value.'element-6066-11e4-a52e-4f735466cecf'
-    $null = Invoke-RestMethod "$base/session/$session/element/$element/click" -Method Post -ContentType 'application/json' -Body '{}'
-    $result = Invoke-RestMethod "$base/session/$session/element" -Method Post -ContentType 'application/json' -Body '{"using":"css selector","value":"#result"}'
+    $null = Invoke-RestMethod "$base/session/$session/element/$element/click" -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 15
+    $result = Invoke-RestMethod "$base/session/$session/element" -Method Post -ContentType 'application/json' -Body '{"using":"css selector","value":"#result"}' -TimeoutSec 15
     $resultId = $result.value.'element-6066-11e4-a52e-4f735466cecf'
     $text = ''
     for ($i = 0; $i -lt 100; $i++) {
-        $text = (Invoke-RestMethod "$base/session/$session/element/$resultId/text").value
+        $text = (Invoke-RestMethod "$base/session/$session/element/$resultId/text" -TimeoutSec 15).value
         if ($text -eq 'trusted click: bridge ok') { break }
         Start-Sleep -Milliseconds 100
     }
     if ($text -ne 'trusted click: bridge ok') { throw "Unexpected click result: $text" }
-    Write-Host 'PASS: EdgeDriver delivered a trusted click and the generated native binding responded.'
 } finally {
-    if ($session) { try { Invoke-RestMethod "$base/session/$session" -Method Delete -TimeoutSec 10 | Out-Null } catch { Write-Warning "Could not close session: $_" } }
+    if ($session) { try { Invoke-RestMethod "$base/session/$session" -Method Delete -TimeoutSec 10 | Out-Null } catch { $closeError = $_ } }
     if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
     $process.Dispose()
     Get-Process -Name WebDriverProbe -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { $_.Kill(); $_.WaitForExit(); $_.Dispose() }
 }
+if ($closeError) { throw "Could not close the WebDriver session: $closeError" }
+Write-Host 'PASS: EdgeDriver delivered a trusted click, the generated native binding responded, and the session closed.'

@@ -384,6 +384,18 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
     pwsh -NoProfile -File "$root/eng/test-installed-store.ps1" -Project "$app" -Version $Version
     pwsh -NoProfile -File "$root/eng/test-installed-build-hooks.ps1" -Project "$app" -Version $Version
     if ($SmokeWindowsX86) {
+        # The .NET 11 tool installer does not create win-x86 shims. Exercise the
+        # CLI's self-contained win-x86 publish separately from the NuGet tool.
+        $cliX86Directory = "$test/tools-x86"
+        $publishCliX86 = @('-c', 'Release', '-r', 'win-x86', '--self-contained', 'true',
+            '-p:UseAppHost=true', '-p:UseSharedCompilation=false', '--configfile', "$test/NuGet.Config", '-o', $cliX86Directory)
+        dotnet publish "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" @publishCliX86
+        $cliX86 = "$cliX86Directory/sharpite.exe"
+        Move-Item -LiteralPath "$cliX86Directory/Sharpite.Cli.exe" -Destination $cliX86
+        $doctor = & $cliX86 doctor --project $app
+        if (!($doctor -cmatch '^Sharpite on win-x86, \.NET ')) { throw 'Expected a win-x86 CLI process.' }
+        Write-Host 'PASS: self-contained CLI ran as Windows x86'
+        pwsh -NoProfile -File "$root/eng/test-installed-completions.ps1" -Cli $cliX86
         dotnet publish "$app" -r win-x86 -c Release --self-contained true -o "$test/x86"
         Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('win-x86')
         Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('--hostname', 'win-x86')

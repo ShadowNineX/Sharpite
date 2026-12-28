@@ -1,6 +1,7 @@
 # Run in a separate process: all tool state and NuGet caches belong to this disposable fixture.
 param(
     [Parameter(Mandatory)][string] $Package,
+    [string] $PreviousRelease,
     [string] $Artifacts = "$PSScriptRoot/../artifacts/cli-upgrades"
 )
 
@@ -30,26 +31,13 @@ Set-Content -LiteralPath $config -Encoding utf8 -Value @"
 "@
 Set-Content -LiteralPath (Join-Path $test 'Directory.Build.props') -Value '<Project />'
 
-# Only the package metadata changes. The executable remains the supplied fixture build,
-# so installed versions must be checked via dotnet tool list rather than --version.
-foreach ($version in @('41.0.0', '41.1.0', '41.2.0', '42.0.0-preview.1')) {
-    $destination = Join-Path $feed "Sharpite.Cli.$version.nupkg"
-    Copy-Item -LiteralPath $packagePath -Destination $destination
-    $archive = [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Update)
-    try {
-        if ($archive.GetEntry('.signature.p7s')) { throw 'The test fixture must be an unsigned nupkg.' }
-        $entries = @($archive.Entries | Where-Object { $_.FullName -eq 'Sharpite.Cli.nuspec' })
-        if ($entries.Count -ne 1) { throw 'The fixture must contain one Sharpite.Cli.nuspec.' }
-        $reader = [IO.StreamReader]::new($entries[0].Open())
-        try { $xmlText = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        $xml = [xml]$xmlText
-        if ($xml.package.metadata.id -cne 'Sharpite.Cli') { throw 'The fixture package ID must be Sharpite.Cli.' }
-        $xml.package.metadata.version = $version
-        $entries[0].Delete()
-        $entry = $archive.CreateEntry('Sharpite.Cli.nuspec')
-        $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
-        try { $xml.Save($writer) } finally { $writer.Dispose() }
-    } finally { $archive.Dispose() }
+function Read-ToolMetadata([IO.Compression.ZipArchive] $archive) {
+    $entries = @($archive.Entries | Where-Object { $_.FullName -eq 'Sharpite.Cli.nuspec' })
+    if ($entries.Count -ne 1) { throw 'The fixture must contain one Sharpite.Cli.nuspec.' }
+    $reader = [IO.StreamReader]::new($entries[0].Open())
+    try { $metadata = [xml] $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if ($metadata.package.metadata.id -cne 'Sharpite.Cli') { throw 'The fixture package ID must be Sharpite.Cli.' }
+    $metadata
 }
 
 function Assert-ToolVersion([string] $expected) {
@@ -60,11 +48,51 @@ function Assert-ToolVersion([string] $expected) {
     }
 }
 
+$cli = if ($IsWindows) { Join-Path $tools 'sharpite.exe' } else { Join-Path $tools 'sharpite' }
+if ($PreviousRelease) {
+    $versions = foreach ($release in (Resolve-Path -LiteralPath $PreviousRelease).Path, $packagePath) {
+        $archive = [IO.Compression.ZipFile]::OpenRead($release)
+        try { $version = (Read-ToolMetadata $archive).package.metadata.version }
+        finally { $archive.Dispose() }
+        if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Both packages must be stable releases.' }
+        Copy-Item -LiteralPath $release -Destination (Join-Path $feed "Sharpite.Cli.$version.nupkg")
+        $version
+    }
+    if ([version]$versions[0] -ge [version]$versions[1]) { throw 'The previous release must be older than the target release.' }
+    Push-Location $test
+    try {
+        dotnet tool install Sharpite.Cli --version $versions[0] --tool-path $tools --configfile $config
+        Assert-ToolVersion $versions[0]
+        & $cli --help | Out-Null
+        dotnet tool update Sharpite.Cli --tool-path $tools --configfile $config
+        Assert-ToolVersion $versions[1]
+        & $cli --help | Out-Null
+        Write-Host "Released CLI upgraded from $($versions[0]) to $($versions[1]); fixture artifacts: $test"
+    } finally { Pop-Location }
+    return
+}
+
+# Only the package metadata changes. The executable remains the supplied fixture build,
+# so installed versions must be checked via dotnet tool list rather than --version.
+foreach ($version in @('41.0.0', '41.1.0', '41.2.0', '42.0.0-preview.1')) {
+    $destination = Join-Path $feed "Sharpite.Cli.$version.nupkg"
+    Copy-Item -LiteralPath $packagePath -Destination $destination
+    $archive = [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        if ($archive.GetEntry('.signature.p7s')) { throw 'The test fixture must be an unsigned nupkg.' }
+        $xml = Read-ToolMetadata $archive
+        $xml.package.metadata.version = $version
+        $archive.GetEntry('Sharpite.Cli.nuspec').Delete()
+        $entry = $archive.CreateEntry('Sharpite.Cli.nuspec')
+        $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+        try { $xml.Save($writer) } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+}
+
 Push-Location $test
 try {
     dotnet tool install Sharpite.Cli --version 41.0.0 --tool-path $tools --configfile $config
     Assert-ToolVersion '41.0.0'
-    $cli = if ($IsWindows) { Join-Path $tools 'sharpite.exe' } else { Join-Path $tools 'sharpite' }
     & $cli --help | Out-Null
 
     dotnet tool update Sharpite.Cli --version 41.1.0 --tool-path $tools --configfile $config
