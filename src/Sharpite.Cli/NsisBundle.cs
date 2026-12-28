@@ -275,7 +275,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
     {
         var app = files.Manifest;
         var languages = GetLanguages(app.Nsis);
-        var text = new InstallerMessages(app.Nsis?.CustomLanguageFiles, languages, manifestDirectory);
+        var text = new InstallerMessages(app.Nsis?.CustomLanguageFiles, languages, manifestDirectory,
+            files.Target, files.WebView2MinimumVersion);
         string compression = GetCompression(app.Nsis);
         bool languageSelector = app.Nsis?.DisplayLanguageSelector == true;
         string installMode = app.Nsis?.InstallMode ?? app.Scope;
@@ -384,7 +385,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             Function .onInit
                 ${IfNot} ${AtLeastWin10}
             {{architectureCheck}}
-                    MessageBox MB_OK|MB_ICONSTOP "This setup requires Windows 10 or later on {{files.Target}}." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("unsupportedWindows")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 ${EndIf}
@@ -564,7 +565,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         AppendPathCheck(nsi, "", text);
         AppendPathCheck(nsi, "un.", text);
         if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
-            AppendWebView2Prerequisite(nsi, machine, mixed, x86, files.WebView2InstallerPath is not null, files.WebView2MinimumVersion);
+            AppendWebView2Prerequisite(nsi, machine, mixed, x86, files.WebView2InstallerPath is not null,
+                files.WebView2MinimumVersion, text);
         AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, mixed, machine, x86, token, text);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, mixed, machine, x86, token, text);
         return nsi.ToString();
@@ -769,7 +771,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         FunctionEnd
         """);
 
-    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool mixed, bool x86, bool embed, string? minimumVersion)
+    private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool mixed, bool x86, bool embed,
+        string? minimumVersion, InstallerMessages text)
     {
         nsi.AppendLine($$"""
 
@@ -848,19 +851,17 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
                     Return
                 ${EndIf}
             """);
-        var product = minimumVersion is null ? "the Microsoft Edge WebView2 Runtime" :
-            $"Microsoft Edge WebView2 Runtime {minimumVersion} or later";
         if (!embed)
         {
             nsi.AppendLine($$"""
-                    MessageBox MB_OK|MB_ICONSTOP "This setup requires {{product}}. Update the Runtime, then run setup again." /SD IDOK
+                    MessageBox MB_OK|MB_ICONSTOP {{text.Get("webView2Required")}} /SD IDOK
                     SetErrorLevel 1
                     Abort
                 FunctionEnd
                 """);
             return;
         }
-        var installationStatus = minimumVersion is null ? "Installing" : "Installing or updating";
+        string installationStatus = minimumVersion is null ? "webView2Installing" : "webView2InstallingOrUpdating";
         if (mixed)
             nsi.AppendLine("    ${If} $InstallMode == \"AllUsers\"");
         nsi.AppendLine($$"""
@@ -950,13 +951,13 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
                 IfErrors evergreen_cleanup_failed
                 File "/oname={{WebView2Installer}}" "{{WebView2Installer}}"
                 IfErrors evergreen_cleanup_failed
-                DetailPrint "{{installationStatus}} the Microsoft Edge WebView2 Runtime."
+                DetailPrint {{text.Get(installationStatus)}}
                 ClearErrors
                 ExecWait '"$R0\{{WebView2Installer}}" /silent /install' $R3
                 IfErrors evergreen_cleanup_failed
                 Call RemoveWebView2Staging
                 ${If} $R3 != 0
-                    DetailPrint "WebView2 installer exit code: $R3"
+                    DetailPrint {{text.Get("webView2ExitCode")}}
                     Goto evergreen_failed
                 ${EndIf}
                 Call HasWebView2Runtime
@@ -964,7 +965,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             evergreen_cleanup_failed:
                 Call RemoveWebView2Staging
             evergreen_failed:
-                MessageBox MB_OK|MB_ICONSTOP "Setup could not install {{product}}. Install or repair the Runtime, then run setup again." /SD IDOK
+                MessageBox MB_OK|MB_ICONSTOP {{text.Get("webView2InstallationFailed")}} /SD IDOK
                 SetErrorLevel 1
                 Abort
             evergreen_done:

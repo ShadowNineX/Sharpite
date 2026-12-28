@@ -160,6 +160,10 @@ Omitted entries use the English text. The built-in NSIS language tables still su
 | Scope or identity conflicts | `upgradeIdentity`, `startMenuFolderMismatch`, `bothScopesInstalled`, `currentUserScopeExists`, `machineScopeExists` |
 | Administrator approval | `elevationMarkerValue`, `elevationIdentity`, `administratorApproval`, `setupToken`, `setupElevatedCurrentUser`, `setupElevationFailed`, `uninstallToken`, `uninstallElevatedCurrentUser`, `uninstallElevationFailed` |
 | Installation paths and files | `unsafePath`, `resourceConflict`, `writeFailed`, `removeFailed` |
+| Windows architecture | `unsupportedWindows` requires `{architecture}` |
+| WebView2 prerequisite | `webView2Required` and `webView2InstallationFailed` require `{runtime}`. `webView2ExitCode` requires `{exitCode}`. `webView2Installing` and `webView2InstallingOrUpdating` are plain text. |
+
+Use each required placeholder exactly once in its translated message. For example, `"webView2Required": "Installez {runtime} avant de relancer le programme d’installation."` includes the configured runtime version when the manifest sets a minimum.
 
 Set `nsis.startMenuFolder` to group the app shortcut under a folder in the selected scope’s Start menu Programs directory. The default folder is the app’s `id`. Supply one Windows folder name. Uninstall removes the shortcut and removes the folder if it is empty. Keep the same folder for upgrades and retries. To move the shortcut to a different folder, uninstall the existing version before installing with the new setting. [Tauri NSIS configuration](https://v2.tauri.app/reference/config/#nsisconfig).
 

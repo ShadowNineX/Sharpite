@@ -284,7 +284,51 @@ public sealed class NsisLanguageTests : IDisposable
             """));
     }
 
-    private string Generate(string options, string scope = "currentUser")
+    /// <summary>Keeps the default prerequisite diagnostics and lets translators place trusted substitutions.</summary>
+    [Fact]
+    public void CompilesPrerequisiteTranslationsWithBoundedPlaceholders()
+    {
+        const string version = "159.0.4402.72";
+        string defaults = Generate("{}", minimumVersion: version, embedRuntime: true);
+        Assert.Contains("This setup requires Windows 10 or later on x64.", defaults);
+        Assert.Contains("DetailPrint \"Installing or updating the Microsoft Edge WebView2 Runtime.\"", defaults);
+        Assert.Contains("DetailPrint \"WebView2 installer exit code: $R3\"", defaults);
+        Assert.Contains($"Setup could not install Microsoft Edge WebView2 Runtime {version} or later.", defaults);
+
+        File.WriteAllText(Path.Combine(scratch.FullName, "de.json"),
+            JsonSerializer.Serialize(new
+            {
+                unsupportedWindows = "{architecture} wird ab Windows 10 unterstützt.",
+                webView2Required = "{runtime} ist erforderlich.",
+                webView2ExitCode = "{exitCode}: $R3 und \"Schließen\""
+            }));
+        const string options = """
+            {"languages":["English","German"],"customLanguageFiles":{"German":"de.json"}}
+            """;
+        string embedded = Generate(options, minimumVersion: version, embedRuntime: true);
+        Assert.Contains("LangString Sharpite_unsupportedWindows ${LANG_GERMAN} \"x64 wird ab Windows 10 unterstützt.\"", embedded);
+        Assert.Contains("LangString Sharpite_webView2ExitCode ${LANG_GERMAN} \"$R3: ${SHARPITE_RUNTIME_DOLLAR}R3 und $\\\"Schließen$\\\"\"", embedded);
+        Assert.Contains("DetailPrint \"$(Sharpite_webView2ExitCode)\"", embedded);
+
+        string noRuntime = Generate(options, minimumVersion: version);
+        Assert.Contains($"Microsoft Edge WebView2 Runtime {version} or later ist erforderlich.", noRuntime);
+        Assert.Contains("\"$(Sharpite_webView2Required)\" /SD IDOK", noRuntime);
+    }
+
+    /// <summary>Requires precisely one placeholder in custom diagnostics that interpolate a value.</summary>
+    [Theory]
+    [InlineData("""{"unsupportedWindows":"Ohne Plattform"}""")]
+    [InlineData("""{"webView2Required":"{runtime} {runtime}"}""")]
+    [InlineData("""{"webView2ExitCode":"$R3"}""")]
+    public void RejectsMissingOrRepeatedPrerequisitePlaceholder(string messages)
+    {
+        File.WriteAllText(Path.Combine(scratch.FullName, "de.json"), messages);
+        Assert.Throws<InvalidDataException>(() => Generate("""
+            {"languages":["English","German"],"customLanguageFiles":{"German":"de.json"}}
+            """));
+    }
+
+    private string Generate(string options, string scope = "currentUser", string? minimumVersion = null, bool embedRuntime = false)
     {
         var manifest = JsonSerializer.Deserialize<WindowsInstallManifest>($$"""
             {
@@ -293,7 +337,8 @@ public sealed class NsisLanguageTests : IDisposable
             }
             """, BundleFiles.ManifestJson)!;
         using var files = new WindowsInstallerFiles(manifest, scratch.FullName,
-            scratch.CreateSubdirectory("package"), scratch.FullName, "x64", ["app.exe"], null, null, null);
+            scratch.CreateSubdirectory("package"), scratch.FullName, "x64", ["app.exe"], null,
+            embedRuntime ? "fixture-evergreen.exe" : null, minimumVersion);
         return NsisBundle.Generate(files, TestContext.Current.CancellationToken, scratch.FullName).ReplaceLineEndings("\n");
     }
 

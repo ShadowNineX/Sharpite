@@ -33,13 +33,25 @@ internal sealed partial class NsisBundle
             ["resourceConflict"] = "Setup found a file, shortcut or protocol already owned by another installation.",
             ["writeFailed"] = "Setup could not write or update the installed files. Close the app and run setup again.",
             ["removeFailed"] = "Setup could not remove an installed file. Close the app and try again.",
+            ["unsupportedWindows"] = "This setup requires Windows 10 or later on {architecture}.",
+            ["webView2Required"] = "This setup requires {runtime}. Update the Runtime, then run setup again.",
+            ["webView2Installing"] = "Installing the Microsoft Edge WebView2 Runtime.",
+            ["webView2InstallingOrUpdating"] = "Installing or updating the Microsoft Edge WebView2 Runtime.",
+            ["webView2ExitCode"] = "WebView2 installer exit code: {exitCode}",
+            ["webView2InstallationFailed"] = "Setup could not install {runtime}. Install or repair the Runtime, then run setup again.",
         };
         private readonly string[] languages;
+        private readonly string architecture;
+        private readonly string runtime;
         private readonly Dictionary<string, Dictionary<string, string>> translations = new(StringComparer.OrdinalIgnoreCase);
 
-        internal InstallerMessages(JsonElement? files, string[] languages, string? manifestDirectory)
+        internal InstallerMessages(JsonElement? files, string[] languages, string? manifestDirectory,
+            string architecture, string? minimumWebView2Version)
         {
             this.languages = languages;
+            this.architecture = architecture;
+            runtime = minimumWebView2Version is null ? "the Microsoft Edge WebView2 Runtime" :
+                $"Microsoft Edge WebView2 Runtime {minimumWebView2Version} or later";
             if (files is null) return;
             if (files.Value.ValueKind != JsonValueKind.Object)
                 throw new ArgumentException("nsis.customLanguageFiles must be an object mapping languages to JSON files.");
@@ -56,7 +68,7 @@ internal sealed partial class NsisBundle
             }
         }
 
-        internal string Get(string key) => Quote(translations.Count == 0 ? Defaults[key] : $"$(Sharpite_{key})");
+        internal string Get(string key) => Quote(translations.Count == 0 ? Render(key, Defaults[key]) : $"$(Sharpite_{key})");
 
         internal void AppendTranslations(StringBuilder script)
         {
@@ -67,9 +79,32 @@ internal sealed partial class NsisBundle
                 foreach (var (key, fallback) in Defaults)
                 {
                     string message = messages?.GetValueOrDefault(key) ?? fallback;
-                    script.AppendLine($"LangString Sharpite_{key} ${{LANG_{language.ToUpperInvariant()}}} {Quote(RuntimeText(message))}");
+                    script.AppendLine($"LangString Sharpite_{key} ${{LANG_{language.ToUpperInvariant()}}} {Quote(Render(key, message))}");
                 }
             }
+        }
+
+        private static string? Placeholder(string key) => key switch
+        {
+            "unsupportedWindows" => "{architecture}",
+            "webView2Required" or "webView2InstallationFailed" => "{runtime}",
+            "webView2ExitCode" => "{exitCode}",
+            _ => null
+        };
+
+        private string Render(string key, string template)
+        {
+            if (Placeholder(key) is not { } marker) return RuntimeText(template);
+            int position = template.IndexOf(marker, StringComparison.Ordinal);
+            // Only the known NSIS register is executable interpolation. The translation
+            // and the build-time values are always escaped as literal NSIS text.
+            string value = marker switch
+            {
+                "{architecture}" => RuntimeText(architecture),
+                "{runtime}" => RuntimeText(runtime),
+                _ => "$R3"
+            };
+            return RuntimeText(template[..position]) + value + RuntimeText(template[(position + marker.Length)..]);
         }
 
         private static Dictionary<string, string> Load(string path, string manifestDirectory)
@@ -93,6 +128,12 @@ internal sealed partial class NsisBundle
                 if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { Length: > 0 and <= 240 } value ||
                     value.Any(char.IsControl) || string.IsNullOrWhiteSpace(value))
                     throw new InvalidDataException($"NSIS translation '{property.Name}' must be single-line text up to 240 characters.");
+                if (Placeholder(property.Name) is { } marker)
+                {
+                    int index = value.IndexOf(marker, StringComparison.Ordinal);
+                    if (index < 0 || index != value.LastIndexOf(marker, StringComparison.Ordinal))
+                        throw new InvalidDataException($"NSIS translation '{property.Name}' must contain '{marker}' exactly once.");
+                }
                 if (!messages.TryAdd(property.Name, value))
                     throw new InvalidDataException($"Duplicate NSIS translation key '{property.Name}'.");
             }
