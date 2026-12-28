@@ -176,6 +176,33 @@ public sealed class DesktopContractTests
         finally { await document.EndAsync(); }
     }
 
+    /// <summary>Image decoding needs its own local permission plus read access for files.</summary>
+    [Theory]
+    [InlineData(false, false, FileRootAccess.Read, false, false)]
+    [InlineData(false, true, FileRootAccess.Write, true, false)]
+    [InlineData(false, true, FileRootAccess.Read, true, true)]
+    [InlineData(true, true, FileRootAccess.Read, false, false)]
+    public async Task ImageDecodingKeepsFileReadAndLocalOriginGrantsIndependent(bool remote, bool decode,
+        FileRootAccess access, bool allowsBytes, bool allowsFile)
+    {
+        const string bytes = DesktopMethod.Prefix + DesktopMethod.ImageFromBytes;
+        const string file = DesktopMethod.Prefix + DesktopMethod.ImageFromFile;
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("images").AllowFileRoot("fixtures", access);
+        if (decode) options.AllowImageDecoding();
+        if (remote) options.Navigate("https://example.invalid").AllowOrigin("https://example.invalid", bytes, file);
+        var owner = new Window(app, 1, options, null, null);
+        var document = new Document(app.Services, app.Exports, remote ? new HashSet<string> { bytes, file } : null,
+            "images", _ => { }, _ => { }, owner: owner);
+        try
+        {
+            Assert.Equal(allowsBytes, owner.ResolveDesktop(bytes, document) is not null);
+            Assert.Equal(allowsFile, owner.ResolveDesktop(file, document) is not null);
+            Assert.Null(owner.ResolveDesktop(DesktopMethod.Prefix + DesktopMethod.ImageFromRgba, document));
+        }
+        finally { await document.EndAsync(); }
+    }
+
     /// <summary>Mutable native decorations require their own local grant.</summary>
     [Theory]
     [InlineData(false, true)]
@@ -262,6 +289,7 @@ public sealed class DesktopContractTests
             .AllowNotificationPermissionChecks()
             .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
+            .AllowImageDecoding()
             .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
             .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
             .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)

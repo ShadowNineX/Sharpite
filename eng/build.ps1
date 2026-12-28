@@ -78,6 +78,7 @@ try {
         Invoke-DesktopCheck 'owned-windows' { pwsh -NoProfile -File ./eng/test-owned-windows.ps1 }
         Invoke-DesktopCheck 'caption-buttons' { pwsh -NoProfile -File ./eng/test-caption-buttons.ps1 }
         Invoke-DesktopCheck 'desktop-paths' { pwsh -NoProfile -File ./eng/test-desktop-paths.ps1 }
+        Invoke-DesktopCheck 'desktop-images' { pwsh -NoProfile -File ./eng/test-desktop-images.ps1 }
         $cursorOptions = @(if ($IsLinux -and ($env:GDK_BACKEND -eq 'wayland' -or
             (!$env:GDK_BACKEND -and $env:WAYLAND_DISPLAY -and !$env:DISPLAY))) { '-ExpectUnavailable' })
         Invoke-DesktopCheck 'cursor-position' { pwsh -NoProfile -File ./eng/test-cursor-position.ps1 @cursorOptions }

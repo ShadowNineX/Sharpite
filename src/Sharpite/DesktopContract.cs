@@ -42,6 +42,9 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string ClipboardImageBegin = "clipboard.beginImageWrite";
     internal const string ClipboardImageChunk = "clipboard.writeImageChunk";
     internal const string ClipboardImageAbort = "clipboard.abortImageWrite";
+    internal const string ImageFromBytes = "image.fromBytes";
+    internal const string ImageFromFile = "image.fromFile";
+    internal const string ImageFromRgba = "image.fromRgba";
     internal const string UpdateProgress = Prefix + "updater.progress";
     internal string Group { get; } = Name[..Name.IndexOf('.')];
     internal bool IsScopedPicker => Name is PickFileWithAccess or PickFilesWithAccess or PickFolderWithAccess or
@@ -178,6 +181,9 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new(ClipboardImageBegin, WireArity: 2, ClientVisible: false),
         new(ClipboardImageChunk, WireArity: 3, ClientVisible: false, BinaryIndex: 2),
         new(ClipboardImageAbort, WireArity: 1, ClientVisible: false),
+        new(ImageFromBytes, "data: ArrayBuffer | ArrayBufferView", "DesktopImage", BinaryIndex: 0, Stream: true),
+        new(ImageFromFile, "root: string, path: string", "DesktopImage", Stream: true),
+        new(ImageFromRgba, "width: number, height: number, rgba: ArrayBuffer | ArrayBufferView", "DesktopImage", ClientOnly: true),
         new("clipboard.writeText", "text: string"),
         new("clipboard.writeHtml", "html: string, plainText?: string | null"),
         new("clipboard.writeSensitiveText", "text: string"),

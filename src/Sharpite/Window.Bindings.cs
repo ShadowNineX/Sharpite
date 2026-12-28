@@ -68,6 +68,7 @@ public sealed partial class Window
         "clipboard" when name == DesktopMethod.ClipboardImageRead => IsLocalDesktopPage && Options.ClipboardImageRead,
         "clipboard" when name is DesktopMethod.ClipboardImageBegin
             or DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort => IsLocalDesktopPage && Options.ClipboardImageWrite,
+        "image" => IsLocalDesktopPage && Options.ImageDecoding,
         "files" when name == DesktopMethod.FileDragChanged =>
             IsLocalDesktopPage && Options.Drops && Options.FileDragEvents && Options.FileDragAccess,
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
@@ -158,6 +159,7 @@ public sealed partial class Window
         if (!PermitsRoute(method.Group, method.Name)) return null;
         if (method.Name is DesktopMethod.ClipboardImageRead or DesktopMethod.ClipboardImageBegin or
             DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort) return ResolveClipboardImage(method, sender);
+        if (method.Group == "image") return ResolveImage(method, sender);
         if (method.IsScopedPicker) return ResolveFilePicker(method, sender);
         if (method.Group == "log") return ResolveLog(method, sender);
         if (method.Group == "updater") return ResolveUpdater(method, sender);

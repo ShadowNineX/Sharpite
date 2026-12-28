@@ -9,7 +9,7 @@ type Example<F> =
   F extends (callback: (event: infer E) => void) => () => void ? [route: string, payload: E] : never;
 
 type Examples<T> = { [G in keyof T]: { [K in keyof T[G]]: Example<T[G][K]> } };
-type SimpleDesktop = Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell' | 'clipboard' | 'files'> & {
+type SimpleDesktop = Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell' | 'clipboard' | 'files' | 'image'> & {
   clipboard: Omit<typeof desktop.clipboard, 'readImage' | 'writeImage'>;
   files: Omit<typeof desktop.files, 'onDropTarget'>;
 };
@@ -308,7 +308,7 @@ function checkEvent(name: string, subscribe: Subscribe, data: unknown) {
   assert.deepEqual(second, [data, data], name);
 }
 
-assert.deepEqual(Object.keys(desktop).sort(), [...Object.keys(examples), 'http', 'webSocket', 'fs', 'shell'].sort());
+assert.deepEqual(Object.keys(desktop).sort(), [...Object.keys(examples), 'http', 'webSocket', 'fs', 'shell', 'image'].sort());
 for (const [group, members] of Object.entries(examples)) {
   const api = desktop[group as keyof typeof desktop] as Record<string, Invoke | Subscribe>;
   const extraMembers = group === 'clipboard' ? ['readImage', 'writeImage'] : group === 'files' ? ['onDropTarget'] : [];
@@ -331,6 +331,46 @@ assert.deepEqual(dropEvents, [{ x: 8, y: 12, paths: dragPayload.paths, target: {
 stopDrop();
 assert.deepEqual(messages.splice(0).map(message => [message.kind, message.name]), [['unsubscribe', dragName]]);
 await checkClipboardImages();
+await checkDesktopImages();
+
+async function checkDesktopImages() {
+  assert.deepEqual(Object.keys(desktop.image).sort(), ['fromBytes', 'fromFile', 'fromRgba']);
+  const backing = Uint8Array.of(99, 11, 22, 33, 255, 88);
+  const view = new DataView(backing.buffer, 1, 4);
+  const rgba = Uint8Array.of(11, 22, 33, 255);
+  const copied = desktop.image.fromRgba(1, 1, view);
+  assert.deepEqual(copied, { width: 1, height: 1, rgba: rgba.buffer });
+  assert.equal(messages.length, 0);
+
+  const header = Buffer.alloc(8);
+  header.writeInt32LE(1, 0);
+  header.writeInt32LE(1, 4);
+  async function check(pending: Promise<{ width: number; height: number; rgba: ArrayBuffer }>,
+    name: string, args: string[], binary?: string) {
+    const sent = messages.shift()!;
+    assert.equal(sent.kind, 'stream');
+    assert.equal(sent.name, name);
+    assert.deepEqual(sent.data, args);
+    assert.equal((sent as Message & { binary?: string }).binary, binary);
+    for (const [index, bytes] of [header, rgba].entries()) {
+      receive({ kind: 'stream-item', name, id: sent.id, sequence: index + 1,
+        binary: 'base64', data: Buffer.from(bytes).toString('base64') });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const next = messages.shift()!;
+      assert.equal(next.kind, 'stream-next');
+      assert.equal(next.name, name);
+      assert.equal(next.id, sent.id);
+      assert.equal(next.sequence, index + 2);
+    }
+    receive({ kind: 'reply', name, id: sent.id, data: null });
+    assert.deepEqual(await pending, { width: 1, height: 1, rgba: rgba.buffer });
+    assert.equal(messages.length, 0);
+  }
+  await check(desktop.image.fromBytes(view), 'desktop:image.fromBytes', [Buffer.from(rgba).toString('base64')], 'base64');
+  backing.fill(0);
+  assert.deepEqual(copied.rgba, rgba.buffer);
+  await check(desktop.image.fromFile('work', 'sample.png'), 'desktop:image.fromFile', ['work', 'sample.png']);
+}
 
 async function checkClipboardImages() {
   const readName = 'desktop:clipboard.readImage';

@@ -31,6 +31,19 @@ export function bindingError(name: string, code: string, message: string, detail
 
 type Listener = (payload: unknown) => unknown;
 
+// Keep validation local so the packaged testing entry has no runtime-bridge dependency.
+function imageFromRgba(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 || width > 4096 || height > 4096)
+    throw new RangeError('Image sides must be between 1 and 4096 pixels');
+  const bytes = rgba instanceof ArrayBuffer ? new Uint8Array(rgba)
+    : ArrayBuffer.isView(rgba) ? new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)
+    : undefined;
+  if (!bytes) throw new TypeError('Expected an ArrayBuffer or view');
+  if (bytes.byteLength !== width * height * 4) throw new RangeError('Expected four bytes per image pixel');
+  return { width, height, rgba: new Uint8Array(bytes).buffer };
+}
+
 async function cancellable<T>(signal: AbortSignal, work: () => T) {
   signal.throwIfAborted();
   let abort!: () => void;
@@ -112,6 +125,9 @@ export function mockSharpite(options: MockOptions = {}): MockHost {
     shellSpawn: operation('shell.spawn'),
     clipboardReadImage: operation('clipboard.readImage'),
     clipboardWriteImage: operation('clipboard.writeImage'),
+    imageFromBytes: operation('image.fromBytes'),
+    imageFromFile: operation('image.fromFile'),
+    imageFromRgba,
     once(name: string, fn: Listener) {
       const off = on(name, value => { off(); return fn(value); });
       return off;

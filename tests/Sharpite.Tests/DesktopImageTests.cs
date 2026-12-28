@@ -7,7 +7,7 @@ using IconGenerator = SharpiteCli::Sharpite.Cli.IconGenerator;
 
 namespace Sharpite.Tests;
 
-/// <summary>Checks bounded decoding and CLI icon fitting with generated PNG fixtures.</summary>
+/// <summary>Checks bounded decoding and CLI icon fitting with generated PNG and ICO fixtures.</summary>
 public sealed class DesktopImageTests
 {
     /// <summary>Preserves rectangular row order and alpha, including RGB values under zero alpha.</summary>
@@ -80,6 +80,97 @@ public sealed class DesktopImageTests
             Assert.Equal<byte>([7, 50, 60, 255, 70, 90, 100, 255, 7, 50, 60, 255, 70, 90, 100, 255], cover.Rgba.ToArray());
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    /// <summary>Ranks depth before area and keeps directory order for equal frames.</summary>
+    [Fact]
+    public void IcoPrefersColorDepthThenAreaAndFirstTie()
+    {
+        var opaque = Png(3, 1, false, [0, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        var smaller = Png(1, 1, true, [0, 9, 8, 7, 6]);
+        var chosen = Png(2, 1, true, [0, 12, 34, 56, 128, 9, 10, 11, 0]);
+        var later = Png(2, 1, true, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        var result = DesktopImage.Decode(Ico((3, 1, opaque), (1, 1, smaller), (2, 1, chosen), (2, 1, later)));
+        Assert.Equal((2, 1), (result.Width, result.Height));
+        Assert.Equal<byte>([12, 34, 56, 128, 9, 10, 11, 0], result.Rgba.ToArray());
+        Assert.Equal<byte>([9, 8, 7, 6], DesktopImage.Decode(smaller).Rgba.ToArray());
+        Assert.Throws<InvalidDataException>(() => DesktopImage.Decode([1, 2, 3]));
+    }
+
+    /// <summary>Restores bottom-up BGR colors and the separately padded one-bit mask.</summary>
+    [Fact]
+    public void IcoDecodesPadded24BitBitmapAndMask()
+    {
+        var dib = Bitmap(2, 2, 24,
+            [90, 80, 70, 120, 110, 100, 99, 99, 30, 20, 10, 60, 50, 40, 99, 99],
+            [0x40, 0, 0, 0, 0x80, 0, 0, 0]);
+        var image = DesktopImage.DecodeIco(Ico((2, 2, dib)));
+        Assert.Equal((2, 2), (image.Width, image.Height));
+        Assert.Equal<byte>([10, 20, 30, 0, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 0], image.Rgba.ToArray());
+    }
+
+    /// <summary>Uses meaningful bitmap alpha and falls back to the mask for an entirely zero alpha plane.</summary>
+    [Fact]
+    public void IcoHandlesBoth32BitTransparencyConventions()
+    {
+        byte[] bitmapBytes = [30, 20, 10, 128, 60, 50, 40, 0];
+        byte[] mask = [0x80, 0, 0, 0];
+        var argb = DesktopImage.DecodeIco(Ico((2, 1, Bitmap(2, 1, 32, bitmapBytes, mask))));
+        Assert.Equal<byte>([10, 20, 30, 128, 40, 50, 60, 0], argb.Rgba.ToArray());
+
+        bitmapBytes[3] = 0;
+        var xrgb = DesktopImage.DecodeIco(Ico((2, 1, Bitmap(2, 1, 32, bitmapBytes, mask))));
+        Assert.Equal<byte>([10, 20, 30, 0, 40, 50, 60, 255], xrgb.Rgba.ToArray());
+    }
+
+    /// <summary>Checks ICO dimension sentinels, truncated ranges and inconsistent frame dimensions.</summary>
+    [Fact]
+    public void IcoValidatesFrameRangesAndDimensions()
+    {
+        var bitmap = Bitmap(1, 1, 32, [30, 20, 10, 255], [0, 0, 0, 0]);
+        var ico = Ico((1, 1, bitmap));
+        Assert.Throws<InvalidDataException>(() => DesktopImage.DecodeIco(ico[..^1]));
+        Assert.Throws<InvalidDataException>(() => DesktopImage.DecodeIco(Ico((1, 1, bitmap[..^1]))));
+        Assert.Throws<InvalidDataException>(() => DesktopImage.DecodeIco(Ico((2, 1, bitmap))));
+        Assert.Throws<InvalidDataException>(() => DesktopImage.DecodeIco(Ico((2, 1, Png(1, 1, true, [0, 0, 0, 0, 0])))));
+        BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(18), 6);
+        Assert.Throws<InvalidDataException>(() => DesktopImage.DecodeIco(ico));
+
+        var wide = DesktopImage.DecodeIco(Ico((256, 1, Png(256, 1, true, new byte[1 + 256 * 4]))));
+        Assert.Equal((256, 1, 1024), (wide.Width, wide.Height, wide.Rgba.Length));
+    }
+
+    private static byte[] Ico(params (int Width, int Height, byte[] Bytes)[] frames)
+    {
+        int offset = 6 + frames.Length * 16;
+        var ico = new byte[offset + frames.Sum(frame => frame.Bytes.Length)];
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(4), (ushort)frames.Length);
+        for (int i = 0; i < frames.Length; i++)
+        {
+            var (width, height, bytes) = frames[i];
+            var entry = ico.AsSpan(6 + i * 16, 16);
+            entry[0] = unchecked((byte)width);
+            entry[1] = unchecked((byte)height);
+            BinaryPrimitives.WriteInt32LittleEndian(entry[8..], bytes.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(entry[12..], offset);
+            bytes.CopyTo(ico, offset);
+            offset += bytes.Length;
+        }
+        return ico;
+    }
+
+    private static byte[] Bitmap(int width, int height, ushort depth, byte[] colors, byte[] mask)
+    {
+        var bitmap = new byte[40 + colors.Length + mask.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(bitmap, 40);
+        BinaryPrimitives.WriteInt32LittleEndian(bitmap.AsSpan(4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(bitmap.AsSpan(8), height * 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(bitmap.AsSpan(12), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bitmap.AsSpan(14), depth);
+        colors.CopyTo(bitmap, 40);
+        mask.CopyTo(bitmap, 40 + colors.Length);
+        return bitmap;
     }
 
     private static byte[] Png(int width, int height, bool alpha, byte[] scanlines)

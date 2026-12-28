@@ -412,16 +412,31 @@ Supply positive pixel dimensions and exactly `width * height * 4` bytes in RGBA 
 
 C# uses the same layout through `new ClipboardImage(width, height, rgba)`, where `rgba` is a `ReadOnlyMemory<byte>`. Call `app.WriteClipboardImageAsync(image)` to copy it. Use `app.ReadClipboardImageAsync()` to retrieve a `ClipboardImage` and access `Width`, `Height` and `Rgba`.
 
-### Decode PNG images in the host
+### Decode images in the host or a local page
 
-Use `DesktopImage.DecodePng(encoded)` with bytes the host has already loaded, or construct a `DesktopImage` from existing RGBA pixels.
+Use `DesktopImage.Decode(encoded)` to decode PNG or ICO bytes the host already has, or construct a `DesktopImage` from existing RGBA pixels. Call `DecodePng` or `DecodeIco` to require a specific format.
 
 ```csharp
-DesktopImage image = DesktopImage.DecodePng(pngBytes);
+DesktopImage image = DesktopImage.Decode(encodedBytes);
 var clipboardImage = new ClipboardImage(image.Width, image.Height, image.Rgba);
 ```
 
-The decoder supports non-interlaced, 8-bit RGB and RGBA PNGs up to 4096 pixels per side. It returns tightly packed, top-down RGBA with straight alpha. RGB input becomes opaque. The constructor copies the supplied pixel buffer. Open user-selected input through a [file picker](#file-pickers) or a [filesystem grant](#work-with-files-in-a-named-root).
+PNG support covers non-interlaced, 8-bit RGB and RGBA images up to 4096 pixels per side. ICO support covers frames with those PNG encodings and uncompressed 24- and 32-bit bitmap frames. Sharpite selects the supported frame with the best color depth, then the largest pixel area, then the earliest directory entry. Pixels are tightly packed, top-down RGBA with straight alpha. RGB input becomes opaque, and legacy ICO transparency follows the frame mask.
+
+Grant `AllowImageDecoding()` to decode bytes in a local page. To decode a file by name, also grant read access to a [named or picker-owned filesystem root](#work-with-files-in-a-named-root).
+
+```csharp
+builder.AddFileRoot("images", imageDirectory)
+    .MainWindow(window => window.AllowImageDecoding().AllowFileRoot("images", FileRootAccess.Read));
+```
+
+```ts
+const fromFile = await desktop.image.fromFile('images', 'preview.ico');
+const fromBytes = await desktop.image.fromBytes(new Uint8Array(encodedBytes));
+const pixels = desktop.image.fromRgba(fromBytes.width, fromBytes.height, fromBytes.rgba);
+```
+
+`fromRgba` validates and copies the pixel buffer in the page. Encoded file decoding is limited to 16 MiB. Byte decoding uses the host's binary input transport, with a 16 MiB limit on raw uploads or 512 KiB with inline delivery. The host streams the decoded pixels back in chunks. An invalid or unsupported encoding reports `invalid_image`, and an unavailable permission reports `forbidden`. Wait for the previous decode to finish before starting another one in the same app.
 
 ### Notification feedback
 

@@ -336,7 +336,9 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             reply = new("reply", name, key, Error: $"transfer_http_{(int)ex.StatusCode.Value}");
         }
         catch (FileRootLimitException) { reply = new("reply", name, key, Error: "fs_limit"); }
-        catch (IOException ex) when (name.StartsWith("desktop:fs.", StringComparison.Ordinal))
+        catch (InvalidDesktopImageException) { reply = new("reply", name, key, Error: "invalid_image"); }
+        catch (IOException ex) when (name.StartsWith("desktop:fs.", StringComparison.Ordinal) ||
+            name == DesktopMethod.Prefix + DesktopMethod.ImageFromFile)
         {
             if (Diagnostics.Enabled)
                 Console.Error.WriteLine($"Sharpite {name} failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");

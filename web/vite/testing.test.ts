@@ -7,6 +7,10 @@ interface Client {
   stream(name: string, args: unknown[], rethrow?: (error: unknown) => never): AsyncIterableIterator<unknown>;
   isBindingError(error: unknown): boolean;
   httpFetch(url: string): Promise<Response>;
+  imageFromBytes(data: ArrayBuffer | ArrayBufferView): Promise<unknown>;
+  imageFromFile(root: string, path: string): Promise<unknown>;
+  imageFromRgba(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView):
+    { width: number; height: number; rgba: ArrayBuffer };
   on(name: string, callback: Callback): () => void;
   once(name: string, callback: Callback): () => void;
   handle(name: string, callback: Callback): () => void;
@@ -32,6 +36,29 @@ it('preserves positional arguments, byte input and the high-level desktop operat
   expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ binaryIndex: 1, args: [undefined, bytes, null] }));
   await expect(client.httpFetch('https://example.invalid')).resolves.toBe('desktop:http.fetch');
   expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({ args: ['https://example.invalid'] }));
+});
+
+it('mocks decoded images as high-level calls and constructs raw images locally', async () => {
+  const source = Uint8Array.of(99, 1, 2, 3, 4, 99);
+  const view = new DataView(source.buffer, 1, 4);
+  const decoded = { width: 1, height: 1, rgba: Uint8Array.of(1, 2, 3, 4).buffer };
+  const invoke = vi.fn(() => decoded);
+  const client = setup({ invoke });
+
+  await expect(client.imageFromBytes(view)).resolves.toEqual(decoded);
+  expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'desktop:image.fromBytes', args: [view] }));
+  await expect(client.imageFromFile('assets', 'icon.png')).resolves.toEqual(decoded);
+  expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({
+    name: 'desktop:image.fromFile', args: ['assets', 'icon.png'],
+  }));
+  invoke.mockClear();
+
+  const raw = client.imageFromRgba(1, 1, view);
+  source.fill(0);
+  expect(raw).toEqual(decoded);
+  expect(() => client.imageFromRgba(4097, 1, view)).toThrow(RangeError);
+  expect(() => client.imageFromRgba(1, 1, source.buffer)).toThrow(RangeError);
+  expect(invoke).not.toHaveBeenCalled();
 });
 
 it('recognizes only declared errors and maps stream failures after the first item', async () => {

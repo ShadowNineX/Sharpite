@@ -31,12 +31,34 @@ public sealed class DesktopImage
     /// <summary>The image pixels in RGBA order.</summary>
     public ReadOnlyMemory<byte> Rgba { get; }
 
+    /// <summary>Detects and decodes a supported PNG or ICO image supplied as bytes.</summary>
+    /// <param name="bytes">The encoded image, within the format's size limit.</param>
+    /// <returns>The decoded pixels.</returns>
+    /// <exception cref="InvalidDataException">The image format is unknown.</exception>
+    public static DesktopImage Decode(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(PngPixels.Signature)) return DecodePng(bytes);
+        if (bytes.StartsWith(IcoPixels.Signature)) return DecodeIco(bytes);
+        throw new InvalidDataException("Input must be a supported PNG or ICO image.");
+    }
+
     /// <summary>Decodes a non-interlaced 8-bit RGB or RGBA PNG supplied as bytes.</summary>
     /// <param name="png">A PNG up to 96 MiB and 4096 pixels per side.</param>
     /// <returns>The decoded pixels, with alpha set to 255 for RGB input.</returns>
     public static DesktopImage DecodePng(ReadOnlySpan<byte> png)
     {
         var (width, height, pixels) = PngPixels.Decode(png);
+        return new DesktopImage(width, height, pixels);
+    }
+
+    /// <summary>Decodes a Windows ICO image supplied as bytes.</summary>
+    /// <param name="ico">An ICO file up to 16 MiB.</param>
+    /// <returns>The supported frame with the highest color depth, then the largest pixel area. Ties use directory order.</returns>
+    /// <remarks>Supports non-interlaced 8-bit RGB or RGBA PNG frames and uncompressed 24- or 32-bit bitmap frames
+    /// with a 40-byte bitmap header and a transparency mask. A nonzero 32-bit alpha channel takes precedence over the mask.</remarks>
+    public static DesktopImage DecodeIco(ReadOnlySpan<byte> ico)
+    {
+        var (width, height, pixels) = IcoPixels.Decode(ico);
         return new DesktopImage(width, height, pixels);
     }
 }

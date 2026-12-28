@@ -6,6 +6,7 @@ import { openFileHandle } from './file-handle';
 import { executeCommand, spawnCommand, type ShellOptions } from './shell';
 import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
 import { readClipboardImage, writeClipboardImage } from './clipboard';
+import { imageBytes, imageFromRgba, readDecodedImage } from './image';
 import { createServerPipe } from './server';
 import { createFileDropTargets, installBrowserFileDrops, type FileDropTarget } from './file-drop';
 
@@ -469,6 +470,13 @@ interface StreamRead {
     clipboardWriteImage(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView) {
       return writeClipboardImage(width, height, rgba, invoke);
     },
+    async imageFromBytes(data: ArrayBuffer | ArrayBufferView) {
+      return readDecodedImage(iterate('desktop:image.fromBytes', [imageBytes(data)], undefined, 0));
+    },
+    imageFromFile(root: string, path: string) {
+      return readDecodedImage(iterate('desktop:image.fromFile', [root, path]));
+    },
+    imageFromRgba,
     invoke,
     on,
     once(name: string, fn: Callback) {
