@@ -1,7 +1,7 @@
 //! Window inspection and display geometry, in AppKit desktop points.
 use super::{
-    app, caption, emit, entry, fullscreen_target, is_quitting, services, simple_fullscreen,
-    title_bar, window_order,
+    app, caption, cursor_grab, emit, entry, fullscreen_target, is_quitting, services,
+    simple_fullscreen, title_bar, window_order,
 };
 use crate::abi::*;
 use block2::RcBlock;
@@ -350,11 +350,17 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, text: *const c_cha
             if a != 0 && a != 1 {
                 return 0;
             }
+            if a != 0 {
+                cursor_grab::release_window(id);
+            }
             let _: () = msg_send![win, setIgnoresMouseEvents: Bool::new(a != 0)];
         }
         SP_FOCUSABLE => {
             if (a != 0 && a != 1) || w.notch {
                 return 0;
+            }
+            if a == 0 {
+                cursor_grab::release_window(id);
             }
             w.focusable.set(a != 0);
             let key: Bool = msg_send![win, isKeyWindow];

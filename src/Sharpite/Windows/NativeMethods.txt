@@ -7,7 +7,9 @@ COMDLG_FILTERSPEC
 CREATESTRUCTW
 CW_USEDEFAULT
 ClientToScreen
+ClipCursor
 CloseClipboard
+CloseDesktop
 CoCreateInstance
 CoInitializeEx
 CoUninitialize
@@ -64,12 +66,14 @@ GetClientRect
 GetClipCursor
 GetClipboardData
 GetCursorPos
+GetCurrentThreadId
 GetDC
 GetDpiForMonitor
 GetDpiForSystem
 GetDpiForWindow
 GetFileInformationByHandle
 GetForegroundWindow
+GetGUIThreadInfo
 GetMenu
 GetMenuItemCount
 GetMenuItemInfo
@@ -81,6 +85,8 @@ GetParent
 GetProcessHeap
 GetStockObject
 GetSystemMetrics
+GetThreadDesktop
+GetUserObjectInformation
 GetWindowLong
 GetWindowPlacement
 GetWindowRect
@@ -147,6 +153,7 @@ NOTIFY_FOR_THIS_SESSION
 OleInitialize
 OleUninitialize
 OpenClipboard
+OpenInputDesktop
 RegisterClipboardFormat
 PKEY_Title
 PostMessage
@@ -209,12 +216,14 @@ WIN32_ERROR
 WindowFromPoint
 WINDOWPLACEMENT
 WM_ACTIVATE
+WM_ACTIVATEAPP
 WM_APP
 WM_CLOSE
 WM_COMMAND
 WM_CONTEXTMENU
 WM_DESTROY
 WM_DPICHANGED
+WM_ENABLE
 WM_ERASEBKGND
 WM_GETMINMAXINFO
 WM_HOTKEY

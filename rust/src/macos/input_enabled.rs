@@ -137,6 +137,7 @@ unsafe fn update(w: &WindowEntry, enabled: bool, mtm: MainThreadMarker) -> i32 {
         if !live(w) || parent.attachedSheet().is_some() {
             return 0;
         }
+        super::cursor_grab::release_window(w.id);
         w.input_blocker.sheet.replace(Some(sheet.clone()));
         parent.beginSheet_completionHandler(&sheet, None);
         if !live(w) {

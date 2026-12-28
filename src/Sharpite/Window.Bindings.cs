@@ -83,6 +83,7 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.WindowEnabledChanges,
         "window" when name == "window.getCursorPosition" => IsLocalDesktopPage && Options.CursorPositionRead,
         "window" when name == "window.setCursorPosition" => IsLocalDesktopPage && Options.WindowCursorMoves,
+        "window" when name == "window.setCursorGrab" => IsLocalDesktopPage && Options.WindowCursorGrab,
         "window" when name is "window.getContentProtected" or "window.setContentProtected" =>
             IsLocalDesktopPage && Options.WindowContentProtectionChanges,
         "window" when name is "window.getMinimizable" or "window.setMinimizable" or
@@ -308,6 +309,7 @@ public sealed partial class Window
                 ? JsonSerializer.SerializeToElement(cursor, DesktopJson.Default.DesktopCursorPosition)
                 : JsonElement.Parse("null");
             case "window.setCursorPosition": return Boolean(ApplyCursorPosition(args[0].GetDouble(), args[1].GetDouble()));
+            case "window.setCursorGrab": return Boolean(ApplyCursorGrab(Flag(), sender));
             case "window.getContentProtected": return OptionalBoolean(ReadContentProtected());
             case "window.setContentProtected": return Boolean(ApplyContentProtected(Flag()));
             case "window.getMinimizable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Minimize));

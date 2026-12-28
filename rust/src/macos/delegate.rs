@@ -44,6 +44,12 @@ pub(super) unsafe fn url(obj: Obj) -> Obj {
 
 unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
+    if selector == sel!(windowDidResignKey:) || selector == sel!(windowWillMiniaturize:) {
+        cursor_grab::release_window(w.id);
+    }
+    if selector == sel!(windowWillMiniaturize:) {
+        return;
+    }
     if is_quitting() {
         return;
     }
@@ -54,6 +60,7 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
         simple_fullscreen::key_changed(&w);
     }
     if selector == sel!(windowWillEnterFullScreen:) || selector == sel!(windowWillExitFullScreen:) {
+        cursor_grab::release_window(w.id);
         w.fullscreen_request.set(None);
         w.fullscreen_transition.set(true);
         return;
@@ -75,6 +82,9 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
             fullscreen_target::restore_origin(&w);
         }
         fullscreen_target::resume_pending(&w);
+    }
+    if selector == sel!(windowDidMove:) || selector == sel!(windowDidResize:) {
+        cursor_grab::release_outside_content(w.id);
     }
     emit(w.id, SP_WINDOW_CHANGED, null(), null());
 }
@@ -121,6 +131,7 @@ pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
 
 unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
+    cursor_grab::release_window(w.id);
     WINDOWS.with_borrow_mut(|v| v.remove(&w.id));
     file_drag::closed(w.id);
     simple_fullscreen::closed(&w);
@@ -471,6 +482,7 @@ pub(super) unsafe fn delegate_class() -> &'static AnyClass {
             sel!(windowDidResize:),
             sel!(windowDidBecomeKey:),
             sel!(windowDidResignKey:),
+            sel!(windowWillMiniaturize:),
             sel!(windowDidMiniaturize:),
             sel!(windowDidDeminiaturize:),
             sel!(windowWillEnterFullScreen:),

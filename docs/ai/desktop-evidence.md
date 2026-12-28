@@ -164,6 +164,10 @@ The [Windows tests](../../tests/Sharpite.Tests/Windows/WindowsResizeDragTests.cs
 
 On x64 native Wayland in nested Weston, the genuine press serial reached `xdg_toplevel.resize` and GTK changed the window from 300 × 240 to 375 × 285 during the gesture. On release the compositor sent a zero-size configure and GTK restored the old dimensions. A separate stock GTK 3 window reproduced that behavior. Post-release Wayland geometry, Linux ARM64 and native Windows sizing gestures remain open.
 
+## Native cursor grab lifecycle
+
+The [Windows lease fixture](../../tests/Sharpite.Tests/Windows/WindowsCursorConfinementTests.cs) used an injected backend to verify exact window ownership, foreign clip preservation, moving the client rectangle, focus loss, Escape, deferred desktop cleanup and failed native calls. The [AppKit lease tests](../../rust/src/macos/cursor_grab.rs) used a fake Core Graphics backend to verify one owner, retry after failed restoration, and release without automatic reacquisition. Locked native-probe builds passed for Intel and Apple Silicon. The managed permission tests checked that the local cursor grab grant is independent of cursor reads and moves and that a remote page is denied. These tests did not lock or confine the host cursor. Actual pointer confinement and fixed-position lock on disposable native desktops remain open.
+
 ## Linux system webview printing
 
 The [print fixture](../../eng/test-linux-print.sh) passed on Linux x64 WebKitGTK under private Xvfb and Weston. It confirmed the native dialog is transient for the granted owner, denied a peer without the WebView grant, and cancelled with no file. An accepted run used the GTK virtual file printer, produced a one-page PDF and verified its text by reading the PDF's font mapping. All print output remained in the fixture directory. Native Linux ARM64 and the other desktop engines remain open.

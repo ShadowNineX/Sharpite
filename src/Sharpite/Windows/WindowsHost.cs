@@ -163,6 +163,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     {
         if (quitting || !initialized) return;
         quitting = true;
+        WindowsCursorConfinement.ReleaseAll();
         WindowsShortcuts.Detach();
         foreach (var frame in frames.Values.ToArray()) PInvoke.DestroyWindow(frame.Handle);
         CloseTray();
@@ -225,17 +226,24 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 return (LRESULT)0;
             case PInvoke.WM_MOVE:
             case PInvoke.WM_SIZE:
+                WindowsCursorConfinement.Refresh(frame);
                 Emit(id, 15);
                 if (!Chromium && Parent(id, out int width, out int height) != 0)
                     Native.sp_webview_bounds(id, msg == PInvoke.WM_MOVE ? 1 : 0, width, height);
                 if (msg == PInvoke.WM_SIZE) return (LRESULT)0;
                 break;
             case PInvoke.WM_SHOWWINDOW:
+                if ((nuint)wp == 0) WindowsCursorConfinement.Release(frame);
                 frame.QueueTaskbarRefresh();
                 Emit(id, 15);
                 break;
             case PInvoke.WM_ACTIVATE:
+                if (((nuint)wp & 0xffff) == 0) WindowsCursorConfinement.Release(frame);
                 Emit(id, 15);
+                break;
+            case PInvoke.WM_ACTIVATEAPP:
+            case PInvoke.WM_ENABLE:
+                if ((nuint)wp == 0) WindowsCursorConfinement.Release(frame);
                 break;
             case PInvoke.WM_COMMAND:
                 Select(id, (int)((nuint)wp & 0xffff));
@@ -244,6 +252,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (quitting || Emit(id, 5) == 0) PInvoke.DestroyWindow(frame.Handle);
                 return (LRESULT)0;
             case PInvoke.WM_DESTROY:
+                WindowsCursorConfinement.Release(frame);
                 frame.SetIcon(null);
                 handles.Remove(frame.Handle);
                 frames.Remove(id);

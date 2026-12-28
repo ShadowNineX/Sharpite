@@ -9,6 +9,10 @@ use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
+use objc2_app_kit::{
+    NSApplicationDidBecomeActiveNotification, NSApplicationWillResignActiveNotification, NSEventMask,
+    NSEventModifierFlags, NSEventType,
+};
 use objc2_foundation::{NSPoint, NSString};
 use std::ffi::c_void;
 use std::ptr::null;
@@ -20,6 +24,10 @@ extern "C" {}
 type Obj = *mut AnyObject;
 pub(super) unsafe fn application() -> Obj {
     msg_send![class!(NSApplication), sharedApplication]
+}
+
+pub(super) fn can_release_cursor_with_escape() -> bool {
+    !MONITOR.get().is_null()
 }
 
 #[no_mangle]
@@ -79,6 +87,14 @@ unsafe extern "C-unwind" fn theme_changed(_: Obj, _: Sel, _: Obj) {
     }
 }
 
+unsafe extern "C-unwind" fn cursor_activation_changed(_: Obj, selector: Sel, _: Obj) {
+    if selector == sel!(cursorWillResignActive:) {
+        cursor_grab::release_app();
+    } else {
+        cursor_grab::retry_restore();
+    }
+}
+
 unsafe fn event_handler() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
@@ -91,6 +107,12 @@ unsafe fn event_handler() -> &'static AnyClass {
             sel!(appearanceDidChange:),
             theme_changed as unsafe extern "C-unwind" fn(_, _, _),
         );
+        for selector in [sel!(cursorWillResignActive:), sel!(cursorDidBecomeActive:)] {
+            b.add_method(
+                selector,
+                cursor_activation_changed as unsafe extern "C-unwind" fn(_, _, _),
+            );
+        }
         b.register()
     })
 }
@@ -150,6 +172,14 @@ pub unsafe extern "C" fn sp_init(
     let center: Obj = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
     let _: () = msg_send![center,addObserver:handler,selector:sel!(appearanceDidChange:),
         name:&*NSString::from_str("AppleInterfaceThemeChangedNotification"),object:null_mut::<AnyObject>()];
+    let local_center: Obj = msg_send![class!(NSNotificationCenter), defaultCenter];
+    for (selector, name) in [
+        (sel!(cursorWillResignActive:), NSApplicationWillResignActiveNotification),
+        (sel!(cursorDidBecomeActive:), NSApplicationDidBecomeActiveNotification),
+    ] {
+        let _: () = msg_send![local_center, addObserver: handler, selector: selector,
+            name: name, object: app];
+    }
     let _: Bool = msg_send![app,setActivationPolicy:0isize];
     let manager: Obj = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
     let _: () = msg_send![manager,setEventHandler:handler,andSelector:sel!(openURL:reply:),forEventClass:GET_URL,andEventID:GET_URL];
@@ -166,12 +196,34 @@ pub unsafe extern "C" fn sp_init(
         let _: () = msg_send![app,sendEvent:next];
     }
     let watch = RcBlock::new(|event: Obj| -> Obj {
-        let kind: usize = msg_send![event, type];
-        set_mouse(if kind == 1 { event } else { null_mut() });
+        let kind: NSEventType = msg_send![event, type];
+        if kind == NSEventType::KeyDown {
+            if !cursor_grab::owns_lock() {
+                return event;
+            }
+            let characters: Obj = msg_send![event, charactersIgnoringModifiers];
+            // Handle unmodified Escape only while our lock is active.
+            let flags: NSEventModifierFlags = msg_send![event, modifierFlags];
+            let modifiers = NSEventModifierFlags::Shift
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Command;
+            let escape = !characters.is_null() && !flags.intersects(modifiers) && {
+                let same: Bool = msg_send![characters, isEqualToString: &*NSString::from_str("\u{1b}")];
+                same.as_bool()
+            };
+            return if escape && cursor_grab::release_escape() {
+                null_mut()
+            } else {
+                event
+            };
+        }
+        set_mouse(if kind == NSEventType::LeftMouseDown { event } else { null_mut() });
         event
     });
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::KeyDown;
     let monitor: Obj =
-        msg_send![class!(NSEvent),addLocalMonitorForEventsMatchingMask:6usize,handler:&*watch];
+        msg_send![class!(NSEvent),addLocalMonitorForEventsMatchingMask:mask,handler:&*watch];
     if !monitor.is_null() {
         MONITOR.set(msg_send![monitor, retain])
     }
@@ -198,11 +250,14 @@ pub unsafe extern "C" fn sp_quit() {
         return;
     }
     let app = application();
+    cursor_grab::release_app();
     let manager: Obj = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
     let _: () = msg_send![manager,removeEventHandlerForEventClass:GET_URL,andEventID:GET_URL];
     let handler = HANDLER.replace(null_mut());
     let center: Obj = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
     let _: () = msg_send![center,removeObserver:handler];
+    let local_center: Obj = msg_send![class!(NSNotificationCenter), defaultCenter];
+    let _: () = msg_send![local_center, removeObserver: handler];
     let _: () = msg_send![handler, release];
     let monitor = MONITOR.replace(null_mut());
     if !monitor.is_null() {
@@ -221,6 +276,7 @@ pub unsafe extern "C" fn sp_quit() {
     }
     services::shutdown();
     assets::shutdown();
+    cursor_grab::retry_restore();
     EVENTS.store(null_mut(), Ordering::Release);
     let _: () = msg_send![app,stop:null_mut::<AnyObject>()];
     let event: Obj = msg_send![class!(NSEvent),otherEventWithType:15usize,location:NSPoint::new(0.,0.),

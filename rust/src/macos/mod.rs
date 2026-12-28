@@ -14,6 +14,7 @@ mod browser_downloads;
 mod caption;
 mod content_protection;
 mod cursor;
+mod cursor_grab;
 mod delegate;
 mod dock;
 mod download_policy;

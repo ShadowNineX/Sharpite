@@ -147,7 +147,14 @@ internal static partial class WindowsHost
                 return true;
             case PInvoke.WM_TIMER when (nuint)wp == 42: tray?.Expire(); return true;
             case PInvoke.WM_TIMER when (nuint)wp == WindowsShortcuts.ReleaseTimer: WindowsShortcuts.Poll(); return true;
-            case PInvoke.WM_WTSSESSION_CHANGE: WindowsShortcuts.SessionChanged(wp); return true;
+            case PInvoke.WM_TIMER when (nuint)wp == WindowsCursorConfinement.TimerId: WindowsCursorConfinement.Poll(); return true;
+            case PInvoke.WM_WTSSESSION_CHANGE:
+                if ((uint)(nuint)wp is PInvoke.WTS_CONSOLE_DISCONNECT or PInvoke.WTS_REMOTE_DISCONNECT
+                    or PInvoke.WTS_SESSION_LOCK or PInvoke.WTS_SESSION_LOGOFF)
+                    WindowsCursorConfinement.ReleaseAll();
+                else WindowsCursorConfinement.Poll();
+                WindowsShortcuts.SessionChanged(wp);
+                return true;
             case PInvoke.WM_APP + 2:
                 if (tray is { } currentTray)
                 {

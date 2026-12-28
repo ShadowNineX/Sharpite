@@ -4,7 +4,7 @@ use objc2_app_kit::{NSApplication, NSEvent, NSWindow};
 use objc2_core_graphics::{CGError, CGEvent, CGWarpMouseCursorPosition};
 use objc2_foundation::{NSPoint, NSRect};
 
-fn contains(rect: NSRect, point: NSPoint) -> bool {
+pub(super) fn contains(rect: NSRect, point: NSPoint) -> bool {
     point.x >= rect.origin.x
         && point.y >= rect.origin.y
         && point.x < rect.origin.x + rect.size.width

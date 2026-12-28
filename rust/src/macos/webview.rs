@@ -504,6 +504,7 @@ pub unsafe extern "C" fn sp_show(id: i32) {
 #[no_mangle]
 pub unsafe extern "C" fn sp_hide(id: i32) {
     let Some(w) = entry(id) else { return };
+    cursor_grab::release_window(id);
     if w.notch {
         if notch::sp_notch_hide(id) == 0 {
             return;
@@ -518,6 +519,7 @@ pub unsafe extern "C" fn sp_hide(id: i32) {
 pub unsafe extern "C" fn sp_close(id: i32) {
     if let Some(w) = entry(id) {
         if is_quitting() || emit(id, SP_CLOSING, null(), null()) == 0 {
+            cursor_grab::release_window(id);
             input_enabled::detach(&w);
             if entry(id).is_some_and(|current| Rc::ptr_eq(&current, &w)) {
                 let _: () = msg_send![w.window, close];
@@ -546,6 +548,7 @@ pub unsafe extern "C" fn sp_window_action(id: i32, action: i32) {
     match action {
         SP_DRAG => app::drag(win),
         SP_MINIMIZE => {
+            cursor_grab::release_window(id);
             let _: () = msg_send![win,miniaturize:nil];
         }
         SP_MAXIMIZE | SP_RESTORE | SP_TOGGLE_MAXIMIZE => {

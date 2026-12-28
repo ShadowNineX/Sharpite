@@ -36,6 +36,16 @@ These controls do not grant access to input in other applications. An overlay do
 
 Grant `AllowCursorPositionRead()` or `AllowWindowCursorPositionChanges()` independently to a trusted local page. The corresponding calls are `desktop.window.getCursorPosition()` and `desktop.window.setCursorPosition(x, y)`.
 
+## Grab the cursor in the active window
+
+Call `await window.SetCursorGrabAsync(true)` from a trusted host action while the cursor is over the active window. Windows confines it to the client rectangle. macOS holds it at its current position and the mouse can still produce relative movement. Linux returns `false` for this request. Call the same method with `false` to release the grab.
+
+Press Escape to release the cursor. Losing foreground ownership, hiding or closing the window, and quitting also release it. An app must request a new grab after a release. Windows leaves an existing clip from another program in place. The Win32 clip API reports rectangles, so another program applying the identical rectangle is indistinguishable from the original grab.
+
+Grant `AllowWindowCursorGrab()` to a trusted local page for `desktop.window.setCursorGrab(enabled)`. Its grab belongs to the current document and is released on retirement. Use a user-initiated control and provide a visible way to release it.
+
+[Tauri cursor grab](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_cursor_grab) · [Win32 ClipCursor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clipcursor) · [Core Graphics cursor association](https://developer.apple.com/documentation/coregraphics/cgassociatemouseandmousecursorposition(_:)).
+
 ## Start a resize from a custom handle
 
 Call `await window.StartResizeDraggingAsync(WindowResizeEdge.BottomRight)` from C# while the user holds the primary mouse button inside an eligible window. Any of the four edges or four corners can start a native interactive resize on Windows and GTK Linux. The window must be visible, resizable, and under the pointer. The window manager completes the gesture after the call accepts it.

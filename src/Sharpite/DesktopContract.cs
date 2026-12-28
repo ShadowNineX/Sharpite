@@ -127,6 +127,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.setInputEnabled", "enabled: boolean", "boolean"),
         new("window.getCursorPosition", Result: "{ readonly x: number; readonly y: number } | null"),
         new("window.setCursorPosition", "x: number, y: number", "boolean"),
+        new("window.setCursorGrab", "enabled: boolean", "boolean"),
         new("window.getContentProtected", Result: "boolean | null"),
         new("window.setContentProtected", "enabled: boolean", "boolean"),
         new("window.getMinimizable", Result: "boolean | null"),
