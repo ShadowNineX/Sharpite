@@ -700,6 +700,19 @@ In a single-page app use `Navigate("/#/settings")` and render that route in your
 
 For a button in JavaScript, expose a C# method containing the command above when the new window needs bindings or interactive Razor. The built-in [`desktop.windows.open`](#managing-local-windows) creates a display-only viewer.
 
+### Group macOS windows into native tabs
+
+Set `UseMacWindowTabbing` on related independent, decorated, opaque windows before opening them. Give those windows the same identifier. AppKit draws the tab bar and manages tab selection.
+
+```csharp
+.MainWindow(w => w.Title("Editor")
+    .UseMacWindowTabbing(MacWindowTabbingMode.Preferred, "documents"))
+.Window("notes", w => w.Title("Notes").Navigate("/notes.html")
+    .UseMacWindowTabbing(MacWindowTabbingMode.Preferred, "documents"))
+```
+
+`Automatic` follows the system tabbing preference, `Preferred` asks AppKit to group compatible windows, and `Disallowed` opts a window out of automatic grouping. Each tab retains its own webview and grants. Tab membership is managed by AppKit and is outside window-state persistence. A window in a multi-window tab group declines [simple fullscreen](#enter-fullscreen-in-the-current-macos-space).
+
 ## Window lifetime
 
 Configure initial placement with `Position(x, y)` or `Center()`. The last call wins. Other initial options include `MinSize`, `MaxSize`, `AlwaysOnTop`, `Resizable`, `Fullscreen`, `Borderless` and `TransparentBackground`. A window that can hide itself needs a way to show itself again, such as a tray menu.

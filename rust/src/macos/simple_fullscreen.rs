@@ -150,6 +150,9 @@ unsafe fn enter(w: &WindowEntry, style: Style) -> bool {
         || window.isMiniaturized()
         || window.parentWindow().is_some()
         || window.attachedSheet().is_some()
+        || window
+            .tabGroup()
+            .is_some_and(|group| group.windows().count() > 1)
     {
         return false;
     }

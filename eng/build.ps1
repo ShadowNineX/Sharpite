@@ -51,6 +51,7 @@ try {
             Invoke-DesktopCheck 'macos-window-input' { sh rust/test.sh macos-input }
             Invoke-DesktopCheck 'macos-simple-fullscreen' { sh rust/test.sh macos-simple-fullscreen }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
+            Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
         }
         if ($IsLinux -and $env:DISPLAY) {
             sh rust/linux-fixture.sh artifacts/title-bar-x11

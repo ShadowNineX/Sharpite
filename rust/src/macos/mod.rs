@@ -27,6 +27,7 @@ mod profile_cookies;
 mod probe;
 mod services;
 mod simple_fullscreen;
+mod tabbing;
 mod web_inspector;
 mod webview;
 mod window;

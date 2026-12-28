@@ -136,11 +136,13 @@ public sealed partial class Window
         bool browserDownloadPolicyPrepared = false;
         bool privateBrowserSessionPrepared = false;
         bool hostDownloadsPrepared = false, shellCreated = false;
+        bool macTabbingPrepared = false;
         try
         {
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
             PrepareMacInactiveScheduling();
+            macTabbingPrepared = PrepareMacTabbing();
             browserDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
             hostDownloadsPrepared = PrepareHostBrowserDownloads();
             var uri = Options.Remote ?? new Uri(BaseUri, Options.Page);
@@ -160,6 +162,7 @@ public sealed partial class Window
             if (hostDownloadsPrepared) Native.CancelHostBrowserDownloads(Id);
             if (!shellCreated) ReleaseHostBrowserDownloads();
             if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();
+            if (macTabbingPrepared) Native.sp_mac_tabbing_cancel(Id);
             CancelMacInactiveScheduling();
             CancelMacFirstMouse();
             CancelMacLinkPreview();

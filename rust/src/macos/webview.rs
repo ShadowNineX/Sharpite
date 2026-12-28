@@ -278,6 +278,14 @@ unsafe fn create_window(
         let _: () = msg_send![config, release];
         return 0;
     }
+    if !tabbing::apply(id, win, !panel && borderless == 0 && transparent == 0) {
+        if panel {
+            notch::closed(id);
+        }
+        let _: () = msg_send![win, release];
+        let _: () = msg_send![config, release];
+        return 0;
+    }
     let _: () = msg_send![win,setReleasedWhenClosed:Bool::NO];
     let block_downloads = download_policy::prepared(id);
     let browser_downloads = browser_downloads::take(id).filter(|_| !block_downloads);
