@@ -61,10 +61,30 @@ Set-Content -LiteralPath "$probe/frontend/index.html" @'
 <meta charset="utf-8">
 <title>Sharpite WebView2 file-drop probe</title>
 <div id="target" style="position:fixed;inset:0">Fixture target</div>
+<div id="source" draggable="true" style="position:fixed;left:8px;top:104px;width:144px;height:40px">Drag fixture text</div>
 <input id="picked" type="file" hidden>
 <script>
 globalThis.fixtureDrops = [];
-document.querySelector('#target').addEventListener('drop', event => {
+globalThis.fixtureTextDrag = { starts: [], drops: [] };
+document.querySelector('#source').addEventListener('dragstart', event => {
+    fixtureTextDrag.starts.push(event.isTrusted);
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('text/plain', 'Sharpite internal drag fixture');
+});
+const target = document.querySelector('#target');
+target.addEventListener('dragover', event => {
+    if (event.dataTransfer.types.includes('text/plain')) event.preventDefault();
+});
+target.addEventListener('drop', event => {
+    if (event.dataTransfer.types.includes('text/plain')) {
+        fixtureTextDrag.drops.push({
+            trusted: event.isTrusted,
+            prevented: event.defaultPrevented,
+            text: event.dataTransfer.getData('text/plain'),
+        });
+        event.preventDefault();
+        return;
+    }
     fixtureDrops.push({
         trusted: event.isTrusted,
         prevented: event.defaultPrevented,
@@ -125,6 +145,7 @@ assert.equal(endpoint.search + endpoint.hash + endpoint.username + endpoint.pass
 const socket = new WebSocket(endpoint);
 const pending = new Map();
 let sequence = 0;
+let interceptedDrag;
 const failed = new Promise((_, reject) => {
     socket.addEventListener('error', () => reject(new Error('Fixture CDP connection failed.')), { once: true });
     socket.addEventListener('close', () => reject(new Error('Fixture CDP connection closed.')), { once: true });
@@ -132,6 +153,7 @@ const failed = new Promise((_, reject) => {
 });
 socket.addEventListener('message', event => {
     const response = JSON.parse(event.data);
+    if (response.method === 'Input.dragIntercepted') interceptedDrag = response.params.data;
     const callback = pending.get(response.id);
     if (callback) {
         pending.delete(response.id);
@@ -191,6 +213,34 @@ try {
     });
     assert.deepEqual(observed, files);
     console.log('PASS: WebView2 accepted a trusted disk-backed drop with exact managed paths and ignored synthetic drops with in-memory and disk-backed files.');
+
+    // Intercept the in-page source's actual browser drag data without moving the system pointer.
+    await cdp('Input.setInterceptDrags', { enabled: true });
+    try {
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 25, y: 120 });
+        await cdp('Input.dispatchMouseEvent', {
+            type: 'mousePressed', x: 25, y: 120, button: 'left', buttons: 1, clickCount: 1,
+        });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 25, y: 25, button: 'left', buttons: 1 });
+        const drag = await waitFor(async () => interceptedDrag);
+        assert.deepEqual(drag.items.map(({ mimeType, data }) => ({ mimeType, data })), [
+            { mimeType: 'text/plain', data: 'Sharpite internal drag fixture' },
+        ]);
+        for (const type of ['dragEnter', 'dragOver', 'drop']) {
+            await cdp('Input.dispatchDragEvent', { type, x: 25, y: 25, data: drag });
+        }
+        await cdp('Input.dispatchMouseEvent', {
+            type: 'mouseReleased', x: 25, y: 25, button: 'left', buttons: 0, clickCount: 1,
+        });
+    } finally {
+        if (!deadline.aborted) await cdp('Input.setInterceptDrags', { enabled: false });
+    }
+    assert.deepEqual(await evaluate('fixtureTextDrag'), {
+        starts: [true],
+        drops: [{ trusted: true, prevented: false, text: 'Sharpite internal drag fixture' }],
+    });
+    assert.deepEqual(await paths(), files);
+    console.log('PASS: a trusted internal HTML5 drag delivered text to the page and emitted no additional managed file paths.');
 } finally {
     socket.close();
     await writeFile(path.join(root, 'finished'), '');
