@@ -271,7 +271,9 @@ Configure a translucent native backdrop with `window.Backdrop(WindowBackdrop.Blu
 
 ## Change a window icon
 
-On Windows, `await window.SetIconAsync("assets/status.ico")` changes that window's large and small icons. Ship the [ICO file](../reference/icons.md) with the app. Relative paths resolve from the application base directory. Call `await window.SetIconAsync()` to restore the application icon. The result is `false` if the file cannot be loaded, the window is unavailable, or the platform does not support this operation. A failed change leaves the previous icon in place. The tray and executable icons stay unchanged.
+From trusted C#, call `await window.SetIconAsync("assets/status.ico")` on Windows or `await window.SetIconAsync("assets/status.png")` on Linux. Ship the [icon file](../reference/icons.md) with the app. Relative paths resolve from the application base directory. Windows sets the large and small window icons, and Linux sets the GTK window icon. On Linux, the desktop shell decides where to display it.
+
+An explicit icon on a top-level window survives changes to the shared application icon. Call `await window.SetIconAsync()` to restore the current application icon. The result is `false` if the file cannot be loaded, the window is unavailable, or the platform does not support the operation. A failed change leaves the previous icon in place. The tray and executable icons stay unchanged.
 
 ## Navigate an open window
 
@@ -562,7 +564,7 @@ await app.MainWindow.ClearProgressAsync();
 
 Call `await app.SetIconAsync(path)` from trusted C# after startup. Supply an ICO on Windows or a PNG on Linux and macOS. Relative paths start at the application base directory. Call `await app.SetIconAsync()` to restore the original icon. An invalid image leaves the previous icon in use and returns `false`.
 
-Windows updates top-level windows that use the shared application icon. Windows with an explicit icon keep that icon until reset. Linux updates the GTK window icon, including for newly opened windows. macOS updates the application and Dock icon. [Wails application icon](https://wails.io/reference/application/).
+On Windows and Linux, the shared icon applies to top-level windows that follow the application default, including newly opened windows. Explicit window icons keep their own icon until reset. macOS updates the application and Dock icon. [Wails application icon](https://wails.io/reference/application/).
 
 ### Resolve packaged resources
 
