@@ -73,6 +73,22 @@ public sealed class FileDialogTests
         Assert.Null(new FileDialogOptions().FilterGroups(DialogKind.OpenFile));
     }
 
+    /// <summary>Named filters arrive at the Unix adapter in order with their labels and normalized extensions.</summary>
+    [Fact]
+    public void NamedFileFiltersPreserveUnicodeAndPunctuationInNativeWire()
+    {
+        var options = new FileDialogOptions
+        {
+            Filters =
+            [
+                new FileDialogFilter { Name = "画像, Photos", Extensions = [".PNG", "png", "JPG"] },
+                new FileDialogFilter { Name = "Archives & backups", Extensions = ["ZIP", "7z"] }
+            ]
+        };
+        Assert.Equal("画像, Photos\tpng,jpg\nArchives & backups\tzip,7z",
+            Native.EncodeDialogFilterGroups(options.FilterGroups(DialogKind.SaveFile)!));
+    }
+
     /// <summary>Rejects malformed definitions, excess extensions and excess groups.</summary>
     [Fact]
     public void NamedFileFilterGroupsAreStrictAndBounded()

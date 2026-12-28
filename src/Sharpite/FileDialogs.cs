@@ -24,7 +24,7 @@ public record FolderDialogOptions
     }
 }
 
-/// <summary>One named extension group in a Windows file dialog.</summary>
+/// <summary>One named extension group in a desktop file dialog.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FileDialogFilter
 {
@@ -42,7 +42,7 @@ public sealed record FileDialogOptions : FolderDialogOptions
     /// <summary>File extensions to show, such as zip or jpg. An empty list shows all files.</summary>
     public string[]? Extensions { get; init; }
 
-    /// <summary>Named extension groups for Windows file open and save dialogs.</summary>
+    /// <summary>Named extension groups for desktop file open and save dialogs.</summary>
     /// <remarks>Use at most 16 groups and 64 extensions in total. Nonempty groups cannot be combined with nonempty <see cref="Extensions"/>.</remarks>
     public FileDialogFilter[]? Filters { get; init; }
 

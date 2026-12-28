@@ -77,6 +77,12 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
         delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, int, void> reply);
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void sp_dialog_named_filters(int id, DialogKind kind, string title, string text,
+        string? directory, string groups, nint context,
+        delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, int, void> reply);
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     private static partial void sp_clipboard_read(nint context, delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, int, void> reply);
 
@@ -197,10 +203,23 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
             catch (COMException ex) { throw new InvalidOperationException("The desktop operation failed.", ex); }
         }
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        if (groups is not null) throw new PlatformNotSupportedException("Named file dialog filters require Windows.");
-        return ReadStrings(context => sp_dialog_ex(id, kind, DesktopInput.Text(options?.Title ?? title),
-            DesktopInput.Text(text), directory, extensions, context, &OnText));
+        string dialogTitle = DesktopInput.Text(options?.Title ?? title);
+        string dialogText = DesktopInput.Text(text);
+        if (groups is null)
+            return ReadStrings(context => sp_dialog_ex(id, kind, dialogTitle, dialogText, directory, extensions, context, &OnText));
+        string wire = EncodeDialogFilterGroups(groups);
+        try
+        {
+            return ReadStrings(context => sp_dialog_named_filters(id, kind, dialogTitle, dialogText, directory, wire, context, &OnText));
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new PlatformNotSupportedException("The native adapter does not support named file dialog filters.", ex);
+        }
     }
+
+    internal static string EncodeDialogFilterGroups((string Name, string Extensions)[] groups) =>
+        string.Join('\n', groups.Select(group => $"{group.Name}\t{group.Extensions}"));
 
     internal static string? ReadClipboard() => ReadStrings(context => sp_clipboard_read(context, &OnText)).SingleOrDefault();
 

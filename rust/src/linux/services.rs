@@ -1,5 +1,6 @@
 use super::*;
-use std::ffi::c_char;
+use crate::file_dialog_filters::{parse_named_filters, NamedFilter};
+use std::ffi::{c_char, CStr};
 use std::ptr::{null, null_mut};
 
 #[cfg(test)]
@@ -295,6 +296,112 @@ pub unsafe extern "C" fn sp_dialog_ex(
     ctx: *mut std::ffi::c_void,
     reply: sp_reply_fn,
 ) {
+    show_file_dialog(
+        id,
+        kind,
+        title,
+        text,
+        directory,
+        extensions,
+        &[],
+        ctx,
+        reply,
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_dialog_named_filters(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    text: *const c_char,
+    directory: *const c_char,
+    groups: *const c_char,
+    ctx: *mut std::ffi::c_void,
+    reply: sp_reply_fn,
+) {
+    let Some(reply) = reply else { return };
+    if groups.is_null() || !matches!(kind, SP_OPEN_FILE | SP_OPEN_FILES | SP_SAVE_FILE) {
+        reply(ctx, 500, null(), null(), 0);
+        return;
+    }
+    let Some(filters) = parse_named_filters(CStr::from_ptr(groups)) else {
+        reply(ctx, 500, null(), null(), 0);
+        return;
+    };
+    show_file_dialog(
+        id,
+        kind,
+        title,
+        text,
+        directory,
+        null(),
+        &filters,
+        ctx,
+        Some(reply),
+    );
+}
+
+unsafe fn add_chooser_filter(
+    chooser: *mut GtkFileChooser,
+    name: *const c_char,
+    extensions: &[u8],
+) -> *mut GtkFileFilter {
+    let filter = gtk_file_filter_new();
+    for extension in extensions
+        .split(|&byte| byte == b',')
+        .filter(|part| !part.is_empty())
+    {
+        let mut pattern = b"*.".to_vec();
+        for &c in extension {
+            if c.is_ascii_alphabetic() {
+                pattern.extend_from_slice(&[
+                    b'[',
+                    c.to_ascii_lowercase(),
+                    c.to_ascii_uppercase(),
+                    b']',
+                ]);
+            } else {
+                pattern.push(c);
+            }
+        }
+        pattern.push(0);
+        gtk_file_filter_add_pattern(filter, pattern.as_ptr().cast());
+    }
+    gtk_file_filter_set_name(filter, name);
+    gtk_file_chooser_add_filter(chooser, filter);
+    filter
+}
+
+unsafe fn set_chooser_filters(
+    chooser: *mut GtkFileChooser,
+    extensions: *const c_char,
+    groups: &[NamedFilter<'_>],
+) {
+    if !extensions.is_null() && *extensions != 0 {
+        add_chooser_filter(chooser, extensions, CStr::from_ptr(extensions).to_bytes());
+    }
+    for (index, group) in groups.iter().enumerate() {
+        let mut name = group.name.as_bytes().to_vec();
+        name.push(0);
+        let filter = add_chooser_filter(chooser, name.as_ptr().cast(), group.extensions.as_bytes());
+        if index == 0 {
+            gtk_file_chooser_set_filter(chooser, filter);
+        }
+    }
+}
+
+unsafe fn show_file_dialog(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    text: *const c_char,
+    directory: *const c_char,
+    extensions: *const c_char,
+    groups: &[NamedFilter<'_>],
+    ctx: *mut std::ffi::c_void,
+    reply: sp_reply_fn,
+) {
     let Some(reply) = reply else { return };
     let w = lookup(id);
     if w.is_null() || QUITTING != 0 {
@@ -372,34 +479,8 @@ pub unsafe extern "C" fn sp_dialog_ex(
         }
         g_free(folder.cast());
     }
-    if !folders && !extensions.is_null() && *extensions != 0 {
-        let filter = gtk_file_filter_new();
-        let parts = g_strsplit(extensions, b",\0".as_ptr().cast(), -1);
-        let mut part = parts;
-        while !(*part).is_null() {
-            let extension = std::ffi::CStr::from_ptr(*part).to_bytes();
-            if !extension.is_empty() {
-                let mut pattern = b"*.".to_vec();
-                for &c in extension {
-                    if c.is_ascii_alphabetic() {
-                        pattern.extend_from_slice(&[
-                            b'[',
-                            c.to_ascii_lowercase(),
-                            c.to_ascii_uppercase(),
-                            b']',
-                        ]);
-                    } else {
-                        pattern.push(c);
-                    }
-                }
-                pattern.push(0);
-                gtk_file_filter_add_pattern(filter, pattern.as_ptr().cast());
-            }
-            part = part.add(1);
-        }
-        g_strfreev(parts);
-        gtk_file_filter_set_name(filter, extensions);
-        gtk_file_chooser_add_filter(chooser, filter);
+    if !folders {
+        set_chooser_filters(chooser, extensions, groups);
     }
     if kind == SP_OPEN_FILES || kind == SP_OPEN_FOLDERS {
         gtk_file_chooser_set_select_multiple(chooser, 1);

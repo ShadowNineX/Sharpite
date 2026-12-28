@@ -452,7 +452,7 @@ if (archive !== null) console.log(archive);
 
 On Windows, pass `SuggestedName` in C# or `suggestedName` in JavaScript to prefill the filename in a single-file Open dialog. Give the basename only, such as `backup.zip`, and select the starting folder with `InitialDirectory`. The user still chooses a file before Sharpite returns a result or grants access.
 
-On Windows, use `Filters` in C# or `filters` in JavaScript to offer named extension groups in Open and Save dialogs. For example, `filters: [{ name: 'Images', extensions: ['png', 'jpg'] }, { name: 'Archives', extensions: ['zip'] }]` adds two choices. Use either named groups or the flat extension list. The dialog accepts up to 16 groups and 64 extensions in total.
+On Windows, Linux, and macOS, use `Filters` in C# or `filters` in JavaScript to offer named extension groups in Open and Save dialogs. For example, `filters: [{ name: 'Images', extensions: ['png', 'jpg'] }, { name: 'Archives', extensions: ['zip'] }]` adds two choices. Use either named groups or the flat extension list. The dialog accepts up to 16 groups and 64 extensions in total. The first group is selected initially. In Flatpak, the desktop portal controls how the choices are displayed.
 
 Use an absolute local path for the starting folder. Pass extensions such as `['jpg', 'png']`, without wildcards, or omit the list to show all files. The picker groups the extensions into one filter. Check the selected file and its contents before importing it. Native filters guide selection and users may still enter a filename manually.
 

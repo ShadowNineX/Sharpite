@@ -1,5 +1,7 @@
 mod abi;
 mod file;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod file_dialog_filters;
 mod notifications;
 mod profile_cookies;
 

@@ -39,6 +39,9 @@ if [[ ${1:-} != --existing-display ]]; then
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       linux::clipboard::tests::seatless_wayland_clipboard_reports_unavailable_without_aborting \
       -- --ignored --exact --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- timeout -k 5s 45s cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      named_file_filters_preserve_gtk_selection_and_legacy_patterns -- --ignored --nocapture --test-threads=1
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     SHARPITE_TEST_INITIAL_ICON="$PWD/src/Sharpite.Build/sharpite.png" \
     SHARPITE_TEST_REPLACEMENT_ICON="$PWD/docs/public/favicon.png" \

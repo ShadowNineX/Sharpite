@@ -20,6 +20,8 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           message_dialog_severity_uses_native_style_owner_and_buttons -- --ignored --nocapture --test-threads=1
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
+          linux::services::native_file_picker_fixture:: -- --ignored --nocapture --test-threads=1
+        timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1

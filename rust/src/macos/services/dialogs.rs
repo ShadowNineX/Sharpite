@@ -1,5 +1,6 @@
 //! Synchronous native dialogs, tracked per owner while their modal loop runs.
 use crate::abi::*;
+use crate::file_dialog_filters::{parse_named_filters, NamedFilter};
 use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
@@ -14,6 +15,9 @@ use std::{
 };
 #[link(name = "UniformTypeIdentifiers", kind = "framework")]
 extern "C" {}
+
+#[path = "dialog_filters.rs"]
+mod dialog_filters;
 thread_local! { static DIALOGS: RefCell<HashMap<i32,*mut AnyObject>> = RefCell::new(HashMap::new()); }
 unsafe fn text(value: *const c_char) -> objc2::rc::Retained<NSString> {
     if value.is_null() {
@@ -153,6 +157,7 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
         ptr::null_mut()
     }
 
+    dialog_filters::probe();
     const ID: i32 = 734;
     let title = c"Sharpite alert fixture";
     let body = c"AppKit severity and response fixture";
@@ -312,6 +317,42 @@ pub unsafe extern "C" fn sp_dialog_ex(
     ctx: *mut c_void,
     reply: sp_reply_fn,
 ) {
+    dialog(id, kind, title, body, directory, extensions, None, ctx, reply);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_dialog_named_filters(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    body: *const c_char,
+    directory: *const c_char,
+    groups: *const c_char,
+    ctx: *mut c_void,
+    reply: sp_reply_fn,
+) {
+    let Some(reply) = reply else { return };
+    let filters = (!groups.is_null() && matches!(kind, SP_OPEN_FILES | SP_OPEN_FILE | SP_SAVE_FILE))
+        .then(|| parse_named_filters(CStr::from_ptr(groups)))
+        .flatten();
+    let Some(filters) = filters else {
+        reply(ctx, 500, ptr::null(), ptr::null(), 0);
+        return;
+    };
+    dialog(id, kind, title, body, directory, ptr::null(), Some(&filters), ctx, Some(reply));
+}
+
+unsafe fn dialog(
+    id: i32,
+    kind: i32,
+    title: *const c_char,
+    body: *const c_char,
+    directory: *const c_char,
+    extensions: *const c_char,
+    named: Option<&[NamedFilter<'_>]>,
+    ctx: *mut c_void,
+    reply: sp_reply_fn,
+) {
     let Some(reply) = reply else {
         return;
     };
@@ -385,24 +426,45 @@ pub unsafe extern "C" fn sp_dialog_ex(
             let _: () = msg_send![panel, setAllowedFileTypes: parts];
         }
     }
+    let accessory = if let Some(groups) = named {
+        let Some(accessory) = dialog_filters::Accessory::install(panel, groups, kind != SP_SAVE_FILE) else {
+            reply(ctx, 500, ptr::null(), ptr::null(), 0);
+            return;
+        };
+        Some(accessory)
+    } else {
+        None
+    };
     let title = text(title);
     let _: () = msg_send![panel, setTitle: &*title];
     let response = run(id, panel, panel);
     if response != 1 {
+        drop(accessory);
         reply(ctx, 204, ptr::null(), ptr::null(), 0);
         return;
     }
-    let urls: *mut AnyObject = if kind == SP_SAVE_FILE {
+    // Keep the accepted URLs alive across accessory restoration and reply
+    // callbacks that may open another panel.
+    let urls: Option<objc2::rc::Retained<AnyObject>> = if kind == SP_SAVE_FILE {
         let url: *mut AnyObject = msg_send![panel, URL];
-        msg_send![class!(NSArray), arrayWithObject: url]
+        if url.is_null() {
+            None
+        } else {
+            msg_send![class!(NSArray), arrayWithObject: url]
+        }
     } else {
         msg_send![panel, URLs]
     };
-    let count: usize = msg_send![urls, count];
+    drop(accessory);
+    let Some(urls) = urls else {
+        reply(ctx, 500, ptr::null(), ptr::null(), 0);
+        return;
+    };
+    let count: usize = msg_send![&*urls, count];
     for i in 0..count {
-        let url: *mut AnyObject = msg_send![urls, objectAtIndex: i];
-        let path: *mut AnyObject = msg_send![url, path];
-        let bytes: *const c_char = msg_send![path, UTF8String];
+        let url: *mut AnyObject = msg_send![&*urls, objectAtIndex: i];
+        let path: Option<objc2::rc::Retained<NSString>> = msg_send![url, path];
+        let bytes: *const c_char = path.as_deref().map_or(ptr::null(), |path| msg_send![path, UTF8String]);
         if bytes.is_null() {
             reply(ctx, 500, ptr::null(), ptr::null(), 0);
         } else {
