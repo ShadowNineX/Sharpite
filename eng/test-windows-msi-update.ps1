@@ -290,6 +290,11 @@ foreach ($phase in @{ name = 'first'; version = '1.0.0' }, @{ name = 'second'; v
     dotnet publish $project -c Release -r "win-$Architecture" --self-contained true -o $publish -p:UseSharedCompilation=false "-p:Version=$($phase.version)" -v:q
     Set-Content -LiteralPath (Join-Path $publish "only-$($phase.name).txt") -Value $phase.version
     $manifest.version = $phase.version
+    if ($Format -eq 'nsis' -and $phase.name -eq 'second') {
+        # The generic EXE updater launches the signed package without installer-specific arguments.
+        Set-Content -LiteralPath (Join-Path $fixture 'unattended-update.nsh') -Encoding utf8 -Value 'SilentInstall silent'
+        $manifest.nsis = @{ installerHooks = 'unattended-update.nsh' }
+    }
     $manifest | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8
     dotnet $cli bundle $Format --input $publish --manifest $config --output (Join-Path $fixture "$($phase.name).$extension")
 }
