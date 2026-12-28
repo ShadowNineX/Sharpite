@@ -107,6 +107,7 @@ try {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
             Invoke-DesktopCheck 'webview2-downloads' { pwsh -NoProfile -File ./eng/test-windows-webview-downloads.ps1 }
             Invoke-DesktopCheck 'webview2-download-destinations' { pwsh -NoProfile -File ./eng/test-browser-download-destination.ps1 }
+            Invoke-DesktopCheck 'webview2-file-drops' { pwsh -NoProfile -File ./eng/test-windows-webview2-file-drops.ps1 }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }

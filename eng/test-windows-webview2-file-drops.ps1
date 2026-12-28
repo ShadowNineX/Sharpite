@@ -1,0 +1,222 @@
+#Requires -Version 7.3
+param(
+    [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
+    [string] $NativeDll
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$IsWindows) { throw 'Run this probe on Windows with WebView2.' }
+$root = Split-Path $PSScriptRoot -Parent
+$rid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else { [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier }
+$id = [Guid]::NewGuid().ToString('N')
+$probe = Join-Path $root "artifacts/webview2-file-drops-$id"
+$profile = Join-Path $probe 'profile'
+New-Item -ItemType Directory -Path "$probe/frontend", $profile | Out-Null
+$project = Join-Path $probe 'FileDropProbe.csproj'
+Set-Content -LiteralPath $project @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/Sharpite/Sharpite.csproj" /></ItemGroup>
+  <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
+</Project>
+'@
+Set-Content -LiteralPath "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Sharpite;
+
+if (RuntimeInformation.RuntimeIdentifier != args[0])
+    throw new InvalidOperationException("The fixture architecture does not match.");
+string root = args[1];
+using var app = SharpiteApp.CreateBuilder()
+    .Identity("org.sharpite.probe.browserdrop." + args[2], "WebView2 file-drop probe")
+    .MainWindow(w => w.Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops())
+    .Build();
+app.Error += error => File.AppendAllText(Path.Combine(root, "errors.txt"), error.Message + "\n");
+app.WindowReady += window =>
+{
+    window.FileDropped += path => File.AppendAllText(Path.Combine(root, "paths.jsonl"), JsonSerializer.Serialize(path) + "\n");
+    File.WriteAllText(Path.Combine(root, "managed-ready"), "");
+};
+using var lifetime = new CancellationTokenSource();
+var finish = Task.Run(async () =>
+{
+    try
+    {
+        while (!File.Exists(Path.Combine(root, "finished")))
+            await Task.Delay(100, lifetime.Token);
+        app.Quit();
+    }
+    catch (OperationCanceledException) { }
+});
+try { app.Run(); }
+finally
+{
+    lifetime.Cancel();
+    finish.GetAwaiter().GetResult();
+}
+'@
+Set-Content -LiteralPath "$probe/frontend/index.html" @'
+<!doctype html>
+<meta charset="utf-8">
+<title>Sharpite WebView2 file-drop probe</title>
+<div id="target" style="position:fixed;inset:0">Fixture target</div>
+<input id="picked" type="file" hidden>
+<script>
+globalThis.fixtureDrops = [];
+document.querySelector('#target').addEventListener('drop', event => {
+    fixtureDrops.push({
+        trusted: event.isTrusted,
+        prevented: event.defaultPrevented,
+        files: Array.from(event.dataTransfer.files, file => file.name),
+    });
+});
+</script>
+'@
+Set-Content -LiteralPath "$probe/probe.mjs" @'
+import assert from 'node:assert/strict';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const [root, id, ...files] = process.argv.slice(2);
+const deadline = AbortSignal.timeout(25000);
+const profile = path.join(root, 'profile');
+async function waitFor(get) {
+    while (!deadline.aborted) {
+        const result = await get();
+        if (result !== undefined) return result;
+        await delay(80, undefined, { signal: deadline });
+    }
+    deadline.throwIfAborted();
+}
+async function activePortFile() {
+    for (const relative of ['DevToolsActivePort', 'EBWebView/DevToolsActivePort']) {
+        const file = path.join(profile, relative);
+        const text = await readFile(file, 'utf8').catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        if (text) return text.trim().split(/\r?\n/, 1)[0];
+    }
+}
+const port = await waitFor(activePortFile);
+assert.match(port, /^[1-9][0-9]{0,4}$/);
+assert(Number(port) <= 65535);
+const target = await waitFor(async () => {
+    const response = await fetch('http://127.0.0.1:' + port + '/json/list', {
+        redirect: 'error', signal: deadline,
+    }).catch(error => {
+        if (error.cause?.code === 'ECONNREFUSED') return;
+        throw error;
+    });
+    if (!response) return;
+    assert(response.ok);
+    const targets = await response.json();
+    return targets.find(page => page.type === 'page' &&
+        new URL(page.url).origin === 'https://sharpite.localhost' &&
+        new URL(page.url).searchParams.get('drop-probe') === id);
+});
+const endpoint = new URL(target.webSocketDebuggerUrl);
+assert.equal(endpoint.protocol, 'ws:');
+assert.equal(endpoint.hostname, '127.0.0.1');
+assert.equal(endpoint.port, port);
+assert.match(endpoint.pathname, /^\/devtools\/page\/[A-F0-9]+$/i);
+assert.equal(endpoint.search + endpoint.hash + endpoint.username + endpoint.password, '');
+const socket = new WebSocket(endpoint);
+const pending = new Map();
+let sequence = 0;
+const failed = new Promise((_, reject) => {
+    socket.addEventListener('error', () => reject(new Error('Fixture CDP connection failed.')), { once: true });
+    socket.addEventListener('close', () => reject(new Error('Fixture CDP connection closed.')), { once: true });
+    deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+});
+socket.addEventListener('message', event => {
+    const response = JSON.parse(event.data);
+    const callback = pending.get(response.id);
+    if (callback) {
+        pending.delete(response.id);
+        callback(response);
+    }
+});
+const cdp = async (method, params) => {
+    const id = ++sequence;
+    const result = await Promise.race([failed, new Promise(resolve => {
+        pending.set(id, resolve);
+        socket.send(JSON.stringify({ id, method, params }));
+    })]);
+    assert(!result.error, method + ': ' + JSON.stringify(result.error));
+    return result.result;
+};
+const evaluate = async expression => {
+    const response = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+    assert(!response.exceptionDetails, JSON.stringify(response.exceptionDetails));
+    return response.result.value;
+};
+const paths = () => readFile(path.join(root, 'paths.jsonl'), 'utf8').then(text =>
+    text.trim().split(/\r?\n/).map(line => JSON.parse(line)), error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+});
+
+try {
+    await Promise.race([failed, new Promise(resolve => socket.addEventListener('open', resolve, { once: true }))]);
+    await waitFor(async () => await evaluate('Array.isArray(globalThis.fixtureDrops)') &&
+        (await readdir(root)).includes('managed-ready') ? true : undefined);
+    const dom = await cdp('DOM.getDocument');
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId: dom.root.nodeId, selector: '#picked' });
+    await cdp('DOM.setFileInputFiles', { nodeId, files: [files[0]] });
+    await evaluate(`(() => {
+        const fixture = document.querySelector('#picked').files[0];
+        for (const file of [new File(['fixture'], 'synthetic.txt'), fixture]) {
+            const data = new DataTransfer();
+            data.items.add(file);
+            document.querySelector('#target').dispatchEvent(new DragEvent('drop', {
+                dataTransfer: data, bubbles: true, cancelable: true,
+            }));
+        }
+    })()`);
+    const data = { items: [], files, dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+        await cdp('Input.dispatchDragEvent', { type, x: 25, y: 25, data });
+    }
+    const drops = await evaluate('fixtureDrops');
+    assert.deepEqual(drops, [
+        { trusted: false, prevented: false, files: ['synthetic.txt'] },
+        { trusted: false, prevented: false, files: [path.basename(files[0])] },
+        { trusted: true, prevented: true, files: files.map(file => path.basename(file)) },
+    ]);
+    const observed = await waitFor(async () => {
+        const value = await paths();
+        return value.length >= files.length ? value : undefined;
+    });
+    assert.deepEqual(observed, files);
+    console.log('PASS: WebView2 accepted a trusted disk-backed drop with exact managed paths and ignored synthetic drops with in-memory and disk-backed files.');
+} finally {
+    socket.close();
+    await writeFile(path.join(root, 'finished'), '');
+}
+'@
+$fixtureFiles = @("$probe/fixture one.txt", "$probe/日本語.txt")
+foreach ($file in $fixtureFiles) { Set-Content -LiteralPath $file 'Fixture-only contents.' }
+$output = Join-Path $probe 'published'
+dotnet publish $project -c Release -r $rid --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
+if ($NativeDll) { Copy-Item -LiteralPath $NativeDll -Destination (Join-Path $output 'sharpite_native.dll') -Force }
+$start = [Diagnostics.ProcessStartInfo]::new((Join-Path $output 'FileDropProbe.exe'))
+$start.UseShellExecute = $false
+$start.WorkingDirectory = $probe
+foreach ($name in @($start.Environment.Keys | Where-Object { $_ -like 'WEBVIEW2_*' })) {
+    [void] $start.Environment.Remove($name)
+}
+$start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
+$start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --disable-background-networking --disable-component-update'
+foreach ($arg in @($rid, $probe, $id)) { $start.ArgumentList.Add($arg) }
+$process = [Diagnostics.Process]::Start($start)
+try {
+    node "$probe/probe.mjs" $probe $id @fixtureFiles
+    if (!$process.WaitForExit(7000)) { throw 'The fixture process did not close after CDP detached.' }
+    if ($process.ExitCode -ne 0) { throw "The WebView2 fixture exited with $($process.ExitCode)." }
+} finally {
+    if (!$process.HasExited) { $process.Kill($true); [void] $process.WaitForExit(5000) }
+    $process.Dispose()
+    if (Test-Path -LiteralPath "$probe/errors.txt") { Get-Content -LiteralPath "$probe/errors.txt" }
+}
