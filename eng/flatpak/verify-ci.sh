@@ -5,9 +5,14 @@ if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${SHARPITE_CI_RUNNER:-}" != github-ho
   echo 'This test is restricted to disposable GitHub-hosted runners.' >&2
   exit 1
 fi
-if [ "$#" -ne 1 ]; then echo 'Usage: verify-ci.sh PUBLISH_DIRECTORY' >&2; exit 2; fi
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo 'Usage: verify-ci.sh PUBLISH_DIRECTORY [PORTAL_PROBE_DIRECTORY]' >&2
+  exit 2
+fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 publish=$(CDPATH= cd -- "$1" && pwd)
+portal_probe=
+if [ "$#" -eq 2 ]; then portal_probe=$(CDPATH= cd -- "$2" && pwd); fi
 test -f "$publish/Sharpite.Demo" || { echo 'Missing Sharpite.Demo executable.' >&2; exit 1; }
 case "$(uname -m)" in x86_64) arch=x86_64 ;; aarch64) arch=aarch64 ;; *) echo 'Unsupported architecture.' >&2; exit 1 ;; esac
 mkdir -p "$root/artifacts"
@@ -86,3 +91,6 @@ if flatpak info --user "$app_ref" >/dev/null 2>&1 || [ -e "$desktop" ] || [ -L "
 fi
 echo 'PASS: Flatpak application and desktop export removed'
 echo "Flatpak installed-app smoke passed; artifacts: $work"
+if [ -n "$portal_probe" ]; then
+  sh "$root/eng/flatpak/verify-portal-ci.sh" "$portal_probe" "$work" "$arch"
+fi

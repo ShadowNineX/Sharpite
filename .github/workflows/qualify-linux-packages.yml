@@ -46,9 +46,10 @@ jobs:
           bun run --cwd web build
           sh rust/build.sh artifacts/native/linux-${{ matrix.arch }}
           dotnet publish samples/Sharpite.Demo -c Release -r linux-${{ matrix.arch }} --self-contained true -p:PublishSingleFile=false -o artifacts/demo-linux
+          dotnet publish eng/flatpak/PortalPickerProbe -c Release -r linux-${{ matrix.arch }} --self-contained true -p:PublishSingleFile=false -o artifacts/portal-picker-linux
           pwsh -NoProfile -File eng/flatpak/test-stage.ps1
           pwsh -NoProfile -File eng/snapcraft/Test-SnapcraftProject.ps1
-          tar -C artifacts -czf artifacts/demo.tar.gz demo-linux
+          tar -C artifacts -czf artifacts/demo.tar.gz demo-linux portal-picker-linux
       - uses: actions/upload-artifact@v7
         with:
           name: confined-demo-${{ matrix.arch }}
@@ -85,7 +86,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 desktop-file-utils
       - name: Install Flatpak tooling
         if: matrix.format == 'flatpak'
-        run: sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream
+        run: sudo apt-get install -y --no-install-recommends flatpak flatpak-builder appstream weston xdotool xdg-desktop-portal-gtk
       - name: Install Snap tooling
         if: matrix.format == 'snapcraft'
         run: sudo apt-get install -y --no-install-recommends snapd dbus-user-session
@@ -96,5 +97,11 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: |
+          set -- artifacts/demo-linux
+          if [ '${{ matrix.format }}' = flatpak ]; then
+            export XDG_RUNTIME_DIR
+            XDG_RUNTIME_DIR=$(mktemp -d "$RUNNER_TEMP/sharpite-package.XXXXXXXX")
+            set -- "$@" artifacts/portal-picker-linux
+          fi
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
-            sh eng/${{ matrix.format }}/verify-ci.sh artifacts/demo-linux
+            sh eng/${{ matrix.format }}/verify-ci.sh "$@"

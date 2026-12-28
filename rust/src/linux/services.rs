@@ -6,6 +6,10 @@ use std::ptr::{null, null_mut};
 #[path = "message_dialog_fixture.rs"]
 mod message_dialog_fixture;
 
+#[cfg(test)]
+#[path = "native_file_picker_fixture.rs"]
+mod native_file_picker_fixture;
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_notify(title: *const c_char, body: *const c_char) -> i32 {
     let bus = g_bus_get_sync(G_BUS_TYPE_SESSION, null_mut(), null_mut());
@@ -179,6 +183,33 @@ unsafe fn run_dialog(dialog: *mut GtkWidget, owner: *mut SharpiteWindow) -> i32 
     );
     gtk_dialog_run(dialog.cast())
 }
+
+unsafe extern "C" fn cancel_native_picker(_: *mut GtkWidget, dialog: *mut GtkNativeDialog) {
+    gtk_native_dialog_hide(dialog);
+    // Hiding the native chooser cancels any remote request without emitting a response.
+    // The response also releases the caller waiting in gtk_native_dialog_run.
+    g_signal_emit_by_name(dialog.cast(), c"response".as_ptr(), GTK_RESPONSE_CANCEL);
+}
+
+unsafe fn run_native_picker(dialog: *mut GtkNativeDialog, owner: *mut GtkWidget) -> i32 {
+    g_object_ref(owner.cast());
+    let cancel = g_signal_connect_object(
+        owner.cast(),
+        c"destroy".as_ptr(),
+        Some(std::mem::transmute::<
+            unsafe extern "C" fn(*mut GtkWidget, *mut GtkNativeDialog),
+            unsafe extern "C" fn(),
+        >(cancel_native_picker)),
+        dialog.cast(),
+        0,
+    );
+    let result = gtk_native_dialog_run(dialog);
+    if g_signal_handler_is_connected(owner.cast(), cancel) != 0 {
+        g_signal_handler_disconnect(owner.cast(), cancel);
+    }
+    g_object_unref(owner.cast());
+    result
+}
 #[no_mangle]
 pub unsafe extern "C" fn sp_alert(id: i32, title: *const c_char, body: *const c_char) {
     show_message(id, title, body, GTK_MESSAGE_INFO, false);
@@ -295,21 +326,45 @@ pub unsafe extern "C" fn sp_dialog_ex(
     } else {
         GTK_FILE_CHOOSER_ACTION_OPEN
     };
-    let d = gtk_file_chooser_dialog_new(
-        title,
-        (*w).window.cast(),
-        action,
-        b"Cancel\0".as_ptr().cast(),
-        GTK_RESPONSE_CANCEL,
-        if kind == SP_SAVE_FILE {
-            b"Save\0".as_ptr().cast::<c_char>()
-        } else {
-            b"Open\0".as_ptr().cast::<c_char>()
-        },
-        GTK_RESPONSE_ACCEPT,
-        null::<c_char>(),
-    );
-    let chooser: *mut GtkFileChooser = d.cast();
+    let accept = if kind == SP_SAVE_FILE {
+        c"Save"
+    } else {
+        c"Open"
+    };
+    let owner = (*w).window.cast::<GtkWidget>();
+    let flatpak = std::path::Path::new("/.flatpak-info").is_file();
+    // GtkFileChooserNative uses the desktop portal when GTK detects the sandbox.
+    // Keep the normal GTK dialog for existing applications outside Flatpak.
+    let (widget, native, chooser) = if flatpak {
+        let native = gtk_file_chooser_native_new(
+            title,
+            owner.cast(),
+            action,
+            accept.as_ptr(),
+            c"Cancel".as_ptr(),
+        );
+        (
+            null_mut(),
+            native.cast::<GtkNativeDialog>(),
+            native.cast::<GtkFileChooser>(),
+        )
+    } else {
+        let widget = gtk_file_chooser_dialog_new(
+            title,
+            owner.cast(),
+            action,
+            c"Cancel".as_ptr(),
+            GTK_RESPONSE_CANCEL,
+            accept.as_ptr(),
+            GTK_RESPONSE_ACCEPT,
+            null::<c_char>(),
+        );
+        (widget, null_mut(), widget.cast::<GtkFileChooser>())
+    };
+    if chooser.is_null() {
+        reply(ctx, 500, null(), null(), 0);
+        return;
+    }
     if !directory.is_null() && *directory != 0 {
         let folder = g_filename_from_utf8(directory, -1, null_mut(), null_mut(), null_mut());
         if !folder.is_null() && g_file_test(folder, G_FILE_TEST_IS_DIR) != 0 {
@@ -355,7 +410,12 @@ pub unsafe extern "C" fn sp_dialog_ex(
             gtk_file_chooser_set_current_name(chooser, text);
         }
     }
-    if run_dialog(d, w) == GTK_RESPONSE_ACCEPT {
+    let response = if flatpak {
+        run_native_picker(native, owner)
+    } else {
+        run_dialog(widget, w)
+    };
+    if response == GTK_RESPONSE_ACCEPT {
         let paths = gtk_file_chooser_get_filenames(chooser);
         let mut current = paths;
         if paths.is_null() {
@@ -387,5 +447,10 @@ pub unsafe extern "C" fn sp_dialog_ex(
     } else {
         reply(ctx, 204, null(), null(), 0);
     }
-    gtk_widget_destroy(d);
+    if flatpak {
+        gtk_native_dialog_destroy(native);
+        g_object_unref(native.cast());
+    } else {
+        gtk_widget_destroy(widget);
+    }
 }

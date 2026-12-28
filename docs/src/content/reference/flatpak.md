@@ -76,6 +76,10 @@ Check startup, navigation, dialogs and shutdown. The builder's `--run` sandbox d
 
 The default manifest grants Wayland, fallback X11, graphics and shared memory access. It does not grant network, home-directory, host filesystem or unrestricted D-Bus access. Use desktop portals where possible. Add and review only the permissions your app actually needs. Tray icons, network features, host commands, file access and desktop integrations can require additional permissions or portal support. See [Flatpak sandbox permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html).
 
+## Let users select documents through the portal
+
+Use the ordinary [file picker APIs](../desktop/desktop-api.md#file-pickers) from a bundled app. Inside Flatpak, the GTK native chooser uses the desktop FileChooser portal when it is available. The picker can return a document-portal path under the runtime directory. Open the returned path or use the existing scoped picker APIs to grant the page access. The sandbox can keep direct access to the rest of the host filesystem disabled. [GTK native chooser](https://docs.gtk.org/gtk3/class.FileChooserNative.html) · [XDG FileChooser portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html).
+
 For disposable GitHub-hosted CI, `eng/flatpak/verify-ci.sh` can install the GNOME runtime and SDK into an isolated user data directory, build a bundle and run the installed demo smoke test. It requires a graphical session, D-Bus, working Flatpak sandbox support and sufficient disk space for the runtimes and build artifacts. It does not install system packages or change the system Flatpak installation.
 
 A local binary-based manifest and `.flatpak` bundle do not establish Flathub eligibility. Flathub has separate [submission requirements](https://docs.flathub.org/docs/for-app-authors/requirements), including metadata, permissions, source and current runtime requirements. Verify those requirements and the latest supported runtime when preparing a submission.
