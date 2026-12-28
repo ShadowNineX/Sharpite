@@ -8,8 +8,6 @@ namespace Sharpite.Cli;
 /// <summary>Creates desktop icon containers from a supported image.</summary>
 internal static class IconGenerator
 {
-    private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
-
     internal static int Generate(string input, string output, string name, string? fit, int[] pngSizes)
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
@@ -51,11 +49,11 @@ internal static class IconGenerator
         string extension = Path.GetExtension(path);
         bool manifest = allowManifest && extension.Equals(".json", StringComparison.OrdinalIgnoreCase);
         bool svg = extension.Equals(".svg", StringComparison.OrdinalIgnoreCase);
-        if ((manifest || svg) && source.Length >= Signature.Length)
+        if ((manifest || svg) && source.Length >= PngPixels.Signature.Length)
         {
-            Span<byte> signature = stackalloc byte[Signature.Length];
+            Span<byte> signature = stackalloc byte[PngPixels.Signature.Length];
             source.ReadExactly(signature);
-            if (signature.SequenceEqual(Signature))
+            if (signature.SequenceEqual(PngPixels.Signature))
             {
                 manifest = false;
                 svg = false;
@@ -67,7 +65,7 @@ internal static class IconGenerator
 
         if (!manifest)
         {
-            if (source.Length > 96 * 1024 * 1024) throw new InvalidDataException("Icon source exceeds 96 MiB.");
+            if (source.Length > PngPixels.MaxInputBytes) throw new InvalidDataException("Icon source exceeds 96 MiB.");
             var bytes = new byte[(int)source.Length];
             source.ReadExactly(bytes);
             return bytes;
@@ -88,59 +86,9 @@ internal static class IconGenerator
 
     private static (int Size, byte[] Pixels) ReadPng(byte[] bytes, string? fit)
     {
-        if (bytes.Length < 8 || !bytes.AsSpan(0, 8).SequenceEqual(Signature)) throw new InvalidDataException("Input must be a PNG.");
-        using var idat = new MemoryStream();
-        int width = 0, height = 0, channels = 0, offset = 8;
-        bool header = false, end = false, data = false;
-        while (offset <= bytes.Length - 12)
-        {
-            var length = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(offset, 4));
-            if (length > int.MaxValue || length > bytes.Length - offset - 12) throw new InvalidDataException("Invalid PNG chunk length.");
-            int count = (int)length;
-            var type = bytes.AsSpan(offset + 4, 4);
-            var content = bytes.AsSpan(offset + 8, count);
-            if (Crc(bytes.AsSpan(offset + 4, count + 4)) != BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(offset + 8 + count, 4)))
-                throw new InvalidDataException("PNG chunk checksum is invalid.");
-            if (type.SequenceEqual("IHDR"u8))
-            {
-                if (header || offset != 8 || count != 13) throw new InvalidDataException("Invalid PNG header.");
-                var w = BinaryPrimitives.ReadUInt32BigEndian(content);
-                var h = BinaryPrimitives.ReadUInt32BigEndian(content[4..]);
-                if (w is 0 or > 4096 || h is 0 or > 4096 || content[8] != 8 || content[9] is not (2 or 6) ||
-                    content[10] != 0 || content[11] != 0 || content[12] != 0)
-                    throw new InvalidDataException("Use a non-interlaced 8-bit RGB or RGBA PNG up to 4096 pixels per side.");
-                if (w != h && fit is null)
-                    throw new InvalidDataException("Use a square PNG or select --fit contain or --fit cover.");
-                width = (int)w;
-                height = (int)h;
-                channels = content[9] == 6 ? 4 : 3;
-                header = true;
-            }
-            else if (type.SequenceEqual("IDAT"u8))
-            {
-                if (!header || end) throw new InvalidDataException("Invalid PNG data order.");
-                idat.Write(content); data = true;
-            }
-            else if (type.SequenceEqual("IEND"u8))
-            {
-                if (!header || !data || count != 0) throw new InvalidDataException("Invalid PNG end.");
-                end = true; offset += count + 12; break;
-            }
-            else if (type.SequenceEqual("tRNS"u8)) throw new InvalidDataException("PNG transparency chunks are not supported; use RGBA.");
-            else if ((type[0] & 32) == 0) throw new InvalidDataException("Unsupported PNG critical chunk.");
-            offset += count + 12;
-        }
-        if (!end || offset != bytes.Length) throw new InvalidDataException("Incomplete PNG.");
-        int stride = checked(width * channels);
-        var raw = new byte[checked((stride + 1) * height)];
-        idat.Position = 0;
-        using (var z = new ZLibStream(idat, CompressionMode.Decompress))
-        {
-            z.ReadExactly(raw);
-            if (z.ReadByte() != -1) throw new InvalidDataException("Unexpected PNG image data.");
-        }
-        // A square buffer lets the existing alpha-aware resampler treat a transparent
-        // border and a centered crop just like a square source image.
+        var (width, height, source) = PngPixels.Decode(bytes, requireSquare: fit is null);
+        if (width == height) return (width, source);
+        // Fit the rectangular source before the existing alpha-aware resampler runs.
         int size = fit == "cover" ? Math.Min(width, height) : Math.Max(width, height);
         int copyWidth = Math.Min(width, size);
         int copyHeight = Math.Min(height, size);
@@ -148,43 +96,11 @@ internal static class IconGenerator
         int sourceY = (height - copyHeight) / 2;
         int destinationX = (size - copyWidth) / 2;
         int destinationY = (size - copyHeight) / 2;
-        var pixels = new byte[checked(size * size * 4)];
-        var prior = new byte[stride];
-        var row = new byte[stride];
-        for (int y = 0; y < height; y++)
-        {
-            int start = y * (stride + 1); byte filter = raw[start];
-            if (filter > 4) throw new InvalidDataException("Unsupported PNG filter.");
-            for (int x = 0; x < stride; x++)
-            {
-                int a = x >= channels ? row[x - channels] : 0, b = prior[x], c = x >= channels ? prior[x - channels] : 0;
-                int predictor = filter switch { 0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2, _ => Paeth(a, b, c) };
-                row[x] = unchecked((byte)(raw[start + 1 + x] + predictor));
-            }
-            if (y >= sourceY && y < sourceY + copyHeight)
-            {
-                int target = ((destinationY + y - sourceY) * size + destinationX) * 4;
-                int offsetInRow = sourceX * channels;
-                if (channels == 4)
-                    row.AsSpan(offsetInRow, copyWidth * 4).CopyTo(pixels.AsSpan(target));
-                else
-                {
-                    for (int x = 0; x < copyWidth; x++)
-                    {
-                        row.AsSpan(offsetInRow + x * 3, 3).CopyTo(pixels.AsSpan(target + x * 4));
-                        pixels[target + x * 4 + 3] = 255;
-                    }
-                }
-            }
-            (prior, row) = (row, prior);
-        }
+        var pixels = new byte[size * size * 4];
+        for (int y = 0; y < copyHeight; y++)
+            source.AsSpan(((sourceY + y) * width + sourceX) * 4, copyWidth * 4)
+                .CopyTo(pixels.AsSpan(((destinationY + y) * size + destinationX) * 4));
         return (size, pixels);
-    }
-
-    private static int Paeth(int a, int b, int c)
-    {
-        int p = a + b - c, pa = Math.Abs(p - a), pb = Math.Abs(p - b), pc = Math.Abs(p - c);
-        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
     }
 
     private static byte[] Resize(byte[] source, int from, int to)
@@ -211,7 +127,7 @@ internal static class IconGenerator
 
     private static byte[] EncodePng(byte[] pixels, int size)
     {
-        using var result = new MemoryStream(); result.Write(Signature);
+        using var result = new MemoryStream(); result.Write(PngPixels.Signature);
         var header = new byte[13]; BinaryPrimitives.WriteInt32BigEndian(header, size); BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), size);
         header[8] = 8; header[9] = 6; Chunk(result, "IHDR", header);
         using var compressed = new MemoryStream();
@@ -225,14 +141,7 @@ internal static class IconGenerator
     {
         Span<byte> value = stackalloc byte[4]; BinaryPrimitives.WriteInt32BigEndian(value, content.Length); output.Write(value);
         var body = new byte[content.Length + 4]; Encoding.ASCII.GetBytes(type, body); content.CopyTo(body, 4); output.Write(body);
-        BinaryPrimitives.WriteUInt32BigEndian(value, Crc(body)); output.Write(value);
-    }
-
-    private static uint Crc(ReadOnlySpan<byte> data)
-    {
-        uint crc = 0xffffffff;
-        foreach (byte b in data) { crc ^= b; for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ (0xedb88320u & (uint)-(int)(crc & 1)); }
-        return ~crc;
+        BinaryPrimitives.WriteUInt32BigEndian(value, PngPixels.Crc(body)); output.Write(value);
     }
 
     private static byte[] Ico(Dictionary<int, byte[]> layers)

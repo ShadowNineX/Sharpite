@@ -412,6 +412,17 @@ Supply positive pixel dimensions and exactly `width * height * 4` bytes in RGBA 
 
 C# uses the same layout through `new ClipboardImage(width, height, rgba)`, where `rgba` is a `ReadOnlyMemory<byte>`. Call `app.WriteClipboardImageAsync(image)` to copy it. Use `app.ReadClipboardImageAsync()` to retrieve a `ClipboardImage` and access `Width`, `Height` and `Rgba`.
 
+### Decode PNG images in the host
+
+Use `DesktopImage.DecodePng(encoded)` with bytes the host has already loaded, or construct a `DesktopImage` from existing RGBA pixels.
+
+```csharp
+DesktopImage image = DesktopImage.DecodePng(pngBytes);
+var clipboardImage = new ClipboardImage(image.Width, image.Height, image.Rgba);
+```
+
+The decoder supports non-interlaced, 8-bit RGB and RGBA PNGs up to 4096 pixels per side. It returns tightly packed, top-down RGBA with straight alpha. RGB input becomes opaque. The constructor copies the supplied pixel buffer. Open user-selected input through a [file picker](#file-pickers) or a [filesystem grant](#work-with-files-in-a-named-root).
+
 ### Notification feedback
 
 For buttons, replies, scheduling and removal, use the [host notification API](../reference/notifications.md). The existing title and message calls below remain available with their original grants.

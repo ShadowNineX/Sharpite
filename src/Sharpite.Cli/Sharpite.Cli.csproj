@@ -24,6 +24,7 @@
           Link="notices/skia/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="Never" />
     <Compile Include="../Sharpite/FrontendFiles.cs" Link="FrontendFiles.cs" />
+    <Compile Include="../Sharpite/PngPixels.cs" Link="PngPixels.cs" />
     <Compile Include="../Sharpite/DevelopmentRestart.cs" Link="DevelopmentRestart.cs" />
     <Compile Include="../Sharpite/AssociationExtension.cs" Link="AssociationExtension.cs" />
     <Compile Include="../Sharpite/UpdateManifest.cs" Link="UpdateManifest.cs" />
