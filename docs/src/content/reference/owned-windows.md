@@ -20,7 +20,13 @@ Canceling the owner's `Closing` event keeps the relationship. A close that hides
 
 Trusted host code can call `app.OpenWindow("tool", w => w.OwnedByNativeWindow(ownerHwnd))` on the Sharpite UI thread. The handle must identify a live top-level window created by the same process on that thread; it must not be a Sharpite window. Use `OwnedBy` for an owner managed by Sharpite. A native owner requires WebView2 and cannot be combined with `OwnedBy`.
 
-The host must keep the owner alive through creation and must not supply a stale or recycled handle. Windows can destroy the owned window when the native owner is destroyed; this is a forced close that bypasses the owned window's cancellable `Closing` event. Its `Closed` event still reports removal. `Window.Owner` tracks Sharpite windows and is null for a native owner. This API creates an owned top-level window, not a child embedded in the owner's client area. Cross-thread and cross-process HWNDs and Chromium are unsupported.
+Keep the owner alive through creation. When Windows destroys the owned window after its native owner closes, Sharpite raises `Closed` without a cancellable `Closing` notification. `Window.Owner` tracks Sharpite windows and is null for a native owner.
+
+## Use a cooperative Windows owner
+
+For an owner on another UI thread or in a cooperating process, call `OwnedByNativeWindow(ownerHwnd, expectedProcessId, ownerLifetime)`. Supply the expected process ID from the owner and a cancellable token that your host signals when it retires the owner window or the owner process exits. Both UI threads must continue pumping messages. Keep the owner HWND live until Sharpite finishes creating the window.
+
+Windows can detach an owned window when its owner on another UI thread closes. The lifetime token lets Sharpite retire its own window on the app UI thread. It raises `Closed` without a cancellable `Closing` notification. This workflow requires Windows WebView2 and creates a top-level window. [Win32 owned windows](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#owned-windows) · [Microsoft cross-thread window relationships](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683).
 
 ## Embed a WebView2 child in a native Windows window
 

@@ -114,6 +114,8 @@ The [owner fixture](../../eng/test-windows-native-owner.ps1) passed in x64 WebVi
 
 The [child fixture](../../eng/test-windows-native-child.ps1) also passed Windows x64 WebView2 and self-contained x86 under WOW64. It checked `GetParent` and `WS_CHILD`, parent-relative logical geometry, explicit resize, and rejection of fullscreen, bottom ordering and caption-button changes. Native parent destruction retired the child before and after the webview became ready, with one `Closed` event and no late revival. Mixed DPI remains open. Both fixtures also passed on [hosted Windows ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/52064430213/job/160984674922).
 
+The [cooperative owner fixture](../../eng/test-windows-cooperative-owner.ps1) passed locally on Windows x64 and self-contained x86 under WOW64. It rejected the wrong process ID, verified `GW_OWNER` and top-level style for owners on another thread and in a fixture process, and observed one `Closed` without `Closing` when the owner lifetime ended. It checked retirement before and after WebView2 readiness. Native ARM64 remains open.
+
 ## Linux launcher indicators
 
 The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge.

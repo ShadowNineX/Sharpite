@@ -76,6 +76,7 @@ public sealed partial class SharpiteApp
         {
             if (windows.TryRemove(window.Id, out _))
             {
+                window.StopObservingCooperativeNativeOwner();
                 window.EndDocument();
                 if (opened) close(window.Id);
             }

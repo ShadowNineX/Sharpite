@@ -115,6 +115,7 @@ try {
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }
+            Invoke-DesktopCheck 'windows-cooperative-owner' { pwsh -NoProfile -File ./eng/test-windows-cooperative-owner.ps1 }
             Invoke-DesktopCheck 'windows-native-child' { pwsh -NoProfile -File ./eng/test-windows-native-child.ps1 }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
             Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }

@@ -68,11 +68,17 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     internal static int Create(int id, string title, int width, int height, string url, string initJs,
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, string? userAgent = null, nint nativeOwner = 0,
-        NativeChildBounds? nativeChild = null, bool? initialShadow = null)
+        NativeChildBounds? nativeChild = null, bool? initialShadow = null, int cooperativeOwnerProcessId = 0)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id || (ownerId != 0 && nativeOwner != 0)) return 0;
-        if (nativeOwner != 0 && (Chromium || !WindowsNativeOwner.IsValid(nativeOwner))) return 0;
+        WindowsCooperativeOwner? cooperativeOwner = null;
+        if (cooperativeOwnerProcessId != 0)
+        {
+            if (Chromium || !WindowsCooperativeOwner.TryCapture(nativeOwner, cooperativeOwnerProcessId, out var captured)) return 0;
+            cooperativeOwner = captured;
+        }
+        else if (nativeOwner != 0 && (Chromium || !WindowsNativeOwner.IsValid(nativeOwner))) return 0;
         if (nativeChild is { } child && (Chromium || nativeOwner != 0 || ownerId != 0 || initialShadow is not null ||
             !WindowsNativeChild.IsValid(child.Parent))) return 0;
         var owner = nativeOwner != 0 ? (HWND)nativeOwner : ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
@@ -85,13 +91,20 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             bool frameCreated = nativeChild is { } bounds ? frame.CreateNativeChild(title, bounds)
                 : frame.Create(title, width, height, Chromium, owner, initialShadow);
             if (!frameCreated || !frames.ContainsKey(id)) return 0;
-            if (nativeOwner != 0 && (!ReferenceEquals(Find(id), frame) || !WindowsNativeOwner.IsValid(nativeOwner) || !frame.HasOwner(owner))) return 0;
+            if (nativeOwner != 0)
+            {
+                bool matchesOwner = cooperativeOwner is { } observed ? observed.Matches(frame.Handle)
+                    : WindowsNativeOwner.IsValid(nativeOwner) && frame.HasOwner(owner);
+                if (!ReferenceEquals(Find(id), frame) || !matchesOwner) return 0;
+            }
             if (!Chromium)
             {
                 if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
                     url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime, webView2SingleSignOn,
                     webView2Options, userAgent) == 0) return 0;
             }
+            if (cooperativeOwner is { } capturedOwner &&
+                (!capturedOwner.Matches(frame.Handle) || !ReferenceEquals(Find(id), frame))) return 0;
             created = true;
             return 1;
         }
@@ -106,6 +119,11 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         if (ownerId < 0 || ownerId == id || Find(id) is not { } frame) return false;
         if (ownerId == 0) return frame.DetachOwner();
         return Find(ownerId) is { } owner && !owner.Handle.IsNull && frame.HasOwner(owner.Handle);
+    }
+
+    internal static void RetireOwnedFrame(int id)
+    {
+        if (Find(id) is { } frame && !frame.Handle.IsNull) PInvoke.DestroyWindow(frame.Handle);
     }
 
     internal static nuint Parent(int id, out int width, out int height)

@@ -35,4 +35,22 @@ public sealed class WindowsNativeOwnerTests
         var window = new Window(app, 1, new WindowOptions("child").OwnedByNativeWindow(-1), null, null);
         Assert.Throws<ArgumentException>(() => window.CreateShell());
     }
+
+    /// <summary>Cooperative ownership requires an explicit lifetime and can be reset to the original owner API.</summary>
+    [Fact]
+    public void CooperativeOwnerOptionsPreserveTheSameThreadOverload()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var options = new WindowOptions("child");
+        Assert.Throws<ArgumentException>(() => options.OwnedByNativeWindow(123, 42, CancellationToken.None));
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.OwnedByNativeWindow(123, 0, lifetime.Token));
+        Assert.Same(options, options.OwnedByNativeWindow(123, 42, lifetime.Token));
+        Assert.Equal(42, options.CooperativeOwnerProcessId);
+        Assert.Equal(lifetime.Token, options.CooperativeOwnerLifetime);
+        Assert.Throws<InvalidOperationException>(() => options.OwnedBy("main"));
+        Assert.Same(options, options.OwnedByNativeWindow(456));
+        Assert.Equal((nint)456, options.NativeOwnerHandle);
+        Assert.Equal(0, options.CooperativeOwnerProcessId);
+        Assert.Equal(CancellationToken.None, options.CooperativeOwnerLifetime);
+    }
 }

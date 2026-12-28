@@ -54,6 +54,7 @@ public sealed partial class Window
 
     internal void RaiseClosed()
     {
+        StopObservingCooperativeNativeOwner();
         ReleaseHostBrowserDownloads();
         Closed?.Invoke();
     }

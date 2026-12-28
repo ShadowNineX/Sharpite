@@ -86,6 +86,8 @@ public sealed partial class Window
         macAcceptFirstMouse = options.MacAcceptFirstMouse;
         macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         nativeOwnerHandle = options.NativeOwnerHandle;
+        cooperativeOwnerProcessId = options.CooperativeOwnerProcessId;
+        cooperativeOwnerLifetime = options.CooperativeOwnerLifetime;
         nativeChild = options.NativeChild;
         webViewUserAgent = options.WebViewUserAgent;
         permissionOrigin = options.Remote ?? BaseUri;
@@ -115,8 +117,9 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("A per-window user agent requires a system webview.");
         if (nativeOwnerHandle != 0 && (!Native.Windows || app.Backend != WebViewBackend.System))
             throw new PlatformNotSupportedException("A native window owner requires the Windows system webview.");
-        if (nativeOwnerHandle != 0 && Native.Windows && !WindowsNativeOwner.IsValid(nativeOwnerHandle))
+        if (nativeOwnerHandle != 0 && cooperativeOwnerProcessId == 0 && Native.Windows && !WindowsNativeOwner.IsValid(nativeOwnerHandle))
             throw new ArgumentException("The native owner must be a live, non-Sharpite top-level window on this process's UI thread.");
+        cooperativeOwnerLifetime.ThrowIfCancellationRequested();
         if (Options.WindowsWindowShadow is not null && !Native.Windows)
             throw new PlatformNotSupportedException("The Win32 startup shadow setting requires Windows.");
         if (nativeChild is { } child)
@@ -157,9 +160,10 @@ public sealed partial class Window
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
                 webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild,
-                Options.WindowsWindowShadow) == 0)
+                Options.WindowsWindowShadow, cooperativeOwnerProcessId) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             shellCreated = true;
+            ObserveCooperativeNativeOwner();
             // Defer creating the cross-process child until shell setup has succeeded.
             return app.Chromium is { } browser ? () => browser.Open(this, uri, script, origins) : null;
         }

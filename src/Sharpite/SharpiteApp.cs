@@ -242,7 +242,11 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             CancelAssetRequests();
             StopWork();
             Chromium?.Dispose();
-            foreach (var window in windows.Values.ToArray()) window.EndDocument();
+            foreach (var window in windows.Values.ToArray())
+            {
+                window.StopObservingCooperativeNativeOwner();
+                window.EndDocument();
+            }
             windows.Clear();
             Interlocked.Exchange(ref current, null);
             Interlocked.Exchange(ref localhost, null)?.Dispose();
