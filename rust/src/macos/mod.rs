@@ -35,6 +35,7 @@ mod webview;
 mod window;
 mod window_background;
 mod window_order;
+mod window_shadow;
 #[cfg(feature = "native-probes")]
 pub(super) unsafe fn run_probe() {
     probe::run()

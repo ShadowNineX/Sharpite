@@ -275,6 +275,12 @@ From trusted C#, call `await window.SetIconAsync("assets/status.ico")` on Window
 
 An explicit icon on a top-level window survives changes to the shared application icon. Call `await window.SetIconAsync()` to restore the current application icon. The result is `false` if the file cannot be loaded, the window is unavailable, or the platform does not support the operation. A failed change leaves the previous icon in place. The tray and executable icons stay unchanged.
 
+## Set a macOS window shadow
+
+Use `UseMacWindowShadow(false)` in the window options to create an AppKit window without a shadow. Omit the option or pass `null` to use the native default. Trusted C# can call `await window.SetShadowAsync(enabled)` and read the native setting with `await window.GetShadowAsync()`. A Mac notch panel manages its own shadow.
+
+Give a trusted local page `AllowWindowShadowChanges()` to use `desktop.window.setShadow()` and `desktop.window.getShadow()` in that window. The setter returns whether AppKit applied the value. The getter returns `null` when the setting is unavailable. [Apple NSWindow shadow](https://developer.apple.com/documentation/appkit/nswindow/hasshadow).
+
 ## Navigate an open window
 
 Use the C# host to direct an existing window to a new page. For example, inside a menu callback, call `app.MainWindow.Navigate("/orders.html?filter=ready")`. This asks the native browser to navigate and leaves the window's configuration in effect. Wait for `app.WindowReady` before sending events to the new document. A committed replacement cancels requests from the retired document.

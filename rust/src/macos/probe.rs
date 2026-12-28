@@ -376,6 +376,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
     initialize();
     match scope {
         "macos-input" => super::input_enabled::probe(),
+        "macos-window-shadow" => super::window_shadow::probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),
         "macos-cursor-position" => super::cursor::probe(),
         "macos-file-drag" => delegate::file_drag_probe(),

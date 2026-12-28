@@ -1715,6 +1715,7 @@ unsafe fn create_window(
     connect!((*w).window, b"delete-event\0", close_cb, w, 0);
     connect!((*w).window, b"destroy\0", destroyed, w, 0);
     g_hash_table_insert(WINDOWS, id as isize as gpointer, w.cast());
+    super::window_resize::track_press(w);
     (*w).title_bar_theme = title_bar_theme;
     connect!(
         (*w).window,

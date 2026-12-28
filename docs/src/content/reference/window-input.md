@@ -35,3 +35,17 @@ These controls do not grant access to input in other applications. An overlay do
 `window.SetCursorPositionAsync(x, y)` uses logical coordinates from the top left of the content area. The window must be visible and active, and the pointer must already be inside it. Use the returned boolean to confirm the move. Native Wayland returns `null` for reads and `false` for moves.
 
 Grant `AllowCursorPositionRead()` or `AllowWindowCursorPositionChanges()` independently to a trusted local page. The corresponding calls are `desktop.window.getCursorPosition()` and `desktop.window.setCursorPosition(x, y)`.
+
+## Start a resize from a custom handle
+
+Call `await window.StartResizeDraggingAsync(WindowResizeEdge.BottomRight)` from C# while the user holds the primary mouse button inside an eligible window. Any of the four edges or four corners can start a native interactive resize on Windows and GTK Linux. The window must be visible, resizable, and under the pointer. The window manager completes the gesture after the call accepts it.
+
+For a trusted local page, grant `AllowWindowResizeDragging()`. Call the generated method from the custom handle’s primary pointer-down handler. The result is `false` when the window or desktop cannot accept the request. Wayland also requires a compositor-accepted pointer grab. macOS exposes ordinary window resizing through its native frame and returns `false` for this directional request.
+
+```ts
+handle.addEventListener('pointerdown', event => {
+  if (event.button === 0) void desktop.window.startResizeDragging('bottomRight');
+});
+```
+
+[Tauri directional resizing](https://v2.tauri.app/reference/javascript/api/namespacewindow/#startresizedragging) · [GTK interactive resize](https://docs.gtk.org/gtk3/method.Window.begin_resize_drag.html) · [Tao platform support](https://docs.rs/tao/0.38.0/tao/window/struct.Window.html#method.drag_resize_window).

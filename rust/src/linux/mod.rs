@@ -22,6 +22,7 @@ mod website_data;
 #[cfg(feature = "linux-fixtures")]
 pub(super) mod tests;
 mod window;
+mod window_resize;
 use platform::*;
 
 #[repr(C)]

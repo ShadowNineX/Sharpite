@@ -71,6 +71,8 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.Drops && Options.FileDragEvents && Options.FileDragAccess,
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
         "window" when name == "window.setMacTitleBarStyle" => IsLocalDesktopPage && Options.MacTitleBarStyleChanges,
+        "window" when name is "window.getShadow" or "window.setShadow" => IsLocalDesktopPage && Options.WindowShadowChanges,
+        "window" when name == "window.startResizeDragging" => IsLocalDesktopPage && Options.WindowResizeDragging,
         "window" when name is "window.setIgnoreCursorEvents" or "window.setFocusable" =>
             IsLocalDesktopPage && Options.WindowInputChanges,
         "window" when name == "window.setVisibleOnAllWorkspaces" =>
@@ -289,6 +291,9 @@ public sealed partial class Window
             case "window.getAlwaysOnBottom": return OptionalBoolean(ReadAlwaysOnBottom());
             case "window.setAlwaysOnBottom": return Boolean(ApplyAlwaysOnBottom(Flag()));
             case "window.setResizable": SetResizable(Flag()); break;
+            case "window.startResizeDragging": return Boolean(StartResizeDragging(ParseResizeEdge(Text())));
+            case "window.getShadow": return OptionalBoolean(ReadShadow());
+            case "window.setShadow": return Boolean(ApplyShadow(Flag()));
             case "window.setFullscreen": SetFullscreen(Flag()); break;
             case "window.setSimpleFullscreen": return Boolean(ApplySimpleFullscreen(Flag()));
             case "window.setFullscreenOnMonitor": return Boolean(ApplyFullscreenOnMonitor(Number(), Number(1)));

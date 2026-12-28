@@ -72,6 +72,7 @@ const examples = {
     setTaskbarVisible: [[true], false],
     getInputEnabled: [[], null], setInputEnabled: [[false], false],
     getCursorPosition: [[], { x: -120, y: 50 }], setCursorPosition: [[36.5, 54], true],
+    getShadow: [[], true], setShadow: [[false], true], startResizeDragging: [['bottomRight'], false],
     getContentProtected: [[], null], setContentProtected: [[true], false],
     getMinimizable: [[], null], setMinimizable: [[false], false],
     getMaximizable: [[], null], setMaximizable: [[false], false],

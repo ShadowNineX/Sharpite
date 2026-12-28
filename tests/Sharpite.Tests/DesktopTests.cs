@@ -129,6 +129,8 @@ public sealed class DesktopTests
         var cursorReader = Create("cursor-reader", w => w.AllowCursorPositionRead());
         var cursorMover = Create("cursor-mover", w => w.AllowWindowCursorPositionChanges());
         var macTitleBar = Create("mac-title-bar", w => w.AllowMacTitleBarStyleChanges());
+        var shadow = Create("shadow", w => w.AllowWindowShadowChanges());
+        var resize = Create("resize", w => w.AllowWindowResizeDragging());
         var capture = Create("capture", w => w.AllowWindowContentProtectionChanges());
         var buttons = Create("buttons", w => w.AllowWindowCaptionButtonChanges());
         var bottom = Create("bottom", w => w.AllowWindowBottomPlacementChanges());
@@ -140,12 +142,13 @@ public sealed class DesktopTests
         var remote = Create("remote", w => w.Navigate("https://example.org").AllowDesktop(DesktopAccess.Window)
             .AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges().AllowWindowEnabledChanges()
             .AllowCursorPositionRead().AllowWindowCursorPositionChanges().AllowMacTitleBarStyleChanges()
+            .AllowWindowShadowChanges().AllowWindowResizeDragging()
             .AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
             .AllowWindowBottomPlacementChanges().AllowWindowSimpleFullscreen().AllowWindowFullscreenPlacement()
             .AllowNotificationPermissionChecks()
             .AllowTaskbarOverlayIcon("busy", "busy.ico")
             .AllowOrigin("https://example.org", "desktop:window.getState"));
-        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, cursorReader, cursorMover, macTitleBar,
+        Assert.Equal([editor, frame, overlay, workspace, taskbar, input, cursorReader, cursorMover, macTitleBar, shadow, resize,
             capture, buttons, bottom, simpleFullscreen,
             fullscreen, permission, taskbarIcon, viewer, remote], app.Windows);
         foreach (var window in app.Windows)
@@ -163,6 +166,8 @@ public sealed class DesktopTests
                     method.Name == "window.getCursorPosition" ? window == cursorReader :
                     method.Name == "window.setCursorPosition" ? window == cursorMover :
                     method.Name == "window.setMacTitleBarStyle" ? window == macTitleBar :
+                    method.Name is "window.getShadow" or "window.setShadow" ? window == shadow :
+                    method.Name == "window.startResizeDragging" ? window == resize :
                     method.Name is "window.getContentProtected" or "window.setContentProtected" ? window == capture :
                     method.Name is "window.getMinimizable" or "window.setMinimizable" or "window.getMaximizable" or
                         "window.setMaximizable" or "window.getClosable" or "window.setClosable" ? window == buttons :

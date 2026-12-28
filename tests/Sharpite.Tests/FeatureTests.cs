@@ -164,6 +164,7 @@ public sealed class FeatureTests
                 .AllowCursorPositionRead().AllowWindowCursorPositionChanges().AllowMacTitleBarStyleChanges()
                 .AllowWindowBottomPlacementChanges()
                 .AllowWindowSimpleFullscreen()
+                .AllowWindowShadowChanges().AllowWindowResizeDragging()
                 .AllowWindowFullscreenPlacement()
                 .AllowFullWebViewDataClearing()
                 .AllowNotificationPermissionChecks()

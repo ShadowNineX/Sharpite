@@ -287,7 +287,9 @@ unsafe fn create_window(
         let _: () = msg_send![config, release];
         return 0;
     }
-    if !tabbing::apply(id, win, !panel && borderless == 0 && transparent == 0) {
+    if !tabbing::apply(id, win, !panel && borderless == 0 && transparent == 0)
+        || !window_shadow::apply_prepared(id, win, panel)
+    {
         if panel {
             notch::closed(id);
         }
