@@ -399,7 +399,11 @@ unsafe fn register(
             let source = string(|p| a.Source(p))?;
             if !source.is_empty() && source == string(|p| web.Source(p))? {
                 if let Ok(value) = string(|p| a.TryGetWebMessageAsString(p)) {
-                    w.emit(SP_MESSAGE, &value, &source);
+                    if file_drop::is_message(&value) {
+                        file_drop::receive(&w, &web, &a, &value, &source);
+                    } else {
+                        w.emit(SP_MESSAGE, &value, &source);
+                    }
                 }
             }
         }),

@@ -7,7 +7,7 @@ import { executeCommand, spawnCommand, type ShellOptions } from './shell';
 import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
 import { readClipboardImage, writeClipboardImage } from './clipboard';
 import { createServerPipe } from './server';
-import { createFileDropTargets, type FileDropTarget } from './file-drop';
+import { createFileDropTargets, installBrowserFileDrops, type FileDropTarget } from './file-drop';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
@@ -18,9 +18,11 @@ declare const SHARPITE_WINDOW_CONTROLS: boolean;
 declare const SHARPITE_RAW_UPLOAD: boolean;
 declare const SHARPITE_MESSAGE_PORT: boolean;
 declare const SHARPITE_SERVER: boolean;
+declare const SHARPITE_BROWSER_FILE_DROPS: boolean;
 
 interface HostPipe {
   postMessage(text: string): void;
+  postMessageWithAdditionalObjects?(text: string, objects: File[]): void;
   addEventListener?(event: "message", handler: (event: MessageEvent<string>) => void): void;
 }
 type Callback = (payload: unknown) => unknown;
@@ -122,6 +124,12 @@ interface StreamRead {
   const post = (kind: string, name: string, data?: unknown, id = 0, omitted?: string, sequence?: number,
     binary?: string, binaryLength?: number) =>
     send(JSON.stringify({ kind, name, data, id, documentId, secret, omitted, sequence, binary, binaryLength }));
+  if (typeof SHARPITE_BROWSER_FILE_DROPS !== 'undefined' && SHARPITE_BROWSER_FILE_DROPS &&
+      !isServer && pipe === native.chrome?.webview && typeof pipe.postMessageWithAdditionalObjects === 'function') {
+    const sendDrop = pipe.postMessageWithAdditionalObjects.bind(pipe);
+    installBrowserFileDrops(window, files => sendDrop('sharpite:file-drop:' +
+      JSON.stringify({ kind: 'file-drop', name: '', id: 0, documentId, secret }), files));
+  }
   const omissionMask = (args: unknown[]) =>
     args.includes(undefined) ? args.map(value => value === undefined ? '1' : '0').join('') : undefined;
   const callsFull = () => pending.size + streams.size >= 256;

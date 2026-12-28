@@ -9,6 +9,47 @@ const targetSelector = '[data-file-drop-target]';
 const hoverAttribute = 'data-file-drop-hover';
 type Listener = (drop: FileDropTarget) => void;
 
+const maxBrowserDropFiles = 64;
+
+export function installBrowserFileDrops(window: Window, send: (files: File[]) => void) {
+  let localDrag: DragEvent | undefined;
+  const externalFileTransfer = (event: DragEvent) => {
+    const { dataTransfer } = event;
+    if (!event.isTrusted || (localDrag && !localDrag.defaultPrevented) ||
+        !dataTransfer?.types.includes('Files') ||
+        event.composedPath().some(target => target instanceof HTMLInputElement && target.type === 'file')) return;
+    return dataTransfer;
+  };
+
+  window.addEventListener('dragstart', event => {
+    if (event.isTrusted) localDrag = event;
+  }, true);
+  window.addEventListener('dragend', event => {
+    if (event.isTrusted) localDrag = undefined;
+  }, true);
+  window.addEventListener('pagehide', () => { localDrag = undefined; });
+  window.addEventListener('dragover', event => {
+    if (externalFileTransfer(event)) event.preventDefault();
+  }, true);
+  window.addEventListener('drop', event => {
+    const transfer = externalFileTransfer(event);
+    if (event.isTrusted) localDrag = undefined;
+    if (!transfer) return;
+    event.preventDefault();
+
+    // The drag data store exposes the real file objects only during drop.
+    const files = transfer.files;
+    if (!files.length || files.length > maxBrowserDropFiles) return;
+    const payload: File[] = [];
+    for (let index = 0; index < files.length; index++) {
+      const file = files.item(index);
+      if (!(file instanceof File)) return;
+      payload.push(file);
+    }
+    try { send(payload); } catch { /* Older WebView2 runtimes can reject additional objects. */ }
+  }, true);
+}
+
 export function createFileDropTargets(document: Document, subscribe: (receive: (data: unknown) => void) => () => void) {
   const listeners = new Set<{ notify: Listener }>();
   let unsubscribe: (() => void) | undefined;

@@ -12,6 +12,7 @@ use windows::Win32::Foundation::*;
 mod assets;
 mod events;
 mod downloads;
+mod file_drop;
 mod profile_cookies;
 mod stream;
 
@@ -60,6 +61,7 @@ struct Window {
     disable_zoom_controls: bool,
     disable_browser_accelerator_keys: bool,
     drops: Cell<bool>,
+    browser_file_drop: RefCell<Option<Rc<file_drop::Callback>>>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
     web: RefCell<Option<ICoreWebView2>>,
@@ -279,6 +281,9 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const c_char) 
     match kind {
         SP_DROPS => {
             let enable = a != 0;
+            if enable && w.browser_file_drop.borrow().is_some() {
+                return 0;
+            }
             if enable != w.drops.get() {
                 if let Some(c) = w.controller() {
                     if c.cast::<ICoreWebView2Controller4>()
@@ -315,6 +320,16 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const c_char) 
         }
         _ => 0,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sp_webview_browser_file_drop(id: i32, callback: Option<file_drop::Callback>) -> i32 {
+    let Some(w) = window(id) else { return 0 };
+    if callback.is_some() && (w.drops.get() || w.disable_javascript) {
+        return 0;
+    }
+    w.browser_file_drop.replace(callback.map(Rc::new));
+    1
 }
 
 // Optional ABI 19 extension. The callback reports WebView2 completion, not submission.

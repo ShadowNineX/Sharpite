@@ -59,6 +59,100 @@ describe('TypeBox host protocol', () => {
 // Exercise the exact classic script embedded in the .NET assembly without a DOM dependency.
 const bundle = readFileSync(new URL('../dist/runtime/bridge.js', import.meta.url), 'utf8');
 
+describe('WebView2 browser file drops', () => {
+  class FileInput { readonly type = 'file'; }
+
+  function setup({ enabled = true, allowed = true, topFrame = true, supported = true, chromium = false } = {}) {
+    const listeners = new Map<string, (event: DragEvent) => void>();
+    const postMessage = vi.fn<(text: string) => void>();
+    const postFiles = vi.fn<(text: string, files: File[]) => void>();
+    const window = {
+      get top(): object { return topFrame ? this : {}; },
+      chrome: { webview: { postMessage, postMessageWithAdditionalObjects: supported ? postFiles : undefined } },
+      __sharpitePost: chromium ? postMessage : undefined,
+      addEventListener(name: string, handler: (event: DragEvent) => void) { listeners.set(name, handler); },
+    };
+    runInNewContext(bundle, {
+      window, crypto, File, HTMLInputElement: FileInput, TextEncoder, TextDecoder,
+      addEventListener() {},
+      SHARPITE_BROWSER_FILE_DROPS: enabled, SHARPITE_ALLOWED: allowed, SHARPITE_TRACE: false,
+      SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false, SHARPITE_WINDOW_CONTROLS: false,
+      SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: false,
+    }, { contextCodeGeneration: { strings: false, wasm: false } });
+    const dispatch = (name: string, { isTrusted = true, types = ['Files'], files = [] as unknown[],
+      path = [] as unknown[], defaultPrevented = false } = {}) => {
+      const preventDefault = vi.fn();
+      const item = vi.fn((index: number) => files[index] ?? null);
+      const readFiles = vi.fn(() => ({ length: files.length, item }));
+      listeners.get(name)?.({
+        isTrusted, defaultPrevented, preventDefault, composedPath: () => path,
+        dataTransfer: { types, get files() { return readFiles(); } },
+      } as unknown as DragEvent);
+      return { preventDefault, readFiles, item };
+    };
+    return { listeners, postMessage, postFiles, dispatch };
+  }
+
+  it('uses the authorized document envelope and forwards original files only at drop', () => {
+    const { dispatch, postMessage, postFiles } = setup();
+    const file = new File(['report'], 'report.txt');
+    const over = dispatch('dragover', { files: [file] });
+    expect(over.preventDefault).toHaveBeenCalledOnce();
+    expect(over.readFiles).not.toHaveBeenCalled();
+    expect(postFiles).not.toHaveBeenCalled();
+    const drop = dispatch('drop', { files: [file] });
+    expect(drop.preventDefault).toHaveBeenCalledOnce();
+    expect(postFiles).toHaveBeenCalledOnce();
+    const [message, payload] = postFiles.mock.calls[0];
+    expect(postFiles.mock.contexts[0]).toMatchObject({ postMessage });
+    expect(message).toMatch(/^sharpite:file-drop:/);
+    expect(JSON.parse(message.slice('sharpite:file-drop:'.length))).toEqual({
+      kind: 'file-drop', name: '', id: 0, documentId: JSON.parse(postMessage.mock.calls[0][0]).documentId,
+      secret: '%%secret%%',
+    });
+    expect(payload).toHaveLength(1);
+    expect(payload[0]).toBe(file);
+  });
+
+  it('preserves synthetic, page-originated, ordinary text, and file input drops', () => {
+    const { dispatch, postFiles } = setup();
+    const files = [new File(['report'], 'report.txt')];
+    const assertUntouched = (event: ReturnType<typeof dispatch>) => {
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(event.readFiles).not.toHaveBeenCalled();
+    };
+    assertUntouched(dispatch('dragover', { isTrusted: false, files }));
+    assertUntouched(dispatch('drop', { isTrusted: false, files }));
+    assertUntouched(dispatch('drop', { types: ['text/plain'] }));
+    assertUntouched(dispatch('drop', { files, path: [{}, new FileInput()] }));
+    dispatch('dragstart');
+    dispatch('dragend', { isTrusted: false });
+    assertUntouched(dispatch('dragover', { files }));
+    assertUntouched(dispatch('drop', { files }));
+    expect(postFiles).not.toHaveBeenCalled();
+    dispatch('dragstart', { defaultPrevented: true });
+    expect(dispatch('drop', { files }).preventDefault).toHaveBeenCalledOnce();
+    expect(postFiles).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ supported: false }, { enabled: false }, { allowed: false }, { topFrame: false }, { chromium: true }])(
+    'does not install browser drop listeners in an unsupported or untrusted window (%j)', options => {
+      expect(setup(options).listeners.size).toBe(0);
+    });
+
+  it('bounds the collection and rejects non-Files or unsupported transfers', () => {
+    const { dispatch, postFiles } = setup();
+    const file = new File(['report'], 'report.txt');
+    const excess = dispatch('drop', { files: Array(65).fill(file) });
+    expect(excess.item).not.toHaveBeenCalled();
+    dispatch('drop', { files: ['C:\\report.txt'] });
+    expect(postFiles).not.toHaveBeenCalled();
+    postFiles.mockImplementation(() => { throw new Error('Unsupported additional object'); });
+    expect(() => dispatch('drop', { files: Array(64).fill(file) })).not.toThrow();
+    expect(postFiles).toHaveBeenCalledOnce();
+  });
+});
+
 function createBridge(razor = false, uploads = false, document?: object) {
   const postMessage = vi.fn<(text: string) => void>();
   const fetchBinary = vi.fn<typeof fetch>();

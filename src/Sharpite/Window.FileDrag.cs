@@ -67,6 +67,11 @@ public sealed partial class Window
     private void ConfigureFileDrops()
     {
         if (!Options.Drops) return;
+        if (UsesWebView2FileDrops)
+        {
+            ConfigureWebView2FileDrops();
+            return;
+        }
         if (!Options.FileDragEvents)
         {
             Extra(Feature.Drops, 1);

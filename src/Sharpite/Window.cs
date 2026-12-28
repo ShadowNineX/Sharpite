@@ -99,13 +99,14 @@ public sealed partial class Window
                 .Select(origin => new Uri(origin).GetLeftPart(UriPartial.Authority)).ToArray();
         var script = BridgeScript.Build(origins, secret, Options.Frameless && Options.Remote is null,
             app.FrontendDiagnostics && Options.Remote is null, UseBinaryUploads, components is not null,
-            windowControls: Options.Remote is null);
+            windowControls: Options.Remote is null, browserFileDrops: UsesWebView2FileDrops);
         return (script, origins);
     }
 
     internal Action? CreateShell()
     {
         CheckWebViewPermissions();
+        CheckWebView2FileDrops();
         if (Options.PrivateBrowserSession && app.Backend != WebViewBackend.System)
             throw new PlatformNotSupportedException("Private browser sessions require the desktop system webview.");
         if (webView2Options != WebView2StartOptions.None && (!Native.Windows || app.Backend != WebViewBackend.System))
