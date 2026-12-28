@@ -1,8 +1,9 @@
 #Requires -Version 7.3
 param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version,
-    [Parameter(Mandatory)][string] $Templates)
+    [Parameter(Mandatory)][string] $Templates, [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $scratch = Join-Path (Split-Path $source -Parent) ('PluginTemplate-' + [Guid]::NewGuid().ToString('N'))
@@ -60,6 +61,11 @@ foreach ($expose in @($false, $true)) {
     Set-Content "$app/backend/Program.cs" @"
 using ProbePlugin;
 using Sharpite;
+using System.Runtime.InteropServices;
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The plugin template consumer must run in an x86 process.");
+
 var policy = BindingCapabilities.FromJson("""
     {"version":1,"capabilities":[{"id":"local","windows":["main"],"origins":["https://sharpite.localhost","sharpite://localhost"],
       "platforms":["windows","linux","macos"],"permissions":["example.plugin.read","finish"]}]}
@@ -93,9 +99,17 @@ import * as bindings from './sharpite/bindings.js';
 await bindings.finish.complete(!('pluginGreeting' in bindings));
 '@
     }
-    dotnet build "$app/Consumer.csproj" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    if ($WindowsX86) {
+        dotnet publish "$app/Consumer.csproj" -r win-x86 -c Release --self-contained true -o "$app/published" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    } else {
+        dotnet build "$app/Consumer.csproj" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    }
     $declarations = Get-Content "$app/obj/Sharpite/types/bindings.d.ts" -Raw
     if ($declarations.Contains('pluginGreeting') -ne $expose) { throw 'Unexpected plugin contract exposure.' }
-    Invoke-SharpiteSmoke dotnet @('run', '--project', "$app/Consumer.csproj", '--no-build')
+    if ($WindowsX86) {
+        Invoke-SharpiteSmoke "$app/published/Consumer.exe" @() -Environment @{ SHARPITE_EXPECT_X86 = '1' }
+    } else {
+        Invoke-SharpiteSmoke dotnet @('run', '--project', "$app/Consumer.csproj", '--no-build')
+    }
 }
 Write-Host "PASS: packaged plugin template and installed consumers ($scratch)"

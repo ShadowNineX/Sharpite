@@ -1,6 +1,8 @@
-param([Parameter(Mandatory)] [string] $Project, [Parameter(Mandatory)] [string] $Version)
+param([Parameter(Mandatory)] [string] $Project, [Parameter(Mandatory)] [string] $Version,
+    [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path $Project).Path
 $scratch = "$root/artifacts/installed-plugin-$([Guid]::NewGuid().ToString('N'))"
@@ -69,6 +71,11 @@ foreach ($expose in @($false, $true)) {
     Set-Content "$app/backend/Program.cs" @"
 using Sharpite;
 using SmokePlugin;
+using System.Runtime.InteropServices;
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The installed plugin consumer must run in an x86 process.");
+
 using var app = SharpiteApp.CreateBuilder(args)
     .UsePlugin(new Plugin())
     $exposure
@@ -97,10 +104,18 @@ import * as bindings from './sharpite/bindings.js';
 await bindings.finish.complete(!('pluginGreeting' in bindings));
 '@
     }
-    dotnet build "$app/Consumer.csproj" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    if ($WindowsX86) {
+        dotnet publish "$app/Consumer.csproj" -r win-x86 -c Release --self-contained true -o "$app/published" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    } else {
+        dotnet build "$app/Consumer.csproj" --configfile "$scratch/NuGet.Config" -p:UseSharedCompilation=false
+    }
     $declarations = Get-Content "$app/obj/Sharpite/types/bindings.d.ts" -Raw
     if ($declarations.Contains('pluginGreeting') -ne $expose) { throw "Unexpected plugin bindings in $name consumer." }
-    $lines = @(Invoke-SharpiteSmoke dotnet @('run', '--project', "$app/Consumer.csproj", '--no-build') -TraceChromium)
+    $lines = if ($WindowsX86) {
+        @(Invoke-SharpiteSmoke "$app/published/Consumer.exe" @() -TraceChromium -Environment @{ SHARPITE_EXPECT_X86 = '1' })
+    } else {
+        @(Invoke-SharpiteSmoke dotnet @('run', '--project', "$app/Consumer.csproj", '--no-build') -TraceChromium)
+    }
     if ($lines -cnotcontains 'PLUGIN START' -or $lines -cnotcontains 'PLUGIN STOP') {
         throw "Plugin lifecycle did not complete in $name consumer: $($lines -join [Environment]::NewLine)"
     }

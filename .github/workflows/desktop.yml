@@ -144,10 +144,14 @@ jobs:
           $installation = Start-Process -FilePath $installer -ArgumentList '--quiet' -NoNewWindow -Wait -PassThru
           if ($installation.ExitCode -ne 0) { throw "Windows App Runtime install failed ($($installation.ExitCode))." }
           $shell = Start-Process -FilePath "$PWD/artifacts/native-tests/win-arm64/tray-shell.exe" -NoNewWindow -Wait -PassThru
-          if ($shell.ExitCode -eq 0) { ./eng/test-windows-winui-tray.ps1 }
+          if ($shell.ExitCode -eq 0) {
+            ./eng/test-windows-winui-tray.ps1 -RuntimeIdentifier win-arm64
+            'WinUI 3 ARM64 passed with native icon registration and tray callback handling.' >> $env:GITHUB_STEP_SUMMARY
+          }
           elseif ($shell.ExitCode -eq 2) {
             Write-Host 'The runner refused notification icon registration. Exercising the WinUI renderer directly.'
-            ./eng/test-windows-winui-tray.ps1 -NativeRendererOnly
+            ./eng/test-windows-winui-tray.ps1 -RuntimeIdentifier win-arm64 -NativeRendererOnly
+            'WinUI 3 ARM64 renderer passed. Explorer refused icon registration, so Explorer input remains unverified.' >> $env:GITHUB_STEP_SUMMARY
           }
           else { throw "Native shell availability probe failed ($($shell.ExitCode))." }
       - name: Exercise WebView2 account opt-in with a local page

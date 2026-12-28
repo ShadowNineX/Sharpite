@@ -72,7 +72,7 @@ See the [feature parity matrix](docs/ai/feature-parity.md) for the comparison ba
 
 Sharpite is in **development preview**. APIs can change between releases.
 
-- Windows and Linux x64 run the desktop suite with both System and Chromium. Linux supports [native Wayland](https://shadowninex.github.io/Sharpite/chromium/#native-wayland) and X11. macOS Intel and Apple Silicon adapters are compile-tested only. Chromium is unavailable on macOS.
+- Windows and Linux x64 run the desktop suite with both System and Chromium. Linux supports [native Wayland](https://shadowninex.github.io/Sharpite/chromium/#native-wayland) and X11. Bundled Chromium targets Windows and Linux x64. The macOS Intel and Apple Silicon jobs run [live WKWebView and package checks](docs/ai/desktop-evidence.md#installed-packages-at-c60c63b).
 - Transparent windows require the System backend. [Check platform support](https://shadowninex.github.io/Sharpite/implementation/) before choosing a backend.
 - Razor and Razor Interop use managed builds by default. Sharpite 0.1.6 adds an opt-in [Native AOT preview](https://shadowninex.github.io/Sharpite/publishing/#interactive-razor-preview) for the System backend on Windows and Linux x64.
 - Local pages can call exported C# services. Built-in desktop APIs require per-window grants. [Review permissions and navigation](https://shadowninex.github.io/Sharpite/security/) before loading remote content.

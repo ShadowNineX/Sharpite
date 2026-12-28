@@ -1,11 +1,13 @@
-param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version)
+param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Version, [switch] $WindowsX86)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($WindowsX86 -and !$IsWindows) { throw '-WindowsX86 requires Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $definition = Get-ChildItem -LiteralPath $source -Filter '*.csproj' -File | Select-Object -First 1
 if (!$definition) { throw 'Starter project not found.' }
 $scratch = Join-Path (Split-Path $source -Parent) "localhost-$([Guid]::NewGuid().ToString('N'))"
+if ($WindowsX86) { $env:NUGET_PACKAGES = "${scratch}-cache" }
 New-Item -ItemType Directory -Path "$scratch/backend", "$scratch/frontend" -Force | Out-Null
 [xml]$xml = Get-Content -LiteralPath $definition.FullName -Raw
 $group = $xml.CreateElement('ItemGroup')
@@ -17,7 +19,12 @@ $reference.SetAttribute('Version', $Version)
 $xml.Save("$scratch/Consumer.csproj")
 Set-Content "$scratch/backend/Program.cs" @'
 using System.Net;
+using System.Runtime.InteropServices;
 using Sharpite;
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The localhost consumer must run in an x86 process.");
+
 using var app = SharpiteApp.CreateBuilder(args).UseLocalhost()
     .Identity("org.sharpite.probe.localhost." + Guid.NewGuid().ToString("N"), "Localhost probe")
     .MainWindow(window => window.AllowDesktop(DesktopAccess.WebViewData))
@@ -86,13 +93,21 @@ try {
 }
 finally { await smoke.finish(ok); }
 '@
-dotnet build "$scratch/Consumer.csproj" -p:UseSharedCompilation=false
+if ($WindowsX86) {
+    dotnet publish "$scratch/Consumer.csproj" -r win-x86 -c Release --self-contained true -o "$scratch/published" -p:UseSharedCompilation=false
+} else {
+    dotnet build "$scratch/Consumer.csproj" -p:UseSharedCompilation=false
+}
 . "$root/eng/smoke.ps1"
 $previousUrls = $env:ASPNETCORE_URLS
 try {
     # An environment URL must not control the localhost listener.
     $env:ASPNETCORE_URLS = 'http://127.0.0.1:1'
-    $lines = @(Invoke-SharpiteSmoke dotnet @("$scratch/bin/Debug/net11.0/Consumer.dll") -TraceChromium)
+    $lines = if ($WindowsX86) {
+        @(Invoke-SharpiteSmoke "$scratch/published/Consumer.exe" @() -TraceChromium -Environment @{ SHARPITE_EXPECT_X86 = '1' })
+    } else {
+        @(Invoke-SharpiteSmoke dotnet @("$scratch/bin/Debug/net11.0/Consumer.dll") -TraceChromium)
+    }
 } finally { $env:ASPNETCORE_URLS = $previousUrls }
 $ports = @($lines | Where-Object { $_ -match '^LOCALHOST PORT ([0-9]+)$' })
 if ($ports.Count -ne 1 -or $ports[0] -notmatch '^LOCALHOST PORT ([0-9]+)$') { throw 'The webview did not report one loopback port.' }

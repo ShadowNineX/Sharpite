@@ -389,6 +389,9 @@ await packageSmoke.finish(info.platform, info.architecture, info.family, info.ve
         Invoke-SharpiteSmoke "$test/x86/Examplehtml.exe" @('--hostname', 'win-x86')
         pwsh -NoProfile -File "$root/eng/test-installed-policy.ps1" -Project "$app" -Version $Version -WindowsX86
         pwsh -NoProfile -File "$root/eng/test-installed-isolation.ps1" -Project "$app" -Version $Version -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-installed-plugin.ps1" -Project "$app" -Version $Version -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-plugin-template.ps1" -Project "$app" -Version $Version -Templates "$packages/Sharpite.Templates.$Version.nupkg" -WindowsX86
+        pwsh -NoProfile -File "$root/eng/test-installed-localhost.ps1" -Project "$app" -Version $Version -WindowsX86
         pwsh -NoProfile -File "$root/eng/test-installed-store.ps1" -Project "$app" -Version $Version -WindowsX86
     }
 }
