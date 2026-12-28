@@ -44,12 +44,45 @@ timeout 600 flatpak-builder --disable-download --arch="$arch" --state-dir="$work
   "$work/build" "$id.json"
 flatpak build-bundle --arch="$arch" "$work/repo" "$work/smoke.flatpak" "$id"
 timeout 180 flatpak install --user --noninteractive --assumeyes --no-related --bundle "$work/smoke.flatpak"
-timeout 120 flatpak run --user --arch="$arch" --env=GDK_BACKEND=x11 --env=LIBGL_ALWAYS_SOFTWARE=1 \
-  --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 "$id" --smoke --no-tray > "$work/smoke.log" 2>&1 || {
-    cat "$work/smoke.log"; echo 'Flatpak launch failed or timed out.' >&2; exit 1;
+app_ref=$(flatpak info --user --arch="$arch" --show-ref "$id")
+location=$(flatpak info --user --show-location "$app_ref")
+desktop="$XDG_DATA_HOME/flatpak/exports/share/applications/$id.desktop"
+test -x "$location/files/bin/$id"
+desktop-file-validate "$desktop"
+grep -Fx "X-Flatpak=$id" "$desktop"
+grep -Fx "Exec=$(command -v flatpak) run --branch=${app_ref##*/} --arch=$arch --command=$id $id" "$desktop"
+echo 'PASS: Flatpak installed launcher and desktop export'
+
+flatpak info --user --show-permissions "$app_ref" > "$work/permissions.ini"
+cat "$work/permissions.ini"
+grep -Fxq 'shared=ipc;' "$work/permissions.ini"
+grep -Fxq 'devices=dri;' "$work/permissions.ini"
+grep -Fxq -e 'sockets=wayland;fallback-x11;' -e 'sockets=fallback-x11;wayland;' "$work/permissions.ini"
+if grep -Eq '^filesystems=|^\[(System Bus Policy|Session Bus Policy)\]' "$work/permissions.ini"; then
+  echo 'Unexpected filesystem or D-Bus permissions in Flatpak deployment.' >&2
+  exit 1
+fi
+echo 'PASS: Flatpak installed sandbox metadata'
+
+for attempt in launch relaunch; do
+  log="$work/$attempt.log"
+  if ! timeout 120 flatpak run --user --env=GDK_BACKEND=x11 --env=LIBGL_ALWAYS_SOFTWARE=1 \
+      --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 "$app_ref" --smoke --no-tray > "$log" 2>&1; then
+    cat "$log"
+    echo "Flatpak $attempt failed or timed out." >&2
+    exit 1
+  fi
+  cat "$log"
+  grep -Fq 'PASS: native webview, generated C# call, broadcast and typed frontend request' "$log" || {
+    echo "Flatpak $attempt smoke marker missing." >&2; exit 1;
   }
-cat "$work/smoke.log"
-grep -F 'PASS: native webview, generated C# call, broadcast and typed frontend request' "$work/smoke.log" >/dev/null || {
-  echo 'Flatpak smoke marker missing.' >&2; exit 1;
-}
+  echo "PASS: Flatpak confined app $attempt"
+done
+
+timeout 180 flatpak uninstall --user --app --noninteractive --assumeyes "$app_ref"
+if flatpak info --user "$app_ref" >/dev/null 2>&1 || [ -e "$desktop" ] || [ -L "$desktop" ]; then
+  echo 'Flatpak application or desktop export remains after removal.' >&2
+  exit 1
+fi
+echo 'PASS: Flatpak application and desktop export removed'
 echo "Flatpak installed-app smoke passed; artifacts: $work"

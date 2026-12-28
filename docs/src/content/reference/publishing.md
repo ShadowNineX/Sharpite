@@ -519,6 +519,8 @@ if (OperatingSystem.IsWindows() && app.GetWindowsInstallerUpdateTarget(kind) is 
 
 The helper waits for the current process to exit successfully. It rechecks the staged digest and runs setup. MSI uses Windows Installer's passive display with automatic system restart disabled. EXE installers control their own prompts and Windows elevation. After setup exits successfully, the helper starts the app from its original path with its original arguments and working directory. Reboot-required and unsuccessful installers leave the app closed. Package installation and rollback follow the installer's own rules. [Windows Installer command options](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options).
 
+The EXE helper starts setup with its default arguments. For an unattended NSIS update, include a trusted `.nsh` containing `SilentInstall silent` through the package manifest's `nsis.installerHooks` field before you build and sign the installer. This sets the package's default install mode, including when someone launches it directly. [NSIS silent install directive](https://nsis.sourceforge.io/Reference/SilentInstall).
+
 `ApplyWindowsInstallerUpdateAsync` returns the reserved path of a local JSON result. It contains a `stage` such as `complete`, `verify`, `installer-start`, `installer-exit`, `reboot-required` or `restart`, and the numeric Windows or installer `code`. The file appears when the helper finishes. Keep it if you need to diagnose an update. Once the helper has exited, its temporary directory can be removed.
 
 ## Apply a portable Windows update in place

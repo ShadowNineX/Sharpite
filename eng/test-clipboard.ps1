@@ -14,6 +14,10 @@ using Sharpite;
 
 if (!args.Contains("--disposable-clipboard"))
     throw new ArgumentException("Run this fixture only where it can replace the clipboard.");
+const string runtimeArgument = "--expect-rid=";
+var expectedRuntime = args.FirstOrDefault(value => value.StartsWith(runtimeArgument, StringComparison.Ordinal))?[runtimeArgument.Length..];
+if (expectedRuntime is not null && RuntimeInformation.RuntimeIdentifier != expectedRuntime)
+    throw new PlatformNotSupportedException($"Expected {expectedRuntime}, got {RuntimeInformation.RuntimeIdentifier}.");
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.clipboard-probe", "Clipboard probe")
     .MainWindow(window => window.AllowDesktop(DesktopAccess.ClipboardRead | DesktopAccess.ClipboardWrite)
         .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite());

@@ -27,6 +27,9 @@ try {
     ./eng/test-document-title.ps1 -RuntimeIdentifier win-x86
     ./eng/test-webview-clear-all.ps1 -RuntimeIdentifier win-x86
     ./eng/test-fullscreen-monitor.ps1 -Simple -RuntimeIdentifier win-x86
+    ./eng/test-resident-app.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-exit.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-restart.ps1 -RuntimeIdentifier win-x86
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
         ./eng/test-webview-profile-cookies.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-inprivate.ps1 -RuntimeIdentifier win-x86
@@ -38,6 +41,8 @@ try {
         ./eng/test-windows-native-child.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-dialog-severity.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-window-policies.ps1 -RuntimeIdentifier win-x86
+        $clipboard = ./eng/test-clipboard.ps1 -RuntimeIdentifier win-x86 | Select-Object -Last 1
+        Invoke-SharpiteSmoke $clipboard @('--disposable-clipboard', '--expect-rid=win-x86')
     }
     ./eng/test-resource-schemes.ps1 -RuntimeIdentifier win-x86
 } finally {

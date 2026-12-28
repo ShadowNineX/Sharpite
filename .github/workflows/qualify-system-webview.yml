@@ -192,6 +192,10 @@ jobs:
         run: |
           version=$(dotnet msbuild src/Sharpite/Sharpite.csproj -getProperty:PackageVersion -nologo)
           sh eng/macos/test-login-item.sh "$PWD/artifacts/packages" "$version" dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify the fixture LaunchAgent and app arguments
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: sh eng/macos/test-startup.sh
       - name: Produce a native slice for the universal app
         if: runner.os == 'macOS'
         env:

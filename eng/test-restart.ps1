@@ -1,8 +1,10 @@
 #Requires -Version 7.3
-param([string] $Configuration = 'Debug', [switch] $Chromium, [switch] $BuildOnly)
+param([string] $Configuration = 'Debug', [switch] $Chromium, [switch] $BuildOnly,
+    [ValidateSet('win-x86')] [string] $RuntimeIdentifier)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($RuntimeIdentifier -and (!$IsWindows -or $Chromium)) { throw 'The win-x86 fixture requires Windows WebView2.' }
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root ('artifacts/restart-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
@@ -13,12 +15,15 @@ using Microsoft.Extensions.Hosting;
 using System.Text.Json;
 using Sharpite;
 using Sharpite.Samples;
+using System.Runtime.InteropServices;
 
 var chromium = args.Length == 8 && args[^1] == "--chromium";
 var launchArgs = chromium ? args[..^1] : args;
 if (launchArgs is not [var status, var directory, "file with spaces", "", "quoted \"value\"", "probe://open/12", var mode] ||
     Path.GetFullPath(Environment.CurrentDirectory) != Path.GetFullPath(directory))
     throw new InvalidOperationException("The launch arguments or working directory changed.");
+if (File.Exists(Path.Combine(status, "expect-x86")) && RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The restart fixture must run in an x86 process.");
 if (mode == "dev" && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPITE_DEV_ROOT")))
     throw new InvalidOperationException("The development supervisor did not launch this process.");
 
@@ -154,15 +159,23 @@ try {
 '@
 
 $buildOptions = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/RestartProbe.csproj" -c $Configuration -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
+$project = "$probe/RestartProbe.csproj"
+if ($RuntimeIdentifier) {
+    $bin = 'published'
+    dotnet publish $project -c $Configuration -r $RuntimeIdentifier --self-contained true -o "$probe/$bin" -m:1 -p:UseSharedCompilation=false -v:q
+    $modes = @('apphost')
+} else {
+    $bin = "bin/$Configuration/net11.0"
+    dotnet build $project -c $Configuration -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
+    $modes = @('apphost', 'dotnet')
+    if ($Configuration -eq 'Debug') { $modes += 'dev' }
+}
 if ($BuildOnly) { $probe; return }
-$bin = "bin/$Configuration/net11.0"
 $suffix = if ($IsWindows) { '.exe' } else { '' }
-$modes = @('apphost', 'dotnet')
-if ($Configuration -eq 'Debug') { $modes += 'dev' }
 foreach ($mode in $modes) {
     $status = Join-Path $probe "$mode-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $status | Out-Null
+    if ($RuntimeIdentifier) { New-Item -ItemType File -Path "$status/expect-x86" | Out-Null }
     $entry = "./$bin/RestartProbe.dll"
     $options = switch ($mode) {
         'dotnet' { $entry }
@@ -187,6 +200,7 @@ foreach ($mode in $modes) {
             $deadline.Elapsed.TotalSeconds -lt 55) { Start-Sleep -Milliseconds 100 }
         if (Test-Path "$status/error") { throw (Get-Content "$status/error" -Raw) }
         if ($child.ExitCode -or !(Test-Path "$status/pass")) { throw "The $mode restart probe failed in $status." }
-        Write-Host "PASS: $mode restarted into a new single-instance process and restored the scoped store"
+        $label = if ($RuntimeIdentifier) { "$RuntimeIdentifier $mode" } else { $mode }
+        Write-Host "PASS: $label restarted into a new single-instance process and restored the scoped store"
     } finally { $child.Dispose() }
 }

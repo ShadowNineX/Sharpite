@@ -1,8 +1,9 @@
 #Requires -Version 7.3
-param([switch] $Chromium)
+param([switch] $Chromium, [ValidateSet('win-x86')] [string] $RuntimeIdentifier)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($RuntimeIdentifier -and (!$IsWindows -or $Chromium)) { throw 'The win-x86 fixture requires Windows WebView2.' }
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root ('artifacts/resident-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
@@ -12,6 +13,11 @@ Set-Content "$probe/Program.cs" @'
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Sharpite;
+using System.Runtime.InteropServices;
+
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The resident lifecycle fixture must run in an x86 process.");
 
 Environment.ExitCode = 1;
 var builder = SharpiteApp.CreateBuilder(args)
@@ -159,12 +165,19 @@ if (await documentReady()) await finishQuit();
 '@
 
 $backend = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build $project -c Release -p:UseSharedCompilation=false -m:1 -v:q @backend
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -p:UseSharedCompilation=false -m:1 -v:q
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build $project -c Release -p:UseSharedCompilation=false -m:1 -v:q @backend
+}
 $suffix = if ($IsWindows) { '.exe' } else { '' }
-$start = [Diagnostics.ProcessStartInfo]::new("$probe/bin/Release/net11.0/ResidentProbe$suffix")
+$start = [Diagnostics.ProcessStartInfo]::new("$output/ResidentProbe$suffix")
 $start.WorkingDirectory = $probe
 $start.UseShellExecute = $false
 if ($Chromium) { $start.ArgumentList.Add('--chromium') }
+if ($RuntimeIdentifier) { $start.Environment['SHARPITE_EXPECT_X86'] = '1' }
 $child = [Diagnostics.Process]::Start($start)
 try {
     if (!$child.WaitForExit(45000)) {
@@ -172,4 +185,5 @@ try {
         throw "The resident lifecycle probe timed out in $probe."
     }
     if ($child.ExitCode -ne 17) { throw "The resident lifecycle probe expected 17 and received $($child.ExitCode) in $probe." }
+    if ($RuntimeIdentifier) { Write-Host "PASS: resident lifecycle fixture ran as $RuntimeIdentifier" }
 } finally { $child.Dispose() }

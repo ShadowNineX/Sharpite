@@ -1,8 +1,11 @@
 #Requires -Version 7.3
-param([switch] $Chromium, [switch] $PublishAot)
+param([switch] $Chromium, [switch] $PublishAot, [ValidateSet('win-x86')] [string] $RuntimeIdentifier)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($RuntimeIdentifier -and (!$IsWindows -or $Chromium -or $PublishAot)) {
+    throw 'The win-x86 fixture requires Windows WebView2 and managed publishing.'
+}
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root ('artifacts/exit-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
@@ -12,6 +15,11 @@ Set-Content "$probe/Program.cs" @'
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Sharpite;
+using System.Runtime.InteropServices;
+
+if (Environment.GetEnvironmentVariable("SHARPITE_EXPECT_X86") == "1" &&
+    RuntimeInformation.ProcessArchitecture != Architecture.X86)
+    throw new PlatformNotSupportedException("The exit fixture must run in an x86 process.");
 
 Check.Mode = args[0];
 Check.Status = args[1];
@@ -102,7 +110,11 @@ try {
 
 $backend = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
 $suffix = if ($IsWindows) { '.exe' } else { '' }
-if ($PublishAot) {
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -p:UseSharedCompilation=false -m:1 -v:q
+    $launches = @(@{ File = "$output/ExitProbe.exe"; Label = "$RuntimeIdentifier apphost"; Args = @() })
+} elseif ($PublishAot) {
     $publish = @('-c', 'Release', '-p:PublishAot=true', '-p:JsonSerializerIsReflectionEnabledByDefault=false',
         '-p:UseSharedCompilation=false', '-m:1', '-v:q', '-o', "$probe/published")
     dotnet publish $project @publish @backend
@@ -126,6 +138,7 @@ foreach ($launch in $launches) {
         $start.UseShellExecute = $false
         foreach ($arg in (@($launch.Args) + @($case.Key, $status))) { $start.ArgumentList.Add($arg) }
         if ($Chromium) { $start.ArgumentList.Add('--chromium') }
+        if ($RuntimeIdentifier) { $start.Environment['SHARPITE_EXPECT_X86'] = '1' }
         $expected = if ($IsWindows) { $case.Value } else { $case.Value -band 255 }
         $child = [Diagnostics.Process]::Start($start)
         try {

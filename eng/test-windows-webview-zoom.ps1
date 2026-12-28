@@ -161,8 +161,7 @@ public static class Probe
         bool routed = false;
         for (int attempt = 0; attempt < 30 && !acknowledgement.IsCompleted; attempt++)
         {
-            window.Focus();
-            routed |= await SendFromUi(app, title, [Acknowledge], token);
+            routed |= await SendFromUi(app, title, [Acknowledge], token, tryActivate: true);
             await Task.WhenAny(acknowledgement, Task.Delay(150, token));
             token.ThrowIfCancellationRequested();
         }
@@ -197,7 +196,8 @@ public static class Probe
         if (!blocked) throw new InvalidOperationException("The ordinary view received the input but its browser zoom did not increase.");
     }
 
-    private static Task<bool> SendFromUi(SharpiteApp app, string title, ushort[] keys, CancellationToken token)
+    private static Task<bool> SendFromUi(SharpiteApp app, string title, ushort[] keys, CancellationToken token,
+        bool tryActivate = false)
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Dispatch(() =>
@@ -207,32 +207,35 @@ public static class Probe
                 result.TrySetCanceled(token);
                 return;
             }
-            try { result.TrySetResult(SendIfForeground(title, keys)); }
+            try { result.TrySetResult(SendIfForeground(title, keys, tryActivate)); }
             catch (Exception exception) { result.TrySetException(exception); }
         });
         return result.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
     }
 
-    private static bool SendIfForeground(string title, ushort[] keys)
+    private static bool SendIfForeground(string title, ushort[] keys, bool tryActivate)
     {
-        nint foreground = GetForegroundWindow();
-        GetWindowThreadProcessId(foreground, out uint process);
-        if (process != Environment.ProcessId) return false;
+        nint target = FindWindow(null, title);
+        if (target == 0 || GetWindowThreadProcessId(target, out uint process) != GetCurrentThreadId() ||
+            process != Environment.ProcessId) return false;
         var name = new StringBuilder(160);
-        GetWindowText(foreground, name, name.Capacity);
+        GetWindowText(target, name, name.Capacity);
         if (name.ToString() != title) return false;
+        if (tryActivate && GetForegroundWindow() != target)
+            SetForegroundWindow(target); // Windows may refuse activation in a hosted session.
+        if (GetForegroundWindow() != target) return false;
         var thread = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
-        if (!GetGUIThreadInfo(0, ref thread) || !IsChild(foreground, thread.Focus)) return false;
+        if (!GetGUIThreadInfo(0, ref thread) || !IsChild(target, thread.Focus)) return false;
         ushort[] guarded = [.. keys, Control, 0x10, 0x12, 0x5B, 0x5C];
         if (guarded.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0))
             throw new InvalidOperationException("Synthetic input refused while a probe key or modifier is held.");
-        if (GetForegroundWindow() != foreground || !GetGUIThreadInfo(0, ref thread) ||
-            !IsChild(foreground, thread.Focus)) return false;
+        if (GetForegroundWindow() != target || !GetGUIThreadInfo(0, ref thread) ||
+            !IsChild(target, thread.Focus)) return false;
         Input[] input = keys.Select(key => Key(key)).Concat(keys.Reverse().Select(key => Key(key, up: true))).ToArray();
         int size = Marshal.SizeOf<Input>();
         uint accepted = SendInput((uint)input.Length, input, size);
         if (accepted == input.Length) return true;
-        if (accepted > 0 && GetForegroundWindow() == foreground)
+        if (accepted > 0 && GetForegroundWindow() == target)
         {
             int held = Math.Min((int)accepted, input.Length - (int)accepted);
             Input[] releases = keys.Take(held).Reverse().Select(key => Key(key, up: true)).ToArray();
@@ -270,7 +273,10 @@ public static class Probe
         public int CaretLeft, CaretTop, CaretRight, CaretBottom;
     }
 
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string? className, string title);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
