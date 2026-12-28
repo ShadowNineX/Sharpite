@@ -127,6 +127,7 @@ To customize the NSIS setup pages, add an `nsis` object to the installer manifes
 {
   "nsis": {
     "headerImage": "art/setup-header.bmp",
+    "uninstallerHeaderImage": "art/uninstall-header.bmp",
     "sidebarImage": "art/setup-sidebar.bmp",
     "licenseFile": "legal/license.txt",
     "languages": ["English", "German"],
@@ -135,7 +136,7 @@ To customize the NSIS setup pages, add an `nsis` object to the installer manifes
 }
 ```
 
-For the standard Modern UI layout, use a 150 × 57 pixel header and a 164 × 314 pixel welcome sidebar. Both images must be BMP files, at most 4096 pixels per side and 16 MiB per file. [NSIS Modern UI documentation](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).
+For the standard Modern UI layout, use 150 × 57 pixel headers and a 164 × 314 pixel welcome sidebar. Each image must be a BMP file, at most 4096 pixels per side and 16 MiB. `uninstallerHeaderImage` controls the uninstall header independently. If omitted, the uninstaller inherits the setup header. If you supply only the uninstall header, setup uses the standard NSIS header. [NSIS Modern UI documentation](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html).
 
 Use an optional UTF-8 `licenseFile` to show a license page after the welcome page in interactive NSIS setup. Supply a nonempty plain-text `.txt` file. Both the source and the staged Windows text are limited to 1 MiB. [NSIS license data documentation](https://nsis.sourceforge.io/Reference/LicenseData).
 

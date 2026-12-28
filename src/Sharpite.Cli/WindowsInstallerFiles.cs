@@ -13,7 +13,7 @@ internal sealed record WindowsInstallManifest(string Id, string Name, string Pub
 internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null,
     string[]? Languages = null, bool DisplayLanguageSelector = false, string? StartMenuFolder = null,
     string? InstallerIcon = null, string? UninstallerIcon = null, string? Compression = null,
-    string? InstallerHooks = null, string? InstallMode = null);
+    string? InstallerHooks = null, string? InstallMode = null, string? UninstallerHeaderImage = null);
 
 internal sealed record WindowsWebView2Installer(string Mode = "skip", string? Installer = null, string? Sha256 = null,
     string? MinimumVersion = null);

@@ -12,6 +12,7 @@ internal sealed class NsisBundle(ProcessRunner processes)
     private const string Uninstaller = "uninstall.exe";
     private const string WebView2Installer = "webview2-evergreen.exe";
     private const string HeaderImage = "installer-header.bmp";
+    private const string UninstallerHeaderImage = "uninstaller-header.bmp";
     private const string SidebarImage = "installer-sidebar.bmp";
     private const string InstallerIcon = "installer.ico";
     private const string UninstallerIcon = "uninstaller.ico";
@@ -49,6 +50,8 @@ internal sealed class NsisBundle(ProcessRunner processes)
             string manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
             if (nsis.HeaderImage is { } header)
                 StageBitmap(header, manifestDirectory, Path.Combine(working, HeaderImage), "nsis.headerImage");
+            if (nsis.UninstallerHeaderImage is { } uninstallerHeader)
+                StageBitmap(uninstallerHeader, manifestDirectory, Path.Combine(working, UninstallerHeaderImage), "nsis.uninstallerHeaderImage");
             if (nsis.SidebarImage is { } sidebar)
                 StageBitmap(sidebar, manifestDirectory, Path.Combine(working, SidebarImage), "nsis.sidebarImage");
             if (nsis.LicenseFile is { } license)
@@ -338,8 +341,12 @@ internal sealed class NsisBundle(ProcessRunner processes)
         string? uninstallerIcon = app.Nsis?.UninstallerIcon is not null ? UninstallerIcon : files.IconPath is not null ? "product.ico" : null;
         if (installerIcon is not null) nsi.AppendLine($"Icon \"{installerIcon}\"");
         if (uninstallerIcon is not null) nsi.AppendLine($"UninstallIcon \"{uninstallerIcon}\"");
+        if (app.Nsis is { HeaderImage: not null } or { UninstallerHeaderImage: not null })
+            nsi.AppendLine("!define MUI_HEADERIMAGE");
         if (app.Nsis?.HeaderImage is not null)
-            nsi.AppendLine($"!define MUI_HEADERIMAGE\n!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
+            nsi.AppendLine($"!define MUI_HEADERIMAGE_BITMAP \"{HeaderImage}\"");
+        if (app.Nsis?.UninstallerHeaderImage is not null)
+            nsi.AppendLine($"!define MUI_HEADERIMAGE_UNBITMAP \"{UninstallerHeaderImage}\"");
         if (app.Nsis?.SidebarImage is not null)
             nsi.AppendLine($"!define MUI_WELCOMEFINISHPAGE_BITMAP \"{SidebarImage}\"");
         if (languageSelector && !mixed)

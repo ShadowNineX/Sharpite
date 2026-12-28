@@ -70,6 +70,13 @@ function Confirm-FileBytes([string] $Folder, [string] $Resource, [string] $Sourc
     if (!$matches.Count) { throw "The NSIS package lacks the expected $Resource bytes." }
 }
 
+function Confirm-UninstallerHeader([string] $SetupFiles, [string] $Source) {
+    $uninstaller = Join-Path $SetupFiles 'uninstall.exe'
+    $uninstallerFiles = Join-Path $SetupFiles 'uninstaller-files'
+    & $ArchiveTool x -y -bso0 -bsp0 $uninstaller "-o$uninstallerFiles"
+    Confirm-FileBytes $uninstallerFiles 'modern-header.bmp' $Source
+}
+
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root "artifacts/nsis-artwork-$([Guid]::NewGuid().ToString('N'))"
 $payload = Join-Path $probe 'payload'
@@ -79,12 +86,14 @@ New-Item -ItemType Directory -Path $payload, $artwork | Out-Null
 # The apphost supplies the target architecture. This compile-only fixture does not run it.
 Copy-Item -LiteralPath (Join-Path $PublishedDirectory $Executable) -Destination $payload
 $header = Join-Path $artwork 'header.bmp'
+$uninstallerHeader = Join-Path $artwork 'uninstaller header.bmp'
 $sidebar = Join-Path $artwork 'side bar.bmp'
 $license = Join-Path $artwork 'license terms.txt'
 $installerIcon = Join-Path $artwork 'installer.ico'
 $uninstallerIcon = Join-Path $artwork 'uninstaller.ico'
 $hooks = Join-Path $artwork 'installer hooks.nsh'
 New-TestBitmap $header 150 57 143
+New-TestBitmap $uninstallerHeader 150 57 211
 New-TestBitmap $sidebar 164 314 189
 New-TestIcon $installerIcon 220 40 40
 New-TestIcon $uninstallerIcon 40 80 220
@@ -119,6 +128,7 @@ $manifest = @{
     executable = $Executable
     nsis = @{
         headerImage = Join-Path $artworkFolder 'header.bmp'
+        uninstallerHeaderImage = Join-Path $artworkFolder 'uninstaller header.bmp'
         sidebarImage = Join-Path $artworkFolder 'side bar.bmp'
         licenseFile = Join-Path $artworkFolder 'license terms.txt'
         languages = @('English', 'French', 'Japanese')
@@ -145,11 +155,30 @@ foreach ($scope in 'currentUser', 'perMachine', 'both') {
         & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
         Confirm-FileBytes $extracted 'modern-header.bmp' $header
         Confirm-FileBytes $extracted 'modern-wizard.bmp' $sidebar
+        Confirm-UninstallerHeader $extracted $uninstallerHeader
     }
 }
 
 $manifest.nsis.Remove('installMode')
 $manifest.scope = 'currentUser'
+$manifest.nsis.Remove('headerImage')
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
+$package = Join-Path $probe 'uninstaller-header-only.exe'
+dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
+if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw 'The uninstaller-header-only package was not built.' }
+if ($ArchiveTool) {
+    $extracted = Join-Path $probe 'uninstaller-header-only-files'
+    & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
+    $setupHeaders = @(Get-ChildItem -LiteralPath $extracted -Recurse -File -Filter 'modern-header.bmp')
+    if ($setupHeaders.Count -ne 1 -or
+        (Get-FileHash -LiteralPath $setupHeaders[0].FullName).Hash -eq (Get-FileHash -LiteralPath $uninstallerHeader).Hash) {
+        throw 'Setup did not retain the NSIS default header when only uninstaller artwork was configured.'
+    }
+    Confirm-UninstallerHeader $extracted $uninstallerHeader
+}
+
+$manifest.nsis.Remove('uninstallerHeaderImage')
+$manifest.nsis.headerImage = Join-Path $artworkFolder 'header.bmp'
 foreach ($compression in 'none', 'zlib', 'bzip2', 'lzma') {
     $manifest.nsis.compression = $compression
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
@@ -160,11 +189,12 @@ foreach ($compression in 'none', 'zlib', 'bzip2', 'lzma') {
         $extracted = Join-Path $probe "compression-$compression-files"
         & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
         Confirm-FileBytes $extracted $Executable (Join-Path $payload $Executable)
+        if ($compression -eq 'lzma') { Confirm-UninstallerHeader $extracted $header }
     }
 }
 
-function Confirm-RejectedImage([string] $File, [string] $Message) {
-    $manifest.nsis.headerImage = $File
+function Confirm-RejectedImage([string] $File, [string] $Message, [string] $Setting = 'headerImage') {
+    $manifest.nsis[$Setting] = $File
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
     $invalid = Join-Path $probe "$File.exe"
     $PSNativeCommandUseErrorActionPreference = $false
@@ -176,6 +206,8 @@ function Confirm-RejectedImage([string] $File, [string] $Message) {
 }
 
 Set-Content -LiteralPath (Join-Path $probe 'invalid.bmp') -Value 'Not a bitmap'
+Confirm-RejectedImage 'invalid.bmp' 'nsis.uninstallerHeaderImage is not a complete BMP file' 'uninstallerHeaderImage'
+$manifest.nsis.Remove('uninstallerHeaderImage')
 Confirm-RejectedImage 'invalid.bmp' 'nsis.headerImage is not a complete BMP file'
 New-TestBitmap (Join-Path $probe 'wide.bmp') 4097 1 32
 Confirm-RejectedImage 'wide.bmp' 'must have BMP dimensions from 1 to 4096 pixels'
@@ -198,7 +230,10 @@ try {
 } finally { $truncated.Dispose() }
 Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 
-if ($ArchiveTool) { Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.' }
+if ($ArchiveTool) {
+    Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.'
+    Write-Output 'PASS: NSIS uninstall archives contain the exact custom and inherited header bitmap bytes; uninstaller-only artwork preserved the default setup header.'
+}
 Write-Output 'PASS: fixed-scope and mixed-scope NSIS setups compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
 Write-Output 'PASS: NSIS compiled all four payload compression settings.'
 # GitHub Actions uses the last native exit code as the PowerShell step result.
