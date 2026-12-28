@@ -182,7 +182,11 @@ The [Flatpak log verifier](../../eng/flatpak/verify-portal-log.py) checks that t
 
 ## Declarative app CLI matches
 
-The [app-owned schema and match binding recipe](../src/content/reference/cli-matches.md) reads a packaged JSON definition using the same launch parser for startup and single-instance activation. The [recipe fixture](../../eng/test-desktop-app-arguments.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. It verified the example's rendered match map after two secondary launches, including nested commands, a spaced positional value, repeated flags and list options. The peer's match request and both pages' raw argument requests returned `forbidden`. The fixture also checked help, version, choices, required positional values and disabled response files. Other targets and optional engines remain to be qualified.
+The [app-owned schema and match binding recipe](../src/content/reference/cli-matches.md) reads a packaged JSON definition using the same launch parser for startup and single-instance activation. The [recipe fixture](../../eng/test-desktop-app-arguments.ps1) at `3f6d5c8` passed on Windows x64 WebView2 in managed Release and Native AOT with JSON reflection disabled, self-contained Windows x86 under WOW64, and Linux x64 WebKitGTK 2.52.6 over private X11 and Wayland. It verified the example's rendered match map after two secondary launches, including nested commands, a spaced positional value, repeated flags and list options. The peer's match request and both pages' raw argument requests returned `forbidden`. The fixture also checked help, version, choices, required positional values and disabled response files. Other targets and optional engines remain to be qualified.
+
+## Display lookup by desktop coordinates
+
+The [geometry tests](../../tests/Sharpite.Tests/DisplayAtTests.cs) passed on Windows x64, covering left and top inclusion, right and bottom exclusion, negative origins, overflow-safe endpoints, overlaps and off-display points. The [live fixture](../../eng/test-fullscreen-monitor.ps1) passed with `-DisplayLookupOnly` on Windows x64 WebView2 and self-contained x86 under WOW64. It compared each display center with actual system display geometry, required `null` off-screen, and denied a peer with the window grant but without the display grant.
 
 ## Native cursor appearance
 

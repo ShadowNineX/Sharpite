@@ -354,7 +354,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `UpdaterInstall` | `updater.download(id, signal?)`, `updater.onProgress(callback)`, `updater.discard(id)`, `updater.install(id)` | Stages and installs the release checked by this document. See [check for updates from your UI](../reference/publishing.md#check-for-updates-from-your-ui). |
 | `AllowWebSocket` | `webSocket.connect(url, options?)` | `WindowOptions.AllowWebSocket` and `DenyWebSocket` scope host connections for the local page. |
 | `Notifications` | `notifications.show(title, message)`, `notifications.send(title, message)` | `app.Notify(title, message)` or `await app.NotifyAsync(title, message)`. Use `send` or `NotifyAsync` for [submission feedback](#notification-feedback). |
-| `Displays` | `screen.getDisplays()` | `window.GetDisplaysAsync()` lists bounds, work area, scale and current and primary display markers. |
+| `Displays` | `screen.getDisplays()`, `screen.getDisplayAt(x, y)` | `window.GetDisplaysAsync()` lists displays and `window.GetDisplayAtAsync(x, y)` locates one by desktop coordinates. |
 | `AppInfo` | `app.getInfo()` | `app.Info` includes the application identity, version, platform, selected backend, process architecture and .NET version. |
 | `OsInfo` | `os.getInfo()` | `app.OsInfo` includes the OS family, architecture, version, current culture, newline and executable extension. Linux reports the kernel version. An invariant culture returns `null`. |
 | `HostName` | `os.getHostName()` | `OsInfo.GetHostName()` returns the local machine's host name or `null` if unavailable. Grant this separately when a trusted local page needs the host name. |
@@ -868,9 +868,13 @@ Grant `AllowWindowBottomPlacementChanges()` if a local page should read or chang
 
 The same methods use AppKit's window level on macOS and the window manager's below-state hint on compatible X11 desktops. X11 applies the hint asynchronously. Read the resulting state after submission. Native Wayland has no corresponding GTK stacking request. [GTK keep-below policy](https://docs.gtk.org/gtk3/method.Window.set_keep_below.html) · [Tauri 2.13.1 window ordering](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_always_on_bottom).
 
+### Find the display containing a desktop point
+
+Use `await window.GetDisplayAtAsync(x, y)` or `await desktop.screen.getDisplayAt(x, y)` to look up a point in the desktop coordinates returned by display enumeration. Windows uses physical pixels, and Linux and macOS use desktop points. Left and top edges belong to a display, right and bottom edges do not. A point outside all displays returns `null`. Where displays overlap, Sharpite prefers the primary display, then the window's current display, then compares display names and geometry.
+
 ### Enter fullscreen on a Windows display
 
-Use `await window.SetFullscreenOnMonitorAsync(x, y)` with a point inside the target rectangle from `GetDisplaysAsync()`. Windows uses physical desktop pixels. On Windows you can pick a different display while fullscreen, and `SetFullscreen(false)` restores the original window placement.
+Use `await window.SetFullscreenOnMonitorAsync(x, y)` with a point inside the target rectangle from `GetDisplaysAsync()`. On Windows you can pick a different display while fullscreen, and `SetFullscreen(false)` restores the original window placement.
 
 ### Enter fullscreen on Linux and macOS
 

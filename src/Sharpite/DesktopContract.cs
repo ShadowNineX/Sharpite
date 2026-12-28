@@ -102,6 +102,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("paths.resolveResource", "path: string", "string"),
         new("paths.resolveSidecar", "name: string", "string"),
         new("screen.getDisplays", Result: "DisplayInfo[]"),
+        new("screen.getDisplayAt", "x: number, y: number", "DisplayInfo | null"),
         new("window.getState", Result: "WindowState"),
         new("window.setTitle", "title: string"),
         new("window.setSize", "width: number, height: number"),

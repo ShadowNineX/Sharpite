@@ -11,6 +11,7 @@ namespace Sharpite;
 [JsonSerializable(typeof(OsInfo))]
 [JsonSerializable(typeof(WindowSizeConstraints))]
 [JsonSerializable(typeof(DisplayInfo[]))]
+[JsonSerializable(typeof(DisplayInfo))]
 [JsonSerializable(typeof(DesktopCursorPosition))]
 [JsonSerializable(typeof(FileDragEvent))]
 [JsonSerializable(typeof(IReadOnlyDictionary<string, JsonElement>), TypeInfoPropertyName = "StoreEntries")]
@@ -265,6 +266,9 @@ public sealed partial class Window
             case "paths.resolveResource": return StringResult(app.ResolveResource(Text()));
             case "paths.resolveSidecar": return StringResult(app.ResolveSidecar(Text()));
             case "screen.getDisplays": return JsonSerializer.SerializeToElement(Native.Displays(Id), DesktopJson.Default.DisplayInfoArray);
+            case "screen.getDisplayAt": return DisplayAt(Number(), Number(1)) is { } display
+                ? JsonSerializer.SerializeToElement(display, DesktopJson.Default.DisplayInfo)
+                : JsonElement.Parse("null");
             case "window.getState": return JsonSerializer.SerializeToElement(Inspect(), BridgeJson.Default.WindowState);
             case "window.setTitle": SetTitle(Text()); break;
             case "window.setSize": SetSize(Number(), Number(1)); break;

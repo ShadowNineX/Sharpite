@@ -83,6 +83,8 @@ try {
         Invoke-DesktopCheck 'cursor-position' { pwsh -NoProfile -File ./eng/test-cursor-position.ps1 @cursorOptions }
         if (!$IsLinux -or $env:WAYLAND_DISPLAY) {
             Invoke-DesktopCheck 'simple-fullscreen' { pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple }
+        } else {
+            Invoke-DesktopCheck 'display-lookup' { pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -DisplayLookupOnly }
         }
         Invoke-DesktopCheck 'webview-navigation' { pwsh -NoProfile -File ./eng/test-webview-navigation.ps1 }
         Invoke-DesktopCheck 'resident-app' { pwsh -NoProfile -File ./eng/test-resident-app.ps1 }

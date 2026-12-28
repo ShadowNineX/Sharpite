@@ -210,6 +210,28 @@ public sealed partial class Window
 {
     /// <summary>Lists connected displays and their work areas relative to this window.</summary>
     public Task<DisplayInfo[]> GetDisplaysAsync() => app.OnUiAsync(() => Native.Displays(Id));
+
+    /// <summary>Gets the display containing a desktop point, or null when the point is off all displays.</summary>
+    /// <param name="x">Horizontal position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>
+    /// <param name="y">Vertical position in the coordinate system returned by <see cref="GetDisplaysAsync"/>.</param>
+    /// <returns>The display containing the point.</returns>
+    public Task<DisplayInfo?> GetDisplayAtAsync(int x, int y) => app.OnUiAsync(() => DisplayAt(x, y));
+
+    private DisplayInfo? DisplayAt(int x, int y) => SelectDisplayAt(Native.Displays(Id), x, y);
+
+    internal static DisplayInfo? SelectDisplayAt(IReadOnlyList<DisplayInfo> displays, int x, int y) =>
+        displays.Where(display => Contains(display.Bounds, x, y))
+            .OrderByDescending(display => display.IsPrimary)
+            .ThenByDescending(display => display.IsCurrent)
+            .ThenBy(display => display.Name, StringComparer.Ordinal)
+            .ThenBy(display => (display.Bounds.X, display.Bounds.Y, display.Bounds.Width, display.Bounds.Height))
+            .ThenBy(display => (display.WorkArea.X, display.WorkArea.Y, display.WorkArea.Width, display.WorkArea.Height))
+            .ThenBy(display => display.ScalePercent)
+            .FirstOrDefault();
+
+    private static bool Contains(DesktopRect bounds, int x, int y) =>
+        x >= bounds.X && x < (long)bounds.X + bounds.Width &&
+        y >= bounds.Y && y < (long)bounds.Y + bounds.Height;
 }
 
 // Native display enumeration supplies a monitor struct valid only during the callback.

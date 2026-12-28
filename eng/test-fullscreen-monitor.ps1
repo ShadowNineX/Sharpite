@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [switch] $Simple, [string] $NativeAdapterDirectory, [string] $RuntimeIdentifier)
+param([switch] $BuildOnly, [switch] $Simple, [switch] $DisplayLookupOnly, [string] $NativeAdapterDirectory, [string] $RuntimeIdentifier)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/smoke.ps1"
@@ -19,13 +19,15 @@ if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedR
     throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
 
 var simple = args.Contains("--simple", StringComparer.Ordinal);
+var displayLookupOnly = args.Contains("--display-lookup-only", StringComparer.Ordinal);
+var mode = displayLookupOnly ? "lookup" : simple ? "simple" : "full";
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.fullscreen." + Guid.NewGuid().ToString("N"), "Fullscreen monitor probe")
     .CaptureFrontendErrors()
     .MainWindow(w => w.Size(360, 240).AllowDesktop(DesktopAccess.Displays | DesktopAccess.Window)
         .AllowWindowFullscreenPlacement().AllowWindowSimpleFullscreen()
-        .Navigate(simple ? "/?simple" : "/"))
-    .Window("peer", w => w.Size(220, 150).Navigate(simple ? "/?peer&simple" : "/?peer")
+        .Navigate($"/?{mode}"))
+    .Window("peer", w => w.Size(220, 150).Navigate($"/?peer&{mode}")
         .AllowDesktop(DesktopAccess.Window))
     .Build();
 Environment.ExitCode = 1;
@@ -33,7 +35,9 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 {
     if (error is null)
     {
-        Console.WriteLine(simple
+        Console.WriteLine(displayLookupOnly
+            ? "PASS: display lookup matched native geometry, returned null off-screen and denied the ungranted peer"
+            : simple
             ? "PASS: simple fullscreen entry, exit, frame restore and ungranted peer rejection"
             : "PASS: selected display entered and left fullscreen, invalid point and ungranted peer rejected");
         Environment.ExitCode = 0;
@@ -43,7 +47,8 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 });
 Probe.Smoke = smoke;
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-smoke.Begin(simple ? "simple fullscreen and peer permission" : "selected fullscreen display and peer permission");
+smoke.Begin(displayLookupOnly ? "display lookup and peer permission" :
+    simple ? "simple fullscreen and peer permission" : "selected fullscreen display and peer permission");
 app.Run();
 
 /// <summary>Reports the foreground permission and fullscreen checks.</summary>
@@ -79,6 +84,16 @@ async function waitForFullscreen(expected) {
 
 async function checkPeer() {
   try {
+    await desktop.screen.getDisplayAt(0, 0);
+    throw new Error('The peer unexpectedly had display lookup permission');
+  } catch (error) {
+    if (error.message !== 'forbidden') throw error;
+  }
+  if (mode.has('lookup')) {
+    await peerDenied();
+    return;
+  }
+  try {
     if (mode.has('simple')) await windowApi.setSimpleFullscreen(true);
     else await windowApi.setFullscreenOnMonitor(0, 0);
   }
@@ -88,6 +103,26 @@ async function checkPeer() {
     return;
   }
   throw new Error('The peer unexpectedly had fullscreen placement permission');
+}
+
+async function checkDisplayLookup() {
+  const displays = (await desktop.screen.getDisplays()).filter(({ bounds }) => bounds.width > 0 && bounds.height > 0);
+  if (!displays.length) throw new Error('No native display was reported');
+  for (const { bounds } of displays) {
+    const x = bounds.x + Math.floor(bounds.width / 2);
+    const y = bounds.y + Math.floor(bounds.height / 2);
+    const match = await desktop.screen.getDisplayAt(x, y);
+    if (!match || !displays.some(display => JSON.stringify(display) === JSON.stringify(match))) {
+      throw new Error('Display lookup did not return a display from native enumeration');
+    }
+    const area = match.bounds;
+    if (x < area.x || y < area.y || x >= area.x + area.width || y >= area.y + area.height) {
+      throw new Error('Display lookup returned a rectangle outside the point');
+    }
+  }
+  if (await desktop.screen.getDisplayAt(-2147483648, -2147483648) !== null) {
+    throw new Error('Display lookup accepted an off-display point');
+  }
 }
 
 async function checkFullscreen() {
@@ -132,8 +167,12 @@ async function checkSimpleFullscreen() {
 
 try {
   if (mode.has('peer')) await checkPeer();
-  else if (mode.has('simple')) await checkSimpleFullscreen();
-  else await checkFullscreen();
+  else {
+    await checkDisplayLookup();
+    if (mode.has('lookup')) { await waitForPeer(); await finish(null); }
+    else if (mode.has('simple')) await checkSimpleFullscreen();
+    else await checkFullscreen();
+  }
 } catch (error) {
   await finish(String(error?.message ?? error));
 }
@@ -154,6 +193,7 @@ $exe = "$output/FullscreenMonitorProbe$suffix"
 if ($BuildOnly) { $exe; return }
 $arguments = @(
     if ($Simple) { '--simple' }
+    if ($DisplayLookupOnly) { '--display-lookup-only' }
     if ($RuntimeIdentifier) { "--expect-rid=$RuntimeIdentifier" }
 )
 Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75
