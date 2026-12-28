@@ -15,6 +15,7 @@ public abstract class SharpiteViewController : UIViewController
     private IosBiometrics? biometrics;
     private IosGeolocation? geolocation;
     private IosHaptics? haptics;
+    private IosMobileOpener? opener;
     private Task startup = Task.CompletedTask;
     private Task? shutdown;
 
@@ -78,6 +79,22 @@ public abstract class SharpiteViewController : UIViewController
         if (geolocation is not null) throw new InvalidOperationException("Geolocation is already registered for this scene.");
         geolocation = new IosGeolocation(this, access);
         builder.Services.AddSingleton<IMobileGeolocation>(geolocation);
+    }
+
+    /// <summary>Registers foreground system URL handoff for this scene.</summary>
+    /// <param name="builder">The scene's application builder.</param>
+    /// <param name="configure">The URL and presentation grants for the opener service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileOpener&gt;()</c> to expose this service to the local frontend.
+    /// In-app web URLs are presented in an isolated system browser.</remarks>
+    protected void AddOpener(SharpiteBuilder builder, Action<MobileOpenerOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+        if (opener is not null) throw new InvalidOperationException("The URL opener is already configured for this scene.");
+        var options = new MobileOpenerOptions();
+        configure(options);
+        opener = new IosMobileOpener(this, options);
+        builder.Services.AddSingleton<IMobileOpener>(opener);
     }
 
     /// <summary>Gets the scene's root service provider after creation.</summary>
@@ -178,11 +195,21 @@ public abstract class SharpiteViewController : UIViewController
     private Task<bool> RunHapticsAsync(Func<UIView?, bool> work) => OnMainThread(() =>
         Task.FromResult(work(stopping.IsCancellationRequested ? null : webView?.View)));
 
+    internal Task<bool> RunOpenerAsync(Func<UIWindowScene, Task<bool>> work, CancellationToken cancellationToken) => OnMainThread(() =>
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (stopping.IsCancellationRequested || webView?.View.Window?.WindowScene is not
+            { ActivationState: UISceneActivationState.ForegroundActive } scene)
+            throw new MobileOpenerUnavailableException();
+        return work(scene);
+    });
+
     private void ReplaceWebView(UIView replacement)
     {
         biometrics?.Stop();
         geolocation?.Stop();
         haptics?.Stop();
+        opener?.Stop();
         var browser = webView;
         webView = null;
         browser?.Close();

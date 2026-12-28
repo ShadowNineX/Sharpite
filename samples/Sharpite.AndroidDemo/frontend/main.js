@@ -1,6 +1,6 @@
 import * as bindings from '/sharpite/bindings.js';
 
-const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation, biometrics, mobileOsInfo } = bindings;
+const { greeter, haptics, deepLinks, events, mobileClipboard, mobileGeolocation, biometrics, mobileOsInfo, mobileOpener } = bindings;
 
 const form = document.querySelector('form');
 const name = document.querySelector('#name');
@@ -208,5 +208,25 @@ if (mobileOsInfo) {
       result.textContent = `${platform} ${version} (${architecture})${locale ? `, ${locale}` : ''}`;
     } catch { result.textContent = 'System details are unavailable.'; }
   });
+  section.hidden = false;
+}
+
+if (mobileOpener) {
+  const section = document.querySelector('#opener');
+  const address = section.querySelector('#open-address');
+  const result = section.querySelector('output');
+  for (const button of section.querySelectorAll('[data-presentation]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await mobileOpener.openUrl(address.value, button.dataset.presentation);
+        result.textContent = 'The system accepted the link.';
+      } catch (error) {
+        result.textContent = {
+          mobile_opener_denied: 'This link is outside the opener scope.',
+          mobile_opener_unavailable: 'The link handler is unavailable.',
+        }[error.code] ?? 'Opening the link failed.';
+      }
+    });
+  }
   section.hidden = false;
 }

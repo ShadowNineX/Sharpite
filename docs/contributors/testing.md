@@ -230,6 +230,14 @@ Qualify API 28 fingerprint status with the [legacy Android permission](../src/co
 
 The iOS adapter, view controller and demo compiled in the managed reference probe using Microsoft.iOS 27.2. The probe generated both biometric methods, verified their TypeScript options and declared errors, and checked that the sample UI and script were packaged. The system prompts and their lifecycle still need a native Apple test run.
 
+## Mobile URL opener qualification
+
+In the mobile demo, use **Open a link** and try both buttons with the preset address. Use a disposable build and handler to check additional [mobile URL grants](../src/content/frontend/bindings.md#open-urls-on-mobile). Confirm that the receiving app sees an allowed external URL and that an independently allowed in-app URL appears in the browser. Check a denied child path, a sibling outside the allowed subtree, a different origin, and a URL permitted only in the other presentation. A permitted scheme with no handler should report `mobile_opener_unavailable`.
+
+On Android, check with a Custom Tabs-capable browser and an app manifest that allows discovering it. Repeat with no eligible provider and confirm external handoff still works where a handler exists. On iOS, verify that dismissing the modal browser returns to the local page. Record the OS, device, WebView and external handler or browser used for each run. [Android Custom Tabs](https://developer.android.com/develop/ui/views/layout/webapps/overview-of-android-custom-tabs) · [iOS Safari browser presentation](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller).
+
+The iOS host and demo compiled against Microsoft.iOS 27.2 references. The managed probe verified the generated presentation options, declared errors and both opener controls in the packaged frontend. Native URL handoff and Safari browser presentation still require an Apple test run.
+
 ## Reproduce a bridge failure
 
 The xUnit and Vitest suites run bounded fuzz tests with fixed seeds `173` and `6219`. They need no live app or network service. Run these commands from the repository root after the first build.

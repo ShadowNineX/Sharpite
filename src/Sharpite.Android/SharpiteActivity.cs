@@ -24,6 +24,7 @@ public abstract class SharpiteActivity : Activity
     private AndroidBiometrics? biometrics;
     private AndroidGeolocation? geolocation;
     private MobileDeepLinks? deepLinks;
+    private AndroidMobileOpener? opener;
     private string? launchLink;
 
     /// <summary>Configures dependency injection, hosted services, and exported C# bindings.</summary>
@@ -103,6 +104,22 @@ public abstract class SharpiteActivity : Activity
         configure(options);
         deepLinks = new(options);
         builder.Services.AddSingleton<IMobileDeepLinks>(deepLinks);
+    }
+
+    /// <summary>Registers foreground system URL handoff for this activity.</summary>
+    /// <param name="builder">The activity's application builder.</param>
+    /// <param name="configure">The URL and presentation grants for the opener service.</param>
+    /// <remarks>Call <c>builder.Expose&lt;IMobileOpener&gt;()</c> to expose this service to the local frontend.
+    /// In-app browsing requires a visible browser with a Custom Tabs service.</remarks>
+    protected void AddOpener(SharpiteBuilder builder, Action<MobileOpenerOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+        if (opener is not null) throw new InvalidOperationException("The URL opener is already configured for this activity.");
+        var options = new MobileOpenerOptions();
+        configure(options);
+        opener = new AndroidMobileOpener(this, options);
+        builder.Services.AddSingleton<IMobileOpener>(opener);
     }
 
     /// <summary>Gets the activity host's root service provider after creation.</summary>
@@ -240,6 +257,8 @@ public abstract class SharpiteActivity : Activity
     internal bool CanUseGeolocation => resumed && !stopping.IsCancellationRequested && webView is not null;
 
     internal bool CanPromptBiometrics => resumed && HasWindowFocus && !stopping.IsCancellationRequested && webView is not null;
+
+    internal bool CanOpenUrl => resumed && HasWindowFocus && !stopping.IsCancellationRequested && webView is not null;
 
     internal Task<T> OnUiThread<T>(Func<Task<T>> work)
     {

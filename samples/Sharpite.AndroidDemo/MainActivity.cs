@@ -35,5 +35,9 @@ public sealed class MainActivity : SharpiteActivity
         builder.Expose<IBiometrics>();
         AddOsInfo(builder, MobileOsInfoAccess.Info);
         builder.Expose<IMobileOsInfo>();
+        AddOpener(builder, options => options
+            .AllowWebLink("https://example.com/")
+            .AllowWebLink("https://example.com/", presentation: MobileUrlPresentation.InAppBrowser));
+        builder.Expose<IMobileOpener>();
     }
 }

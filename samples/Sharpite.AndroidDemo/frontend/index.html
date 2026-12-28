@@ -78,6 +78,18 @@
       <button type="button">Show system details</button>
       <output aria-live="polite"></output>
     </section>
+    <section id="opener" hidden>
+      <h2>Open a link</h2>
+      <div class="clipboard-controls">
+        <label for="open-address">Address</label>
+        <input id="open-address" type="url" value="https://example.com/">
+        <div class="feedback">
+          <button type="button" data-presentation="external">Open in default app</button>
+          <button type="button" data-presentation="inAppBrowser">Open in app browser</button>
+        </div>
+      </div>
+      <output aria-live="polite"></output>
+    </section>
   </main>
 </body>
 </html>

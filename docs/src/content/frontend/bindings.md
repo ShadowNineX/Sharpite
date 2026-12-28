@@ -294,6 +294,49 @@ For Android App Links, use a separate web intent filter with `AutoVerify = true`
 
 From C#, resolve `IMobileDeepLinks` to read `GetCurrent()` and subscribe to `Opened` for later activations. The `JsEvent` assembly attribute exposes events from referenced libraries through the generated client. Omit the attribute and `Expose<IMobileDeepLinks>()` for a native-only registration.
 
+## Open URLs on mobile
+
+In an Android `SharpiteActivity` or iOS `SharpiteViewController`, call `AddOpener` and expose `IMobileOpener` to your packaged local page. The host starts with an empty destination policy. Register each URL or scheme the app needs.
+
+```csharp
+protected override void ConfigureSharpite(SharpiteBuilder builder)
+{
+    AddOpener(builder, options =>
+    {
+        options.AllowWebLink("https://example.com/help", includeDescendants: true);
+        options.DenyWebLink("https://example.com/help/account", includeDescendants: true);
+        options.AllowWebLink("https://example.com/help", presentation: MobileUrlPresentation.InAppBrowser);
+        options.AllowUri("example-support://tickets/new");
+    });
+    builder.Expose<IMobileOpener>();
+}
+```
+
+```ts
+import { mobileOpener } from '/sharpite/bindings.js';
+
+await mobileOpener.openUrl('https://example.com/help/getting-started');
+await mobileOpener.openUrl('https://example.com/help', 'inAppBrowser');
+```
+
+`external` is the default presentation. The operating system chooses the handler. `inAppBrowser` uses the platform's browser presentation for an allowed HTTP or HTTPS destination. Web grants check the scheme, host, port and normalized case-sensitive path. Set `includeDescendants: true` to cover child paths. A matching deny wins within that presentation. Leave query strings and fragments out of web rules. An `openUrl()` call can include them. The policy authorizes the initial handoff. The browser manages later navigation.
+
+Use `AllowUri` for an exact non-web handoff, including any query string or fragment. Use `AllowScheme` for an explicitly trusted scheme. These rules apply to external presentation. Use absolute URLs without embedded credentials. File, content and script URLs are blocked. Call from an active foreground host. The promise resolves when the native handoff is accepted. The receiving app controls page loading. In C#, cancel the pending handoff through `IMobileOpener.OpenUrlAsync` before submission. A missing grant produces `mobile_opener_denied`. If the host or requested handler is unavailable, the call can reject with `mobile_opener_unavailable`.
+
+### Set up the mobile browser presentation
+
+Android uses `ACTION_VIEW` for external handoff and a browser's Custom Tabs service for the in-app presentation. To discover Custom Tabs providers on Android 11 and later, add this query under `<manifest>` when the app offers in-app browsing. The app needs an eligible browser for that presentation. [Android package visibility and Custom Tabs](https://developer.android.com/training/package-visibility/use-cases#open-urls-in-custom-tabs).
+
+```xml
+<queries>
+  <intent>
+    <action android:name="android.support.customtabs.action.CustomTabsService" />
+  </intent>
+</queries>
+```
+
+iOS hands external URLs to the system. The in-app presentation opens a modal Safari browser from an active scene with no other modal already presented. Both platforms present remote browser content without the Sharpite bridge. [iOS external URL handoff](https://developer.apple.com/documentation/uikit/uiscene/open%28_%3Aoptions%3Acompletionhandler%3A%29) · [Safari browser presentation](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller).
+
 ## Optional arguments
 
 Give a C# parameter a default value to let callers omit it. A nullable parameter such as `string? accountId` still requires an argument until you supply a default.
