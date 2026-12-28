@@ -139,7 +139,7 @@ public sealed partial class Window
         bool browserDownloadPolicyPrepared = false;
         bool privateBrowserSessionPrepared = false;
         bool hostDownloadsPrepared = false, shellCreated = false;
-        bool macTabbingPrepared = false, macTitleBarPrepared = false, macShadowPrepared = false;
+        bool macTabbingPrepared = false, macTitleBarPrepared = false, macShadowPrepared = false, macTrafficLightsPrepared = false;
         try
         {
             PrepareMacLinkPreview();
@@ -147,6 +147,7 @@ public sealed partial class Window
             PrepareMacInactiveScheduling();
             macTabbingPrepared = PrepareMacTabbing();
             macTitleBarPrepared = PrepareMacTitleBar();
+            macTrafficLightsPrepared = PrepareMacTrafficLights();
             macShadowPrepared = PrepareMacWindowShadow();
             browserDownloadPolicyPrepared = PrepareBrowserDownloadPolicy();
             hostDownloadsPrepared = PrepareHostBrowserDownloads();
@@ -170,6 +171,7 @@ public sealed partial class Window
             if (browserDownloadPolicyPrepared) CancelBrowserDownloadPolicy();
             if (macTabbingPrepared) Native.sp_mac_tabbing_cancel(Id);
             if (macTitleBarPrepared) Native.sp_mac_title_bar_cancel(Id);
+            if (macTrafficLightsPrepared) Native.sp_mac_traffic_lights_cancel(Id);
             if (macShadowPrepared) Native.sp_window_shadow_cancel(Id);
             CancelMacInactiveScheduling();
             CancelMacFirstMouse();

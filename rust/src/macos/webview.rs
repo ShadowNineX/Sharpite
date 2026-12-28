@@ -407,6 +407,10 @@ unsafe fn create_window(
             return 0;
         }
     }
+    if title_bar::apply_prepared_traffic_lights(&w) == 0 {
+        let _: () = msg_send![win, close];
+        return 0;
+    }
     if panel {
         notch::attach(id)
     } else {

@@ -13,6 +13,13 @@ use std::{
     ptr::{self, null},
 };
 
+#[path = "traffic_lights.rs"]
+mod traffic_lights;
+
+pub(super) use traffic_lights::apply_prepared_traffic_lights;
+#[cfg(feature = "native-probes")]
+pub(in crate::macos) use traffic_lights::traffic_lights_probe;
+
 #[derive(Clone, Copy)]
 pub(super) struct Policy {
     full_size: bool,
@@ -60,6 +67,7 @@ impl Policy {
 pub(super) struct State {
     policy: Cell<Option<Policy>>,
     toolbar: RefCell<Option<OwnedToolbar>>,
+    traffic_lights: RefCell<traffic_lights::State>,
 }
 
 impl State {
@@ -67,6 +75,7 @@ impl State {
         Self {
             policy: Cell::new(policy),
             toolbar: RefCell::new(None),
+            traffic_lights: RefCell::default(),
         }
     }
 
@@ -215,6 +224,11 @@ pub(super) unsafe fn restore_toolbar_chrome(w: &WindowEntry, chrome: Option<Tool
 }
 
 pub(super) unsafe fn apply_properties(w: &WindowEntry) {
+    apply_style_properties(w);
+    traffic_lights::reconcile(w);
+}
+
+unsafe fn apply_style_properties(w: &WindowEntry) {
     let Some(policy) = w.title_bar.policy() else {
         return;
     };

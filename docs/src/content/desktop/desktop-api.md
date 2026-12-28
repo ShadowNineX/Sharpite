@@ -281,6 +281,12 @@ Use `UseMacWindowShadow(false)` in the window options to create an AppKit window
 
 Give a trusted local page `AllowWindowShadowChanges()` to use `desktop.window.setShadow()` and `desktop.window.getShadow()` in that window. The setter returns whether AppKit applied the value. The getter returns `null` when the setting is unavailable. [Apple NSWindow shadow](https://developer.apple.com/documentation/appkit/nswindow/hasshadow).
 
+## Position standard macOS window buttons inside app content
+
+In a decorated macOS window, use `UseMacTrafficLightPosition(new MacTrafficLightPosition(24, 56))` to place the close, minimize and zoom group with the close button at that exact logical point measured from the top-left of the window. By default Sharpite uses a full-size overlay title bar and hides the title text for this workflow. If you choose a title-bar style explicitly, use a transparent full-size title bar with the title hidden.
+
+AppKit's standard button factory supplies the controls. Keep the entire group inside the AppKit content layout area and reserve space for it in your page. The installed window controls return during fullscreen, tab grouping and other modes that own the window chrome. Trusted C# can call `SetMacTrafficLightPositionAsync(position)` to move the group and pass `null` to restore the usual installed controls. [AppKit standard button factory](https://developer.apple.com/documentation/appkit/nswindow/standardwindowbutton(_:for:)).
+
 ## Set a Windows frame shadow
 
 On an undecorated Windows window, configure `UseWindowsWindowShadow(true)` before startup or call `await window.SetShadowAsync(true)` at runtime. Windows uses a native frame around the client area and can add a visible border and rounded corners. Decorated windows keep the system shadow. The setter retains an explicit preference for the window when it returns to an undecorated frame after a decoration change or fullscreen.

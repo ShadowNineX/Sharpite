@@ -81,7 +81,10 @@ public sealed partial class Window
 
     private bool PrepareMacTitleBar()
     {
-        if (Options.MacTitleBar is not { } config) return false;
+        var titleBar = Options.MacTitleBar;
+        if (titleBar is null && Options.MacTrafficLights is not null)
+            titleBar = (MacTitleBarStyle.Overlay, true, true);
+        if (titleBar is not { } config) return false;
         if (!OperatingSystem.IsMacOS() || app.Backend != WebViewBackend.System)
             throw new PlatformNotSupportedException("The native title-bar style requires the macOS system webview.");
         if (IsMacNotch) throw new InvalidOperationException("A notch panel cannot have a title-bar style.");
