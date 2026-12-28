@@ -23,7 +23,7 @@ public enum DesktopAccess
     Notifications = 64,
     /// <summary>Read the app name, version and process platform.</summary>
     AppInfo = 128,
-    /// <summary>Read user-specific standard directory paths.</summary>
+    /// <summary>Read standard directory paths and use lexical path operations.</summary>
     Paths = 256,
     /// <summary>Enumerate connected displays and their work areas.</summary>
     Displays = 512,

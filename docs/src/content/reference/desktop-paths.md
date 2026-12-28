@@ -10,6 +10,35 @@ The additional `Cache`, `Config`, `Data` and `LocalData` roots use the XDG cache
 
 For on-disk files included with the app, [resolve a packaged resource](../desktop/desktop-api.md#resolve-packaged-resources). Embedded frontend assets are served through the app's webview origin.
 
+## Work with path strings
+
+Use the C# `DesktopPath` class or the `desktop.paths` methods from a local page with the `DesktopAccess.Paths` grant. They use Windows path syntax on Windows and POSIX path syntax on Linux and macOS.
+
+```csharp
+var relative = DesktopPath.Join("notes", "drafts", "..", "report.md");
+var absolute = DesktopPath.Resolve(app.Paths.Resource, relative);
+var name = DesktopPath.GetFileName(absolute, ".md");
+```
+
+```ts
+const relative = await desktop.paths.join(['notes', 'drafts', '..', 'report.md']);
+const absolute = await desktop.paths.resolve([relative], (await desktop.paths.get()).resource);
+const name = await desktop.paths.basename(absolute, '.md');
+```
+
+| Frontend method | C# member | Behavior |
+| --- | --- | --- |
+| `resolve(paths, basePath?)` | `Resolve(basePath, paths)` | Applies path parts in order, using the process working directory when the frontend omits the absolute base. An absolute part replaces what came before it. |
+| `join(paths)` | `Join(paths)` | Joins and normalizes path parts using the first nonempty part's root. On Windows, only that part can specify a drive or UNC share. |
+| `normalize(path)` | `Normalize(path)` | Collapses redundant separators and dot components. Preserves unresolved leading `..` in relative paths. |
+| `dirname(path)` | `GetDirectoryName(path)` | Returns the parent, an empty string for a single relative name, or `null` for a root or empty path. |
+| `extname(path)` | `GetExtension(path)` | Returns the final extension without the dot, or `null` when absent. A trailing dot has an empty extension. |
+| `basename(path, suffix?)` | `GetFileName(path, suffix)` | Returns the final component with an optional case-sensitive suffix removed, or `null` if there is no final component. |
+| `isAbsolute(path)` | `IsAbsolute(path)` | Reports whether a path in supported syntax includes its complete root. |
+| `separator()`, `delimiter()` | `Separator`, `Delimiter` | Return the directory separator and the separator for lists such as `PATH`. |
+
+These are lexical operations. They do not read directories or resolve symlinks. Use an independently granted [filesystem root](../desktop/desktop-api.md#work-with-files-in-a-named-root) for file access. Composition rejects Windows device paths and drive-relative paths such as `C:notes`. A root-relative Windows part can use the current drive or UNC share from the preceding path. The limit is 256 parts and 65,536 UTF-16 code units per operation. [Tauri Path API](https://v2.tauri.app/reference/javascript/api/namespacepath/).
+
 ## Find a packaged sidecar
 
 Set `SharpiteSidecarDirectory` to the directory containing the helper executable. The build and publish targets copy it under `sidecars/` beside the app's managed files. In a macOS application bundle this is `Contents/MacOS/sidecars`.

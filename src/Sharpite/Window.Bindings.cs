@@ -266,6 +266,16 @@ public sealed partial class Window
             case "paths.get": return JsonSerializer.SerializeToElement(app.Paths, DesktopJson.Default.DesktopPaths);
             case "paths.resolveResource": return StringResult(app.ResolveResource(Text()));
             case "paths.resolveSidecar": return StringResult(app.ResolveSidecar(Text()));
+            case "paths.resolve":
+                return StringResult(DesktopPath.Resolve(count == 1 ? Environment.CurrentDirectory : Text(1), ReadPathParts(args[0])));
+            case "paths.join": return StringResult(DesktopPath.Join(ReadPathParts(args[0])));
+            case "paths.normalize": return StringResult(DesktopPath.Normalize(Text()));
+            case "paths.dirname": return StringResult(DesktopPath.GetDirectoryName(Text()));
+            case "paths.extname": return StringResult(DesktopPath.GetExtension(Text()));
+            case "paths.basename": return StringResult(DesktopPath.GetFileName(Text(), count == 1 ? null : Text(1)));
+            case "paths.isAbsolute": return Boolean(DesktopPath.IsAbsolute(Text()));
+            case "paths.separator": return StringResult(DesktopPath.Separator);
+            case "paths.delimiter": return StringResult(DesktopPath.Delimiter);
             case "screen.getDisplays": return JsonSerializer.SerializeToElement(Native.Displays(Id), DesktopJson.Default.DisplayInfoArray);
             case "screen.getDisplayAt": return DisplayAt(Number(), Number(1)) is { } display
                 ? JsonSerializer.SerializeToElement(display, DesktopJson.Default.DisplayInfo)
@@ -467,6 +477,25 @@ public sealed partial class Window
             default: throw new InvalidOperationException("Unknown desktop operation.");
         }
         return JsonElement.Parse("null");
+    }
+
+    private static string[] ReadPathParts(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > DesktopPathText.MaxParts)
+            throw new ArgumentException($"Expected an array of up to {DesktopPathText.MaxParts} path strings.");
+        var paths = new string[value.GetArrayLength()];
+        int length = 0, index = 0;
+        foreach (var part in value.EnumerateArray())
+        {
+            if (part.ValueKind != JsonValueKind.String)
+                throw new ArgumentException("Expected a path string.");
+            var path = part.GetString()!;
+            if (path.Length > DesktopPathText.MaxCharacters - length)
+                throw new ArgumentException("Paths exceed the text length limit.");
+            paths[index++] = path;
+            length += path.Length;
+        }
+        return paths;
     }
 
     private static string[] ReadShortcutBatch(JsonElement value)

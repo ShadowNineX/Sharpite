@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [string] $RuntimeIdentifier)
+param([switch] $BuildOnly, [string] $RuntimeIdentifier, [string] $NativeAdapterDirectory)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/smoke.ps1"
@@ -34,6 +34,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 45, error =>
     {
         Console.WriteLine("PASS: desktop paths, packaged sidecar resolution and local window grant");
         Console.WriteLine("PASS: the granted page read the Sharpite framework version and the ungranted peer was denied");
+        Console.WriteLine("PASS: desktop lexical paths matched native syntax without granting paths to the peer");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -61,7 +62,8 @@ public static class Probe
 
     /// <summary>Compares the generated calls with the physical publish layout and host API.</summary>
     [JsFunction]
-    public static async Task Verify(string sidecar, string resource, string? appCache, string? downloads, string frameworkVersion)
+    public static async Task Verify(string sidecar, string resource, string? appCache, string? downloads, string frameworkVersion,
+        string resolvedWorkingPath)
     {
         await peer.Task.WaitAsync(TimeSpan.FromSeconds(15));
         var executable = OperatingSystem.IsWindows() ? "catalog-info.exe" : "catalog-info";
@@ -75,6 +77,8 @@ public static class Probe
             throw new InvalidOperationException("The generated path metadata did not match the host.");
         if (frameworkVersion != SharpiteApp.FrameworkVersion || string.IsNullOrWhiteSpace(frameworkVersion) || frameworkVersion.Contains('+'))
             throw new InvalidOperationException("The generated framework version did not match the host release version.");
+        if (resolvedWorkingPath != Path.Combine(Environment.CurrentDirectory, "report.md"))
+            throw new InvalidOperationException("The generated path did not resolve from the host working directory.");
         if (paths.Cache is null || paths.AppCache is null || !Path.IsPathFullyQualified(paths.Cache) ||
             Path.GetDirectoryName(Path.GetDirectoryName(paths.AppCache)) != paths.Cache)
             throw new InvalidOperationException("The app cache did not resolve under its native user cache root.");
@@ -99,7 +103,8 @@ const paths = desktop.paths;
 const denied = value => value.then(() => false, error => String(error).includes('forbidden'));
 try {
   if (location.search === '?peer') {
-    if (!await denied(paths.get()) || !await denied(paths.resolveSidecar('catalog-info')))
+    if (!await denied(paths.get()) || !await denied(paths.resolveSidecar('catalog-info')) ||
+        !await denied(paths.normalize('notes/../report.md')))
       throw new Error('The peer unexpectedly had Paths access');
     if (!await denied(desktop.app.getFrameworkVersion()))
       throw new Error('The peer unexpectedly had AppInfo access');
@@ -111,7 +116,21 @@ try {
     if (await paths.resolveSidecar('../outside').then(() => true, () => false))
       throw new Error('The sidecar resolver accepted a directory');
     const { resource, appCache, downloads } = await paths.get();
-    await verify(sidecar, resource, appCache, downloads, await desktop.app.getFrameworkVersion());
+    const [separator, delimiter] = await Promise.all([paths.separator(), paths.delimiter()]);
+    const windows = separator === '\\';
+    const base = windows ? 'C:\\example' : '/example';
+    const report = `notes${separator}report.md`;
+    if (separator !== (windows ? '\\' : '/') || delimiter !== (windows ? ';' : ':') ||
+        await paths.join(['notes', 'drafts', '..', 'report.md']) !== report ||
+        await paths.normalize('notes//./drafts/../report.md') !== report ||
+        await paths.resolve(['notes', '..', 'report.md'], base) !== `${base}${separator}report.md` ||
+        await paths.dirname(report) !== 'notes' || await paths.basename(report, '.md') !== 'report' ||
+        await paths.extname(report) !== 'md' || await paths.extname('.gitignore') !== null ||
+        !await paths.isAbsolute(base) || await paths.isAbsolute(report)) {
+        throw new Error('The generated path operations did not match native path syntax');
+    }
+    await verify(sidecar, resource, appCache, downloads, await desktop.app.getFrameworkVersion(),
+        await paths.resolve(['missing-folder', '..', 'report.md']));
   }
 } catch (error) {
   await failed(String(error?.stack ?? error));
@@ -119,6 +138,7 @@ try {
 '@
 $output = "$probe/published"
 $publish = @(if ($RuntimeIdentifier) { '-r'; $RuntimeIdentifier; '--self-contained'; 'true' })
+if ($NativeAdapterDirectory) { $publish += "-p:_SpNative=$((Resolve-Path -LiteralPath $NativeAdapterDirectory).Path)" }
 dotnet publish $project -c Release -o $output -m:1 -p:UseSharedCompilation=false -v:q "-p:SharpiteSidecarDirectory=$probe/tools" @publish
 $exe = "$output/DesktopPathsProbe$suffix"
 if (!(Test-Path -LiteralPath "$output/sidecars/catalog-info$suffix" -PathType Leaf)) {
