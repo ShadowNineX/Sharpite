@@ -29,7 +29,15 @@ app.WindowReady += async window =>
         ExpectDenied(decoy);
 
         Console.WriteLine("READY: Sharpite portal choose");
-        var selected = await window.PickFileAsync(new FileDialogOptions { Title = "Sharpite portal choose" })
+        var selected = await window.PickFileAsync(new FileDialogOptions
+        {
+            Title = "Sharpite portal choose",
+            Filters =
+            [
+                new() { Name = "Text documents", Extensions = ["txt", "text"] },
+                new() { Name = "Archives", Extensions = ["zip", "7z"] },
+            ],
+        })
             ?? throw new InvalidOperationException("The OpenFile picker returned no selection.");
         var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR")
             ?? throw new InvalidOperationException("The sandbox had no runtime directory.");

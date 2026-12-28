@@ -5,6 +5,31 @@ import sys
 from pathlib import Path, PurePosixPath
 
 
+def assert_named_filters(request):
+    # dbus-monitor renders filters as a(sa(us)) and current_filter as (sa(us)).
+    first = (
+        'struct { string "Text documents" array [ '
+        'struct { uint32 0 string "*.[tT][xX][tT]" } '
+        'struct { uint32 0 string "*.[tT][eE][xX][tT]" } ] }'
+    )
+    second = (
+        'struct { string "Archives" array [ '
+        'struct { uint32 0 string "*.[zZ][iI][pP]" } '
+        'struct { uint32 0 string "*.7[zZ]" } ] }'
+    )
+    for key, expected in (
+        ("filters", f"variant array [ {first} {second} ]"),
+        ("current_filter", f"variant {first}"),
+    ):
+        entries = re.findall(
+            rf'(?ms)^( +)dict entry\(\n +string "{key}"\n(.*?)^\1\)$',
+            request,
+        )
+        tokens = r'"[^"\n]*"|[^\s"]+'
+        if len(entries) != 1 or re.findall(tokens, entries[0][1]) != re.findall(tokens, expected):
+            raise SystemExit(f"Unexpected {key} in the managed OpenFile request.")
+
+
 bus = Path(sys.argv[1]).read_text(encoding="utf-8")
 app = Path(sys.argv[2]).read_text(encoding="utf-8")
 messages = re.split(r"(?m)(?=^(?:method call|signal) )", bus)
@@ -41,7 +66,10 @@ for title, status in (("Sharpite portal cancel", 1), ("Sharpite portal choose", 
     actual_status = re.search(r"\n +uint32 (\d+)\n", responses[0])
     if actual_status is None or int(actual_status[1]) != status:
         raise SystemExit(f"Unexpected response status for {title}.")
-    if status == 0 and f'string "{document_uri}"' not in responses[0]:
-        raise SystemExit("The portal returned a different document from the one read by the fixture.")
+    if status == 0:
+        assert_named_filters(calls[0])
+        if f'string "{document_uri}"' not in responses[0]:
+            raise SystemExit("The portal returned a different document from the one read by the fixture.")
 
 print("PASS: FileChooser requests and responses match the Flatpak app and the selected document")
+print("PASS: FileChooser OpenFile carries ordered named filters and the first default group")
