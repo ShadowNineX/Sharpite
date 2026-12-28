@@ -102,3 +102,9 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-msi-update.ps1 -Architecture ${{ matrix.target }} -WithCiGuest
+      - name: Apply a per-user NSIS update from a signed feed
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-windows-msi-update.ps1 -Architecture ${{ matrix.target }} -Format nsis -WithCiGuest

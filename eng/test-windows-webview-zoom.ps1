@@ -2,11 +2,14 @@
 param(
     [switch] $BuildOnly,
     [switch] $CheckKeyboard,
+    [switch] $CheckAccelerators,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw 'Run this probe on Windows with WebView2.' }
+if ($CheckAccelerators -and !$CheckKeyboard) { throw '-CheckAccelerators requires -CheckKeyboard.' }
+if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profile.' }
 if ($CheckKeyboard -and !$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted')) {
     throw 'The keyboard check requires a disposable GitHub-hosted Windows desktop.'
 }
@@ -22,7 +25,8 @@ using System.Text;
 using Sharpite;
 using Sharpite.Samples;
 
-bool checkKeyboard = args.Length == 2 && args[1] == "--check-keyboard";
+bool checkAccelerators = args.Length == 2 && args[1] == "--check-accelerators";
+bool checkKeyboard = checkAccelerators || (args.Length == 2 && args[1] == "--check-keyboard");
 if (checkKeyboard && (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
     Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted"))
     throw new PlatformNotSupportedException("The browser input probe requires a hosted Windows desktop.");
@@ -42,10 +46,16 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 {
     if (error is null)
     {
-        Console.WriteLine(checkKeyboard
-            ? "PASS: WebView2 zoom shortcut changes an ordinary peer only, and host zoom works with browser controls disabled"
+        Console.WriteLine(checkAccelerators
+            ? "PASS: WebView2 F5 reloaded only the ordinary window and reached the page when browser accelerator keys were disabled"
+            : checkKeyboard ? "PASS: WebView2 zoom shortcut changes an ordinary peer only, and host zoom works with browser controls disabled"
             : "PASS: WebView2 loaded a same-profile peer with native zoom controls disabled and host zoom reached 137 percent");
         Environment.ExitCode = 0;
+    }
+    else if (error.StartsWith("SKIP: ", StringComparison.Ordinal))
+    {
+        Console.WriteLine(error);
+        Environment.ExitCode = 77;
     }
     else Console.Error.WriteLine(error);
     app.Quit();
@@ -53,7 +63,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 using var quit = new CancellationTokenSource();
 app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 smoke.Begin("ordinary WebView2 page");
-var verification = Probe.Run(app, ordinaryTitle, blockedTitle, checkKeyboard, smoke, quit.Token);
+var verification = Probe.Run(app, ordinaryTitle, blockedTitle, checkKeyboard, checkAccelerators, smoke, quit.Token);
 try { app.Run(); }
 finally
 {
@@ -64,35 +74,58 @@ finally
 /// <summary>Reports readiness and trusted keyboard input from the local test pages.</summary>
 public static class Probe
 {
-    private const ushort Control = 0x11, NumpadPlus = 0x6B, Acknowledge = 0x77;
+    private const ushort Control = 0x11, NumpadPlus = 0x6B, Acknowledge = 0x51, Reload = 0x74;
     private static readonly TaskCompletionSource ordinaryReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource blockedReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource ordinaryInput = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource blockedInput = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource ordinaryReload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource blockedReload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource blockedReloadKey = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Records the page that installed its trusted keyboard listener.</summary>
     [JsFunction]
-    public static void PageReady(bool blocked) => (blocked ? blockedReady : ordinaryReady).TrySetResult();
+    public static void PageReady(bool blocked, bool reloaded)
+    {
+        if (reloaded) (blocked ? blockedReload : ordinaryReload).TrySetResult();
+        else (blocked ? blockedReady : ordinaryReady).TrySetResult();
+    }
 
     /// <summary>Records the follow-up key delivered to the active browser document.</summary>
     [JsFunction]
     public static void KeyObserved(bool blocked) => (blocked ? blockedInput : ordinaryInput).TrySetResult();
 
-    internal static async Task Run(SharpiteApp app, string ordinaryTitle, string blockedTitle, bool checkKeyboard, SmokeTest smoke,
-        CancellationToken token)
+    /// <summary>Records a native reload shortcut forwarded to the configured browser document.</summary>
+    [JsFunction]
+    public static void ReloadKeyObserved(bool blocked)
+    {
+        if (blocked) blockedReloadKey.TrySetResult();
+    }
+
+    internal static async Task Run(SharpiteApp app, string ordinaryTitle, string blockedTitle, bool checkKeyboard,
+        bool checkAccelerators, SmokeTest smoke, CancellationToken token)
     {
         try
         {
             await ordinaryReady.Task.WaitAsync(token);
             if (checkKeyboard)
-                await CheckBrowserShortcut(app, app.MainWindow, ordinaryTitle, ordinaryInput.Task, blocked: false, smoke, token);
+                await CheckBrowserShortcut(app, app.MainWindow, ordinaryTitle, blocked: false, checkAccelerators, smoke, token);
 
             smoke.WaitingFor("blocked WebView2 page");
-            Window blocked = await app.OpenWindowAsync("blocked", w => w.Profile("shared").Title(blockedTitle)
-                .Navigate("/?blocked").DisableWebView2ZoomControls());
+            Window blocked = await app.OpenWindowAsync("blocked", w =>
+            {
+                w.Profile("shared").Title(blockedTitle).Navigate("/?blocked");
+                if (checkAccelerators) w.DisableWebView2BrowserAcceleratorKeys();
+                else w.DisableWebView2ZoomControls();
+            });
             await blockedReady.Task.WaitAsync(token);
             if (checkKeyboard)
-                await CheckBrowserShortcut(app, blocked, blockedTitle, blockedInput.Task, blocked: true, smoke, token);
+                await CheckBrowserShortcut(app, blocked, blockedTitle, blocked: true, checkAccelerators, smoke, token);
+            if (checkAccelerators)
+            {
+                smoke.Pass();
+                return;
+            }
 
             smoke.WaitingFor("host zoom on the blocked WebView2");
             blocked.SetZoom(137);
@@ -112,20 +145,48 @@ public static class Probe
     }
 
     private static async Task CheckBrowserShortcut(SharpiteApp app, Window window, string title,
-        Task acknowledgement, bool blocked, SmokeTest smoke, CancellationToken token)
+        bool blocked, bool checkAccelerators, SmokeTest smoke, CancellationToken token)
     {
-        smoke.WaitingFor($"browser shortcut and input acknowledgement on {title}");
-        window.SetZoom(100);
-        window.Show();
-        bool submitted = false;
-        for (int attempt = 0; attempt < 40 && !submitted; attempt++)
+        smoke.WaitingFor($"trusted key delivery to the webview in {title}");
+        Task acknowledgement = blocked ? blockedInput.Task : ordinaryInput.Task;
+        if (!checkAccelerators)
         {
-            if ((await window.GetStateAsync()).Zoom == 100)
-                submitted = await SendFromUi(app, title, token);
-            if (!submitted) await Task.Delay(50, token);
+            window.SetZoom(100);
+            for (int attempt = 0; attempt < 30 && (await window.GetStateAsync()).Zoom != 100; attempt++)
+                await Task.Delay(50, token);
+            if ((await window.GetStateAsync()).Zoom != 100)
+                throw new InvalidOperationException("The view did not reach 100 percent zoom before testing the shortcut.");
         }
-        if (!submitted) throw new InvalidOperationException("Input was refused because the intended window was not the foreground probe.");
-        await acknowledgement.WaitAsync(TimeSpan.FromSeconds(7), token);
+        window.Show();
+        bool routed = false;
+        for (int attempt = 0; attempt < 30 && !acknowledgement.IsCompleted; attempt++)
+        {
+            window.Focus();
+            routed |= await SendFromUi(app, title, [Acknowledge], token);
+            await Task.WhenAny(acknowledgement, Task.Delay(150, token));
+            token.ThrowIfCancellationRequested();
+        }
+        if (!acknowledgement.IsCompleted)
+            throw new InvalidOperationException(routed
+                ? $"The focused WebView in {title} did not acknowledge a trusted keyboard event."
+                : $"SKIP: The runner gave no webview child of {title} keyboard focus.");
+
+        smoke.WaitingFor($"browser shortcut handling on {title}");
+        ushort[] keys = checkAccelerators ? [Reload] : [Control, NumpadPlus];
+        if (!await SendFromUi(app, title, keys, token))
+            throw new InvalidOperationException("SKIP: The intended webview lost keyboard focus before the shortcut.");
+        if (checkAccelerators)
+        {
+            if (blocked)
+            {
+                await blockedReloadKey.Task.WaitAsync(TimeSpan.FromSeconds(7), token);
+                if (await Task.WhenAny(blockedReload.Task, Task.Delay(1200, token)) == blockedReload.Task)
+                    throw new InvalidOperationException("F5 reloaded the page even with browser accelerator keys disabled.");
+                token.ThrowIfCancellationRequested();
+            }
+            else await ordinaryReload.Task.WaitAsync(TimeSpan.FromSeconds(7), token);
+            return;
+        }
         for (int attempt = 0; attempt < 16; attempt++)
         {
             int zoom = (await window.GetStateAsync()).Zoom;
@@ -136,7 +197,7 @@ public static class Probe
         if (!blocked) throw new InvalidOperationException("The ordinary view received the input but its browser zoom did not increase.");
     }
 
-    private static Task<bool> SendFromUi(SharpiteApp app, string title, CancellationToken token)
+    private static Task<bool> SendFromUi(SharpiteApp app, string title, ushort[] keys, CancellationToken token)
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Dispatch(() =>
@@ -146,13 +207,13 @@ public static class Probe
                 result.TrySetCanceled(token);
                 return;
             }
-            try { result.TrySetResult(SendIfForeground(title)); }
+            try { result.TrySetResult(SendIfForeground(title, keys)); }
             catch (Exception exception) { result.TrySetException(exception); }
         });
         return result.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
     }
 
-    private static bool SendIfForeground(string title)
+    private static bool SendIfForeground(string title, ushort[] keys)
     {
         nint foreground = GetForegroundWindow();
         GetWindowThreadProcessId(foreground, out uint process);
@@ -160,27 +221,24 @@ public static class Probe
         var name = new StringBuilder(160);
         GetWindowText(foreground, name, name.Capacity);
         if (name.ToString() != title) return false;
-        ushort[] guarded = [Control, NumpadPlus, Acknowledge, 0x10, 0x12, 0x5B, 0x5C];
+        var thread = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        if (!GetGUIThreadInfo(0, ref thread) || !IsChild(foreground, thread.Focus)) return false;
+        ushort[] guarded = [.. keys, Control, 0x10, 0x12, 0x5B, 0x5C];
         if (guarded.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0))
             throw new InvalidOperationException("Synthetic input refused while a probe key or modifier is held.");
-        if (GetForegroundWindow() != foreground) return false;
-        Input[] keys = [Key(Control), Key(NumpadPlus), Key(NumpadPlus, up: true), Key(Control, up: true),
-            Key(Acknowledge), Key(Acknowledge, up: true)];
+        if (GetForegroundWindow() != foreground || !GetGUIThreadInfo(0, ref thread) ||
+            !IsChild(foreground, thread.Focus)) return false;
+        Input[] input = keys.Select(key => Key(key)).Concat(keys.Reverse().Select(key => Key(key, up: true))).ToArray();
         int size = Marshal.SizeOf<Input>();
-        uint accepted = SendInput((uint)keys.Length, keys, size);
-        if (accepted == keys.Length) return true;
+        uint accepted = SendInput((uint)input.Length, input, size);
+        if (accepted == input.Length) return true;
         if (accepted > 0 && GetForegroundWindow() == foreground)
         {
-            Input[] releases = accepted switch
-            {
-                1 or 3 => [Key(Control, up: true)],
-                2 => [Key(NumpadPlus, up: true), Key(Control, up: true)],
-                5 => [Key(Acknowledge, up: true)],
-                _ => []
-            };
+            int held = Math.Min((int)accepted, input.Length - (int)accepted);
+            Input[] releases = keys.Take(held).Reverse().Select(key => Key(key, up: true)).ToArray();
             if (releases.Length != 0) SendInput((uint)releases.Length, releases, size);
         }
-        throw new InvalidOperationException($"Windows accepted {accepted} of {keys.Length} probe keystrokes.");
+        throw new InvalidOperationException($"Windows accepted {accepted} of {input.Length} probe keystrokes.");
     }
 
     private static Input Key(ushort key, bool up = false) =>
@@ -205,7 +263,16 @@ public static class Probe
         public nuint ExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo
+    {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+    }
+
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder title, int maximum);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
@@ -216,15 +283,21 @@ Set-Content "$probe/frontend/index.html" @'
 <!doctype html><meta charset="utf-8"><title>WebView2 zoom qualification</title>
 <button type="button" autofocus>Browser zoom input probe</button>
 <script type="module">
-import { keyObserved, pageReady } from '/sharpite/bindings.js';
+import { keyObserved, pageReady, reloadKeyObserved } from '/sharpite/bindings.js';
 const blocked = location.search === '?blocked';
-document.querySelector('button').focus();
+const focusButton = () => document.querySelector('button').focus();
+focusButton();
+addEventListener('focus', focusButton);
 addEventListener('keydown', event => {
-  if (!event.isTrusted || event.key !== 'F8') return;
-  event.preventDefault();
-  void keyObserved(blocked);
+  if (!event.isTrusted) return;
+  if (event.key.toLowerCase() === 'q' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    void keyObserved(blocked);
+  }
+  if (event.key === 'F5') void reloadKeyObserved(blocked);
 });
-await pageReady(blocked);
+const reloaded = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+await pageReady(blocked, reloaded);
 </script>
 '@
 $rid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else {
@@ -240,5 +313,11 @@ if ($RuntimeIdentifier) {
 $exe = "$output/WebViewZoomProbe$(if ($IsWindows -or $RuntimeIdentifier) { '.exe' })"
 if ($BuildOnly) { $exe; return }
 $arguments = @($rid)
-if ($CheckKeyboard) { $arguments += '--check-keyboard' }
-Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 80
+if ($CheckAccelerators) { $arguments += '--check-accelerators' }
+elseif ($CheckKeyboard) { $arguments += '--check-keyboard' }
+try {
+    Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 80
+} catch {
+    if ($CheckKeyboard -and $_.Exception.Message.EndsWith(' exited with code 77.')) { exit 77 }
+    throw
+}

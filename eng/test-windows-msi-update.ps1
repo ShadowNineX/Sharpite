@@ -2,12 +2,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidateSet('x86', 'x64', 'arm64')] [string] $Architecture,
+    [ValidateSet('msi', 'nsis')] [string] $Format = 'msi',
     [switch] $BuildOnly,
     [switch] $WithCiGuest
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows) { throw 'The Windows MSI updater fixture requires Windows.' }
+$Format = $Format.ToLowerInvariant()
+$Architecture = $Architecture.ToLowerInvariant()
+if (!$IsWindows) { throw 'The Windows installer updater fixture requires Windows.' }
 if ($BuildOnly.IsPresent -eq $WithCiGuest.IsPresent) { throw 'Choose exactly one of -BuildOnly or -WithCiGuest.' }
 if ($WithCiGuest -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or
     $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
@@ -16,10 +19,10 @@ if ($WithCiGuest -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:SHARPITE_CI_RUNN
 }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $nonce = [Guid]::NewGuid().ToString('N')
-$appId = "org.sharpite.msiupdate.$nonce"
-$fixture = Join-Path $root "artifacts/windows-msi-update-$Architecture-$nonce"
+$appId = "org.sharpite.${Format}update.$nonce"
+$fixture = Join-Path $root "artifacts/windows-$Format-update-$Architecture-$nonce"
 New-Item -ItemType Directory -Path "$fixture/frontend" -Force | Out-Null
-$project = Join-Path $fixture 'MsiUpdateProbe.csproj'
+$project = Join-Path $fixture 'InstallerUpdateProbe.csproj'
 Set-Content -LiteralPath $project @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -58,24 +61,33 @@ Probe.Run(args);
 public static class Probe
 {
     private static SharpiteApp app = null!;
-    private static string directory = null!, target = null!;
+    private static string directory = null!, target = null!, packageName = null!;
+    private static WindowsInstallerKind kind;
     private static bool first;
     private static int checkedPage;
     private static readonly TaskCompletionSource<string> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal static void Run(string[] args)
     {
-        if (args is not [var work, var id, var expectedTarget, "path with spaces", "", "quoted \"word\"", @"C:\backslash folder\"] ||
-            !Path.GetFullPath(work).Equals(Environment.CurrentDirectory, StringComparison.OrdinalIgnoreCase) ||
-            expectedTarget != $"win-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}-msi")
+        if (args is not [var work, var id, var expectedTarget, var format, "path with spaces", "", "quoted \"word\"", @"C:\backslash folder\"] ||
+            !Path.GetFullPath(work).Equals(Environment.CurrentDirectory, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The apphost arguments, working directory or architecture changed.");
+        (kind, packageName) = format switch
+        {
+            "msi" => (WindowsInstallerKind.Msi, "second.msi"),
+            "nsis" => (WindowsInstallerKind.Exe, "second.exe"),
+            _ => throw new InvalidOperationException("Unexpected installer format.")
+        };
+        var architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+        if (expectedTarget != $"win-{architecture}-{Path.GetExtension(packageName)[1..]}")
+            throw new InvalidOperationException("The apphost architecture or package target changed.");
         directory = work;
         target = expectedTarget;
         var version = Assembly.GetEntryAssembly()!.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         first = version == "1.0.0";
         if (!first && version != "1.1.0") throw new InvalidOperationException("Unexpected installed app version.");
         if (!first) Marker("replacement-pid", Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-        var builder = SharpiteApp.CreateBuilder(args).Identity(id, "Sharpite MSI updater probe", version)
+        var builder = SharpiteApp.CreateBuilder(args).Identity(id, "Sharpite installer updater probe", version)
             .UseSingleInstance().AddStore("prefs").MainWindow(w => w.Profile("updater").Size(500, 300));
         if (first) builder.Services.AddHostedService<ShutdownProbe>();
         using var desktop = builder.Build();
@@ -128,15 +140,14 @@ public static class Probe
     {
         try
         {
-            const WindowsInstallerKind kind = WindowsInstallerKind.Msi;
             if (app.GetWindowsInstallerUpdateTarget(kind) != target)
-                throw new InvalidOperationException("The architecture-specific MSI updater helper is missing.");
+                throw new InvalidOperationException("The architecture-specific Windows updater helper is missing.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(70));
             using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var now = DateTimeOffset.UtcNow;
-            var authority = new CertificateRequest("CN=Sharpite disposable MSI fixture root", rootKey, HashAlgorithmName.SHA256);
+            var authority = new CertificateRequest("CN=Sharpite disposable installer fixture root", rootKey, HashAlgorithmName.SHA256);
             authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             authority.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
             using var root = authority.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
@@ -152,7 +163,7 @@ public static class Probe
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var address = new Uri($"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-            var path = Path.Combine(directory, "second.msi");
+            var path = Path.Combine(directory, packageName);
             string digest;
             long length;
             await using (var file = File.OpenRead(path))
@@ -160,7 +171,7 @@ public static class Probe
                 length = file.Length;
                 digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, timeout.Token));
             }
-            var manifest = new UpdateManifest(1, app.Info.Id, target, "1.1.0", new Uri(address, "second.msi").AbsoluteUri,
+            var manifest = new UpdateManifest(1, app.Info.Id, target, "1.1.0", new Uri(address, packageName).AbsoluteUri,
                 length, digest, null).Sign(publisher);
             var serving = ServeAsync(listener, certificate, path, manifest, timeout.Token);
             using var http = new HttpClient(new SocketsHttpHandler
@@ -181,7 +192,7 @@ public static class Probe
             {
                 var updater = new AppUpdater(app.Info.Id, target, app.Info.Version, new Uri(address, "release.json"),
                     publisher.ExportSubjectPublicKeyInfoPem(), http);
-                var update = await updater.CheckAsync(timeout.Token) ?? throw new InvalidOperationException("The signed MSI release was missing.");
+                var update = await updater.CheckAsync(timeout.Token) ?? throw new InvalidOperationException("The signed release was missing.");
                 using var marker = System.Text.Json.JsonDocument.Parse("true");
                 app.GetStore("prefs").Write("done", marker.RootElement);
                 var result = await app.ApplyWindowsInstallerUpdateAsync(update, kind, cancellationToken: timeout.Token);
@@ -212,7 +223,7 @@ public static class Probe
     private static async Task ServeAsync(TcpListener listener, X509Certificate2 certificate, string path,
         byte[] manifest, CancellationToken token)
     {
-        foreach (var route in new[] { "release.json", "second.msi" })
+        foreach (var route in new[] { "release.json", packageName })
         {
             using var peer = await listener.AcceptTcpClientAsync(token);
             await using var tls = new SslStream(peer.GetStream());
@@ -253,7 +264,7 @@ public static class Probe
 }
 '@
 Set-Content -LiteralPath "$fixture/frontend/index.html" @'
-<!doctype html><meta charset="utf-8"><title>MSI update probe</title>
+<!doctype html><meta charset="utf-8"><title>Installer update probe</title>
 <script type="module">
 import {fail, isFirst, pageReady} from './sharpite/bindings.js';
 try {
@@ -264,13 +275,14 @@ try {
 '@
 
 $entry = 'Sharpite.Tests.exe'
+$extension = if ($Format -eq 'msi') { 'msi' } else { 'exe' }
 $upgradeCode = [Guid]::NewGuid()
 $cliDirectory = Join-Path $fixture 'cli'
 dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $cliDirectory -p:UseSharedCompilation=false -v:q
 $cli = Join-Path $cliDirectory 'Sharpite.Cli.dll'
 $config = Join-Path $fixture 'installer.json'
 $manifest = @{
-    id = $appId; name = "Sharpite MSI update $nonce"; publisher = 'Sharpite Test Publisher'
+    id = $appId; name = "Sharpite $Format update $nonce"; publisher = 'Sharpite Test Publisher'
     executable = $entry; scope = 'currentUser'; upgradeCode = $upgradeCode.ToString('D')
 }
 foreach ($phase in @{ name = 'first'; version = '1.0.0' }, @{ name = 'second'; version = '1.1.0' }) {
@@ -279,9 +291,10 @@ foreach ($phase in @{ name = 'first'; version = '1.0.0' }, @{ name = 'second'; v
     Set-Content -LiteralPath (Join-Path $publish "only-$($phase.name).txt") -Value $phase.version
     $manifest.version = $phase.version
     $manifest | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8
-    dotnet $cli bundle msi --input $publish --manifest $config --output (Join-Path $fixture "$($phase.name).msi")
+    dotnet $cli bundle $Format --input $publish --manifest $config --output (Join-Path $fixture "$($phase.name).$extension")
 }
-Add-Type -TypeDefinition @'
+function Read-MsiProducts {
+    Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -333,29 +346,81 @@ public static class SharpiteMsiUpdateInfo
     }
 }
 '@
-$products = @{}
-foreach ($phase in 'first', 'second') {
-    $package = Join-Path $fixture "$phase.msi"
-    if ([SharpiteMsiUpdateInfo]::ReadCode($package, $true) -ne $upgradeCode) {
-        throw "The $phase MSI has the wrong UpgradeCode."
+    $codes = @{}
+    foreach ($phase in 'first', 'second') {
+        $package = Join-Path $fixture "$phase.msi"
+        if ([SharpiteMsiUpdateInfo]::ReadCode($package, $true) -ne $upgradeCode) {
+            throw "The $phase MSI has the wrong UpgradeCode."
+        }
+        $codes[$phase] = [SharpiteMsiUpdateInfo]::ReadCode($package, $false).ToString('B')
     }
-    $products[$phase] = [SharpiteMsiUpdateInfo]::ReadCode($package, $false).ToString('B')
+    if ($codes.first -eq $codes.second) { throw 'The two versions have the same MSI ProductCode.' }
+    return $codes
 }
-if ($products.first -eq $products.second) { throw 'The two versions have the same MSI ProductCode.' }
-Write-Host "PASS: built the two $Architecture per-user MSI update fixtures with one shared UpgradeCode under $fixture"
+if ($Format -eq 'msi') { $products = Read-MsiProducts }
+Write-Host "PASS: built the two $Architecture per-user $Format update fixtures under $fixture"
 if ($BuildOnly) { return }
 
-function Invoke-ProbeMsi([string] $Action, [string] $Phase, [int[]] $AllowedExitCodes) {
-    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/msiexec.exe'))
+function Invoke-ProbeSetup([string] $File, [string[]] $Arguments, [string] $Description, [int[]] $AllowedExitCodes) {
+    $start = [Diagnostics.ProcessStartInfo]::new($File)
     $start.UseShellExecute = $false
-    $target = if ($Action -eq '/i') { Join-Path $fixture "$Phase.msi" } else { $products[$Phase] }
-    foreach ($arg in $Action, $target, '/qn', '/norestart', '/l*v',
-        (Join-Path $fixture "msi-$($Action.TrimStart('/'))-$Phase.log")) { $start.ArgumentList.Add($arg) }
+    foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
     $process = [Diagnostics.Process]::Start($start)
     try {
-        if (!$process.WaitForExit(90000)) { throw "Windows Installer timed out. Fixture: $fixture" }
-        if ($process.ExitCode -notin $AllowedExitCodes) { throw "Windows Installer returned $($process.ExitCode). Fixture: $fixture" }
+        if (!$process.WaitForExit(90000)) { throw "$Description timed out. Fixture: $fixture" }
+        if ($process.ExitCode -notin $AllowedExitCodes) { throw "$Description returned $($process.ExitCode). Fixture: $fixture" }
     } finally { $process.Dispose() }
+}
+
+function Invoke-ProbeMsi([string] $Action, [string] $Phase, [int[]] $AllowedExitCodes) {
+    $target = if ($Action -eq '/i') { Join-Path $fixture "$Phase.msi" } else { $products[$Phase] }
+    $arguments = @($Action, $target, '/qn', '/norestart', '/l*v',
+        (Join-Path $fixture "msi-$($Action.TrimStart('/'))-$Phase.log"))
+    Invoke-ProbeSetup (Join-Path $env:SystemRoot 'System32/msiexec.exe') $arguments 'Windows Installer' $AllowedExitCodes
+}
+
+function Get-ProbeNsisVersion {
+    $view = if ($Architecture -eq 'x86') { 'Registry32' } else { 'Registry64' }
+    $user = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', $view)
+    try {
+        $key = $user.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\Sharpite.NSIS.$appId")
+        if (!$key) { return }
+        try {
+            $location = $key.GetValue('InstallLocation')
+            if (!$location -or [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($location)) -ine $installed -or
+                $key.GetValue('DisplayName') -cne $manifest.name) {
+                throw 'The NSIS registration has an unexpected app directory or name.'
+            }
+            return $key.GetValue('DisplayVersion')
+        } finally { $key.Dispose() }
+    } finally { $user.Dispose() }
+}
+
+function Remove-ProbeInstaller {
+    if ($Format -eq 'nsis') {
+        if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+            Invoke-ProbeSetup $uninstaller @('/S') 'NSIS uninstaller' @(0)
+        }
+        # NSIS can detach its temporary uninstall process after the launcher exits.
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        while ((Get-ProbeNsisVersion) -or (Test-Path -LiteralPath $image) -or (Test-Path -LiteralPath $uninstaller)) {
+            if ($deadline.Elapsed.TotalSeconds -ge 60) { throw "NSIS uninstall left its registration or payload. Fixture: $fixture" }
+            Start-Sleep -Milliseconds 100
+        }
+        return
+    }
+
+    $cleanupFailed = $false
+    foreach ($phase in 'second', 'first') {
+        if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products[$phase]) -notin 1, 5) { continue }
+        try { Invoke-ProbeMsi '/x' $phase @(0, 1605, 1614) }
+        catch { $cleanupFailed = $true; Write-Warning $_ }
+    }
+    if ($cleanupFailed) { throw "Could not remove a registered fixture package. Fixture: $fixture" }
+    if (Test-Path -LiteralPath $image) { throw 'The fixture MSI uninstall left its installed apphost.' }
+    foreach ($product in $products.Values) {
+        if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($product) -ne -1) { throw 'The fixture MSI uninstall left a product registration.' }
+    }
 }
 
 function Wait-ProbeMarker([string] $Marker, [int] $Seconds) {
@@ -386,21 +451,33 @@ function Stop-ReplacementProcess([string] $Marker, [string] $ExpectedImage) {
     finally { $replacement.Dispose() }
 }
 
-$installed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $appId
+$localData = [Environment]::GetFolderPath('LocalApplicationData')
+$installed = [IO.Path]::GetFullPath((Join-Path $localData $(if ($Format -eq 'nsis') { "Programs/$appId" } else { $appId })))
 $image = Join-Path $installed $entry
-foreach ($product in $products.Values) {
-    if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($product) -ne -1) { throw 'A generated fixture product is already registered.' }
+$uninstaller = Join-Path $installed 'uninstall.exe'
+if (Test-Path -LiteralPath $installed) { throw 'The generated fixture directory already exists.' }
+if ($Format -eq 'nsis') {
+    if (Get-ProbeNsisVersion) { throw 'The generated NSIS fixture is already registered.' }
+} else {
+    foreach ($product in $products.Values) {
+        if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($product) -ne -1) { throw 'A generated fixture product is already registered.' }
+    }
 }
 try {
-    Invoke-ProbeMsi '/i' 'first' @(0)
-    if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products.first) -ne 5 -or
-        !(Test-Path -LiteralPath "$installed/only-first.txt") -or (Test-Path -LiteralPath "$installed/only-second.txt")) {
-        throw "The first MSI did not install its expected payload. Fixture: $fixture"
+    if ($Format -eq 'nsis') {
+        Invoke-ProbeSetup (Join-Path $fixture 'first.exe') @('/S') 'NSIS setup' @(0)
+        if ((Get-ProbeNsisVersion) -cne '1.0.0') { throw 'NSIS did not register the original installation.' }
+    } else {
+        Invoke-ProbeMsi '/i' 'first' @(0)
+        if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products.first) -ne 5) { throw 'Windows Installer did not register the original installation.' }
+    }
+    if (!(Test-Path -LiteralPath "$installed/only-first.txt") -or (Test-Path -LiteralPath "$installed/only-second.txt")) {
+        throw "The first $Format did not install its expected payload. Fixture: $fixture"
     }
     $start = [Diagnostics.ProcessStartInfo]::new($image)
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $fixture
-    foreach ($arg in $fixture, $appId, "win-$Architecture-msi", 'path with spaces', '', 'quoted "word"', 'C:\backslash folder\') {
+    foreach ($arg in $fixture, $appId, "win-$Architecture-$extension", $Format, 'path with spaces', '', 'quoted "word"', 'C:\backslash folder\') {
         $start.ArgumentList.Add($arg)
     }
     $original = [Diagnostics.Process]::Start($start)
@@ -419,36 +496,28 @@ try {
     $resultPath = Wait-ProbeMarker "$fixture/result-path" 5
     $result = (Wait-ProbeMarker $resultPath 110) | ConvertFrom-Json
     if ($result.stage -ne 'complete' -or $result.code -ne 0) {
-        throw "MSI update reported $($result.stage) ($($result.code)). Fixture: $fixture"
+        throw "$Format update reported $($result.stage) ($($result.code)). Fixture: $fixture"
     }
     if ((Wait-ProbeMarker "$fixture/replacement-ready" 45) -ne '1.1.0' -or
         (Wait-ProbeMarker "$fixture/replacement-pid" 5) -eq "$originalId") {
         throw "The replacement apphost did not launch a new ready process. Fixture: $fixture"
     }
-    if (Test-Path -LiteralPath "$installed/only-first.txt") { throw 'The MSI upgrade left the previous-version payload.' }
-    if (!(Test-Path -LiteralPath "$installed/only-second.txt")) { throw 'The MSI upgrade did not install the new payload.' }
+    if (Test-Path -LiteralPath "$installed/only-first.txt") { throw "The $Format upgrade left the previous-version payload." }
+    if (!(Test-Path -LiteralPath "$installed/only-second.txt")) { throw "The $Format upgrade did not install the new payload." }
     foreach ($name in $entry, 'Sharpite.Tests.dll') {
         if ((Get-FileHash -LiteralPath "$installed/$name").Hash -ne
             (Get-FileHash -LiteralPath "$fixture/publish-second/$name").Hash) {
-            throw "The installed $name does not match the second MSI."
+            throw "The installed $name does not match the second $Format."
         }
     }
-    if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products.first) -ne -1 -or
+    if ($Format -eq 'nsis') {
+        if ((Get-ProbeNsisVersion) -cne '1.1.0') { throw 'NSIS did not replace the first installation registration.' }
+    } elseif ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products.first) -ne -1 -or
         [SharpiteMsiUpdateInfo]::MsiQueryProductState($products.second) -ne 5) {
         throw 'Windows Installer did not replace the first product registration with the second.'
     }
 } finally {
     Stop-ReplacementProcess "$fixture/replacement-pid" $image
-    $cleanupFailed = $false
-    foreach ($phase in 'second', 'first') {
-        if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($products[$phase]) -notin 1, 5) { continue }
-        try { Invoke-ProbeMsi '/x' $phase @(0, 1605, 1614) }
-        catch { $cleanupFailed = $true; Write-Warning $_ }
-    }
-    if ($cleanupFailed) { throw "Could not remove a registered fixture package. Fixture: $fixture" }
+    Remove-ProbeInstaller
 }
-if (Test-Path -LiteralPath $image) { throw 'The fixture MSI uninstall left its installed apphost.' }
-foreach ($product in $products.Values) {
-    if ([SharpiteMsiUpdateInfo]::MsiQueryProductState($product) -ne -1) { throw 'The fixture MSI uninstall left a product registration.' }
-}
-Write-Host 'PASS: signed loopback MSI update relaunched the upgraded app with its original arguments, working directory and profile'
+Write-Host "PASS: signed loopback $($Format.ToUpperInvariant()) update relaunched the upgraded app with its original arguments, working directory and profile"

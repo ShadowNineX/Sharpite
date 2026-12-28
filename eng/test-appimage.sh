@@ -8,13 +8,17 @@ test "$#" -gt 0
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sharpite-appimage-test.XXXXXX")
 image="$fixture/Sharpite Demo.AppImage"
+input="$fixture/publish input"
+mkdir "$input"
+cp -a "$published/." "$input/"
+printf 'A bundled resource\n' > "$input/help.txt"
 "$@" icons "$repo/src/Sharpite.Build/sharpite.png" --output "$fixture/generated" --name sharpite-demo
 sed 's|../../../../src/Sharpite.Build/sharpite.png|generated/hicolor|' "$repo/samples/Sharpite.Demo/packaging/linux/appimage.json" > "$fixture/appimage.json"
 manifest="$fixture/appimage.json"
-"$@" bundle appimage --input "$published" --manifest "$manifest" --runtime "$runtime" --output "$image"
+"$@" bundle appimage --input "$input" --manifest "$manifest" --runtime "$runtime" --output "$image"
 test -x "$image"
 
-if "$@" bundle appimage --input "$published" --manifest "$manifest" --runtime "$runtime" --output "$image" > "$fixture/overwrite.log" 2>&1; then
+if "$@" bundle appimage --input "$input" --manifest "$manifest" --runtime "$runtime" --output "$image" > "$fixture/overwrite.log" 2>&1; then
     echo 'The bundler overwrote an existing AppImage.' >&2
     exit 1
 fi
@@ -24,6 +28,7 @@ appdir="$fixture/squashfs-root"
 test -x "$appdir/AppRun"
 cmp "$published/Sharpite.Demo" "$appdir/usr/lib/sharpite-demo/Sharpite.Demo"
 cmp "$published/libsharpite_native.so" "$appdir/usr/lib/sharpite-demo/libsharpite_native.so"
+cmp "$input/help.txt" "$appdir/usr/lib/sharpite-demo/help.txt"
 test -f "$appdir/usr/lib/libwebkit2gtk-4.1.so.0"
 test -x "$appdir/usr/libexec/webkit/WebKitWebProcess"
 test -x "$appdir/usr/libexec/webkit/WebKitNetworkProcess"
@@ -42,10 +47,11 @@ mkdir -p "$fixture/data" "$fixture/cache" "$fixture/config"
 export XDG_DATA_HOME="$fixture/data" XDG_CACHE_HOME="$fixture/cache" XDG_CONFIG_HOME="$fixture/config"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$fixture/dotnet"
 if ! (cd "$fixture" && APPIMAGE_EXTRACT_AND_RUN=1 LD_DEBUG=libs timeout -k 5s 90s "$image" --smoke --no-tray \
-        --test-file-activation "$document") > "$fixture/run.log" 2>&1; then
+        --test-packaged-activation 'sharpite-demo://open/package' --test-file-activation "$document") > "$fixture/run.log" 2>&1; then
     grep -Ei 'error|failed|not found|bwrap|WebKitWebProcess|PASS:' "$fixture/run.log" | tail -60 >&2
     exit 1
 fi
+grep -Fx 'OK: packaged app resource directory and resolution' "$fixture/run.log"
 grep '^PASS: ' "$fixture/run.log"
 grep -m 1 'calling init: .*/usr/lib/libwebkit2gtk-4.1.so.0' "$fixture/run.log"
 grep -m 1 'initialize program: .*WebKitWebProcess' "$fixture/run.log"

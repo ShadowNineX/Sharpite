@@ -18,6 +18,7 @@ manifest="$repo/samples/Sharpite.Demo/packaging/linux/rpm.json"
 sed 's|\.\./\.\./\.\./\.\./src/Sharpite.Build/sharpite.png|icon.png|; s/"name": "Sharpite Demo"/"name": "Sharpite Demo 100% %{_arch}"/' "$manifest" > "$fixture/rpm.json"
 sed 's/"release": "1"/"release": "2"/' "$fixture/rpm.json" > "$fixture/upgrade.json"
 printf 'Only present in the first package\n' > "$fixture/publish input/obsolete.txt"
+printf 'A bundled resource\n' > "$fixture/publish input/help.txt"
 
 first="$fixture/sharpite demo.rpm"
 "$@" bundle rpm --input "$fixture/publish input" --manifest "$fixture/rpm.json" --output "$first"
@@ -81,6 +82,7 @@ manage_package -U --nodeps "$fixture/upgrade.rpm"
 test "$(manage_package -q --qf '%{VERSION}-%{RELEASE}' sharpite-demo)" = '1.0.0-2'
 test ! -e "$root/usr/lib/sharpite-demo/obsolete.txt"
 cmp "$root/usr/lib/sharpite-demo/Sharpite.Demo" "$published/Sharpite.Demo"
+cmp "$fixture/publish input/help.txt" "$root/usr/lib/sharpite-demo/help.txt"
 export XDG_DATA_HOME="$fixture/profile/data" XDG_CONFIG_HOME="$fixture/profile/config" XDG_CACHE_HOME="$fixture/profile/cache"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$fixture/profile/dotnet"
 if ! timeout -k 5s 90s "$root/usr/bin/sharpite-demo" --smoke --no-tray \
@@ -88,6 +90,7 @@ if ! timeout -k 5s 90s "$root/usr/bin/sharpite-demo" --smoke --no-tray \
   cat "$fixture/launch.log" >&2
   exit 1
 fi
+grep -Fx 'OK: packaged app resource directory and resolution' "$fixture/launch.log"
 grep '^PASS: ' "$fixture/launch.log"
 
 . "$repo/eng/test-linux-file-association.sh"

@@ -154,6 +154,30 @@ jobs:
             'WinUI 3 ARM64 renderer passed. Explorer refused icon registration, so Explorer input remains unverified.' >> $env:GITHUB_STEP_SUMMARY
           }
           else { throw "Native shell availability probe failed ($($shell.ExitCode))." }
+      - name: Exercise focused WebView2 browser shortcuts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $failed = @()
+          $rids = @('${{ matrix.rid }}')
+          if ('${{ matrix.rid }}' -eq 'win-x64') { $rids += 'win-x86' }
+          foreach ($rid in $rids) {
+            foreach ($fixture in 'zoom', 'accelerators') {
+              $arguments = @('-NoProfile', '-File', "./eng/test-windows-webview-$fixture.ps1", '-CheckKeyboard')
+              if ($rid -eq 'win-x86') { $arguments += @('-RuntimeIdentifier', $rid) }
+              pwsh @arguments
+              if ($LASTEXITCODE -eq 77) {
+                "- $rid WebView2 $fixture inconclusive because the runner could not focus the fixture." >> $env:GITHUB_STEP_SUMMARY
+              } elseif ($LASTEXITCODE -eq 0) {
+                "- $rid WebView2 $fixture passed the focused keyboard fixture." >> $env:GITHUB_STEP_SUMMARY
+              } else {
+                $failed += "$rid WebView2 $fixture exited with code $LASTEXITCODE"
+              }
+            }
+          }
+          if ($failed) { throw ($failed -join [Environment]::NewLine) }
       - name: Exercise WebView2 account opt-in with a local page
         if: runner.os == 'Windows'
         shell: pwsh

@@ -1,5 +1,9 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [switch] $Chromium)
+param(
+    [switch] $BuildOnly,
+    [switch] $Chromium,
+    [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -17,6 +21,12 @@ Set-Content "$probe/Program.cs" @'
 using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
+
+const string architectureOption = "--architecture=";
+string? architecture = args.FirstOrDefault(value => value.StartsWith(architectureOption, StringComparison.Ordinal));
+if (architecture is not null &&
+    !architecture[architectureOption.Length..].Equals(RuntimeInformation.ProcessArchitecture.ToString(), StringComparison.OrdinalIgnoreCase))
+    throw new PlatformNotSupportedException($"Expected {architecture}, got {RuntimeInformation.ProcessArchitecture}.");
 
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.window-policies." + Guid.NewGuid().ToString("N"), "Windows window policies probe")
@@ -100,9 +110,39 @@ public static partial class Probe
     /// <summary>Waits for the peer assertions before changing the main window.</summary>
     [JsFunction] public static Task WaitForPeer() => peerPassed.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
-    /// <summary>Reports whether the desktop compositor can accept a window capture affinity.</summary>
-    [JsFunction] public static bool HasDesktopComposition() =>
-        DwmIsCompositionEnabled(out int enabled) == 0 && enabled != 0;
+    /// <summary>Returns the reason to skip capture affinity, or null when DWM reports composition.</summary>
+    [JsFunction] public static string? CaptureCompositionUnavailable()
+    {
+        int status = DwmIsCompositionEnabled(out int enabled);
+        if (status != 0) return $"DwmIsCompositionEnabled returned HRESULT 0x{status:x8}.";
+        return enabled == 0 ? "DWM reported that desktop composition is disabled." : null;
+    }
+
+    /// <summary>Reads the fixture HWND's raw display affinity and checks the public readback.</summary>
+    [JsFunction] public static Task<string?> CheckCaptureAffinity(bool enabled, bool? reported) => OnUi<string?>(() =>
+    {
+        if (GetWindowDisplayAffinity(WindowHandle(false), out uint affinity) == 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            if (reported is not null)
+                throw new InvalidOperationException("Sharpite returned a capture state when the native readback failed.");
+            return $"GetWindowDisplayAffinity failed with Win32 error {error} (capture protection {enabled}).";
+        }
+
+        const uint noAffinity = 0, monitorOnly = 1, excludeFromCapture = 0x11;
+        // Windows releases before version 2004 interpret the newer value as monitor-only.
+        bool expected = enabled
+            ? affinity == excludeFromCapture || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && affinity == monitorOnly
+            : affinity == noAffinity;
+        if (!expected || reported != enabled)
+            throw new InvalidOperationException($"Unexpected display affinity 0x{affinity:x}, public state {reported}, enabled {enabled}.");
+        return null;
+    });
+
+    /// <summary>Distinguishes display affinity readback from a skipped check in CI logs.</summary>
+    [JsFunction] public static void ReportCaptureAffinity(string? skipped) => Console.WriteLine(skipped is null
+        ? $"PASS: Windows capture affinity and exact native HWND readback ({RuntimeInformation.ProcessArchitecture})"
+        : $"SKIP: Windows capture affinity readback ({RuntimeInformation.ProcessArchitecture}). {skipped}");
 
     /// <summary>Verifies that host close works even while the native Close command is disabled.</summary>
     [JsFunction]
@@ -157,13 +197,16 @@ public static partial class Probe
     private static partial nint GetWindow(nint window, uint command);
     [LibraryImport("user32.dll")]
     private static partial int SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial int GetWindowDisplayAffinity(nint window, out uint affinity);
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmIsCompositionEnabled(out int enabled);
 }
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Windows window policies probe</title><script type="module" src="./check.js"></script>'
 Set-Content "$probe/frontend/check.js" @'
-import {desktop, failed, finish, hasDesktopComposition, isBelowPeerAfterRaise, peerVerified, readNative, systemCloseBlocked, waitForPeer}
+import {captureCompositionUnavailable, checkCaptureAffinity, desktop, failed, finish, isBelowPeerAfterRaise,
+  peerVerified, readNative, reportCaptureAffinity, systemCloseBlocked, waitForPeer}
   from './sharpite/bindings.js';
 const w = desktop.window;
 function verify(condition, message) { if (!condition) throw new Error(message); }
@@ -233,10 +276,18 @@ try {
     await checkNative([true, true, true, true, true, true]);
     await w.setAlwaysOnTop(false);
 
-    if (await hasDesktopComposition()) {
-      verify(await w.setContentProtected(true) && await w.getContentProtected() !== false, 'capture protection was rejected');
-      verify(await w.setContentProtected(false) && await w.getContentProtected() !== true, 'capture protection was not cleared');
+    let captureSkip = await captureCompositionUnavailable();
+    if (captureSkip === null) {
+      verify(await w.setContentProtected(true), 'capture protection was rejected');
+      try {
+        captureSkip = await checkCaptureAffinity(true, await w.getContentProtected());
+      } finally {
+        verify(await w.setContentProtected(false), 'capture protection was not cleared');
+      }
+      const restored = await checkCaptureAffinity(false, await w.getContentProtected());
+      captureSkip ??= restored;
     }
+    await reportCaptureAffinity(captureSkip);
 
     verify(!await desktop.taskbar.setOverlayIcon('unregistered.ico'), 'an unregistered overlay was accepted');
     verify(await desktop.taskbar.setOverlayIcon('busy'), 'the Windows shell rejected the overlay icon');
@@ -249,9 +300,16 @@ try {
 '@
 
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
-$program = "$probe/bin/Release/net11.0/WindowPoliciesProbe.exe"
-Copy-Item -LiteralPath "$root/src/Sharpite.Build/sharpite.ico" -Destination "$(Split-Path -Parent $program)/policy-overlay.ico"
-if ($BuildOnly) { $program; return }
 $flags = @(if ($Chromium) { '--chromium' })
+if ($RuntimeIdentifier) {
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
+    $flags += "--architecture=$($RuntimeIdentifier.Substring(4))"
+} else {
+    $output = "$probe/bin/Release/net11.0"
+    dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
+}
+$program = "$output/WindowPoliciesProbe.exe"
+Copy-Item -LiteralPath "$root/src/Sharpite.Build/sharpite.ico" -Destination "$output/policy-overlay.ico"
+if ($BuildOnly) { $program; return }
 Invoke-SharpiteSmoke $program $flags -TimeoutSeconds 75

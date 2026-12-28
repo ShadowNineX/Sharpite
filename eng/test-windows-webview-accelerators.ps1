@@ -1,12 +1,20 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
+    [switch] $CheckKeyboard,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw 'This probe requires Windows WebView2.' }
 if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profile.' }
+if ($CheckKeyboard) {
+    $probeOptions = @{ CheckKeyboard = $true; CheckAccelerators = $true; BuildOnly = $BuildOnly }
+    if ($RuntimeIdentifier) { $probeOptions.RuntimeIdentifier = $RuntimeIdentifier }
+    & "$PSScriptRoot/test-windows-webview-zoom.ps1" @probeOptions
+    if ($LASTEXITCODE -eq 77) { exit 77 }
+    return
+}
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $id = [Guid]::NewGuid().ToString('N')

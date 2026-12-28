@@ -20,6 +20,7 @@ manifest="$repo/samples/Sharpite.Demo/packaging/linux/deb.json"
 sed 's|\.\./\.\./\.\./\.\./src/Sharpite.Build/sharpite.png|icon.png|' "$manifest" > "$fixture/deb.json"
 sed 's/"version": "1.0.0"/"version": "1.0.1"/' "$fixture/deb.json" > "$fixture/upgrade.json"
 printf 'Only present in the first package\n' > "$fixture/publish input/obsolete.txt"
+printf 'A bundled resource\n' > "$fixture/publish input/help.txt"
 
 first="$fixture/sharpite demo.deb"
 "$@" bundle deb --input "$fixture/publish input" --manifest "$fixture/deb.json" --output "$first"
@@ -81,6 +82,7 @@ unlink "$fixture/publish input/link"
 manage_package --install "$fixture/upgrade.deb"
 test "$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Version}' sharpite-demo)" = '1.0.1'
 test ! -e "$root/usr/lib/sharpite-demo/obsolete.txt"
+cmp "$fixture/publish input/help.txt" "$root/usr/lib/sharpite-demo/help.txt"
 export XDG_DATA_HOME="$fixture/profile/data" XDG_CONFIG_HOME="$fixture/profile/config" XDG_CACHE_HOME="$fixture/profile/cache"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$fixture/profile/dotnet"
 if ! timeout -k 5s 90s "$root/usr/bin/sharpite-demo" --smoke --no-tray \
@@ -88,6 +90,7 @@ if ! timeout -k 5s 90s "$root/usr/bin/sharpite-demo" --smoke --no-tray \
   cat "$fixture/launch.log" >&2
   exit 1
 fi
+grep -Fx 'OK: packaged app resource directory and resolution' "$fixture/launch.log"
 grep '^PASS: ' "$fixture/launch.log"
 
 . "$repo/eng/test-linux-file-association.sh"
