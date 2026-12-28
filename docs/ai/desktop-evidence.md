@@ -196,15 +196,21 @@ The [framework version test](../../tests/Sharpite.Tests/FrameworkVersionTests.cs
 
 The [managed syntax tests](../../tests/Sharpite.Tests/DesktopPathTextTests.cs) passed all 30 Windows and POSIX cases on Windows x64. They cover drives, UNC shares, ordinary relative paths, aggregate input limits, and Windows device namespaces. All 43 desktop contract tests and all 25 generator tests passed. The [exhaustive TypeScript consumer](../../tests/Generator/DesktopClient.mts) exercises each path binding through the WebView2, WebKit and Chromium transport shims.
 
-The [published path fixture](../../eng/test-desktop-paths.ps1) passed in x64 WebView2 and self-contained x86 under WOW64 with existing compatible native adapters. Both verified native path separators and list delimiters, string operations, resolution from the host working directory, and denial to the ungranted peer. Linux and macOS live checks remain open.
+The [published path fixture](../../eng/test-desktop-paths.ps1) passed in x64 WebView2 and self-contained x86 under WOW64 with existing compatible native adapters. Both verified native path separators and list delimiters, string operations, resolution from the host working directory, and denial to the ungranted peer.
 
-## Host PNG decoding
+At `63658ee` the same fixture also passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. The two logs recorded their actual GDK display backend and the checks for lexical paths, packaged sidecars and permission denial. Linux ARM64 and macOS remain open.
 
-The [RGBA and PNG tests](../../tests/Sharpite.Tests/DesktopImageTests.cs) passed on Windows x64 with .NET 11. The tests verify caller buffer isolation, rectangular image dimensions, all PNG filter algorithms, exact color and alpha bytes, validation of truncated and oversized input, and that CLI icon conversion retains its square, contain and cover behavior. Native Linux and macOS execution, ICO decoding, and a frontend API remain open.
+## Desktop image decoding
+
+All nine [managed image tests](../../tests/Sharpite.Tests/DesktopImageTests.cs) passed on Windows x64 with .NET 11. They cover PNG filters and exact pixels, the CLI's square, contain and cover behavior, ICO frame selection, bitmap row order and padding, alpha and mask handling, and malformed input. The [generated client tests](../../tests/Generator/DesktopClient.mts) check binary views, stream framing and local RGBA copying across the WebView2, WebKit and Chromium transport shims. The 47 desktop contract tests include the independent image and file-read permissions. The web suite passed 146 tests, including the image stream helpers and the Vite mock.
+
+The [published image fixture](../../eng/test-desktop-images.ps1) passed in x64 WebView2 and self-contained x86 under WOW64 with compatible native adapters, and in Linux x64 WebKitGTK over private X11 and Weston Wayland. It exercised PNG and ICO file decoding, offset binary input, invalid image errors, copied RGBA, and exact pixels across multiple chunks. The two peer pages checked the image grant and file-read grant independently. Windows ARM64, Linux ARM64 and macOS live results remain open.
 
 ## NSIS custom installer translations
 
 All 37 [language fixture tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. NSIS 3.13 compiled fixed current-user, fixed per-machine and mixed-scope installers with UTF-8 German overrides. The compiler reported two language tables each in setup and uninstall. The fixture included literal quotes and dollar syntax, unknown and duplicate-key rejection, and English fallback. The compilation checks left installer execution and live language selection open.
+
+The expanded 41-test run also passed. NSIS 3.13 compiled Windows x64 packages for the translated minimum-version check, the translated embedded Evergreen bootstrapper prerequisite, and the stock-English embedded prerequisite. The tests verified that each required architecture, runtime or exit-code placeholder appears exactly once and that literal NSIS token text stays escaped. Live language selection and prerequisite execution remain open.
 
 ## Native cursor appearance
 
