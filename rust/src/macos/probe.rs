@@ -261,7 +261,8 @@ unsafe fn clipboard_image_probe() {
     );
     println!("PASS: macOS clipboard image metadata and exact RGBA round trip");
 }
-unsafe extern "C" fn event(id: i32, kind: i32, _: *const c_char, _: *const c_char) -> i32 {
+unsafe extern "C" fn event(id: i32, kind: i32, value: *const c_char, _: *const c_char) -> i32 {
+    delegate::file_drag_probe_event(id, kind, value);
     if id == 703 && kind == SP_PERMISSION {
         return 1;
     }
@@ -377,6 +378,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-input" => super::input_enabled::probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),
         "macos-cursor-position" => super::cursor::probe(),
+        "macos-file-drag" => delegate::file_drag_probe(),
         _ => panic!("Unknown macOS probe: {scope}"),
     }
 }
@@ -387,6 +389,7 @@ pub(super) unsafe fn run() {
     super::caption::probe();
     super::window_order::probe();
     super::services::message_severity_probe();
+    delegate::file_drag_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {
         let mut touch = -1;

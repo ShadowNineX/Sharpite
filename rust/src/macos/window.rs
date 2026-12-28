@@ -411,6 +411,8 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, text: *const c_cha
                 let values = [NSPasteboardTypeFileURL];
                 let array: *mut AnyObject = msg_send![class!(NSArray), arrayWithObjects: values.as_ptr(), count: values.len()];
                 let _: () = msg_send![view, registerForDraggedTypes: array];
+            } else {
+                super::delegate::disable_file_drag(&w);
             }
         }
         SP_BADGE => {

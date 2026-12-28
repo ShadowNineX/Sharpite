@@ -169,6 +169,7 @@ public sealed class FeatureTests
                 .AllowNotificationPermissionChecks()
                 .AllowTaskbarOverlayIcon("busy", "busy.ico")
                 .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
+                .TrackFileDrags().AllowFileDragEvents()
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
                 .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
@@ -219,6 +220,50 @@ public sealed class FeatureTests
         var received = JsonSerializer.Deserialize(Assert.Single(sent), BridgeJson.Default.Envelope)!;
         Assert.Equal(path, received.Data?.GetString());
         Assert.Equal("id", received.DocumentId);
+    }
+
+    /// <summary>Tracking alone and the legacy file drop grant never expose hover paths to a page.</summary>
+    [Fact]
+    public async Task FileDragPathsRequireAnIndependentLocalGrant()
+    {
+        using var app = SharpiteApp.CreateBuilder().Build();
+        const string drag = DesktopMethod.Prefix + DesktopMethod.FileDragChanged;
+        var hostOnly = new Window(app, 1, new WindowOptions("host").TrackFileDrags()
+            .AllowDesktop(DesktopAccess.FileDrops), null, null);
+        var noTracking = new Window(app, 2, new WindowOptions("untracked").AcceptFileDrops()
+            .AllowFileDragEvents(), null, null);
+        var remote = new Window(app, 3, new WindowOptions("remote").TrackFileDrags().AllowFileDragEvents()
+            .Navigate("https://example.org/"), null, null);
+        var trusted = new Window(app, 4, new WindowOptions("trusted").TrackFileDrags()
+            .AllowFileDragEvents(), null, null);
+        Assert.False(hostOnly.PermitsEvent(drag));
+        Assert.False(noTracking.PermitsEvent(drag));
+        Assert.False(remote.PermitsEvent(drag));
+        Assert.True(trusted.PermitsEvent(drag));
+        Assert.False(trusted.PermitsEvent("desktop:files.dropped"));
+
+        var sent = new List<string>();
+        var doc = new Document(app.Services, app.Exports, null, "drag-page", _ => { }, sent.Add, owner: trusted);
+        doc.Receive(new("subscribe", drag));
+        var paths = new[] { Path.GetFullPath("data & tools.txt"), Path.GetFullPath("Δ.txt") };
+        var entered = new FileDragEvent(FileDragPhase.Enter, 8, 12, paths);
+        var json = JsonSerializer.Serialize(entered, DesktopJson.Default.FileDragEvent);
+        var decoded = JsonSerializer.Deserialize(json, DesktopJson.Default.FileDragEvent)!;
+        Assert.Equal(FileDragPhase.Enter, decoded.Phase);
+        Assert.Equal(paths, decoded.Paths);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("{}", DesktopJson.Default.FileDragEvent));
+        doc.DesktopEvent(drag, entered);
+        doc.DesktopEvent(drag, new FileDragEvent(FileDragPhase.Leave, null, null, null));
+        await doc.EndAsync();
+        doc.DesktopEvent(drag, entered);
+
+        Assert.Equal(2, sent.Count);
+        var enter = JsonSerializer.Deserialize(sent[0], BridgeJson.Default.Envelope)!.Data!.Value;
+        Assert.Equal("enter", enter.GetProperty("phase").GetString());
+        Assert.Equal(8d, enter.GetProperty("x").GetDouble());
+        Assert.Equal(paths, enter.GetProperty("paths").EnumerateArray().Select(path => path.GetString()));
+        var leave = JsonSerializer.Deserialize(sent[1], BridgeJson.Default.Envelope)!.Data!.Value;
+        Assert.Equal("leave", Assert.Single(leave.EnumerateObject()).Value.GetString());
     }
 
     /// <summary>Menu positions include disabled entries and subtree roots. Only commands invoke callbacks.</summary>

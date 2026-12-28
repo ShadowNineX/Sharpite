@@ -63,7 +63,7 @@ public sealed partial class Window
         if (IsMacNotch)
         {
             // A notch panel owns its frame, placement and background.
-            if (Options.Drops) Extra(Feature.Drops, 1);
+            ConfigureFileDrops();
             return;
         }
         if (Options.ContentSizeLimits is { } limits) ApplySizeConstraints(limits);

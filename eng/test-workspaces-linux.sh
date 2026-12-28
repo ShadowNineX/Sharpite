@@ -23,6 +23,8 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
           window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
           cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1
+        timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --features linux-fixtures --lib \
+          gtk_file_drag_phases -- --ignored --nocapture --test-threads=1
         SHARPITE_TEST_INITIAL_ICON="$2/src/Sharpite.Build/sharpite.png" \
           SHARPITE_TEST_REPLACEMENT_ICON="$2/docs/public/favicon.png" \
           timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \

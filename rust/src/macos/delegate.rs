@@ -14,6 +14,16 @@ use std::sync::OnceLock;
 
 type Obj = *mut AnyObject;
 
+#[path = "file_drag.rs"]
+mod file_drag;
+
+#[cfg(feature = "native-probes")]
+pub(super) use file_drag::{file_drag_probe, file_drag_probe_event};
+
+pub(super) unsafe fn disable_file_drag(w: &WindowEntry) {
+    file_drag::disable(w);
+}
+
 pub(super) unsafe fn text(obj: Obj) -> *const c_char {
     if obj.is_null() {
         null()
@@ -112,6 +122,7 @@ pub(super) unsafe fn observe_view(w: &WindowEntry, add: bool) {
 unsafe extern "C-unwind" fn will_close(this: Obj, _: Sel, _: Obj) {
     let Some(w) = owner(this) else { return };
     WINDOWS.with_borrow_mut(|v| v.remove(&w.id));
+    file_drag::closed(w.id);
     simple_fullscreen::closed(&w);
     input_enabled::detach(&w);
     if let Some(downloads) = &w.browser_downloads {
@@ -551,18 +562,53 @@ unsafe fn file_urls(sender: Obj) -> Obj {
 }
 
 unsafe extern "C-unwind" fn dragging(this: Obj, _: Sel, sender: Obj) -> usize {
-    if owner(this).is_some_and(|w| w.accepts_files.get()) {
-        let urls = file_urls(sender);
-        let count: usize = msg_send![urls, count];
-        if count > 0 {
-            return 1;
+    if let Some(w) = owner(this).filter(|w| w.accepts_files.get()) {
+        if file_drag::enabled(&w) {
+            if let Some(operation) = file_drag::entered(&w, sender) {
+                return operation;
+            }
+        } else {
+            let urls = file_urls(sender);
+            let count: usize = msg_send![urls, count];
+            if count > 0 {
+                return 1;
+            }
         }
     }
     msg_send![super(this,class!(WKWebView)),draggingEntered:sender]
 }
 
+unsafe extern "C-unwind" fn dragging_updated(this: Obj, _: Sel, sender: Obj) -> usize {
+    owner(this).and_then(|w| file_drag::updated(&w, sender))
+        .unwrap_or_else(|| msg_send![super(this,class!(WKWebView)),draggingUpdated:sender])
+}
+
+unsafe extern "C-unwind" fn dragging_prepare(this: Obj, _: Sel, sender: Obj) -> Bool {
+    owner(this).and_then(|w| file_drag::prepare(&w, sender))
+        .unwrap_or_else(|| msg_send![super(this,class!(WKWebView)),prepareForDragOperation:sender])
+}
+
+unsafe extern "C-unwind" fn dragging_left(this: Obj, selector: Sel, sender: Obj) {
+    let ended = selector == sel!(draggingEnded:);
+    if owner(this).is_some_and(|w| file_drag::left(&w, sender, ended)) {
+        return;
+    }
+    if ended {
+        let responds: Bool = msg_send![class!(WKWebView), instancesRespondToSelector: selector];
+        if responds.as_bool() {
+            let _: () = msg_send![super(this,class!(WKWebView)),draggingEnded:sender];
+        }
+    } else {
+        let _: () = msg_send![super(this,class!(WKWebView)),draggingExited:sender];
+    }
+}
+
 unsafe extern "C-unwind" fn perform(this: Obj, _: Sel, sender: Obj) -> Bool {
-    if let Some(w) = owner(this).filter(|w| w.accepts_files.get()) {
+    let w = owner(this);
+    if let Some(result) = w.as_ref().and_then(|w| file_drag::dropped(w, sender)) {
+        return result;
+    }
+    if let Some(w) = w.filter(|w| w.accepts_files.get() && !file_drag::enabled(w)) {
         let urls = file_urls(sender);
         let count: usize = msg_send![urls, count];
         for i in 0..count {
@@ -600,6 +646,17 @@ pub(super) unsafe fn view_class() -> &'static AnyClass {
             sel!(draggingEntered:),
             dragging as unsafe extern "C-unwind" fn(_, _, _) -> _,
         );
+        b.add_method(
+            sel!(draggingUpdated:),
+            dragging_updated as unsafe extern "C-unwind" fn(_, _, _) -> _,
+        );
+        b.add_method(
+            sel!(prepareForDragOperation:),
+            dragging_prepare as unsafe extern "C-unwind" fn(_, _, _) -> _,
+        );
+        for selector in [sel!(draggingExited:), sel!(draggingEnded:)] {
+            b.add_method(selector, dragging_left as unsafe extern "C-unwind" fn(_, _, _));
+        }
         b.add_method(
             sel!(performDragOperation:),
             perform as unsafe extern "C-unwind" fn(_, _, _) -> _,

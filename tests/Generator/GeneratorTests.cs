@@ -164,6 +164,8 @@ public sealed partial class GeneratorTests
             assert.deepEqual(client.desktop.clipboard.readText(), ['desktop:clipboard.readText', []]);
             assert.equal(client.desktop.window.onChanged(() => {})[0], 'desktop:window.changed');
             assert.equal(client.desktop.files.onDropped(() => {})[0], 'desktop:files.dropped');
+            assert.equal(client.desktop.files.onDragChanged(() => {})[0], 'desktop:files.dragChanged');
+            assert.equal(typeof client.desktop.files.onDropTarget(() => {}), 'function');
             assert.equal(client.desktop.activation.onDeepLink(() => {})[0], 'desktop:activation.deepLink');
             assert.deepEqual(client.desktop.storage.clear('cookies'), ['desktop:storage.clear', ['cookies']]);
             assert.deepEqual(client.desktop.storage.clearAll(), ['desktop:storage.clearAll', []]);

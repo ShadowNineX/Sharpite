@@ -23,6 +23,7 @@ internal sealed class ClientEmitter
             shellSpawn(name: string, options?: ShellOptions): Promise<HostProcess>;
             clipboardReadImage(): Promise<{ readonly width: number; readonly height: number; readonly rgba: ArrayBuffer } | null>;
             clipboardWriteImage(width: number, height: number, rgba: ArrayBuffer | ArrayBufferView): Promise<void>;
+            fileDropTarget?(callback: (event: FileDropTargetEvent) => void): () => void;
             isBindingError(error: unknown): error is { name: string; message: string; code: string; details: unknown };
             on<T>(name: string, callback: (value: T) => void): () => void;
             once<T>(name: string, callback: (value: T) => void): () => void;
@@ -178,6 +179,12 @@ internal sealed class ClientEmitter
             export type WindowSizeConstraints = { minWidth?: number; minHeight?: number; maxWidth?: number; maxHeight?: number };
             export type MenuItem = { separator: true } | { label: string; children: readonly MenuItem[] }
               | { label: string; disabled: true } | { label: string; id: string; checked?: boolean };
+            export type FileDragEvent =
+              | { readonly phase: 'enter' | 'drop'; readonly x: number; readonly y: number; readonly paths: readonly string[] }
+              | { readonly phase: 'over'; readonly x: number; readonly y: number }
+              | { readonly phase: 'leave' };
+            export type FileDropTargetEvent = { readonly x: number; readonly y: number; readonly paths: readonly string[];
+              readonly target: { readonly id: string; readonly classes: readonly string[] } };
 
             """);
         // Keep an app's existing export named desktop intact.
@@ -228,6 +235,11 @@ internal sealed class ClientEmitter
                 if (!eventName.StartsWith(group.Key + ".", StringComparison.Ordinal)) continue;
                 ts.Append($"    {callback}(callback: (state: {type}) => void): () => void;\n");
                 js.Append($"    {callback}: callback => globalThis.__sharpite.on('{DesktopMethod.Prefix}{eventName}', callback),\n");
+            }
+            if (group.Key == "files")
+            {
+                ts.Append("    onDropTarget(callback: (event: FileDropTargetEvent) => void): () => void;\n");
+                js.Append("    onDropTarget: callback => globalThis.__sharpite.fileDropTarget?.(callback) ?? (() => {}),\n");
             }
             ts.Append("  };\n");
             js.Append("  },\n");

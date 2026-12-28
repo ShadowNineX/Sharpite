@@ -1280,6 +1280,7 @@ unsafe extern "C" fn destroyed(_: *mut GtkWidget, data: gpointer) {
     }
     disconnect((*w).window.cast(), data);
     disconnect((*w).surface.cast(), data);
+    super::file_drag::destroyed(id);
     if !(*w).pixels.is_null() {
         cairo_surface_destroy((*w).pixels);
     }
@@ -2480,6 +2481,14 @@ unsafe extern "C" fn drop_received(
     gtk_drag_finish(drag, accepted as gboolean, 0, time);
     g_object_unref(widget.cast());
 }
+
+pub(super) unsafe fn disconnect_legacy_drop(w: *mut SharpiteWindow) {
+    g_signal_handlers_disconnect_matched(
+        (*w).surface.cast(), G_SIGNAL_MATCH_FUNC | G_SIGNAL_MATCH_DATA,
+        0, 0, null_mut(), drop_received as *const () as gpointer, w.cast(),
+    );
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi::c_char) -> i32 {
     let w = lookup(id);
@@ -2586,15 +2595,8 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const std::ffi
         }
         SP_TITLE_BAR_THEME => set_title_bar_theme(w, a),
         SP_DROPS => {
-            g_signal_handlers_disconnect_matched(
-                (*w).surface.cast(),
-                G_SIGNAL_MATCH_FUNC | G_SIGNAL_MATCH_DATA,
-                0,
-                0,
-                null_mut(),
-                drop_received as *const () as gpointer,
-                w.cast(),
-            );
+            if super::file_drag::set_drops(w, a != 0) { return 1; }
+            disconnect_legacy_drop(w);
             if a != 0 {
                 let mut target = GtkTargetEntry {
                     target: b"text/uri-list\0".as_ptr().cast_mut().cast(),

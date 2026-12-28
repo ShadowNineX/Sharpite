@@ -7,6 +7,7 @@ import { executeCommand, spawnCommand, type ShellOptions } from './shell';
 import { downloadFileThroughHost, uploadFileThroughHost, type FileDownloadOptions, type FileUploadOptions } from './file-transfer';
 import { readClipboardImage, writeClipboardImage } from './clipboard';
 import { createServerPipe } from './server';
+import { createFileDropTargets, type FileDropTarget } from './file-drop';
 
 // Bundled as a classic script. The host substitutes these constants for each window.
 declare const SHARPITE_ALLOWED: boolean;
@@ -113,6 +114,7 @@ interface StreamRead {
   const streams = new Map<number, PendingStream>();
   const bindingErrors = new WeakSet<Error>();
   const subscriptions = new Map<string, Map<Callback, symbol>>();
+  let fileDropTargets: ReturnType<typeof createFileDropTargets> | undefined;
   const requests = new Map<string, Callback>();
   let nextId = 0;
   let serverDisconnected = false;
@@ -271,6 +273,7 @@ interface StreamRead {
     for (const stream of streams.values()) stream.finish(new Error('bridge_disconnected'));
     for (const callbacks of subscriptions.values()) callbacks.clear();
     subscriptions.clear();
+    fileDropTargets?.clear();
     requests.clear();
   });
   const on = (name: string, fn: Callback) => {
@@ -442,6 +445,10 @@ interface StreamRead {
     fileOpen(root: string, path: string, options: object = {}) {
       return openFileHandle(iterate('desktop:fs.open', [root, path, options]), invoke);
     },
+    fileDropTarget(listener: (drop: FileDropTarget) => void) {
+      fileDropTargets ??= createFileDropTargets(document, receive => on('desktop:files.dragChanged', receive));
+      return fileDropTargets.listen(listener);
+    },
     shellExecute(name: string, options?: ShellOptions) {
       return executeCommand(name, options, args => iterate('desktop:shell.execute', args));
     },
@@ -476,6 +483,7 @@ interface StreamRead {
       receiveMessage: (fn: (value: string) => void) => { razor = fn; }
     } });
   }
+  addEventListener('pagehide', () => fileDropTargets?.clear());
   addEventListener("pageshow", event => {
     if (!event.persisted) return;
     // History can restore the JS heap after the host has disposed its DI scope.

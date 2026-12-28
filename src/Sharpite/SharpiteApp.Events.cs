@@ -108,6 +108,7 @@ public sealed partial class SharpiteApp
             case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
             case 24: Chromium?.Input(id, value); break;
             case 17: window.FileDrop(value); break;
+            case Native.FileDragChangedEvent: window.ReceiveNativeFileDrag(value); break;
             case 19: RendererLost(window, value); break;
             case 20 when int.TryParse(value, out var item): window.ContextSelected(item); break;
             case 23: window.RestoreTaskbar(); break;

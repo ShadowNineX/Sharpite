@@ -139,6 +139,7 @@ public sealed class DesktopContractTests
                 var route = DesktopMethod.Prefix + item.Name;
                 document.Receive(new("subscribe", route));
                 Assert.Equal(access is not (DesktopAccess.LogWrite or DesktopAccess.UpdaterCheck) &&
+                    item.Name != DesktopMethod.FileDragChanged &&
                     item.Name.StartsWith(group + ".", StringComparison.Ordinal), document.Observes(route));
                 document.Receive(new("unsubscribe", route));
                 Assert.False(document.Observes(route));

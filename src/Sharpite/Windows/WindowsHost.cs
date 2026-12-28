@@ -114,12 +114,12 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         return (nuint)(nint)frame.Handle;
     }
 
-    internal static bool SetDrops(int id, bool enable)
+    internal static bool SetDrops(int id, bool enable, Action<int, WindowsDropTarget.DragEvent>? drag = null)
     {
         if (Find(id) is not { } frame) return false;
         if (drops.Contains(id) == enable) return true;
         if (!Chromium && Native.sp_extra_native(id, Feature.Drops, enable ? 1 : 0, "") == 0) return false;
-        if (!WindowsDropTarget.Set(id, frame.Handle, enable))
+        if (!WindowsDropTarget.Set(id, frame.Handle, enable, drag: drag))
         {
             if (!Chromium) Native.sp_extra_native(id, Feature.Drops, enable ? 0 : 1, "");
             return false;

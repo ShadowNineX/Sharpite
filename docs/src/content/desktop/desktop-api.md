@@ -535,6 +535,7 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | --- | --- | --- |
 | `Theme` | `theme.get()`, `theme.onChanged(fn)` | `app.GetThemeAsync()`, `app.ThemeChanged`. Light, dark or unknown. |
 | `FileDrops` | `files.acceptsDrops()`, `files.onDropped(fn)` | Enable `w.AcceptFileDrops()` and subscribe to `window.FileDropped`. Each event contains one absolute path. Validate files before use. |
+| `AllowFileDragEvents()` | `files.onDragChanged(fn)`, `files.onDropTarget(fn)` | Enable `w.TrackFileDrags()` and subscribe to `window.FileDragChanged` for grouped native phases in trusted C#. |
 | `Activation` | `activation.getInitialArguments()`, `getInitialDeepLinks()`, `onActivated(fn)`, `onDeepLink(fn)` | [Single instance and protocol registration](activation.md). Arguments may contain sensitive data. |
 | `Menus` | `menus.popup(items)`, `menus.onSelected(fn)` | `window.ShowContextMenuAsync(menu => …)`. A submenu has children. A selectable row has an ID. Cancellation emits no selection. |
 | `Shortcuts` | `shortcuts.register(accelerator, signal?)`, `registerMany(accelerators, signal?)`, `isRegistered()`, `list()`, `unregister()`, `unregisterMany()`, `unregisterAll()`, `onPressed(fn)`, `onReleased(fn)` | See [Register global shortcuts](#register-global-shortcuts). |
@@ -547,6 +548,22 @@ Methods below are relative to the generated `desktop` client. Each row requires 
 | `AllowFullWebViewDataClearing()` | `storage.clearAll()` | `window.ClearAllWebViewDataAsync()`. Uses the system desktop webview. |
 | `DevTools` | `devTools.open()` | `w.OpenDevTools()` on first load, or `window.OpenDevToolsAsync()`. Windows and Linux only. |
 | `Startup` | `startup.isEnabled()`, `setEnabled(enabled)` | `app.IsStartupEnabledAsync()`, `SetStartupEnabledAsync(enabled)`. Use a stable installed application. See [Start when the user signs in](#start-when-the-user-signs-in). |
+
+### Track file drags and drop targets
+
+Configure the window with `TrackFileDrags()` to observe `window.FileDragChanged` in C#. Its `Enter` and `Drop` events contain grouped absolute paths. `Enter`, `Over` and `Drop` contain physical coordinates relative to the webview’s top-left corner. `Leave` ends the gesture without coordinates. Import files only after `Drop` and validate them before use.
+
+To receive drag events in a trusted local page, also configure `AllowFileDragEvents()`. This grant can expose file paths while the user is still hovering. The subscription applies to that document for the duration of a drag it saw enter. File reading still requires its usual scope. `DesktopAccess.FileDrops` continues to grant the separate `onDropped()` stream of committed paths.
+
+Mark a DOM element with `data-file-drop-target` and use `desktop.files.onDropTarget(handler)` to accept a grouped drop over that element or its children. The helper adds `data-file-drop-hover` to the closest marked element while the drag is over it. The handler receives CSS viewport coordinates, the paths, and the target's ID and classes. Call the returned unsubscribe function when tearing down the component.
+
+```ts
+const stopDrop = desktop.files.onDropTarget(({ paths, target }) => {
+  if (target.id === 'import-zone') void importDroppedFiles(paths);
+});
+```
+
+The system adapters handle native file drags through Windows OLE, GTK, and AppKit. Desktop integration and optional Chromium event routing vary with the platform and compositor. [Tauri drag event shape](https://v2.tauri.app/reference/javascript/api/namespacewebview/#dragdropevent) · [Wails file drop zones](https://v3.wails.io/features/drag-and-drop/files/#define-drop-zones).
 
 Window menu accelerators are local to the active window. Use `Ctrl`, `Shift`, `Alt` and `Super` with a letter, digit or F1 through F24. The tray and window menu support submenus, disabled entries and checkboxes. A custom tray menu replaces the defaults. With a secondary window still open, Open recreates a destroyed main window from its original definition.
 

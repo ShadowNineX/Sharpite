@@ -6,6 +6,7 @@ mod assets;
 mod app_icon;
 mod clipboard;
 mod downloads;
+mod file_drag;
 mod fullscreen_target;
 mod launcher;
 mod platform;

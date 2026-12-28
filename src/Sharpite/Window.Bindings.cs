@@ -12,6 +12,7 @@ namespace Sharpite;
 [JsonSerializable(typeof(WindowSizeConstraints))]
 [JsonSerializable(typeof(DisplayInfo[]))]
 [JsonSerializable(typeof(DesktopCursorPosition))]
+[JsonSerializable(typeof(FileDragEvent))]
 [JsonSerializable(typeof(IReadOnlyDictionary<string, JsonElement>), TypeInfoPropertyName = "StoreEntries")]
 [JsonSerializable(typeof(JsonStoreChange))]
 [JsonSerializable(typeof(DesktopHttpRequest))]
@@ -66,6 +67,8 @@ public sealed partial class Window
         "clipboard" when name == DesktopMethod.ClipboardImageRead => IsLocalDesktopPage && Options.ClipboardImageRead,
         "clipboard" when name is DesktopMethod.ClipboardImageBegin
             or DesktopMethod.ClipboardImageChunk or DesktopMethod.ClipboardImageAbort => IsLocalDesktopPage && Options.ClipboardImageWrite,
+        "files" when name == DesktopMethod.FileDragChanged =>
+            IsLocalDesktopPage && Options.Drops && Options.FileDragEvents && Options.FileDragAccess,
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
         "window" when name == "window.setMacTitleBarStyle" => IsLocalDesktopPage && Options.MacTitleBarStyleChanges,
         "window" when name is "window.setIgnoreCursorEvents" or "window.setFocusable" =>

@@ -28,6 +28,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string ForgetSelection = "fs.forgetSelection";
     internal const string Changed = Prefix + "window.changed";
     internal const string LogEntry = Prefix + "log.entry";
+    internal const string FileDragChanged = "files.dragChanged";
     internal const string UpdateDownload = "updater.download";
     internal const string ClipboardImageRead = "clipboard.readImage";
     internal const string ClipboardImageWrite = "clipboard.writeImage";
@@ -56,6 +57,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         ("window.changed", "onChanged", "WindowState"),
         ("theme.changed", "onChanged", "SystemTheme"),
         ("files.dropped", "onDropped", "string"),
+        (FileDragChanged, "onDragChanged", "FileDragEvent"),
         ("shortcuts.pressed", "onPressed", "string"),
         ("shortcuts.released", "onReleased", "string"),
         ("menus.selected", "onSelected", "string"),

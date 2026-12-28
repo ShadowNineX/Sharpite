@@ -426,6 +426,7 @@ internal sealed class Document(IServiceProvider services, IReadOnlySet<Type> exp
             JsonStoreChange store => JsonSerializer.SerializeToElement(store, DesktopJson.Default.JsonStoreChange),
             DesktopLogEntry log => JsonSerializer.SerializeToElement(log, DesktopJson.Default.DesktopLogEntry),
             DesktopUpdateProgress progress => JsonSerializer.SerializeToElement(progress, DesktopJson.Default.DesktopUpdateProgress),
+            FileDragEvent drag => JsonSerializer.SerializeToElement(drag, DesktopJson.Default.FileDragEvent),
             _ => throw new ArgumentException("Unsupported desktop event payload.", nameof(value))
         };
         Send(new("event", name, Data: data));

@@ -50,6 +50,7 @@ try {
         if ($IsMacOS) {
             Invoke-DesktopCheck 'macos-window-input' { sh rust/test.sh macos-input }
             Invoke-DesktopCheck 'macos-simple-fullscreen' { sh rust/test.sh macos-simple-fullscreen }
+            Invoke-DesktopCheck 'macos-file-drag' { sh rust/test.sh macos-file-drag }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
             Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
             Invoke-DesktopCheck 'macos-title-bar' { pwsh -NoProfile -File ./eng/test-macos-title-bar.ps1 }

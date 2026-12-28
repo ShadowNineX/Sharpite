@@ -9,8 +9,9 @@ type Example<F> =
   F extends (callback: (event: infer E) => void) => () => void ? [route: string, payload: E] : never;
 
 type Examples<T> = { [G in keyof T]: { [K in keyof T[G]]: Example<T[G][K]> } };
-type SimpleDesktop = Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell' | 'clipboard'> & {
+type SimpleDesktop = Omit<typeof desktop, 'http' | 'webSocket' | 'fs' | 'shell' | 'clipboard' | 'files'> & {
   clipboard: Omit<typeof desktop.clipboard, 'readImage' | 'writeImage'>;
+  files: Omit<typeof desktop.files, 'onDropTarget'>;
 };
 
 const state: WindowState = {
@@ -117,7 +118,8 @@ const examples = {
     getPermission: [[], 'allowed'], requestPermission: [[], 'denied'],
   },
   theme: { get: [[], 'dark'], onChanged: ['theme.changed', 'light'] },
-  files: { acceptsDrops: [[], true], onDropped: ['files.dropped', '/example/docs/test.txt'] },
+  files: { acceptsDrops: [[], true], onDropped: ['files.dropped', '/example/docs/test.txt'],
+    onDragChanged: ['files.dragChanged', { phase: 'enter', x: 16, y: 24, paths: ['/example/docs/test.txt'] }] },
   activation: {
     getInitialArguments: [[], ['--open', 'new file.txt']], getInitialDeepLinks: [[], ['example://initial']],
     getInitialFiles: [[], ['Open file.spdoc']],
@@ -215,8 +217,18 @@ const transports = {
 };
 const transport = process.argv[2] as keyof typeof transports;
 const window = { ...transports[transport], get top(): object { return this; } };
+const dropAttributes = new Set<string>();
+const dropTarget = {
+  id: 'import', classList: ['upload'],
+  setAttribute: (name: string) => dropAttributes.add(name),
+  removeAttribute: (name: string) => dropAttributes.delete(name),
+};
 Object.assign(globalThis, {
   window, addEventListener() {},
+  document: { defaultView: { devicePixelRatio: 2 }, elementFromPoint: (x: number, y: number) => {
+    assert.deepEqual([x, y], [8, 12]);
+    return { closest: (selector: string) => selector === '[data-file-drop-target]' ? dropTarget : null };
+  } },
   SHARPITE_ALLOWED: true, SHARPITE_TRACE: false, SHARPITE_RAZOR: false, SHARPITE_BORDERLESS: false,
   SHARPITE_WINDOW_CONTROLS: false,
   SHARPITE_RAW_UPLOAD: false, SHARPITE_MESSAGE_PORT: false,
@@ -284,13 +296,25 @@ function checkEvent(name: string, subscribe: Subscribe, data: unknown) {
 assert.deepEqual(Object.keys(desktop).sort(), [...Object.keys(examples), 'http', 'webSocket', 'fs', 'shell'].sort());
 for (const [group, members] of Object.entries(examples)) {
   const api = desktop[group as keyof typeof desktop] as Record<string, Invoke | Subscribe>;
-  const imageMembers = group === 'clipboard' ? ['readImage', 'writeImage'] : [];
-  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(members), ...imageMembers].sort(), group);
+  const extraMembers = group === 'clipboard' ? ['readImage', 'writeImage'] : group === 'files' ? ['onDropTarget'] : [];
+  assert.deepEqual(Object.keys(api).sort(), [...Object.keys(members), ...extraMembers].sort(), group);
   for (const [member, [args, data]] of Object.entries(members)) {
     if (typeof args === 'string') checkEvent('desktop:' + args, api[member] as Subscribe, data);
     else await checkMethod('desktop:' + group + '.' + member, api[member] as Invoke, args, data);
   }
 }
+const dropEvents: unknown[] = [];
+const stopDrop = desktop.files.onDropTarget(event => dropEvents.push(event));
+const dragName = 'desktop:files.dragChanged';
+const dragPayload = { x: 16, y: 24, paths: ['/example/docs/test.txt'] };
+assert.deepEqual(messages.splice(0).map(message => [message.kind, message.name]), [['subscribe', dragName]]);
+receive({ kind: 'event', name: dragName, id: 0, data: { phase: 'enter', ...dragPayload } });
+assert.ok(dropAttributes.has('data-file-drop-hover'));
+receive({ kind: 'event', name: dragName, id: 0, data: { phase: 'drop', ...dragPayload } });
+assert.equal(dropAttributes.size, 0);
+assert.deepEqual(dropEvents, [{ x: 8, y: 12, paths: dragPayload.paths, target: { id: 'import', classes: ['upload'] } }]);
+stopDrop();
+assert.deepEqual(messages.splice(0).map(message => [message.kind, message.name]), [['unsubscribe', dragName]]);
 await checkClipboardImages();
 
 async function checkClipboardImages() {

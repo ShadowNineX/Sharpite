@@ -372,7 +372,7 @@ public sealed partial class Window
 
     private void ConfigureFeatures()
     {
-        if (Options.Drops) Extra(Feature.Drops, 1);
+        ConfigureFileDrops();
         if (Options.Surface != WindowBackdrop.None && !ApplyFeature(Feature.Backdrop, (int)Options.Surface, ""))
             app.Report(new("backdrop", $"{Options.Surface} is unavailable.", Name));
     }

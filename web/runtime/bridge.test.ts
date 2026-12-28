@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { readHostMessage } from './protocol.ts';
+import type { FileDropTarget } from './file-drop.ts';
 
 const call = { documentId: 'document-1', name: 'greet', id: 1 };
 
@@ -58,14 +59,14 @@ describe('TypeBox host protocol', () => {
 // Exercise the exact classic script embedded in the .NET assembly without a DOM dependency.
 const bundle = readFileSync(new URL('../dist/runtime/bridge.js', import.meta.url), 'utf8');
 
-function createBridge(razor = false, uploads = false) {
+function createBridge(razor = false, uploads = false, document?: object) {
   const postMessage = vi.fn<(text: string) => void>();
   const fetchBinary = vi.fn<typeof fetch>();
   const window = { chrome: { webview: { postMessage } }, get top() { return this; } };
   const reload = vi.fn();
   let pageShow!: (event: { persisted: boolean }) => void;
   const context = {
-    window, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, URL, AbortController, DOMException, atob, btoa,
+    window, document, crypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, URL, AbortController, DOMException, atob, btoa,
     ArrayBuffer, Uint8Array, fetch: fetchBinary,
     addEventListener(name: string, handler: typeof pageShow) { if (name === 'pageshow') pageShow = handler; },
     location: { reload, href: 'https://sharpite.localhost/index.html' },
@@ -81,6 +82,7 @@ function createBridge(razor = false, uploads = false) {
       on(name: string, handler: () => void): () => void;
       once(name: string, handler: (data: unknown) => void): () => void;
       handle(name: string, handler: () => unknown): () => void;
+      fileDropTarget(handler: (drop: FileDropTarget) => void): () => void;
     };
     __sharpiteReceive(text: unknown): void;
   };
@@ -89,6 +91,33 @@ function createBridge(razor = false, uploads = false) {
   const reply = { name: invocation.name, id: invocation.id, documentId: invocation.documentId, kind: 'reply' };
   return { receive: bridge.__sharpiteReceive, client: bridge.__sharpite, reply, result, postMessage, pageShow, reload, fetchBinary };
 }
+
+it('subscribes DOM drop zones to the native file drag channel', async () => {
+  const hover = new Set<string>();
+  const target = {
+    id: 'assets', classList: ['gallery'],
+    setAttribute: (name: string) => hover.add(name),
+    removeAttribute: (name: string) => hover.delete(name),
+  };
+  const document = { defaultView: { devicePixelRatio: 2 }, elementFromPoint: () => ({ closest: () => target }) };
+  const { client, postMessage, receive, reply, result } = createBridge(false, false, document);
+  receive(JSON.stringify({ ...reply, data: null }));
+  await result;
+  const listener = vi.fn();
+  const stop = client.fileDropTarget(listener);
+  const name = 'desktop:files.dragChanged';
+  expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ kind: 'subscribe', name });
+  const event = { documentId: reply.documentId, id: 0, kind: 'event', name };
+  receive(JSON.stringify({ ...event, data: { phase: 'enter', x: 8, y: 10, paths: ['asset.png'] } }));
+  expect(hover.has('data-file-drop-hover')).toBe(true);
+  receive(JSON.stringify({ ...event, data: { phase: 'drop', x: 8, y: 10, paths: ['asset.png', 'asset.svg'] } }));
+  expect(listener).toHaveBeenCalledExactlyOnceWith({
+    x: 4, y: 5, paths: ['asset.png', 'asset.svg'], target: { id: 'assets', classes: ['gallery'] },
+  });
+  expect(hover.size).toBe(0);
+  stop();
+  expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ kind: 'unsubscribe', name });
+});
 
 it('queues startup calls until the native main-frame port is transferred', async () => {
   const postMessage = vi.fn<(text: string) => void>();

@@ -225,6 +225,7 @@ public sealed partial class Window
         var oldDocument = document;
         var oldHost = razor.Host;
         document = null;
+        fileDragDocument = null;
         if (isolation is { } current)
         {
             isolation = null;
