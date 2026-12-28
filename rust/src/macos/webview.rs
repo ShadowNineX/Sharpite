@@ -362,6 +362,7 @@ unsafe fn create_window(
         simple_fullscreen: simple_fullscreen::State::default(),
         focusable: Cell::new(true),
         input_blocker: input_enabled::InputBlocker::default(),
+        cursor_appearance: cursor_appearance::State::default(),
         accepts_files: Cell::new(false),
         accept_first_mouse: first_mouse::enabled(id),
         block_downloads,

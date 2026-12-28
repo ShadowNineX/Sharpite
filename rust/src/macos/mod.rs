@@ -14,6 +14,7 @@ mod browser_downloads;
 mod caption;
 mod content_protection;
 mod cursor;
+mod cursor_appearance;
 mod cursor_grab;
 mod delegate;
 mod dock;
@@ -65,6 +66,7 @@ struct WindowEntry {
     simple_fullscreen: simple_fullscreen::State,
     focusable: Cell<bool>,
     input_blocker: input_enabled::InputBlocker,
+    cursor_appearance: cursor_appearance::State,
     accepts_files: Cell<bool>,
     accept_first_mouse: bool,
     block_downloads: bool,

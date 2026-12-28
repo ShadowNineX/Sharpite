@@ -177,8 +177,10 @@ SHQueryUserNotificationState
 SLGP_FLAGS
 SelectObject
 SendMessage
+SendMessageTimeout
 SetBkMode
 SetCapture
+SetCursor
 SetClipboardData
 SetCursorPos
 SetFileInformationByHandle
@@ -241,6 +243,8 @@ WM_RBUTTONUP
 WM_SETICON
 WM_SETTINGCHANGE
 WM_SHOWWINDOW
+WM_SETCURSOR
+WM_MOUSEMOVE
 WM_SIZE
 WM_SYSCOMMAND
 WM_THEMECHANGED

@@ -46,6 +46,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal bool Fullscreen { get; private set; }
     internal bool Resizable { get; private set; } = true;
     internal HACCEL Accelerators { get; set; }
+    internal WindowsCursorAppearanceState CursorAppearance { get; } = new(WindowsCursorAppearance.LoadSystemCursor);
 
     internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme)
     {
@@ -423,6 +424,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal LRESULT? HandleMessage(uint msg, WPARAM wp, LPARAM lp)
     {
+        if (msg == PInvoke.WM_SETCURSOR) return WindowsCursorAppearance.HandleSetCursor(this, wp, lp);
         if (msg == PInvoke.WM_WINDOWPOSCHANGING && (nint)lp != 0) KeepWindowAtBottom(ref *(WINDOWPOS*)(nint)lp);
         if (msg == PInvoke.WM_SYSCOMMAND && BlocksCaptionCommand((uint)(nuint)wp)) return (LRESULT)0;
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);

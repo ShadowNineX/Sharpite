@@ -46,6 +46,16 @@ Grant `AllowWindowCursorGrab()` to a trusted local page for `desktop.window.setC
 
 [Tauri cursor grab](https://docs.rs/tauri/2.13.1/tauri/window/struct.Window.html#method.set_cursor_grab) · [Win32 ClipCursor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clipcursor) · [Core Graphics cursor association](https://developer.apple.com/documentation/coregraphics/cgassociatemouseandmousecursorposition(_:)).
 
+## Set the native content cursor
+
+Call `await window.SetCursorIconAsync(WindowCursorIcon.Crosshair)` to request a system cursor over the window content. Pass `null` to return to the webview and desktop’s normal cursor selection, including CSS on the page. Shapes depend on the platform and theme. If a shape is unavailable, the call returns `false` and leaves the previous setting in place.
+
+Use `await window.SetCursorVisibleAsync(false)` to hide the cursor over the window content and `true` to restore it. Changing visibility preserves the selected shape. The system continues to control the cursor outside the content area.
+
+For a trusted local page, grant `AllowWindowCursorIconChanges()` for `desktop.window.setCursorIcon('crosshair')` and `AllowWindowCursorVisibilityChanges()` separately for `desktop.window.setCursorVisible(false)`. The document’s changes revert to the host settings on navigation. X11 Chromium uses a separately owned native child. Style its document cursor through CSS.
+
+[Tauri cursor shapes](https://v2.tauri.app/reference/javascript/api/namespacewindow/#cursoricon) · [Win32 client cursor routing](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-setcursor) · [AppKit NSCursor](https://developer.apple.com/documentation/appkit/nscursor).
+
 ## Start a resize from a custom handle
 
 Call `await window.StartResizeDraggingAsync(WindowResizeEdge.BottomRight)` from C# while the user holds the primary mouse button inside an eligible window. Any of the four edges or four corners can start a native interactive resize on Windows and GTK Linux. The window must be visible, resizable, and under the pointer. The window manager completes the gesture after the call accepts it.

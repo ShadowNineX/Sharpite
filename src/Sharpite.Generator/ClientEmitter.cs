@@ -59,6 +59,7 @@ internal sealed class ClientEmitter
         var js = new StringBuilder();
         foreach (var model in new[] { "WindowState", "AppInfo", "DesktopPaths", "DisplayInfo" })
             ts.Append($"export type {model} = {FormatModel(model)};\n");
+        ts.Append($"export type WindowCursorIcon = {string.Join(" | ", DesktopMethod.CursorIconNames.Select(name => $"'{name}'"))};\n");
         ts.Append("""
             export type SystemTheme = 'light' | 'dark' | 'unknown';
             export type TitleBarTheme = 'system' | 'light' | 'dark';

@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 mod assets;
 mod app_icon;
 mod clipboard;
+mod cursor_appearance;
 mod downloads;
 mod file_drag;
 mod fullscreen_target;

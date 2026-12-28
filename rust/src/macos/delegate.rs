@@ -58,6 +58,7 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
     }
     if selector == sel!(windowDidBecomeKey:) || selector == sel!(windowDidResignKey:) {
         simple_fullscreen::key_changed(&w);
+        cursor_appearance::focus_changed(&w);
     }
     if selector == sel!(windowWillEnterFullScreen:) || selector == sel!(windowWillExitFullScreen:) {
         cursor_grab::release_window(w.id);
@@ -650,6 +651,14 @@ pub(super) unsafe fn view_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut b = ClassBuilder::new(c"SharpiteWebView", class!(WKWebView)).unwrap();
+        b.add_method(
+            sel!(resetCursorRects),
+            cursor_appearance::reset_cursor_rects as unsafe extern "C-unwind" fn(_, _),
+        );
+        b.add_method(
+            sel!(cursorUpdate:),
+            cursor_appearance::cursor_update as unsafe extern "C-unwind" fn(_, _, _),
+        );
         b.add_method(
             sel!(acceptsFirstMouse:),
             accepts_first_mouse as unsafe extern "C-unwind" fn(_, _, _) -> _,

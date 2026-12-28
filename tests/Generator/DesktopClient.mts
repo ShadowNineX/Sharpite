@@ -73,6 +73,7 @@ const examples = {
     getInputEnabled: [[], null], setInputEnabled: [[false], false],
     getCursorPosition: [[], { x: -120, y: 50 }], setCursorPosition: [[36.5, 54], true],
     setCursorGrab: [[true], false],
+    setCursorIcon: [['crosshair'], true], setCursorVisible: [[false], true],
     getShadow: [[], true], setShadow: [[false], true], startResizeDragging: [['bottomRight'], false],
     getContentProtected: [[], null], setContentProtected: [[true], false],
     getMinimizable: [[], null], setMinimizable: [[false], false],

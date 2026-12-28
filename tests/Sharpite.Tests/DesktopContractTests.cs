@@ -123,7 +123,8 @@ public sealed class DesktopContractTests
                     "window.getClosable" or "window.setClosable" or "window.getAlwaysOnBottom" or
                     "window.setAlwaysOnBottom" or "window.setSimpleFullscreen" or "window.setFullscreenOnMonitor" or
                     "window.setMacTitleBarStyle" or "window.getCursorPosition" or "window.setCursorPosition" or
-                    "window.getShadow" or "window.setShadow" or "window.startResizeDragging" or "window.setCursorGrab")).Select(m => m.WireName).ToArray(),
+                    "window.getShadow" or "window.setShadow" or "window.startResizeDragging" or "window.setCursorGrab" or
+                    "window.setCursorIcon" or "window.setCursorVisible")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.Notifications => ["desktop:notifications.show", "desktop:notifications.send"],
@@ -254,6 +255,7 @@ public sealed class DesktopContractTests
             .AllowWindowSimpleFullscreen()
             .AllowWindowShadowChanges().AllowWindowResizeDragging()
             .AllowWindowCursorGrab()
+            .AllowWindowCursorIconChanges().AllowWindowCursorVisibilityChanges()
             .AllowMacTitleBarStyleChanges()
             .AllowWindowFullscreenPlacement()
             .AllowFullWebViewDataClearing()

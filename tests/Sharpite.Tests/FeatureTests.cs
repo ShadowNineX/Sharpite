@@ -166,6 +166,7 @@ public sealed class FeatureTests
                 .AllowWindowSimpleFullscreen()
                 .AllowWindowShadowChanges().AllowWindowResizeDragging()
                 .AllowWindowCursorGrab()
+                .AllowWindowCursorIconChanges().AllowWindowCursorVisibilityChanges()
                 .AllowWindowFullscreenPlacement()
                 .AllowFullWebViewDataClearing()
                 .AllowNotificationPermissionChecks()

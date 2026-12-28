@@ -235,6 +235,7 @@ public sealed partial class Window
         document = null;
         fileDragDocument = null;
         ReleaseDocumentCursorGrab(oldDocument);
+        RestoreDocumentCursorAppearance(oldDocument);
         if (isolation is { } current)
         {
             isolation = null;

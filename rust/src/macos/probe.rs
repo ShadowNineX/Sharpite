@@ -380,6 +380,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-traffic-lights" => super::title_bar::traffic_lights_probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),
         "macos-cursor-position" => super::cursor::probe(),
+        "macos-cursor-appearance" => super::cursor_appearance::probe(),
         "macos-file-drag" => delegate::file_drag_probe(),
         _ => panic!("Unknown macOS probe: {scope}"),
     }

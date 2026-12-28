@@ -696,6 +696,7 @@ pub unsafe extern "C" fn sp_init(e: sp_event_fn, a: sp_asset_fn, upload: sp_uplo
     EVENTS = e;
     ASSETS = a;
     UPLOADS = upload;
+    super::cursor_appearance::observe_seats();
     let symbol = libc::dlsym(
         libc::RTLD_DEFAULT,
         b"webkit_uri_scheme_request_get_http_body\0".as_ptr().cast(),
@@ -1281,6 +1282,7 @@ unsafe extern "C" fn destroyed(_: *mut GtkWidget, data: gpointer) {
     disconnect((*w).window.cast(), data);
     disconnect((*w).surface.cast(), data);
     super::file_drag::destroyed(id);
+    super::cursor_appearance::destroyed(id);
     if !(*w).pixels.is_null() {
         cairo_surface_destroy((*w).pixels);
     }
@@ -1716,6 +1718,7 @@ unsafe fn create_window(
     connect!((*w).window, b"destroy\0", destroyed, w, 0);
     g_hash_table_insert(WINDOWS, id as isize as gpointer, w.cast());
     super::window_resize::track_press(w);
+    super::cursor_appearance::attach(w);
     (*w).title_bar_theme = title_bar_theme;
     connect!(
         (*w).window,

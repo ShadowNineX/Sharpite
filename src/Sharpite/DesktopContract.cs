@@ -29,6 +29,13 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
     internal const string Changed = Prefix + "window.changed";
     internal const string LogEntry = Prefix + "log.entry";
     internal const string FileDragChanged = "files.dragChanged";
+    internal static readonly string[] CursorIconNames =
+    [
+        "default", "crosshair", "pointer", "move", "text", "wait", "help", "progress", "not-allowed",
+        "context-menu", "cell", "vertical-text", "alias", "copy", "no-drop", "grab", "grabbing", "all-scroll",
+        "zoom-in", "zoom-out", "e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize", "se-resize",
+        "sw-resize", "w-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize"
+    ];
     internal const string UpdateDownload = "updater.download";
     internal const string ClipboardImageRead = "clipboard.readImage";
     internal const string ClipboardImageWrite = "clipboard.writeImage";
@@ -128,6 +135,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("window.getCursorPosition", Result: "{ readonly x: number; readonly y: number } | null"),
         new("window.setCursorPosition", "x: number, y: number", "boolean"),
         new("window.setCursorGrab", "enabled: boolean", "boolean"),
+        new("window.setCursorIcon", "icon: WindowCursorIcon | null", "boolean"),
+        new("window.setCursorVisible", "visible: boolean", "boolean"),
         new("window.getContentProtected", Result: "boolean | null"),
         new("window.setContentProtected", "enabled: boolean", "boolean"),
         new("window.getMinimizable", Result: "boolean | null"),

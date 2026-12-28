@@ -84,6 +84,8 @@ public sealed partial class Window
         "window" when name == "window.getCursorPosition" => IsLocalDesktopPage && Options.CursorPositionRead,
         "window" when name == "window.setCursorPosition" => IsLocalDesktopPage && Options.WindowCursorMoves,
         "window" when name == "window.setCursorGrab" => IsLocalDesktopPage && Options.WindowCursorGrab,
+        "window" when name == "window.setCursorIcon" => IsLocalDesktopPage && Options.WindowCursorIconChanges,
+        "window" when name == "window.setCursorVisible" => IsLocalDesktopPage && Options.WindowCursorVisibilityChanges,
         "window" when name is "window.getContentProtected" or "window.setContentProtected" =>
             IsLocalDesktopPage && Options.WindowContentProtectionChanges,
         "window" when name is "window.getMinimizable" or "window.setMinimizable" or
@@ -310,6 +312,8 @@ public sealed partial class Window
                 : JsonElement.Parse("null");
             case "window.setCursorPosition": return Boolean(ApplyCursorPosition(args[0].GetDouble(), args[1].GetDouble()));
             case "window.setCursorGrab": return Boolean(ApplyCursorGrab(Flag(), sender));
+            case "window.setCursorIcon": return Boolean(ApplyCursorIcon(args[0].ValueKind == JsonValueKind.Null ? null : Text(), sender));
+            case "window.setCursorVisible": return Boolean(ApplyCursorVisibility(Flag(), sender));
             case "window.getContentProtected": return OptionalBoolean(ReadContentProtected());
             case "window.setContentProtected": return Boolean(ApplyContentProtected(Flag()));
             case "window.getMinimizable": return OptionalBoolean(ReadCaptionButton(CaptionButton.Minimize));
