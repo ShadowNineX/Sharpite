@@ -53,3 +53,8 @@ pub fn run_native_probe() {
         macos::run_probe()
     }
 }
+
+#[cfg(all(target_os = "macos", feature = "native-probes"))]
+pub fn run_macos_probe(scope: &str) {
+    unsafe { macos::run_scoped_probe(scope) }
+}

@@ -36,6 +36,11 @@ pub(super) unsafe fn run_probe() {
     probe::run()
 }
 
+#[cfg(feature = "native-probes")]
+pub(super) unsafe fn run_scoped_probe(scope: &str) {
+    probe::run_scoped(scope)
+}
+
 // Strong +1 Objective-C references from init, released on the UI thread after
 // the last callback drops its Rc. Never borrow the map across an AppKit call.
 struct WindowEntry {

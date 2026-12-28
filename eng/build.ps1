@@ -47,7 +47,10 @@ try {
         pwsh -NoProfile -File ./eng/test-doctor.ps1
         pwsh -NoProfile -File ./eng/test-icons.ps1
         if ($IsLinux -or $IsMacOS) { sh rust/test.sh unit }
-        if ($IsMacOS) { Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop } }
+        if ($IsMacOS) {
+            Invoke-DesktopCheck 'macos-window-input' { sh rust/test.sh macos-input }
+            Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
+        }
         if ($IsLinux -and $env:DISPLAY) {
             sh rust/linux-fixture.sh artifacts/title-bar-x11
             timeout -k 5s 60s ./artifacts/title-bar-x11

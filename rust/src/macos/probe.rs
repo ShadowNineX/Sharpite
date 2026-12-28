@@ -364,15 +364,26 @@ unsafe fn probe_all_workspaces(id: i32, win: *mut AnyObject) {
     let _: () = msg_send![win, setCollectionBehavior: original];
     println!("PASS: macOS all-workspaces visibility preserves other collection behaviors");
 }
-pub(super) unsafe fn run() {
+unsafe fn initialize() {
     let main: Bool = msg_send![class!(NSThread), isMainThread];
     assert!(main.as_bool());
     let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+}
+
+pub(super) unsafe fn run_scoped(scope: &str) {
+    initialize();
+    match scope {
+        "macos-input" => super::input_enabled::probe(),
+        _ => panic!("Unknown macOS probe: {scope}"),
+    }
+}
+
+pub(super) unsafe fn run() {
+    initialize();
     super::services::tray_activation_probe();
     super::caption::probe();
     super::window_order::probe();
-    super::input_enabled::probe();
     super::services::message_severity_probe();
     clipboard_image_probe();
     for credentials in 0..=1 {

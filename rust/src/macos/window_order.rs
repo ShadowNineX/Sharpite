@@ -122,21 +122,40 @@ pub(super) unsafe fn probe() {
     let _: () = msg_send![window, orderFrontRegardless];
     let number: isize = msg_send![window, windowNumber];
     let other_number: isize = msg_send![other, windowNumber];
+    assert!(number > 0 && other_number > 0 && number != other_number);
     let point = NSPoint::new(
         frame.origin.x + frame.size.width * 0.5,
         frame.origin.y + frame.size.height * 0.5,
     );
-    let front_at_point = |expected| {
+    let order_at_point = |expected| {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            let front: isize = msg_send![class!(NSWindow), windowNumberAtPoint: point,
-                belowWindowWithWindowNumber: 0isize];
-            if front == expected {
+            // The host can put unrelated windows over this point. Walk the hit
+            // stack and require both of our windows in their expected order.
+            let mut below = 0isize;
+            let mut observed = [0; 2];
+            let mut count = 0;
+            for _ in 0..256 {
+                let hit: isize = msg_send![class!(NSWindow), windowNumberAtPoint: point,
+                    belowWindowWithWindowNumber: below];
+                if hit <= 0 || hit == below {
+                    break;
+                }
+                if hit == number || hit == other_number {
+                    observed[count] = hit;
+                    count += 1;
+                    if count == observed.len() {
+                        break;
+                    }
+                }
+                below = hit;
+            }
+            if observed == expected {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "Window Server hit test expected fixture window {expected}, got {front}"
+                "Window Server hit test expected fixture order {expected:?}, got {observed:?}"
             );
             let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
             let until: *mut AnyObject =
@@ -144,7 +163,7 @@ pub(super) unsafe fn probe() {
             let _: () = msg_send![run_loop, runUntilDate: until];
         }
     };
-    front_at_point(other_number);
+    order_at_point([other_number, number]);
 
     assert_eq!(window::sp_control(ID, SP_TOPMOST, 0, 0, null()), 1);
     assert_eq!(sp_window_keep_below(ID, -1), 2);
@@ -152,14 +171,14 @@ pub(super) unsafe fn probe() {
     assert_eq!(sp_window_keep_below(ID, -1), 1);
     assert_eq!(sp_window_keep_below(ID, 0), 1);
     assert_eq!(level(window), NSFloatingWindowLevel);
-    front_at_point(number);
+    order_at_point([number, other_number]);
 
     assert_eq!(sp_window_keep_below(ID, 1), 1);
-    front_at_point(other_number);
+    order_at_point([other_number, number]);
     assert_eq!(sp_window_keep_below(ID, 0), 1);
     assert_eq!(level(window), NSNormalWindowLevel);
     let _: () = msg_send![window, orderFrontRegardless];
-    front_at_point(number);
+    order_at_point([number, other_number]);
     let actual: NSRect = msg_send![window, frame];
     assert_eq!(actual, frame);
     assert_eq!(level(other), NSNormalWindowLevel);

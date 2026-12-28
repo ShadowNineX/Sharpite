@@ -204,13 +204,19 @@ pub(in crate::macos) unsafe fn message_severity_probe() {
                 } else if observed.get().is_none() {
                     let buttons: *mut AnyObject = msg_send![pointer, buttons];
                     let count: usize = msg_send![buttons, count];
-                    observed.set(Some(count));
-                    if choice >= count {
-                        let _: () = msg_send![app, abortModal];
-                        return;
+                    if choice < count {
+                        let button: *mut AnyObject = msg_send![buttons, objectAtIndex: choice];
+                        observed.set(Some(count));
+                        let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
+                    } else if count == 0 && !confirm {
+                        // AppKit provides the localized default button even when
+                        // the alert's array of explicitly added buttons is empty.
+                        let cell: *mut AnyObject = msg_send![window, defaultButtonCell];
+                        if !cell.is_null() {
+                            observed.set(Some(1));
+                            let _: () = msg_send![cell, performClick: ptr::null_mut::<AnyObject>()];
+                        }
                     }
-                    let button: *mut AnyObject = msg_send![buttons, objectAtIndex: choice];
-                    let _: () = msg_send![button, performClick: ptr::null_mut::<AnyObject>()];
                 }
             }
         });
