@@ -66,6 +66,7 @@ internal static class WindowsCursorConfinement
             GUITHREADINFO_FLAGS.GUI_POPUPMENUMODE | GUITHREADINFO_FLAGS.GUI_SYSTEMMENUMODE;
         if (!PInvoke.GetGUIThreadInfo(0, ref thread) || thread.hwndActive != target ||
             !BelongsTo(target, thread.hwndFocus) || (thread.flags & modal) != 0 ||
+            (!thread.hwndCapture.IsNull && !BelongsTo(target, thread.hwndCapture)) ||
             !PInvoke.GetClientRect(target, out var client) || DesktopBounds() is not { } desktop)
             return null;
 
@@ -131,8 +132,11 @@ internal sealed class WindowsCursorLease(
 
     internal bool Acquire(WindowsFrame frame)
     {
+        // A previous host may have shut down while its desktop was unavailable.
+        // An explicit request can finish that cleanup before considering a new lease.
+        if (releasing && !Release()) return false;
         if (owner is not null)
-            return ReferenceEquals(owner, frame) && handle == frame.Handle && !releasing && Refresh(frame);
+            return ReferenceEquals(owner, frame) && handle == frame.Handle && Refresh(frame);
 
         HWND target = frame.Handle;
         if (target.IsNull || !isInputDesktop() || targetClip(frame) is not { } desired || escapeDown() ||
@@ -142,9 +146,9 @@ internal sealed class WindowsCursorLease(
         if (Same(desired, unrestricted)) return true;
         if (!startTimer()) return false;
         if (!isInputDesktop() || frame.Handle != target || !Same(targetClip(frame), desired) ||
-            !Same(readClip(), unrestricted) || !writeClip(desired))
+            owner is not null || !Same(readClip(), unrestricted) || !writeClip(desired))
         {
-            stopTimer();
+            if (owner is null) stopTimer();
             return false;
         }
 
@@ -158,7 +162,12 @@ internal sealed class WindowsCursorLease(
     {
         if (!ReferenceEquals(owner, frame) || releasing) return false;
         if (!ObserveOwnedClip()) return ReleaseAfterFailedObservation();
-        if (handle != frame.Handle || targetClip(frame) is not { } desired || escapeDown())
+        RECT previous = applied;
+        HWND target = handle;
+        RECT? candidate = targetClip(frame);
+        // WindowFromPoint can send a window message while inspecting the foreground client.
+        if (!IsCurrent(frame, target, previous)) return false;
+        if (target != frame.Handle || candidate is not { } desired || escapeDown())
         {
             Release(frame);
             return false;
@@ -203,7 +212,11 @@ internal sealed class WindowsCursorLease(
     private bool ConfirmActive(WindowsFrame frame)
     {
         if (!ObserveOwnedClip()) return ReleaseAfterFailedObservation();
-        if (handle == frame.Handle && Same(targetClip(frame), applied) && !escapeDown()) return true;
+        RECT previous = applied;
+        HWND target = handle;
+        RECT? candidate = targetClip(frame);
+        if (!IsCurrent(frame, target, previous)) return false;
+        if (target == frame.Handle && Same(candidate, previous) && !escapeDown()) return true;
         Release(frame);
         return false;
     }
@@ -232,6 +245,9 @@ internal sealed class WindowsCursorLease(
         releasing = false;
         stopTimer();
     }
+
+    private bool IsCurrent(WindowsFrame frame, HWND target, RECT previous) =>
+        ReferenceEquals(owner, frame) && handle == target && !releasing && Same(applied, previous);
 
     private static bool Same(RECT? first, RECT second) => first is { } rect &&
         rect.left == second.left && rect.top == second.top && rect.right == second.right && rect.bottom == second.bottom;

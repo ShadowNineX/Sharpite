@@ -187,6 +187,26 @@ jobs:
           if ('${{ matrix.rid }}' -eq 'win-x64') {
             ./eng/test-cursor-position.ps1 -WindowsMovement -RuntimeIdentifier win-x86
           }
+      - name: Verify cursor grab on the disposable Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $rids = @('${{ matrix.rid }}')
+          if ('${{ matrix.rid }}' -eq 'win-x64') { $rids += 'win-x86' }
+          foreach ($rid in $rids) {
+            pwsh -NoProfile -File ./eng/test-windows-cursor-grab.ps1 -RuntimeIdentifier $rid
+            $status = $LASTEXITCODE
+            if ($status -eq 77) {
+              "- $rid cursor grab inconclusive because the runner lacked an eligible foreground desktop." >> $env:GITHUB_STEP_SUMMARY
+            } elseif ($status -eq 0) {
+              "- $rid cursor grab verified native confinement, release and pointer restoration." >> $env:GITHUB_STEP_SUMMARY
+            } else {
+              throw "$rid cursor grab fixture exited with code $status."
+            }
+          }
+          exit 0
       - name: Exercise WebView2 account opt-in with a local page
         if: runner.os == 'Windows'
         shell: pwsh

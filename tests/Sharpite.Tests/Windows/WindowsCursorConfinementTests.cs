@@ -157,6 +157,45 @@ public sealed class WindowsCursorConfinementTests
         Assert.Equal(0, fixture.TimerStarts);
     }
 
+    /// <summary>A fresh explicit request can finish cleanup left by an earlier host shutdown.</summary>
+    [Fact]
+    public void FreshRequestCanRetireAnOldPendingRelease()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+        var fixture = new Fixture();
+        Assert.True(fixture.Lease.Acquire(fixture.Owner));
+        fixture.InputDesktop = false;
+        Assert.False(fixture.Lease.Release());
+        fixture.InputDesktop = true;
+        fixture.Focused = fixture.Other;
+        fixture.Desired = Moved;
+        Assert.True(fixture.Lease.Acquire(fixture.Other));
+        Assert.True(fixture.Lease.IsHeld(fixture.Other));
+        Assert.False(fixture.Lease.IsHeld(fixture.Owner));
+        Assert.Equal<RECT?>([Client, null, Moved], fixture.Writes);
+    }
+
+    /// <summary>A frame replaced during a foreground hit test cannot rewrite its replacement's clip.</summary>
+    [Fact]
+    public void RechecksOwnershipAfterAReentrantWindowMessage()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+        var fixture = new Fixture();
+        Assert.True(fixture.Lease.Acquire(fixture.Owner));
+        fixture.Desired = Moved;
+        fixture.DuringTargetSnapshot = () =>
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+            Assert.True(fixture.Lease.Release(fixture.Owner));
+            fixture.Focused = fixture.Other;
+            fixture.Desired = Foreign;
+            Assert.True(fixture.Lease.Acquire(fixture.Other));
+        };
+        Assert.False(fixture.Lease.Refresh(fixture.Owner));
+        Assert.True(fixture.Lease.IsHeld(fixture.Other));
+        Assert.Equal<RECT?>([Client, null, Foreign], fixture.Writes);
+    }
+
     [SupportedOSPlatform("windows10.0.14393")]
     private sealed class Fixture
     {
@@ -170,14 +209,24 @@ public sealed class WindowsCursorConfinementTests
         internal bool InputDesktop = true, TimerAvailable = true, WriteAvailable = true, ReadAvailable = true;
         internal bool EscapeDown;
         internal int TimerStarts, TimerStops, EscapeReads;
+        internal Action? DuringTargetSnapshot;
 
         internal Fixture()
         {
             Focused = Owner;
-            Lease = new(() => InputDesktop, frame => ReferenceEquals(frame, Focused) ? Desired : null,
+            Lease = new(() => InputDesktop, TargetClip,
                 () => ReadAvailable ? Current : null, () => Desktop, Write,
                 () => { EscapeReads++; return EscapeDown; },
                 () => { TimerStarts++; return TimerAvailable; }, () => TimerStops++);
+        }
+
+        private RECT? TargetClip(WindowsFrame frame)
+        {
+            RECT? result = ReferenceEquals(frame, Focused) ? Desired : null;
+            var callback = DuringTargetSnapshot;
+            DuringTargetSnapshot = null;
+            callback?.Invoke();
+            return result;
         }
 
         private bool Write(RECT? clip)
