@@ -14,6 +14,7 @@ const groups = {
     development: 'Your first app',
     nuget: 'NuGet packages',
     tooling: 'Development tools',
+    'cli-matches': 'Declarative app CLI',
     'build-hooks': 'Build and development hooks',
     automation: 'Desktop app tests'
   },

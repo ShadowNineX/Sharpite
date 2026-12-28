@@ -22,6 +22,8 @@ try {
     ./eng/test-caption-buttons.ps1 -RuntimeIdentifier win-x86
     ./eng/test-cursor-position.ps1 -RuntimeIdentifier win-x86
     ./eng/test-desktop-paths.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-desktop-app-arguments.ps1 -Desktop -RuntimeIdentifier win-x86
+    ./eng/test-desktop-app-arguments.ps1 -Desktop -Declarative -RuntimeIdentifier win-x86
     ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
     ./eng/test-user-agent.ps1 -RuntimeIdentifier win-x86
     ./eng/test-document-title.ps1 -RuntimeIdentifier win-x86
@@ -43,6 +45,7 @@ try {
         ./eng/test-windows-cooperative-owner.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-native-child.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-dialog-severity.ps1 -RuntimeIdentifier win-x86
+        ./eng/test-windows-picker-filters.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-window-policies.ps1 -RuntimeIdentifier win-x86
         $clipboard = ./eng/test-clipboard.ps1 -RuntimeIdentifier win-x86 | Select-Object -Last 1
         Invoke-SharpiteSmoke $clipboard @('--disposable-clipboard', '--expect-rid=win-x86')

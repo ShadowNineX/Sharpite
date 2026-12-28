@@ -180,6 +180,10 @@ The [managed dialog tests](../../tests/Sharpite.Tests/FileDialogTests.cs) passed
 
 The [Flatpak log verifier](../../eng/flatpak/verify-portal-log.py) checks that the actual `OpenFile` request contains both groups in order and selects the first group through `current_filter`. The managed fixture builds and the parser passed with local GTK serialization and private D-Bus monitor formatting. The [hosted Windows picker probe](../../eng/test-windows-picker-filters.ps1) builds on x64 and x86 under WOW64. It targets the fixture's real Open and Save controls, checks the order and selection, then cancels both dialogs. The installed Flatpak and live Windows runs remain pending.
 
+## Declarative app CLI matches
+
+The [app-owned schema and match binding recipe](../src/content/reference/cli-matches.md) reads a packaged JSON definition using the same launch parser for startup and single-instance activation. The [recipe fixture](../../eng/test-desktop-app-arguments.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. It verified the example's rendered match map after two secondary launches, including nested commands, a spaced positional value, repeated flags and list options. The peer's match request and both pages' raw argument requests returned `forbidden`. The fixture also checked help, version, choices, required positional values and disabled response files. Other targets and optional engines remain to be qualified.
+
 ## Native cursor appearance
 
 The [GTK native fixture](../../rust/src/linux/cursor_appearance.rs) passed on Ubuntu x64 under Xvfb and nested Weston with an input seat. It verified that the override targeted the owned surface, left the peer alone and restored the previous device cursor. A separate local WebKitGTK test moved an isolated pointer, observed crosshair and transparent cursor pixels through XFixes on X11, and tested browser click delivery. On native Wayland it observed the compositor detach the cursor surface while hidden. Both displays restored the selected icon on show and returned to the current CSS cursor on clear. Native Linux ARM64 and the separately owned X11 Chromium child remain open.

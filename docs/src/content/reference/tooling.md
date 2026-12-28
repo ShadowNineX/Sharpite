@@ -203,7 +203,7 @@ Each call returns the latest accepted settings. The page receives the fields in 
 
 Run `pwsh ./eng/test-desktop-app-arguments.ps1` from a Sharpite checkout to build this recipe and check its help, version, and validation paths. Add `-Desktop` inside a graphical session to exercise the generated binding and single-instance forwarding. Use `-Chromium` to select the staged Chromium runtime, or `-PublishAot` to test a Native AOT publish with the target platform's toolchain.
 
-This recipe covers typed defaults, aliases, boolean flags, validation, help, version and subcommands using app-owned C# definitions. Tauri CLI 2.5.0 also supplies a declarative CLI schema in `tauri.conf.json` and a permission-controlled generic `getMatches()` frontend API. [Tauri CLI plugin](https://v2.tauri.app/plugin/cli/) · [Tauri CLI 2.5.0](https://v2.tauri.app/release/cli/v2.5.0/).
+This recipe covers typed defaults, aliases, boolean flags, validation, help, version and subcommands using app-owned C# definitions. For a JSON-defined command tree and a permission-scoped match map, use the [declarative app CLI recipe](cli-matches.md). [Tauri CLI plugin](https://v2.tauri.app/plugin/cli/) · [Tauri CLI 2.5.0](https://v2.tauri.app/release/cli/v2.5.0/).
 
 ## Command not found
 
