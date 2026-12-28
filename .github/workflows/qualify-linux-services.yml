@@ -8,6 +8,7 @@ on:
       - eng/test-window-state.ps1
       - eng/test-workspaces-linux.sh
       - eng/test-workspaces.ps1
+      - eng/test-linux-print.sh
       - eng/test-appimage*.sh
       - tests/Fixtures/ServerSqlProbe/**
       - src/Sharpite/**
@@ -68,6 +69,9 @@ jobs:
             sh -ec 'openbox >artifacts/openbox.log 2>&1 & exec pwsh -NoProfile -File eng/test-window-state.ps1'
       - name: Verify stacking, workspace, taskbar and dialogs under Openbox
         run: sh eng/test-workspaces-linux.sh
+      - name: Verify WebKitGTK print dialog and PDF output
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: SHARPITE_TEST_PRIVATE_DISPLAY=1 dbus-run-session -- xvfb-run -a sh eng/test-linux-print.sh
       - name: Exercise PostgreSQL and MySQL over private Unix sockets
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:

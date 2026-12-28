@@ -367,3 +367,83 @@ pub unsafe extern "C" fn sp_clipboard_write_image(
     gtk_clipboard_store(c);
     1
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TextReply = (i32, bool, i32);
+    type ImageReply = (i32, i32, i32, bool, i32);
+
+    unsafe extern "C" fn receive_text(
+        context: *mut c_void,
+        status: i32,
+        mime: *const c_char,
+        data: *const c_void,
+        length: i32,
+    ) {
+        *context.cast::<Option<TextReply>>() =
+            Some((status, mime.is_null() && data.is_null(), length));
+    }
+
+    unsafe extern "C" fn receive_image(
+        context: *mut c_void,
+        status: i32,
+        width: i32,
+        height: i32,
+        data: *const u8,
+        length: i32,
+    ) {
+        *context.cast::<Option<ImageReply>>() =
+            Some((status, width, height, data.is_null(), length));
+    }
+
+    #[test]
+    #[ignore = "requires a private Wayland compositor with no input seat"]
+    fn seatless_wayland_clipboard_reports_unavailable_without_aborting() {
+        assert_eq!(
+            std::env::var("SHARPITE_TEST_PRIVATE_DISPLAY").as_deref(),
+            Ok("1")
+        );
+        unsafe {
+            assert_ne!(gtk_init_check(null_mut(), null_mut()), 0);
+            let display = gdk_display_get_default();
+            assert!(!display.is_null());
+            assert_ne!(
+                g_type_check_instance_is_a(display.cast(), gdk_wayland_display_get_type()),
+                0,
+                "expected a native Wayland display"
+            );
+            assert!(
+                gdk_display_get_default_seat(display).is_null(),
+                "the private compositor must have no input seat"
+            );
+
+            let mut text_reply: Option<TextReply> = None;
+            sp_clipboard_read(
+                std::ptr::from_mut(&mut text_reply).cast(),
+                Some(receive_text),
+            );
+            assert_eq!(text_reply, Some((204, true, 0)));
+            let mut image_reply: Option<ImageReply> = None;
+            sp_clipboard_read_image(
+                std::ptr::from_mut(&mut image_reply).cast(),
+                Some(receive_image),
+            );
+            assert_eq!(image_reply, Some((-1, 0, 0, true, 0)));
+
+            let text = c"Private clipboard fixture";
+            let markup = c"<b>Private clipboard fixture</b>";
+            let pixel = [255, 0, 0, 128];
+            assert_eq!(sp_clipboard_write(text.as_ptr()), 0);
+            assert_eq!(sp_clipboard_write(null()), 0);
+            assert_eq!(
+                sp_clipboard_write_formats(text.as_ptr(), markup.as_ptr(), 0),
+                0
+            );
+            assert_eq!(sp_clipboard_write_formats(text.as_ptr(), null(), 1), 0);
+            assert_eq!(sp_clipboard_write_image(1, 1, pixel.as_ptr(), 4), 0);
+            println!("PASS: seatless Wayland clipboard rejects writes and reports empty or unavailable reads");
+        }
+    }
+}
