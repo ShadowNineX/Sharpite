@@ -1,0 +1,93 @@
+name: Qualify Arch makepkg on x64
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-arch-makepkg.yml
+      - eng/test-pacman.sh
+      - src/Sharpite.Cli/**
+      - samples/Sharpite.Demo/packaging/linux/pacman.json
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  arch-package:
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: x64
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build and verify with native Arch packaging tools
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$SHARPITE_CI_RUNNER" = github-hosted
+          test "$(uname -m)" = x86_64
+          packager_uid=$(id -u)
+          packager_gid=$(id -g)
+          test "$packager_uid" -ne 0
+          test "$packager_gid" -ne 0
+
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          sh rust/build.sh artifacts/native/linux-x64
+
+          scratch=$(mktemp -d "${RUNNER_TEMP:?}/sharpite-arch.XXXXXXXX")
+          inputs=$scratch/inputs
+          output=$scratch/output
+          mkdir -p "$inputs/source" "$output/home" "$output/tmp" "$scratch/empty-context"
+          cp --parents LICENSE eng/test-pacman.sh src/Sharpite.Build/sharpite.png \
+            samples/Sharpite.Demo/packaging/linux/pacman.json "$inputs/source"
+          dotnet publish samples/Sharpite.Demo -c Release -r linux-x64 --self-contained true \
+            -p:PublishSingleFile=false -o "$inputs/demo"
+          dotnet publish src/Sharpite.Cli -c Release -r linux-x64 --self-contained true \
+            -p:PublishSingleFile=false -o "$inputs/cli"
+          test -x "$inputs/demo/Sharpite.Demo"
+          test -f "$inputs/demo/libsharpite_native.so"
+          test -x "$inputs/cli/Sharpite.Cli"
+
+          # Official Docker Hub base-devel-20261227.0.654923 linux/amd64 image.
+          # Source the .NET native prerequisites from one signed Arch Archive snapshot.
+          docker build --platform linux/amd64 --tag sharpite-arch-makepkg-ci \
+            --build-arg "PACKAGER_UID=$packager_uid" --build-arg "PACKAGER_GID=$packager_gid" \
+            --file - "$scratch/empty-context" <<'DOCKERFILE'
+          FROM docker.io/library/archlinux@sha256:5156130a76cb30d6ac51cf4eddc9973337d5f8cf07eb40cea830850fac016f69
+          RUN printf '%s\n' 'Server = https://archive.archlinux.org/repos/2026/12/28/$repo/os/$arch' > /etc/pacman.d/mirrorlist \
+              && pacman-key --init && pacman-key --populate archlinux \
+              && pacman -Syu --noconfirm --needed icu openssl-3 libunwind krb5 shadow
+          ARG PACKAGER_UID
+          ARG PACKAGER_GID
+          RUN if ! getent group "$PACKAGER_GID" >/dev/null; then groupadd --gid "$PACKAGER_GID" sharpite-packager; fi \
+              && useradd --uid "$PACKAGER_UID" --gid "$PACKAGER_GID" --home-dir /output/home \
+                  --no-create-home --shell /usr/bin/nologin sharpite-packager
+          DOCKERFILE
+
+          docker run --rm --platform linux/amd64 --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user "$packager_uid:$packager_gid" --workdir /output \
+            --mount "type=bind,source=$inputs,target=/inputs,readonly" \
+            --mount "type=bind,source=$output,target=/output" \
+            --env HOME=/output/home --env TMPDIR=/output/tmp --env LANG=C.UTF-8 \
+            --env SHARPITE_PACMAN_BUILD_ONLY=1 sharpite-arch-makepkg-ci /bin/sh -eu -c '
+              test "$(id -u)" -ne 0
+              test "$(id -un)" = sharpite-packager
+              test "$(uname -m)" = x86_64
+              pacman -Q pacman libarchive fakeroot icu openssl-3 libunwind krb5
+              exec sh /inputs/source/eng/test-pacman.sh /inputs/demo /inputs/cli/Sharpite.Cli
+            '
