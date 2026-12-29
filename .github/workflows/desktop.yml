@@ -355,6 +355,9 @@ jobs:
         env:
           SHARPITE_DEB_TEST_EXTRA_COMPRESSION: '1'
         run: sh eng/test-deb-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+      - name: Verify RPM payload compression
+        if: runner.os == 'Linux'
+        run: sh eng/test-rpm-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Verify the demo RPM package
         if: runner.os == 'Linux'
         env:

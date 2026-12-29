@@ -344,6 +344,10 @@ Sharpite declares the Fedora package names `gtk3` and `webkit2gtk4.1`. Declare a
 
 The default filename is `package-version-release.arch.rpm` in the current directory. Use `--output` to choose another path outside the publish directory. The CLI infers `x86_64` or `aarch64` from the apphost, checks any separate adapter, and preserves existing destination files. It installs the app under `/usr/lib/<package>` and puts the launch command in `/usr/bin`.
 
+Set `"compression": { "type": "zstd", "level": 3 }` in `rpm.json` to choose payload compression. Use `gzip` or `xz` with levels 0 through 9, `zstd` with levels 0 through 22, `bzip2` with levels 1 through 9, or `none` without a level. Omit `level` to use the compressor's default or omit `compression` to use the build host's default. The selected compressor must be available in the host's RPM build tools. [RPM payload flags](https://rpm.org/docs/latest/man/rpm-payloadflags.7).
+
+RPM's payload flags support nonnegative Zstandard levels. Negative Zstandard levels are currently unsupported for RPM. The RPM builder generates the package's payload digest. Recompressing the finished RPM would invalidate that digest and any existing package signature.
+
 On a disposable Fedora desktop, test `sudo dnf install ./your-package-1.0.0-1.x86_64.rpm` and launch from the application menu. Test URL or MIME activation if configured, then upgrade and remove the package. Sign release packages through your usual RPM signing workflow. [RPM distribution and signing guide](https://v2.tauri.app/distribute/rpm/).
 
 ## Package an AppImage

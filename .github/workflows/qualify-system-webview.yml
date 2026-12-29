@@ -20,6 +20,7 @@ on:
     paths:
       - .github/workflows/qualify-system-webview.yml
       - eng/test-rpm.sh
+      - eng/test-rpm-compression.sh
       - eng/test-deb.sh
       - eng/test-deb-compression.sh
       - eng/test-linux-file-association.sh
@@ -172,6 +173,9 @@ jobs:
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -CollectSmokeFailures
           probe=$(pwsh -NoProfile -File ./eng/test-clipboard.ps1 | tail -n 1)
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' timeout -k 5s 90s "$probe" --disposable-clipboard
+      - name: Verify RPM payload compression on ARM64
+        if: runner.os == 'Linux'
+        run: sh eng/test-rpm-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Verify the ARM64 Debian and RPM packages
         if: runner.os == 'Linux'
         env:

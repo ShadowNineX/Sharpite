@@ -12,7 +12,10 @@ internal sealed class RpmBundle(ProcessRunner processes)
         string Release = "1", int? Epoch = null, string? Description = null, string? Maintainer = null,
         string? Homepage = null, string? Icon = null, string[]? Depends = null, string[]? Recommends = null,
         string[]? Provides = null, string[]? Conflicts = null, string[]? Obsoletes = null,
-        string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null);
+        string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null,
+        CompressionOptions? Compression = null);
+
+    private sealed record CompressionOptions(string Type, int? Level = null);
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -21,6 +24,7 @@ internal sealed class RpmBundle(ProcessRunner processes)
         var manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(manifestPath), BundleFiles.ManifestJson)
             ?? throw new InvalidDataException("Expected an RPM package manifest object.");
         Validate(manifest);
+        var compression = GetPayloadMode(manifest.Compression);
         var application = new LinuxApplicationFiles(manifest.Package, manifest.Name, manifest.Executable,
             manifest.Icon, manifest.Schemes, manifest.MimeTypes, manifest.FileAssociations);
         application.Validate();
@@ -40,7 +44,7 @@ internal sealed class RpmBundle(ProcessRunner processes)
             LinuxPackageFiles.WriteMetadata(spec, Spec(manifest, payload));
             Directory.CreateDirectory(Path.Combine(staging.FullName, "tmp"));
 
-            var build = new ProcessStartInfo(rpmbuild,
+            List<string> arguments =
             [
                 "-bb", "--target", architecture,
                 "--define", "_topdir %{getenv:SHARPITE_RPM_TOPDIR}",
@@ -50,9 +54,11 @@ internal sealed class RpmBundle(ProcessRunner processes)
                 "--define", "debug_package %{nil}",
                 // Distributions may strip or rewrite binaries in this macro.
                 // Published .NET single-file apphosts must retain their payload.
-                "--define", "__os_install_post %{nil}",
-                spec
-            ]);
+                "--define", "__os_install_post %{nil}"
+            ];
+            if (compression is not null) arguments.AddRange(["--define", $"_binary_payload {compression}"]);
+            arguments.Add(spec);
+            var build = new ProcessStartInfo(rpmbuild, arguments);
             build.Environment["SHARPITE_RPM_TOPDIR"] = staging.FullName;
             build.Environment["SHARPITE_RPM_PAYLOAD"] = payload;
             var status = await processes.RunAsync(build, token);
@@ -72,6 +78,29 @@ internal sealed class RpmBundle(ProcessRunner processes)
             File.Delete(pending);
             staging.Delete(recursive: true);
         }
+    }
+
+    private static string? GetPayloadMode(CompressionOptions? compression)
+    {
+        if (compression is null) return null;
+
+        (string Backend, int Min, int Max) mode = compression.Type switch
+        {
+            "gzip" => ("gzdio", 0, 9),
+            "xz" => ("xzdio", 0, 9),
+            "zstd" => ("zstdio", 0, 22),
+            "bzip2" => ("bzdio", 1, 9),
+            "none" => ("ufdio", 0, 0),
+            _ => throw new ArgumentException("Set compression.type to gzip, xz, zstd, bzip2 or none.")
+        };
+        if (compression.Level is not { } level) return $"w.{mode.Backend}";
+        if (compression.Type == "none") throw new ArgumentException("Omit compression.level when compression.type is none.");
+        if (compression.Type == "zstd" && level < 0)
+            throw new ArgumentException("The RPM toolchain does not support negative Zstandard levels. Set compression.level between 0 and 22 for zstd.");
+        if (level < mode.Min || level > mode.Max)
+            throw new ArgumentException(FormattableString.Invariant(
+                $"Set compression.level between {mode.Min} and {mode.Max} for {compression.Type}."));
+        return FormattableString.Invariant($"w{level}.{mode.Backend}");
     }
 
     private static void Validate(Manifest manifest)
