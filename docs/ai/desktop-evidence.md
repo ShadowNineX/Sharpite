@@ -216,7 +216,9 @@ The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs
 
 ## Windows capture affinity
 
-The [capture-affinity-only fixture](../../eng/test-windows-window-policies.ps1) passed on Windows 11 build 26300.10253 on x64 and x86 under WOW64. The main window's native affinity changed from `0x00` to `0x11` and back, the peer stayed at `0x00`, and the peer's ungranted reads and writes were denied. Native ARM64 already passed the [window policy smoke](#windows-local-unit-checkpoints). Actual capture output remains open.
+The [capture-affinity-only fixture](../../eng/test-windows-window-policies.ps1) passed on Windows 11 build 26300.10253 on x64 and x86 under WOW64. The main window's native affinity changed from `0x00` to `0x11` and back, the peer stayed at `0x00`, and the peer's ungranted reads and writes were denied. Native ARM64 already passed the [window policy smoke](#windows-local-unit-checkpoints).
+
+The [Windows Graphics Capture fixture](../../eng/test-windows-capture-affinity-output.ps1) reproduced the native output changes on Windows x64 and x86 under WOW64. It captured only its own synthetic HWND and sampled the expected two colors before protection and after restoring `WDA_NONE`. A fresh capture session produced no frames in the two-second `WDA_EXCLUDEFROMCAPTURE` observation. Native ARM64 capture output remains open. [Microsoft CreateForWindow](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) · [Microsoft display affinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
 
 ## Standard application menu roles
 
