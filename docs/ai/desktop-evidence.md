@@ -6,6 +6,8 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 
 The [development watcher](../../src/Sharpite.Cli/SourceWatcher.cs) ran through the actual Sharpite CLI and MSBuild targets on Windows x64. A supervised fixture rebuilt and restarted once after an atomic edit to an embedded JSON input in a sibling path containing spaces. Duplicate and overlapping inputs coalesced. Explicit and external generated directories, an unrelated sibling, and a junction into that sibling did not restart the session. App arguments arrived unchanged. The [installed starter fixture](../../eng/test-installed-build-hooks.ps1) now tests the shared input with generated bindings and the real desktop page. Its hosted Windows, Linux and macOS results remain pending.
 
+The same supervised CLI and target fixture passed on Linux x64 using WSL's native Linux filesystem. It observed one rebuild and restart after replacing the JSON input, verified the embedded value and preserved the original arguments. The mounted Windows filesystem in the same WSL instance missed the rename notification. That result applies to DrvFS.
+
 ## Windows local unit checkpoints
 
 | Revision | Windows changes | Local checks |
