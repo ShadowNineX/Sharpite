@@ -3,6 +3,7 @@ param(
     [switch] $BuildOnly,
     [switch] $ExpectClassic,
     [switch] $NativeRendererOnly,
+    [switch] $WithHostedExplorer,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 
@@ -12,6 +13,15 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 if (!$IsWindows) { throw 'This probe requires Windows.' }
 if ($ExpectClassic -and $NativeRendererOnly) { throw 'Choose the classic tray or the WinUI renderer.' }
+if ($WithHostedExplorer -and ($ExpectClassic -or $NativeRendererOnly)) {
+    throw 'Choose the hosted Explorer proof or an independent renderer mode.'
+}
+if ($WithHostedExplorer -and !$BuildOnly -and ($RuntimeIdentifier -cne 'win-arm64' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+    $env:GITHUB_REPOSITORY -cne 'ShadowNineX/Sharpite' -or $env:GITHUB_EVENT_NAME -cnotin 'push', 'workflow_dispatch')) {
+    throw 'Explorer activation qualification requires a disposable ARM64 GitHub-hosted Windows runner.'
+}
 if (!$BuildOnly -and !$ExpectClassic -and [Environment]::OSVersion.Version.Build -lt 22000) {
     throw 'The WinUI probe requires Windows 11. Use -ExpectClassic to test the fallback.'
 }
@@ -35,7 +45,16 @@ using Sharpite;
 using Sharpite.Samples;
 
 var suffix = Guid.NewGuid().ToString("N");
-bool rendererOnly = args.Contains("--native-renderer-only");
+bool hostedExplorer = args.Contains("--hosted-explorer");
+bool rendererOnly = hostedExplorer || args.Contains("--native-renderer-only");
+if (hostedExplorer && (RuntimeInformation.ProcessArchitecture != Architecture.Arm64 ||
+    Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+    Environment.GetEnvironmentVariable("SHARPITE_CI_RUNNER") != "github-hosted" ||
+    Environment.GetEnvironmentVariable("RUNNER_OS") != "Windows" ||
+    Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") != "ShadowNineX/Sharpite" ||
+    Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") is not ("push" or "workflow_dispatch")))
+    throw new PlatformNotSupportedException("Explorer activation qualification requires the disposable ARM64 runner.");
 string? expectedRid = args.FirstOrDefault(arg => arg.StartsWith("--expect-rid=", StringComparison.Ordinal))?[13..];
 if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedRid)
     throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
@@ -44,10 +63,11 @@ Console.WriteLine($"Windows {Environment.OSVersion.Version}; {RuntimeInformation
 int actions = 0, toggles = 0, nestedActions = 0;
 int pointerActivations = 0, keyboardActivations = 0, otherActivations = 0;
 var labels = new TrayFixture(suffix[..8]);
+string tooltip = "WinUI tray probe " + suffix;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity($"org.sharpite.probe.winui-tray.{suffix}", "WinUI tray probe")
     .MainWindow(window => window.Title("WinUI tray probe " + suffix))
-    .UseTray(tray => tray.Tooltip("WinUI tray probe " + suffix)
+    .UseTray(tray => tray.Tooltip(tooltip)
         .OnActivated((_, input) =>
         {
             if (input == TrayActivationSource.Pointer) Interlocked.Increment(ref pointerActivations);
@@ -79,20 +99,29 @@ app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
 app.WindowReady += window =>
 {
     if (!smoke.Begin("fixture-owned tray dispatcher")) return;
-    _ = Task.Run(() =>
+    _ = Task.Run(async () =>
     {
         try
         {
+            if (hostedExplorer)
+            {
+                smoke.WaitingFor("Explorer notification area and fixture activation");
+                await app.SetTrayTooltipAsync(tooltip).ConfigureAwait(false);
+                Console.WriteLine("PASS: Explorer accepted modification of the registered Sharpite fixture icon.");
+                labels.VerifyExplorer(tooltip, Activations);
+            }
             labels.Verify(smoke, args.Contains("--expect-classic"), () => Volatile.Read(ref actions),
                 () => Volatile.Read(ref toggles), () => Volatile.Read(ref nestedActions),
-                () => (Volatile.Read(ref pointerActivations), Volatile.Read(ref keyboardActivations), Volatile.Read(ref otherActivations)),
-                rendererOnly ? OpenRenderer : null);
+                Activations, rendererOnly ? OpenRenderer : null);
             smoke.Pass();
         }
         catch (Exception error) { smoke.Fail(error.ToString()); }
     });
 };
 app.Run();
+
+(int Pointer, int Keyboard, int Other) Activations() =>
+    (Volatile.Read(ref pointerActivations), Volatile.Read(ref keyboardActivations), Volatile.Read(ref otherActivations));
 
 // Disposable runners can reject icon registration while still hosting a real
 // WinUI flyout. Exercise the same managed host and native renderer separately.
@@ -119,11 +148,91 @@ internal sealed class TrayFixture(string suffix)
     private const uint LeftButtonUp = 0x0202, PointerSelect = 0x0400, KeyboardSelect = 0x0401;
     private const uint Escape = 0x1b;
 
+    internal void VerifyExplorer(string tooltip, Func<(int Pointer, int Keyboard, int Other)> activations)
+    {
+        nint dispatcher = Dispatcher();
+        nint shell = GetShellWindow();
+        nint taskbar = FindWindowW("Shell_TrayWnd", null);
+        if (shell == 0 || taskbar == 0 || GetWindowThreadProcessId(shell, out uint shellProcess) == 0 ||
+            GetWindowThreadProcessId(taskbar, out uint taskbarProcess) == 0 || shellProcess != taskbarProcess ||
+            !ProcessIdToSessionId(shellProcess, out uint shellSession) ||
+            !ProcessIdToSessionId((uint)Environment.ProcessId, out uint ownSession) || shellSession != ownSession ||
+            !IsInputDesktop())
+        {
+            Console.WriteLine("UNAVAILABLE: Explorer taskbar and fixture are not on the same accessible input desktop.");
+            return;
+        }
+
+        var id = new IconIdentifier { Size = (uint)Marshal.SizeOf<IconIdentifier>(), Owner = dispatcher, Id = 1 };
+        int status = Shell_NotifyIconGetRect(in id, out var bounds);
+        if (status != 0 || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+        {
+            Console.WriteLine($"UNAVAILABLE: Explorer did not expose a live fixture icon rectangle (0x{status:x8}).");
+            return;
+        }
+        Console.WriteLine("PASS: Explorer reported a nonempty rectangle for the registered Sharpite fixture icon.");
+
+        // Windows does not guarantee a UI Automation element for a hidden or overflow icon.
+        // Only invoke the one visible element with this fixture's tooltip and native rectangle.
+        InvokePattern? invoke = null;
+        try
+        {
+            var matches = AutomationElement.FromHandle(taskbar).FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, tooltip));
+            if (matches.Count == 1)
+            {
+                var match = matches[0];
+                var properties = match.Current;
+                if (properties.ProcessId == shellProcess && properties.IsEnabled && !properties.IsOffscreen &&
+                    match.TryGetClickablePoint(out var point) && point.X >= bounds.Left && point.X < bounds.Right &&
+                    point.Y >= bounds.Top && point.Y < bounds.Bottom &&
+                    match.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))
+                    invoke = pattern as InvokePattern;
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        if (invoke is null || GetShellWindow() != shell || FindWindowW("Shell_TrayWnd", null) != taskbar || !IsInputDesktop() ||
+            Shell_NotifyIconGetRect(in id, out var currentBounds) != 0 || !currentBounds.Equals(bounds))
+        {
+            Console.WriteLine("UNAVAILABLE: Explorer did not expose the exact fixture icon as a visible invokable element.");
+            return;
+        }
+
+        if (activations() != (0, 0, 0))
+            throw new InvalidOperationException("The fixture already received tray input before invoking its Explorer icon.");
+        invoke.Invoke();
+        WaitFor(() => activations() != (0, 0, 0), "Explorer-delivered tray activation");
+        if (activations() is not ((1, 0, 0) or (0, 1, 0)))
+            throw new InvalidOperationException("Explorer did not deliver exactly one pointer or keyboard tray activation.");
+        Console.WriteLine("PASS: Explorer delivered a primary activation for the registered Sharpite fixture icon.");
+    }
+
+    private static bool IsInputDesktop()
+    {
+        nint input = OpenInputDesktop(0, false, 1); // DESKTOP_READOBJECTS
+        if (input == 0) return false;
+        try
+        {
+            nint current = GetThreadDesktop(GetCurrentThreadId());
+            if (current == 0) return false;
+            if (current == input) return true;
+            var inputName = DesktopName(input);
+            return inputName is not null && string.Equals(inputName, DesktopName(current), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { CloseDesktop(input); }
+    }
+
+    private static string? DesktopName(nint desktop)
+    {
+        var name = new StringBuilder(256);
+        return GetUserObjectInformationW(desktop, 2, name, (uint)name.Capacity * sizeof(char), out _) != 0
+            && name.Length > 0 ? name.ToString() : null;
+    }
+
     internal void Verify(SmokeTest smoke, bool classic, Func<int> actions, Func<int> toggles, Func<int> nestedActions,
         Func<(int Pointer, int Keyboard, int Other)> activations, Action? openRenderer)
     {
-        nint dispatcher = Windows().Single(window =>
-            ClassName(window) == "SharpiteWindow" && IsWindowVisible(window) == 0 && GetWindowTextLengthW(window) == 0);
+        nint dispatcher = Dispatcher();
         Action open = openRenderer ?? (() => Open(dispatcher));
         try
         {
@@ -202,6 +311,9 @@ internal sealed class TrayFixture(string suffix)
                 Send(dispatcher, CancelMode, 0, 0);
         }
     }
+
+    private static nint Dispatcher() => Windows().Single(window =>
+        ClassName(window) == "SharpiteWindow" && IsWindowVisible(window) == 0 && GetWindowTextLengthW(window) == 0);
 
     private static void Open(nint dispatcher)
     {
@@ -287,6 +399,8 @@ internal sealed class TrayFixture(string suffix)
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
+    private struct IconIdentifier { public uint Size; public nint Owner; public uint Id; public Guid Guid; }
+    [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)]
     private struct GuiThreadInfo
@@ -305,12 +419,24 @@ internal sealed class TrayFixture(string suffix)
     [DllImport("user32.dll")] private static extern int GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern int GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern int PostMessageW(nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint FindWindowW(string className, string? windowName);
+    [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern int CloseDesktop(nint desktop);
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetUserObjectInformationW(nint handle, int index, StringBuilder value, uint size, out uint needed);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(uint process, out uint session);
+    [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(in IconIdentifier identifier, out Rect bounds);
 }
 '@
 
 $arguments = @()
 if ($ExpectClassic) { $arguments += '--expect-classic' }
 if ($NativeRendererOnly) { $arguments += '--native-renderer-only' }
+if ($WithHostedExplorer) { $arguments += '--hosted-explorer' }
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
@@ -321,4 +447,12 @@ if ($RuntimeIdentifier) {
 }
 $exe = "$output/WinUiTrayProbe.exe"
 if ($BuildOnly) { $exe; return }
+if ($WithHostedExplorer) {
+    $lines = @(Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 60 6>&1)
+    $lines | ForEach-Object { Write-Host $_ }
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $lines | ForEach-Object ToString | Where-Object { $_ -match '^(PASS:|UNAVAILABLE:)' } >> $env:GITHUB_STEP_SUMMARY
+    }
+    return
+}
 Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 60

@@ -1,0 +1,84 @@
+name: Qualify Windows ARM64 Explorer tray
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-windows-tray.yml
+      - eng/test-windows-winui-tray.ps1
+      - rust/windows/probes/src/bin/tray-shell.rs
+      - rust/windows/tray/**
+      - src/Sharpite/Windows/WindowsTray*.cs
+      - src/Sharpite/Windows/WindowsHost.Menus.cs
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  explorer-tray:
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check native notification-area registration
+        id: shell
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or
+              [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64') {
+            throw 'The Explorer check requires a native ARM64 GitHub-hosted desktop.'
+          }
+          $target = 'aarch64-pc-windows-msvc'
+          $output = Join-Path $PWD 'artifacts/tray-shell-probe'
+          rustup target add $target
+          cargo build --manifest-path rust/Cargo.toml --locked --target $target --target-dir $output `
+            --release -p sharpite_windows_probes --bin tray-shell
+          $probe = Start-Process -FilePath "$output/$target/release/tray-shell.exe" -ArgumentList '--diagnose' -NoNewWindow -Wait -PassThru
+          if ($probe.ExitCode -eq 0) {
+            'registration=accepted' >> $env:GITHUB_OUTPUT
+          } elseif ($probe.ExitCode -eq 2) {
+            $message = 'UNAVAILABLE: the independent Windows SDK probe could not register an icon with the notification area.'
+            Write-Host $message
+            $message >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            throw "Independent notification-area probe failed ($($probe.ExitCode))."
+          }
+      - uses: actions/setup-dotnet@v5
+        if: steps.shell.outputs.registration == 'accepted'
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: arm64
+      - uses: oven-sh/setup-bun@v2
+        if: steps.shell.outputs.registration == 'accepted'
+        with:
+          bun-version: 1.4.5
+      - name: Build and verify the WinUI tray against Explorer
+        if: steps.shell.outputs.registration == 'accepted'
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          dotnet restore samples/Sharpite.Demo -r win-arm64 -p:SelfContained=true
+          ./rust/build.ps1 -Architecture arm64
+          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-arm64.exe'
+          Invoke-WebRequest 'https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-arm64.exe' -OutFile $installer
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
+            throw 'The Windows App Runtime installer signature is invalid.'
+          }
+          $process = Start-Process -FilePath $installer -ArgumentList '--quiet' -NoNewWindow -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Windows App Runtime install failed ($($process.ExitCode))." }
+          ./eng/test-windows-winui-tray.ps1 -RuntimeIdentifier win-arm64 -WithHostedExplorer
