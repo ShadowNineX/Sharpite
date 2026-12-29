@@ -172,6 +172,7 @@ public sealed class FeatureTests
                 .AllowNotificationPermissionChecks()
                 .AllowTaskbarOverlayIcon("busy", "busy.ico")
                 .AllowClipboardHtml().AllowSensitiveClipboardText().AllowClipboardImageRead().AllowClipboardImageWrite()
+                .AllowImageDecoding()
                 .TrackFileDrags().AllowFileDragEvents()
                 .AllowHttp("https://api.example.invalid/").AllowWebSocket("wss://api.example.invalid/")
                 .AllowFileTransfers(FileTransferAccess.Upload | FileTransferAccess.Download)
