@@ -771,6 +771,7 @@ pub unsafe extern "C" fn sp_init(e: sp_event_fn, a: sp_asset_fn, upload: sp_uplo
         0,
     );
     WINDOWS = g_hash_table_new(Some(g_direct_hash), Some(g_direct_equal));
+    super::transient_hide::initialize();
     if CHROMIUM == 0 {
         assets::register_assets(webkit_web_context_get_default());
     }
@@ -1476,11 +1477,12 @@ unsafe extern "C" fn widget_changed(_: *mut GtkWidget, data: gpointer) {
     }
 }
 unsafe extern "C" fn window_changed(
-    _: *mut GtkWidget,
-    _: *mut GdkEvent,
+    widget: *mut GtkWidget,
+    event: *mut GdkEvent,
     data: gpointer,
 ) -> gboolean {
     if QUITTING == 0 {
+        super::transient_hide::owned_focus_changed(widget, event);
         let w = data as *mut SharpiteWindow;
         if (*w).content_limits != 0 {
             apply_size_hints(w, false);
@@ -1758,6 +1760,7 @@ unsafe fn create_window(
     connect!((*w).window, b"delete-event\0", close_cb, w, 0);
     connect!((*w).window, b"destroy\0", destroyed, w, 0);
     g_hash_table_insert(WINDOWS, id as isize as gpointer, w.cast());
+    super::transient_hide::attach(id, (*w).window);
     super::window_resize::track_press(w);
     super::cursor_appearance::attach(w);
     (*w).title_bar_theme = title_bar_theme;

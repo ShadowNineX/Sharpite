@@ -32,6 +32,8 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
           gtk_x11_resize_drag_tracks_genuine_owned_press_and_direction -- --ignored --nocapture --test-threads=1
         timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --features linux-fixtures --lib \
           cursor_appearance_restores_defaults_and_previous_device_overrides -- --ignored --nocapture --test-threads=1
+        timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --features linux-fixtures --lib \
+          gtk3_transient_hide_preserves_window_and_owned_modal -- --ignored --nocapture --test-threads=1
         SHARPITE_TEST_INITIAL_ICON="$2/src/Sharpite.Build/sharpite.png" \
           SHARPITE_TEST_REPLACEMENT_ICON="$2/docs/public/favicon.png" \
           timeout -k 5s 45s cargo test --manifest-path "$2/rust/Cargo.toml" --locked --release --lib \
