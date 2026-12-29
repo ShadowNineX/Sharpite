@@ -55,6 +55,7 @@ try {
             Invoke-DesktopCheck 'macos-window-shadow' { pwsh -NoProfile -File ./eng/test-macos-window-shadow.ps1 }
             Invoke-DesktopCheck 'macos-traffic-lights' { sh rust/test.sh macos-traffic-lights }
             Invoke-DesktopCheck 'macos-cursor-appearance' { sh rust/test.sh macos-cursor-appearance }
+            Invoke-DesktopCheck 'macos-magnification' { sh rust/test.sh macos-magnification }
             Invoke-DesktopCheck 'macos-cursor-grab-lifecycle' { sh rust/test.sh macos-cursor-grab-lifecycle }
             Invoke-DesktopCheck 'macos-about-metadata' { sh rust/test.sh macos-about-metadata }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
@@ -120,6 +121,7 @@ try {
             Invoke-DesktopCheck 'webview2-print-preview' { pwsh -NoProfile -File ./eng/test-windows-webview-print.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
+            Invoke-DesktopCheck 'webview2-interaction' { pwsh -NoProfile -File ./eng/test-windows-webview-interaction.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }
             Invoke-DesktopCheck 'windows-cooperative-owner' { pwsh -NoProfile -File ./eng/test-windows-cooperative-owner.ps1 }

@@ -7,6 +7,7 @@ on:
       - eng/*windows*.ps1
       - tests/Fixtures/UpdateHelperProbe/**
       - tests/Sharpite.Tests/Windows/WindowsMachineMsi*Tests.cs
+      - src/Sharpite.Windows.UpdateBroker/**
       - rust/**
       - src/Sharpite.Cli/**
       - src/Sharpite/**
@@ -146,3 +147,13 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-machine-msi-stage.ps1 -Architecture ${{ matrix.target }} -WithCiGuest
+      - name: Verify the native machine update broker artifact
+        if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = '${{ matrix.target }}'
+          dotnet restore src/Sharpite.Windows.UpdateBroker -r "win-$target"
+          ./eng/test-windows-machine-broker-artifact.ps1 -Architecture $target

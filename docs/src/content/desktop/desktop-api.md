@@ -144,6 +144,10 @@ Call `DisableWebView2BrowserAcceleratorKeys()` on a window's options to disable 
 
 This setting requires the Windows system webview and a WebView2 runtime that supports `ICoreWebView2Settings3`. Sharpite applies and checks it before the first navigation; an unsupported runtime or adapter reports a startup error. See [Microsoft's accelerator-key documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings3?view=webview2-1.0.3719.77).
 
+## Allow pinch-to-zoom in a macOS webview
+
+Use `AllowMacMagnification()` on a window's options to enable WebKit's pinch-to-zoom before the first navigation. Pass `false` to disable magnification or `null` to keep WebKit's default. The setting is specific to the configured WKWebView. [Apple `allowsMagnification`](https://developer.apple.com/documentation/webkit/wkwebview/allowsmagnification).
+
 ## Set macOS inactive webview scheduling
 
 Use `UseMacInactiveSchedulingPolicy(MacInactiveSchedulingPolicy.Throttle)` on a window's options to select how WKWebView schedules work while it is idle and detached from the view hierarchy. The choices are `Suspend`, `Throttle` and `None` (normal scheduling). Pass `null` to leave WebKit's default unchanged. The setting is per window and requires the macOS 14 or later system webview.
@@ -167,6 +171,12 @@ builder.MainWindow(w => w.DisableWebView2ZoomControls());
 ```
 
 In the Windows system webview, this blocks Ctrl+plus, Ctrl+minus, and Ctrl+mouse wheel. Apps can still change page zoom with `SetZoom`. The setting applies to this window, and windows can share the same browsing profile regardless of their zoom controls. Sharpite checks the setting before loading the page. [WebView2 zoom controls](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings#get_iszoomcontrolenabled).
+
+## Configure swipe navigation and password saving in WebView2
+
+Use `AllowWebView2SwipeNavigation(false)` to turn off touch gestures that navigate the window's browser history. The page can still scroll, and the window keeps its configured browsing profile. Pass `true` to enable the gestures or `null` to keep WebView2's default. [WebView2 swipe navigation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings6).
+
+Use `EnableWebView2PasswordAutosave()` to allow prompts for saving new passwords, or pass `false` to disable those prompts. Each explicit setting uses its own profile, separate from the default profile and the opposite setting. Existing saved credentials remain where they were stored. Pass `null` to use the usual profile and its WebView2 settings. Sharpite verifies both options before navigating. [WebView2 password autosave](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings4).
 
 ## Display a page without JavaScript
 
@@ -937,6 +947,8 @@ On Windows 11, Sharpite uses the native WinUI 3 menu flyout when Windows App Run
 For framework-dependent deployments, provide the matching x64, x86 or ARM64 runtime. Sharpite builds with Windows App SDK 2.7.2. Windows 10 and systems where WinUI cannot initialize use the classic Windows menu. [Microsoft Windows App Runtime downloads](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads/#windows-app-sdk-2x).
 
 Assign an ID to a menu item when it needs later updates. `UpdateMenuItemAsync` and `UpdateTrayMenuItemAsync` change the label, enabled state or checkbox state while retaining the callback. `SetMenuAsync` and `SetTrayMenuAsync` replace the whole menu.
+
+Use `await app.SetTrayTooltipAsync("Sync complete")` from trusted C# to update the visible tray icon's tooltip in place. Pass `null` to clear the tooltip. Windows uses up to 127 UTF-16 code units. The GTK Wayland adapter publishes a tooltip update through StatusNotifierItem, and the panel controls how it appears. [Tauri tray tooltip](https://v2.tauri.app/reference/javascript/api/namespacetray/#settooltip) · [Wails tray tooltips](https://v3.wails.io/features/menus/systray/#platform-specific-features).
 
 Use `OnActivated` to run a managed callback when the user activates the icon itself. For example, restore the main window with `builder.UseTray(tray => tray.OnActivated((app, _) => app.FocusWindow("main")))`. The callback runs on the UI thread and receives the pointer or keyboard source when the platform provides it. Secondary activation opens the tray menu.
 
