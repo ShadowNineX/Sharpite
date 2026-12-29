@@ -202,4 +202,7 @@ if ($NativeLauncher) {
         }
     } finally { $PSNativeCommandUseErrorActionPreference = $true }
     Write-Output "PASS: $Architecture online MSI rejected installer and sha256 manifest fields"
+    # GitHub Actions uses the last native exit code as the PowerShell step result.
+    # The CLI rejection above has already been checked.
+    $global:LASTEXITCODE = 0
 }
