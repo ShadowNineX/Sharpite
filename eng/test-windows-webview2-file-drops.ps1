@@ -55,6 +55,14 @@ finally
     lifetime.Cancel();
     finish.GetAwaiter().GetResult();
 }
+
+/// <summary>Confirms the fixture page has an active native bridge document.</summary>
+public static class FileDropBindings
+{
+    /// <summary>Acknowledges the page before it submits the first drop.</summary>
+    [JsFunction]
+    public static bool FixtureReady() => true;
+}
 '@
 Set-Content -LiteralPath "$probe/frontend/index.html" @'
 <!doctype html>
@@ -92,6 +100,10 @@ target.addEventListener('drop', event => {
     });
 });
 </script>
+<script type="module">
+import { fixtureReady } from '/sharpite/bindings.js';
+globalThis.fixtureBridgeReady = await fixtureReady();
+</script>
 '@
 Set-Content -LiteralPath "$probe/probe.mjs" @'
 import assert from 'node:assert/strict';
@@ -102,13 +114,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [root, id, ...files] = process.argv.slice(2);
 const deadline = AbortSignal.timeout(25000);
 const profile = path.join(root, 'profile');
-async function waitFor(get) {
-    while (!deadline.aborted) {
-        const result = await get();
-        if (result !== undefined) return result;
-        await delay(80, undefined, { signal: deadline });
+async function waitFor(stage, get) {
+    try {
+        while (!deadline.aborted) {
+            const result = await get();
+            if (result !== undefined) return result;
+            await delay(80, undefined, { signal: deadline });
+        }
+        deadline.throwIfAborted();
+    } catch (error) {
+        throw new Error('WebView2 file-drop fixture did not reach ' + stage, { cause: error });
     }
-    deadline.throwIfAborted();
 }
 async function activePortFile() {
     for (const relative of ['DevToolsActivePort', 'EBWebView/DevToolsActivePort']) {
@@ -119,10 +135,10 @@ async function activePortFile() {
         if (text) return text.trim().split(/\r?\n/, 1)[0];
     }
 }
-const port = await waitFor(activePortFile);
+const port = await waitFor('its private DevTools port file', activePortFile);
 assert.match(port, /^[1-9][0-9]{0,4}$/);
 assert(Number(port) <= 65535);
-const target = await waitFor(async () => {
+const target = await waitFor('its matching CDP page target', async () => {
     const response = await fetch('http://127.0.0.1:' + port + '/json/list', {
         redirect: 'error', signal: deadline,
     }).catch(error => {
@@ -182,7 +198,8 @@ const paths = () => readFile(path.join(root, 'paths.jsonl'), 'utf8').then(text =
 
 try {
     await Promise.race([failed, new Promise(resolve => socket.addEventListener('open', resolve, { once: true }))]);
-    await waitFor(async () => await evaluate('Array.isArray(globalThis.fixtureDrops)') &&
+    await waitFor('the active bridge document and managed drop handler', async () =>
+        await evaluate('globalThis.fixtureBridgeReady === true && Array.isArray(globalThis.fixtureDrops)') &&
         (await readdir(root)).includes('managed-ready') ? true : undefined);
     const dom = await cdp('DOM.getDocument');
     const { nodeId } = await cdp('DOM.querySelector', { nodeId: dom.root.nodeId, selector: '#picked' });
@@ -207,7 +224,7 @@ try {
         { trusted: false, prevented: false, files: [path.basename(files[0])] },
         { trusted: true, prevented: true, files: files.map(file => path.basename(file)) },
     ]);
-    const observed = await waitFor(async () => {
+    const observed = await waitFor('delivery of the exact native file paths', async () => {
         const value = await paths();
         return value.length >= files.length ? value : undefined;
     });
@@ -222,7 +239,7 @@ try {
             type: 'mousePressed', x: 25, y: 120, button: 'left', buttons: 1, clickCount: 1,
         });
         await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 25, y: 25, button: 'left', buttons: 1 });
-        const drag = await waitFor(async () => interceptedDrag);
+        const drag = await waitFor('interception of the internal browser drag', async () => interceptedDrag);
         assert.deepEqual(drag.items.map(({ mimeType, data }) => ({ mimeType, data })), [
             { mimeType: 'text/plain', data: 'Sharpite internal drag fixture' },
         ]);
