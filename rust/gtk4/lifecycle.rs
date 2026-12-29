@@ -9,6 +9,8 @@ mod app_icon;
 mod assets;
 #[cfg(target_os = "linux")]
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod cursor_appearance;
 
 #[cfg(target_os = "linux")]
 mod event_loop;

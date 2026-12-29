@@ -7,6 +7,7 @@ use crate::{
     },
     app_icon::{self, Texture},
     assets,
+    cursor_appearance::Appearance,
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
     ipc::Channel,
@@ -29,11 +30,13 @@ struct NativeWindow {
     view: View,
     load_handler: std::ffi::c_ulong,
     policy_handler: std::ffi::c_ulong,
+    cursor_handler: std::ffi::c_ulong,
     start_uri: CString,
     started: Cell<bool>,
     close_phase: Cell<ClosePhase>,
     icon: RefCell<Option<Rc<Texture>>>,
     applied_icon: Cell<bool>,
+    cursor: Appearance,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,7 @@ impl Drop for NativeWindow {
         unsafe {
             g_signal_handler_disconnect(self.view.as_ptr().cast(), self.load_handler);
             g_signal_handler_disconnect(self.view.as_ptr().cast(), self.policy_handler);
+            g_signal_handler_disconnect(self.view.as_ptr().cast(), self.cursor_handler);
         }
     }
 }
@@ -137,6 +141,37 @@ fn emit_with_source(id: i32, kind: i32, value: *const c_char, source: *const c_c
 
 fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
     HOST.with_borrow(|host| host.as_ref()?.windows.get(&id).cloned())
+}
+
+unsafe extern "C" fn cursor_changed(view: *mut GtkWidget, _: *mut GParamSpec, data: gpointer) {
+    if let Some(window) = find_window(data as isize as i32) {
+        if window.view.as_ptr().cast::<GtkWidget>() == view && window.accepts_controls() {
+            window.cursor.refresh(view);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_window_set_cursor_icon(id: i32, name: *const c_char) -> i32 {
+    let Some(window) = find_window(id).filter(|window| window.accepts_controls()) else {
+        return 0;
+    };
+    let name = (!name.is_null()).then(|| CStr::from_ptr(name));
+    window
+        .cursor
+        .set_icon(window.view.as_ptr().cast(), name)
+        .into()
+}
+
+#[no_mangle]
+pub extern "C" fn sp_window_set_cursor_visible(id: i32, visible: i32) -> i32 {
+    let Some(window) = find_window(id).filter(|window| window.accepts_controls()) else {
+        return 0;
+    };
+    window
+        .cursor
+        .set_visible(window.view.as_ptr().cast(), visible)
+        .into()
 }
 
 pub(super) fn has_ui_host() -> bool {
@@ -480,6 +515,22 @@ pub unsafe extern "C" fn sp_create_window(
             g_signal_handler_disconnect(view.as_ptr().cast(), load_handler);
             return 0;
         }
+        let cursor_handler = g_signal_connect_data(
+            view.as_ptr().cast(),
+            c"notify::cursor".as_ptr(),
+            Some(std::mem::transmute::<
+                unsafe extern "C" fn(*mut GtkWidget, *mut GParamSpec, gpointer),
+                unsafe extern "C" fn(),
+            >(cursor_changed)),
+            id as isize as gpointer,
+            None,
+            0,
+        );
+        if cursor_handler == 0 {
+            g_signal_handler_disconnect(view.as_ptr().cast(), load_handler);
+            g_signal_handler_disconnect(view.as_ptr().cast(), policy_handler);
+            return 0;
+        }
         host.windows.insert(
             id,
             Rc::new(NativeWindow {
@@ -488,11 +539,13 @@ pub unsafe extern "C" fn sp_create_window(
                 view,
                 load_handler,
                 policy_handler,
+                cursor_handler,
                 start_uri: url.to_owned(),
                 started: Cell::new(false),
                 close_phase: Cell::new(ClosePhase::Open),
                 icon: RefCell::new(None),
                 applied_icon: Cell::new(false),
+                cursor: Appearance::default(),
             }),
         );
         1

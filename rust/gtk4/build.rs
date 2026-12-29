@@ -13,6 +13,7 @@ fn main() {
         .allowlist_function("gtk_(init_check|widget_get_(parent|visible)|window_(new|set_title|set_default_size|set_child|present|close|destroy))")
         .allowlist_function("gtk_(widget_(set_visible|get_(width|height|display))|native_get_surface|window_(get_(title|resizable|default_size)|set_resizable|is_active|minimize|unminimize|maximize|unmaximize))")
         .allowlist_function("gtk_window_(get|set)_transient_for")
+        .allowlist_function("gtk_widget_(get|set)_cursor|gdk_cursor_new_from_name")
         .allowlist_function("gdk_(display_get_default|toplevel_get_state)")
         .allowlist_function("gdk_(display_get_(clipboard|default_seat)|clipboard_(read_text_(async|finish)|set_content|store_(async|finish))|content_provider_new_(typed|for_bytes|union))")
         .allowlist_function("g_type_from_name")

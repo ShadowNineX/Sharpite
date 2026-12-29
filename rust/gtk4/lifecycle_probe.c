@@ -1000,6 +1000,130 @@ static void test_owned_windows(void *library)
     puts("PASS: GTK4 read back nonmodal transient parenting, rejected invalid owners and cycles, and detached surviving windows on owner close");
 }
 
+static int32_t (*cursor_icon)(int32_t, const char *);
+static int32_t (*cursor_visible)(int32_t, int32_t);
+static void *(*gtk_child)(void *);
+static void *(*gtk_get_cursor)(void *);
+static void (*gtk_set_cursor)(void *, void *);
+static void *(*gdk_new_cursor)(const char *, void *);
+static void *(*gdk_cursor_fallback)(void *);
+static const char *(*gdk_cursor_name)(void *);
+static int32_t cursor_ready, cursor_closed;
+static const char cursor_title[] = "GTK4 cursor primary";
+static const char cursor_peer[] = "GTK4 cursor peer";
+
+static void expect_cursor(void *widget, const char *name)
+{
+    void *effective = gtk_get_cursor(widget);
+    assert(effective && strcmp(gdk_cursor_name(effective), "sharpite-content-override") == 0);
+    void *fallback = gdk_cursor_fallback(effective);
+    assert(fallback && strcmp(gdk_cursor_name(fallback), name) == 0);
+}
+
+static void exercise_cursor(void)
+{
+    void *primary = owner_window(cursor_title);
+    void *peer = owner_window(cursor_peer);
+    assert(primary && peer);
+    void *view = gtk_child(primary);
+    void *other = gtk_child(peer);
+    assert(view && other);
+    void *base = gdk_new_cursor("wait", NULL);
+    void *changed = gdk_new_cursor("text", NULL);
+    assert(base && changed);
+    gtk_set_cursor(view, base);
+    gtk_set_cursor(other, base);
+
+    assert(cursor_icon(81, "text") == 1);
+    expect_cursor(view, "text");
+    /* A native WebKit cursor may have the same shape as the enabled override. */
+    gtk_set_cursor(view, changed);
+    expect_cursor(view, "text");
+    assert(cursor_icon(81, NULL) == 1 && gtk_get_cursor(view) == changed);
+
+    assert(cursor_icon(81, "crosshair") == 1);
+    assert(cursor_visible(81, 0) == 1 && cursor_visible(81, 0) == 1);
+    expect_cursor(view, "none");
+    assert(cursor_icon(81, "pointer") == 1);
+    gtk_set_cursor(view, base);
+    expect_cursor(view, "none");
+    assert(cursor_icon(81, "none") == 0 && cursor_icon(81, "sharpite-content-override") == 0);
+    assert(cursor_visible(81, -1) == 0 && cursor_visible(81, 2) == 0);
+    expect_cursor(view, "none");
+    assert(cursor_visible(81, 1) == 1);
+    expect_cursor(view, "pointer");
+
+    assert(cursor_visible(81, 0) == 1 && cursor_icon(81, NULL) == 1);
+    gtk_set_cursor(view, NULL);
+    expect_cursor(view, "none");
+    assert(cursor_visible(81, 1) == 1 && gtk_get_cursor(view) == NULL);
+    assert(gtk_get_cursor(other) == base);
+
+    assert(cursor_icon(99, "text") == 0 && cursor_visible(99, 0) == 0);
+    assert(cursor_icon(81, "move") == 1 && cursor_visible(81, 0) == 1);
+    expect_cursor(view, "none");
+    gtk_unref(changed);
+    gtk_unref(base);
+    gtk_unref(peer);
+    gtk_unref(primary);
+    close_window(81);
+}
+
+static int32_t cursor_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && (id == 81 || id == 82) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert(value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert(value && strcmp(value, "about:blank") == 0);
+        if (++cursor_ready == 2) exercise_cursor();
+        break;
+    case CLOSING:
+        assert(!value);
+        break;
+    case CLOSED:
+        assert(!value);
+        if (id == 81) {
+            assert(cursor_closed++ == 0);
+            assert(cursor_icon(81, NULL) == 0 && cursor_visible(81, 1) == 0);
+            void *peer = owner_window(cursor_peer);
+            assert(peer && strcmp(gdk_cursor_name(gtk_get_cursor(gtk_child(peer))), "wait") == 0);
+            gtk_unref(peer);
+            close_window(82);
+        } else {
+            assert(cursor_closed++ == 1);
+            quit();
+        }
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void test_cursor(void *library)
+{
+    cursor_icon = symbol(library, "sp_window_set_cursor_icon");
+    cursor_visible = symbol(library, "sp_window_set_cursor_visible");
+    gtk_child = symbol(library, "gtk_window_get_child");
+    gtk_get_cursor = symbol(library, "gtk_widget_get_cursor");
+    gtk_set_cursor = symbol(library, "gtk_widget_set_cursor");
+    gdk_new_cursor = symbol(library, "gdk_cursor_new_from_name");
+    gdk_cursor_fallback = symbol(library, "gdk_cursor_get_fallback");
+    gdk_cursor_name = symbol(library, "gdk_cursor_get_name");
+    assert(init(cursor_events, assets, uploads) == 1);
+    assert(create_window(81, cursor_title, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    assert(create_window(82, cursor_peer, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    show_window(81);
+    show_window(82);
+    run();
+    assert(cursor_ready == 2 && cursor_closed == 2);
+    puts("PASS: GTK4 native WebKit cursor properties reflected icon, hidden precedence, current base reset, and isolated peer and closed windows");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -1054,6 +1178,7 @@ int main(int argc, char **argv)
     test_window_controls();
     test_size_zoom_and_history();
     test_owned_windows(library);
+    test_cursor(library);
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;
