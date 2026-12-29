@@ -84,6 +84,7 @@ public sealed partial class Window
             webView2Options |= WebView2StartOptions.DisableDownloads;
         macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
         macAcceptFirstMouse = options.MacAcceptFirstMouse;
+        macMagnification = options.MacMagnification;
         macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         nativeOwnerHandle = options.NativeOwnerHandle;
         cooperativeOwnerProcessId = options.CooperativeOwnerProcessId;
@@ -142,11 +143,13 @@ public sealed partial class Window
         bool browserDownloadPolicyPrepared = false;
         bool privateBrowserSessionPrepared = false;
         bool hostDownloadsPrepared = false, shellCreated = false;
+        bool macMagnificationPrepared = false;
         bool macTabbingPrepared = false, macTitleBarPrepared = false, macShadowPrepared = false, macTrafficLightsPrepared = false;
         try
         {
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
+            macMagnificationPrepared = PrepareMacMagnification();
             PrepareMacInactiveScheduling();
             macTabbingPrepared = PrepareMacTabbing();
             macTitleBarPrepared = PrepareMacTitleBar();
@@ -178,6 +181,7 @@ public sealed partial class Window
             if (macTrafficLightsPrepared) Native.sp_mac_traffic_lights_cancel(Id);
             if (macShadowPrepared) Native.sp_window_shadow_cancel(Id);
             CancelMacInactiveScheduling();
+            if (macMagnificationPrepared) Native.sp_mac_magnification_cancel(Id);
             CancelMacFirstMouse();
             CancelMacLinkPreview();
             CancelMacNotch();

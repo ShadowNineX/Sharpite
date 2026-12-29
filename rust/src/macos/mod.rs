@@ -24,6 +24,7 @@ mod fullscreen_target;
 mod inactive_scheduling;
 mod input_enabled;
 mod link_preview;
+mod magnification;
 mod notch;
 mod profile_cookies;
 #[cfg(feature = "native-probes")]
