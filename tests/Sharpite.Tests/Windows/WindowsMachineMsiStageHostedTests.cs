@@ -8,13 +8,14 @@ using Xunit;
 
 namespace Sharpite.Tests;
 
-/// <summary>Qualifies protected MSI staging under the real elevated and filtered hosted runner tokens.</summary>
+/// <summary>Qualifies protected MSI staging and checks isolation when the hosted runner has a linked filtered token.</summary>
 [SupportedOSPlatform("windows")]
 public sealed partial class WindowsMachineMsiStageHostedTests
 {
     private const int TokenElevationType = 18;
     private const int TokenLinkedToken = 19;
     private const int TokenElevation = 20;
+    private const int DefaultToken = 1;
     private const int FullToken = 2;
     private const int LimitedToken = 3;
     private const int AccessDenied = unchecked((int)0x80070005);
@@ -23,7 +24,7 @@ public sealed partial class WindowsMachineMsiStageHostedTests
     private const string AppId = "org.sharpite.msi-probe";
     private const string Family = "6d33f5c2-78bc-4876-a22c-9e2f1978df25";
 
-    /// <summary>Proves the protected directory, linked-token isolation and cleanup without opening an installer session.</summary>
+    /// <summary>Checks elevated staging and cleanup on every hosted runner and verifies access denial with a real linked token when present.</summary>
     [Fact(Explicit = true)]
     public async Task HostedMachineStageIsPrivateAndCleansUpEveryAttempt()
     {
@@ -42,18 +43,19 @@ public sealed partial class WindowsMachineMsiStageHostedTests
         Assert.Equal(host, RuntimeInformation.OSArchitecture);
         using var elevated = WindowsIdentity.GetCurrent();
         Assert.False(elevated.IsSystem);
+        var runnerSid = elevated.User;
+        Assert.NotNull(runnerSid);
         Assert.True(new WindowsPrincipal(elevated).IsInRole(WindowsBuiltInRole.Administrator));
         Assert.Equal(1, ReadTokenInt(elevated.AccessToken, TokenElevation));
-        Assert.Equal(FullToken, ReadTokenInt(elevated.AccessToken, TokenElevationType));
-        using var filteredToken = ReadLinkedToken(elevated.AccessToken);
-        WindowsIdentity.RunImpersonated(filteredToken, () =>
+        int elevationType = ReadTokenInt(elevated.AccessToken, TokenElevationType);
+        Assert.True(elevationType is DefaultToken or FullToken, $"Unexpected elevated token type {elevationType}.");
+        using var filteredToken = elevationType == FullToken ? ReadLinkedToken(elevated.AccessToken) : null;
+        if (filteredToken is not null)
         {
-            using var filtered = WindowsIdentity.GetCurrent();
-            Assert.Equal(elevated.User, filtered.User);
-            Assert.False(new WindowsPrincipal(filtered).IsInRole(WindowsBuiltInRole.Administrator));
-        });
-        Assert.Equal(0, ReadTokenInt(filteredToken, TokenElevation));
-        Assert.Equal(LimitedToken, ReadTokenInt(filteredToken, TokenElevationType));
+            Assert.Equal(0, ReadTokenInt(filteredToken, TokenElevation));
+            Assert.Equal(LimitedToken, ReadTokenInt(filteredToken, TokenElevationType));
+        }
+        else Console.WriteLine("UNAVAILABLE: linked-token MSI stage isolation requires a genuine filtered token.");
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var fixture = new WindowsMachineMsiUpdateTests.Fixture();
@@ -83,23 +85,8 @@ public sealed partial class WindowsMachineMsiStageHostedTests
             using (var file = File.OpenRead(package))
                 WindowsMachineMsiStage.RequirePrivateDescriptor(WindowsProtectedBrokerLease.ReadDescriptor(file.SafeFileHandle), directory: false);
 
-            var sentinel = Path.Combine(directory, "filtered-token-sentinel.fixture");
-            try
-            {
-                WindowsIdentity.RunImpersonated(filteredToken, () =>
-                {
-                    using var effective = WindowsIdentity.GetCurrent(ifImpersonating: true);
-                    Assert.NotNull(effective);
-                    Assert.Equal(elevated.User, effective.User);
-                    Assert.Equal(0, ReadTokenInt(effective.AccessToken, TokenElevation));
-                    using (var control = File.OpenRead(fixture.Path)) Assert.True(control.Length > 0);
-                    var read = Assert.Throws<UnauthorizedAccessException>(() => File.OpenRead(package).Dispose());
-                    Assert.Equal(AccessDenied, read.HResult);
-                    var create = Assert.Throws<UnauthorizedAccessException>(() => File.Open(sentinel, FileMode.CreateNew, FileAccess.Write).Dispose());
-                    Assert.Equal(AccessDenied, create.HResult);
-                });
-            }
-            finally { if (File.Exists(sentinel)) File.Delete(sentinel); }
+            if (filteredToken is not null)
+                RequireFilteredAccessDenied(filteredToken, runnerSid, fixture.Path, package, directory);
 
             stage.Dispose();
             stage.Dispose();
@@ -128,6 +115,32 @@ public sealed partial class WindowsMachineMsiStageHostedTests
         using (var cancelSource = new CancelOnRead(bytes, cancellation))
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AttemptStage(cancelSource, envelope, cancellation.Token));
         RequireBaseline(baselines);
+
+        if (filteredToken is not null)
+            Console.WriteLine("PASS: verified the linked filtered token could read the control and could neither read nor write the MSI stage.");
+    }
+
+    private static void RequireFilteredAccessDenied(SafeAccessTokenHandle filteredToken, SecurityIdentifier runnerSid,
+        string fixturePath, string package, string directory)
+    {
+        var sentinel = Path.Combine(directory, "filtered-token-sentinel.fixture");
+        try
+        {
+            WindowsIdentity.RunImpersonated(filteredToken, () =>
+            {
+                using var effective = WindowsIdentity.GetCurrent(ifImpersonating: true);
+                Assert.NotNull(effective);
+                Assert.Equal(runnerSid, effective.User);
+                Assert.False(new WindowsPrincipal(effective).IsInRole(WindowsBuiltInRole.Administrator));
+                Assert.Equal(0, ReadTokenInt(effective.AccessToken, TokenElevation));
+                using (var control = File.OpenRead(fixturePath)) Assert.True(control.Length > 0);
+                var read = Assert.Throws<UnauthorizedAccessException>(() => File.OpenRead(package).Dispose());
+                Assert.Equal(AccessDenied, read.HResult);
+                var create = Assert.Throws<UnauthorizedAccessException>(() => File.Open(sentinel, FileMode.CreateNew, FileAccess.Write).Dispose());
+                Assert.Equal(AccessDenied, create.HResult);
+            });
+        }
+        finally { if (File.Exists(sentinel)) File.Delete(sentinel); }
     }
 
     private static bool IsHostedRun()

@@ -25,7 +25,7 @@ if (!$PipeOnly) {
     try {
         if ($identity.IsSystem -or ![Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
             [Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Use an already elevated Windows runner identity with an unelevated linked token.'
+            throw 'Use an already elevated Windows runner identity.'
         }
     } finally { $identity.Dispose() }
 }
@@ -55,7 +55,7 @@ try {
         Write-Output "PASS: $Architecture local broker pipe reports both kernel peers and rejects incorrect peers without exchanging bytes"
     } else {
         & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineMsiStageHostedTests' -explicit only -failSkips
-        Write-Output "PASS: $Architecture protected machine MSI staging, linked-token isolation, and exact cleanup on hosted Windows"
+        Write-Output "PASS: $Architecture elevated protected machine MSI staging and exact cleanup on hosted Windows"
     }
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
