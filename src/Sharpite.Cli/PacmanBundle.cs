@@ -10,12 +10,16 @@ namespace Sharpite.Cli;
 /// <summary>Produces a makepkg recipe and distributable archive from an existing Linux publish.</summary>
 internal sealed class PacmanBundle(ProcessRunner processes)
 {
+    private static readonly LinuxPackageAssets AdditionalFiles = new("Arch package", "an Arch package",
+        [".PKGINFO", ".BUILDINFO", ".MTREE", ".INSTALL", ".CHANGELOG"]);
+
     private sealed record Manifest(string Package, string Version, string Name, string Executable, string License,
         string? PackageName = null, string Release = "1", int? Epoch = null, string? Description = null, string? Homepage = null,
         string? Icon = null, string? SourceUrl = null, string? LicenseFile = null, string? InstallScript = null,
         string? Changelog = null, string? Maintainer = null,
         string[]? Depends = null, string[]? OptDepends = null, string[]? Provides = null, string[]? Conflicts = null,
-        string[]? Replaces = null, string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null);
+        string[]? Replaces = null, string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null,
+        Dictionary<string, string?>? Files = null);
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, bool recipeOnly, CancellationToken token)
     {
@@ -46,16 +50,18 @@ internal sealed class PacmanBundle(ProcessRunner processes)
         var work = Directory.CreateTempSubdirectory("sharpite-pacman-");
         try
         {
-            Directory.CreateDirectory(pending);
             var payload = Path.Combine(work.FullName, "payload");
             LinuxPackageFiles.Stage(payload, source, config, application, token);
             if (manifest.LicenseFile is { } license)
                 CopyMetadata(config, license, Path.Combine(payload, "usr/share/licenses", packageName, "LICENSE"));
+            AdditionalFiles.Stage(payload, config, manifest.Files, token);
+            LinuxPackageFiles.NormalizeDirectoryModes(payload);
+
+            Directory.CreateDirectory(pending);
             if (manifest.InstallScript is { } install)
                 CopyMetadata(config, install, Path.Combine(pending, packageName + ".install"));
             if (manifest.Changelog is { } changelog)
                 CopyMetadata(config, changelog, Path.Combine(pending, packageName + ".changelog"));
-            LinuxPackageFiles.NormalizeDirectoryModes(payload);
 
             var archive = Path.Combine(pending, archiveName);
             // The archive goes in a public release. Keep build-user names and filesystem attributes out of it.

@@ -12,6 +12,7 @@ internal sealed class AppImageBundle(ProcessRunner processes)
 {
     private const string WebKit = "webkit2gtk-4.1";
     private const string WebKitLibrary = "libwebkit2gtk-4.1.so.0";
+    private static readonly LinuxPackageAssets AdditionalFiles = new("AppImage", "an AppDir");
     private const UnixFileMode Executable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
         // Public executable package output is 0755, not writable by other users.
         UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute; // sonda-ignore: cs/world-permissions
@@ -61,7 +62,7 @@ internal sealed class AppImageBundle(ProcessRunner processes)
             // linuxdeploy can rewrite ELF binaries. Stage the original .NET publish after it has finished.
             LinuxPackageFiles.Stage(root, source, config, application, token, relocatable: true);
             CreateLauncher(root, manifest);
-            AppImageFiles.Stage(root, config, manifest.Files, token);
+            AdditionalFiles.Stage(root, config, manifest.Files, token);
             LinuxPackageFiles.NormalizeDirectoryModes(root);
             var image = new ProcessStartInfo(imageTool, ["--runtime-file", runtimePath, root, pending]);
             image.Environment["ARCH"] = buildArch;

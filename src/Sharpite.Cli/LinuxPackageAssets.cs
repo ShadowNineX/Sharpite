@@ -4,8 +4,7 @@ using System.Runtime.Versioning;
 
 namespace Sharpite.Cli;
 
-[SupportedOSPlatform("linux")]
-internal static class AppImageFiles
+internal sealed class LinuxPackageAssets(string packageKind, string rootKind, string[]? reservedRootEntries = null)
 {
     private const int AtCurrentDirectory = -100, NoFollow = 0x100, Missing = 2;
     private const uint TypeAndMode = 0x3;
@@ -28,11 +27,14 @@ internal static class AppImageFiles
     private static extern int Stat(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         int flags, uint mask, out FileStatus status);
 
-    internal static void Stage(string root, string configDirectory, IReadOnlyDictionary<string, string?>? files,
+    [SupportedOSPlatform("linux")]
+    internal void Stage(string root, string configDirectory, IReadOnlyDictionary<string, string?>? files,
         CancellationToken token)
     {
-        if (files is null) return;
+        if (files is null || files.Count == 0) return;
 
+        // TMPDIR may be a symlink. Compare custom sources against the actual staging root.
+        root = BundleFiles.ResolveDirectory(root);
         var destinations = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, relativeSource) in files)
         {
@@ -41,17 +43,19 @@ internal static class AppImageFiles
             var segments = relative.Split('/');
             if (segments.Any(segment => segment.Length == 0 || segment is "." or ".." ||
                 segment.Contains('\\') || segment.Contains(':') || segment.Any(char.IsControl)))
-                throw new ArgumentException($"Use an AppDir path with ordinary '/'-separated components in files: '{path}'.");
+                throw new ArgumentException($"Use {rootKind} path with ordinary '/'-separated components in files: '{path}'.");
+            if (reservedRootEntries is not null && Array.IndexOf(reservedRootEntries, segments[0]) >= 0)
+                throw new ArgumentException($"{packageKind} files destination '{path}' is reserved for package metadata.");
             if (!destinations.Add(relative))
-                throw new ArgumentException($"Duplicate AppImage files destination '{path}'.");
+                throw new ArgumentException($"Duplicate {packageKind} files destination '{path}'.");
             if (string.IsNullOrWhiteSpace(relativeSource))
-                throw new ArgumentException($"Set a source path for AppImage files destination '{path}'.");
+                throw new ArgumentException($"Set a source path for {packageKind} files destination '{path}'.");
 
             var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(relativeSource, configDirectory));
             BundleFiles.RequireOutside(source, root);
             for (var parent = Path.GetDirectoryName(source); parent is not null; parent = Path.GetDirectoryName(parent))
                 if ((ReadMode(parent) & TypeMask) != DirectoryType)
-                    throw new InvalidDataException($"Expected an AppImage files source directory without links at '{parent}'.");
+                    throw new InvalidDataException($"Expected an {packageKind} files source directory without links at '{parent}'.");
 
             var targetParent = root;
             foreach (var segment in segments.AsSpan(0, segments.Length - 1))
@@ -63,7 +67,8 @@ internal static class AppImageFiles
         }
     }
 
-    private static void CopyEntry(string source, string destination, CancellationToken token)
+    [SupportedOSPlatform("linux")]
+    private void CopyEntry(string source, string destination, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var mode = ReadMode(source);
@@ -76,32 +81,32 @@ internal static class AppImageFiles
         }
 
         if (mode is not { } regularMode || (regularMode & TypeMask) != RegularType)
-            throw new InvalidDataException($"Expected a regular AppImage files source or directory without links at '{source}'.");
+            throw new InvalidDataException($"Expected a regular {packageKind} files source or directory without links at '{source}'.");
         if (ReadMode(destination) is not null)
-            throw new IOException($"AppImage files destination conflicts with an existing entry: '{destination}'.");
+            throw new IOException($"{packageKind} files destination conflicts with an existing entry: '{destination}'.");
         File.Copy(source, destination);
         File.SetUnixFileMode(destination, FileMode | ((UnixFileMode)regularMode & ExecuteMode));
     }
 
-    private static void RequireDirectory(string path)
+    private void RequireDirectory(string path)
     {
         var mode = ReadMode(path);
         if (mode is null)
             Directory.CreateDirectory(path);
         else if ((mode & TypeMask) != DirectoryType)
-            throw new IOException($"AppImage files destination conflicts with an existing entry: '{path}'.");
+            throw new IOException($"{packageKind} files destination conflicts with an existing entry: '{path}'.");
     }
 
-    private static ushort? ReadMode(string path)
+    private ushort? ReadMode(string path)
     {
         if (Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out var status) == 0)
         {
             if ((status.Mask & TypeAndMode) == TypeAndMode) return status.Mode;
-            throw new IOException($"Could not determine the AppImage files type at '{path}'.");
+            throw new IOException($"Could not determine the {packageKind} files type at '{path}'.");
         }
 
         var error = Marshal.GetLastPInvokeError();
         if (error == Missing) return null;
-        throw new IOException($"Could not read the AppImage files entry at '{path}'.", new Win32Exception(error));
+        throw new IOException($"Could not read the {packageKind} files entry at '{path}'.", new Win32Exception(error));
     }
 }
