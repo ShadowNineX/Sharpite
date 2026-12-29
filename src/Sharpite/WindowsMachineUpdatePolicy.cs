@@ -10,8 +10,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Sharpite;
 
-// Installed broker entry point only. Accept request bytes after the caller has loaded this policy.
-// The path check identifies the expected installation. Launching the broker requires separate file protection checks.
+// The launcher and broker each read protected machine policy from their own installed identities.
+// The broker accepts request bytes after loading policy. Its caller verifies and leases the installed binary before launch.
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsMachineUpdatePolicy
 {
@@ -24,6 +24,7 @@ internal sealed partial class WindowsMachineUpdatePolicy
     private const int FileNotFound = 2;
     private const int InsufficientBuffer = 122;
     private readonly byte[] publisherKey;
+    private readonly byte[]? brokerSha256;
     private readonly UpdateVersion installedVersion;
 
     private WindowsMachineUpdatePolicy(WindowsMachinePolicyRegistration registration, string directory,
@@ -35,6 +36,7 @@ internal sealed partial class WindowsMachineUpdatePolicy
         PackageKind = kind;
         Target = target;
         publisherKey = registration.PublisherKey;
+        brokerSha256 = registration.BrokerSha256;
         installedVersion = version;
     }
 
@@ -47,13 +49,41 @@ internal sealed partial class WindowsMachineUpdatePolicy
     internal static WindowsMachineUpdatePolicy LoadForCurrentBroker()
     {
         var architecture = RuntimeInformation.ProcessArchitecture;
-        var x86On64Bit = architecture == Architecture.X86 && Environment.Is64BitOperatingSystem;
-        var programFiles = Environment.GetFolderPath(x86On64Bit
+        var directory = GetInstallDirectory(Environment.ProcessPath, GetProgramFiles(architecture));
+        return ReadProtectedRegistration(directory, architecture);
+    }
+
+    internal static WindowsProtectedBrokerLease PrepareForCurrentApplication()
+    {
+        var architecture = RuntimeInformation.ProcessArchitecture;
+        var executable = Environment.ProcessPath ?? throw InvalidPolicy();
+        var directory = GetApplicationDirectory(executable, GetProgramFiles(architecture));
+        var policy = ReadProtectedRegistration(directory, architecture);
+        return WindowsProtectedBrokerLease.OpenForInstalledBroker(policy.AppId, policy.RequireBrokerPin(executable));
+    }
+
+    internal ReadOnlySpan<byte> RequireBrokerPin(string applicationPath)
+    {
+        if (!string.Equals(AppExecutable, applicationPath, StringComparison.OrdinalIgnoreCase) ||
+            brokerSha256 is not { Length: 32 })
+            throw InvalidPolicy();
+        return brokerSha256;
+    }
+
+    private static string GetProgramFiles(Architecture architecture) =>
+        Environment.GetFolderPath(architecture == Architecture.X86 && Environment.Is64BitOperatingSystem
             ? Environment.SpecialFolder.ProgramFilesX86
             : Environment.SpecialFolder.ProgramFiles);
-        var directory = GetInstallDirectory(Environment.ProcessPath, programFiles);
+
+    private static WindowsMachineUpdatePolicy ReadProtectedRegistration(string directory, Architecture architecture)
+    {
         var appId = Path.GetFileName(directory);
-        var view = architecture == Architecture.X86 ? RegistryView.Registry32 : RegistryView.Registry64;
+        var view = architecture switch
+        {
+            Architecture.X86 => RegistryView.Registry32,
+            Architecture.X64 or Architecture.Arm64 => RegistryView.Registry64,
+            _ => throw InvalidPolicy()
+        };
 
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
         using var software = machine.OpenSubKey("SOFTWARE") ?? throw InvalidPolicy();
@@ -68,8 +98,20 @@ internal sealed partial class WindowsMachineUpdatePolicy
 
     internal static string GetInstallDirectory(string? executable, string programFiles)
     {
+        if (!string.Equals(Path.GetFileName(executable), BrokerExecutable, StringComparison.OrdinalIgnoreCase))
+            throw InvalidPolicy();
+        return GetProgramFilesChildDirectory(executable, programFiles);
+    }
+
+    internal static string GetApplicationDirectory(string executable, string programFiles)
+    {
+        if (!ValidAppExecutable(Path.GetFileName(executable))) throw InvalidPolicy();
+        return GetProgramFilesChildDirectory(executable, programFiles);
+    }
+
+    private static string GetProgramFilesChildDirectory(string? executable, string programFiles)
+    {
         if (executable is null || !Path.IsPathFullyQualified(executable) || !Path.IsPathFullyQualified(programFiles) ||
-            !string.Equals(Path.GetFileName(executable), BrokerExecutable, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(executable, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase))
             throw InvalidPolicy();
         var directory = Path.GetDirectoryName(executable)!;
@@ -220,7 +262,8 @@ internal sealed partial class WindowsMachineUpdatePolicy
 }
 
 internal sealed record WindowsMachinePolicyRegistration(int Format, string AppId, string Architecture, string Scope,
-    string AppExecutable, string PackageKind, string PackageFamily, string InstalledVersion, byte[] PublisherKey);
+    string AppExecutable, string PackageKind, string PackageFamily, string InstalledVersion, byte[] PublisherKey,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? BrokerSha256 = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     AllowDuplicateProperties = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
