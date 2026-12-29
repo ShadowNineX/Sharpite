@@ -77,7 +77,7 @@ internal static class WindowsCursorAppearance
         return true;
     }
 
-    private static unsafe bool SendClientMessage(HWND target, uint message, WPARAM wParam, LPARAM lParam, out nuint result)
+    private static unsafe bool SendClientMessage(HWND target, uint message, WPARAM wParam, LPARAM lParam, out nuint result) // sonda-ignore: cs/unsafe-code -- SendMessageTimeout writes a pointer-sized result during the call.
     {
         nuint value = 0;
         var sent = PInvoke.SendMessageTimeout(target, message, wParam, lParam,
@@ -86,7 +86,7 @@ internal static class WindowsCursorAppearance
         return (nint)sent != 0;
     }
 
-    internal static unsafe HCURSOR LoadSystemCursor(string name)
+    internal static unsafe HCURSOR LoadSystemCursor(string name) // sonda-ignore: cs/unsafe-code -- Only predefined Win32 resource ordinals are passed to LoadCursor.
     {
         int id = SystemCursorId(name);
         return id != 0 ? PInvoke.LoadCursor(default(HINSTANCE), new PCWSTR((char*)id)) : default;

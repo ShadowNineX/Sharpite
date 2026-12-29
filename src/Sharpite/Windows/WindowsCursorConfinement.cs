@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -34,7 +35,7 @@ internal static class WindowsCursorConfinement
 
     private static bool WriteClip(RECT? desired) => IsInputDesktop() && PInvoke.ClipCursor(desired);
 
-    private static unsafe bool StartTimer()
+    private static unsafe bool StartTimer() // sonda-ignore: cs/unsafe-code -- A null TIMERPROC makes Win32 post WM_TIMER to the dispatcher window.
     {
         var dispatcher = (HWND)WindowsHost.Dispatcher;
         return !dispatcher.IsNull && PInvoke.SetTimer(dispatcher, TimerId, 50, null) != 0;
@@ -51,7 +52,7 @@ internal static class WindowsCursorConfinement
             : null;
     }
 
-    private static unsafe RECT? TargetClip(WindowsFrame frame)
+    private static RECT? TargetClip(WindowsFrame frame)
     {
         HWND target = frame.Handle;
         if (target.IsNull || frame.IsNativeChild || PInvoke.GetForegroundWindow() != target ||
@@ -61,7 +62,7 @@ internal static class WindowsCursorConfinement
         const int excluded = (int)(WINDOW_EX_STYLE.WS_EX_NOACTIVATE | WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
         if ((PInvoke.GetWindowLong(target, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & excluded) != 0) return null;
 
-        var thread = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        var thread = new GUITHREADINFO { cbSize = (uint)Unsafe.SizeOf<GUITHREADINFO>() };
         const GUITHREADINFO_FLAGS modal = GUITHREADINFO_FLAGS.GUI_INMOVESIZE | GUITHREADINFO_FLAGS.GUI_INMENUMODE |
             GUITHREADINFO_FLAGS.GUI_POPUPMENUMODE | GUITHREADINFO_FLAGS.GUI_SYSTEMMENUMODE;
         if (!PInvoke.GetGUIThreadInfo(0, ref thread) || thread.hwndActive != target ||
@@ -104,7 +105,7 @@ internal static class WindowsCursorConfinement
         finally { PInvoke.CloseDesktop(input); }
     }
 
-    private static unsafe int DesktopName(HDESK desktop, Span<char> buffer)
+    private static unsafe int DesktopName(HDESK desktop, Span<char> buffer) // sonda-ignore: cs/unsafe-code -- Win32 writes into this bounded UTF-16 buffer while it is pinned.
     {
         fixed (char* name = buffer)
         {

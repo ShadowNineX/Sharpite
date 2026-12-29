@@ -66,15 +66,23 @@ export function createFileDropTargets(document: Document, subscribe: (receive: (
     if (typeof data !== 'object' || data === null) return;
     const change = data as { phase?: unknown; x?: unknown; y?: unknown; paths?: unknown };
     const { phase, x, y, paths } = change;
-    if (phase === 'leave') return setHover(null);
+    if (phase === 'leave') {
+      setHover(null);
+      return;
+    }
     if (phase !== 'enter' && phase !== 'over' && phase !== 'drop') return;
-    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y))
-      return setHover(null);
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+      setHover(null);
+      return;
+    }
     const scale = document.defaultView?.devicePixelRatio || 1;
     const cssX = x / scale;
     const cssY = y / scale;
     const target = document.elementFromPoint(cssX, cssY)?.closest(targetSelector) ?? null;
-    if (phase !== 'drop') return setHover(target);
+    if (phase !== 'drop') {
+      setHover(target);
+      return;
+    }
     setHover(null);
     if (!target || !Array.isArray(paths) || !paths.length || !paths.every(path => typeof path === 'string')) return;
 

@@ -25,8 +25,8 @@ def assert_named_filters(request):
             rf'(?ms)^( +)dict entry\(\n +string "{key}"\n(.*?)^\1\)$',
             request,
         )
-        tokens = r'"[^"\n]*"|[^\s"]+'
-        if len(entries) != 1 or re.findall(tokens, entries[0][1]) != re.findall(tokens, expected):
+        lexeme_pattern = r'"[^"\n]*"|[^\s"]+'
+        if len(entries) != 1 or re.findall(lexeme_pattern, entries[0][1]) != re.findall(lexeme_pattern, expected):
             raise SystemExit(f"Unexpected {key} in the managed OpenFile request.")
 
 
