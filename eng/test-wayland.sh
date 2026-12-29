@@ -94,6 +94,7 @@ if [[ ${1:-} == --system-only ]]; then
   resource_schemes system
   pwsh -NoProfile -File ./eng/test-cursor-position.ps1 -ExpectUnavailable
   pwsh -NoProfile -File ./eng/test-desktop-paths.ps1
+  pwsh -NoProfile -File ./eng/test-desktop-images.ps1
   pwsh -NoProfile -File ./eng/test-document-title.ps1
   pwsh -NoProfile -File ./eng/test-fullscreen-monitor.ps1 -Simple
   exit 0
@@ -113,6 +114,9 @@ for backend in system chromium; do
     pwsh -NoProfile -File ./eng/test-document-title.ps1
   fi
 done
+
+pwsh -NoProfile -File ./eng/test-desktop-paths.ps1
+pwsh -NoProfile -File ./eng/test-desktop-images.ps1
 
 # Only after the Wayland-only runs finish, provide an independent X display.
 if [[ ${1:-} != --existing-display ]]; then

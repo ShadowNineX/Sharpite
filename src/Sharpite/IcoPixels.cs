@@ -32,20 +32,13 @@ internal static class IcoPixels
             int height = entry[1] == 0 ? 256 : entry[1];
             var bytes = ico.Slice((int)offset, (int)length);
             bool png = bytes.StartsWith(PngPixels.Signature);
-            int depth = png ? PngDepth(bytes) : BitmapDepth(bytes);
+            int depth = png ? PngPixels.GetSupportedColorDepth(bytes) : BitmapDepth(bytes);
             if (depth > best.Depth || (depth == best.Depth && depth != 0 && width * height > best.Width * best.Height))
                 best = new(width, height, depth, (int)offset, (int)length, png);
         }
         if (best.Depth == 0) throw new InvalidDataException("The ICO file has no supported PNG or bitmap frame.");
         var selected = ico.Slice(best.Offset, best.Length);
         return (best.Width, best.Height, best.Png ? DecodePng(selected, best) : DecodeBitmap(selected, best));
-    }
-
-    private static int PngDepth(ReadOnlySpan<byte> png)
-    {
-        if (png.Length < 33 || !png[12..16].SequenceEqual("IHDR"u8) || png[24] != 8 || png[28] != 0)
-            return 0;
-        return png[25] switch { 2 => 24, 6 => 32, _ => 0 };
     }
 
     private static byte[] DecodePng(ReadOnlySpan<byte> png, Frame frame)
@@ -59,10 +52,16 @@ internal static class IcoPixels
     private static int BitmapDepth(ReadOnlySpan<byte> bitmap)
     {
         if (bitmap.Length < BitmapHeaderSize || Read32(bitmap) != BitmapHeaderSize ||
-            Read16(bitmap[12..]) != 1 || Read32(bitmap[16..]) != 0 || Read32(bitmap[32..]) != 0)
+            Read16(bitmap[12..]) != 1 || Read32(bitmap[16..]) != 0)
             return 0;
         int depth = Read16(bitmap[14..]);
-        return depth is 24 or 32 ? depth : 0;
+        uint colorsUsed = Read32(bitmap[32..]);
+        return depth switch
+        {
+            1 or 4 or 8 when colorsUsed <= 1u << depth => depth,
+            16 or 24 or 32 when colorsUsed == 0 => depth,
+            _ => 0,
+        };
     }
 
     private static byte[] DecodeBitmap(ReadOnlySpan<byte> bitmap, Frame frame)
@@ -72,34 +71,60 @@ internal static class IcoPixels
             throw new InvalidDataException("The ICO directory and bitmap dimensions differ.");
 
         // Both bottom-up planes have rows padded to a DWORD boundary.
-        int channels = depth / 8;
-        int stride = (width * channels + 3) & ~3;
+        int stride = ((width * depth + 31) / 32) * 4;
         int maskStride = ((width + 31) / 32) * 4;
-        int maskStart = BitmapHeaderSize + height * stride;
+        int colors = depth < 16 ? (int)Read32(bitmap[32..]) : 0;
+        if (depth < 16 && colors == 0) colors = 1 << depth;
+        int pixelStart = BitmapHeaderSize + colors * 4;
+        int maskStart = pixelStart + height * stride;
         if (bitmap.Length != maskStart + height * maskStride)
             throw new InvalidDataException("The ICO bitmap or transparency mask is incomplete.");
         var pixels = new byte[width * height * 4];
         bool hasAlpha = false;
         for (int y = 0; y < height; y++)
         {
-            int row = BitmapHeaderSize + (height - 1 - y) * stride;
+            int row = pixelStart + (height - 1 - y) * stride;
             for (int x = 0; x < width; x++)
             {
-                int source = row + x * channels;
                 int destination = (y * width + x) * 4;
-                pixels[destination] = bitmap[source + 2];
-                pixels[destination + 1] = bitmap[source + 1];
-                pixels[destination + 2] = bitmap[source];
-                if (channels == 4)
+                if (depth < 16)
                 {
-                    pixels[destination + 3] = bitmap[source + 3];
-                    hasAlpha |= bitmap[source + 3] != 0;
+                    int bit = x * depth;
+                    int entry = (bitmap[row + bit / 8] >> (8 - depth - bit % 8)) & ((1 << depth) - 1);
+                    if (entry >= colors) throw new InvalidDataException("Invalid ICO bitmap palette index.");
+                    CopyBgr(bitmap[(BitmapHeaderSize + entry * 4)..], pixels.AsSpan(destination));
+                }
+                else if (depth == 16)
+                {
+                    int value = Read16(bitmap[(row + x * 2)..]);
+                    pixels[destination] = ExpandFiveBits(value >> 10);
+                    pixels[destination + 1] = ExpandFiveBits(value >> 5);
+                    pixels[destination + 2] = ExpandFiveBits(value);
+                }
+                else
+                {
+                    var source = bitmap[(row + x * (depth / 8))..];
+                    CopyBgr(source, pixels.AsSpan(destination));
+                    if (depth == 32)
+                    {
+                        pixels[destination + 3] = source[3];
+                        hasAlpha |= source[3] != 0;
+                    }
                 }
             }
         }
         if (!hasAlpha) ApplyMask(bitmap[maskStart..], maskStride, width, height, pixels);
         return pixels;
     }
+
+    private static void CopyBgr(ReadOnlySpan<byte> source, Span<byte> destination)
+    {
+        destination[0] = source[2];
+        destination[1] = source[1];
+        destination[2] = source[0];
+    }
+
+    private static byte ExpandFiveBits(int value) => (byte)(((value & 31) * 255 + 15) / 31);
 
     private static void ApplyMask(ReadOnlySpan<byte> mask, int stride, int width, int height, Span<byte> pixels)
     {

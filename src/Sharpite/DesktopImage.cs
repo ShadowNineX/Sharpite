@@ -42,9 +42,9 @@ public sealed class DesktopImage
         throw new InvalidDataException("Input must be a supported PNG or ICO image.");
     }
 
-    /// <summary>Decodes a non-interlaced 8-bit RGB or RGBA PNG supplied as bytes.</summary>
+    /// <summary>Decodes a PNG supplied as bytes, including indexed, grayscale, 16-bit and Adam7 images.</summary>
     /// <param name="png">A PNG up to 96 MiB and 4096 pixels per side.</param>
-    /// <returns>The decoded pixels, with alpha set to 255 for RGB input.</returns>
+    /// <returns>The decoded pixels. A source with no transparency becomes opaque.</returns>
     public static DesktopImage DecodePng(ReadOnlySpan<byte> png)
     {
         var (width, height, pixels) = PngPixels.Decode(png);
@@ -54,7 +54,7 @@ public sealed class DesktopImage
     /// <summary>Decodes a Windows ICO image supplied as bytes.</summary>
     /// <param name="ico">An ICO file up to 16 MiB.</param>
     /// <returns>The supported frame with the highest color depth, then the largest pixel area. Ties use directory order.</returns>
-    /// <remarks>Supports non-interlaced 8-bit RGB or RGBA PNG frames and uncompressed 24- or 32-bit bitmap frames
+    /// <remarks>Supports PNG frames and uncompressed 1-, 4-, 8-, 16-, 24- and 32-bit bitmap frames
     /// with a 40-byte bitmap header and a transparency mask. A nonzero 32-bit alpha channel takes precedence over the mask.</remarks>
     public static DesktopImage DecodeIco(ReadOnlySpan<byte> ico)
     {

@@ -23,6 +23,8 @@ const string folderArgument = "--images=";
 var folder = args.Single(value => value.StartsWith(folderArgument, StringComparison.Ordinal))[folderArgument.Length..];
 byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGklEQVR4nGPgkHBjSJn4ooGBU9KdOWP6h/8AKgAGHvoa5a8AAAAASUVORK5CYII=");
 File.WriteAllBytes(Path.Combine(folder, "fixture.png"), png);
+File.WriteAllBytes(Path.Combine(folder, "indexed.png"),
+    Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAMAAAABAgMAAABmjvwnAAAACVBMVEUKFB4oMjxGUFoWrIR0AAAAAnRSTlMAgJsrThgAAAAKSURBVHicY5AAAAAaABktiPQ2AAAAAElFTkSuQmCC"));
 byte[] ico = [0, 0, 1, 0, 1, 0, 2, 2, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 22, 0, 0, 0, .. png];
 BinaryPrimitives.WriteInt32LittleEndian(ico.AsSpan(14), png.Length);
 File.WriteAllBytes(Path.Combine(folder, "fixture.ico"), ico);
@@ -111,6 +113,11 @@ try {
     await expectError(() => image.fromBytes(new Uint8Array([0, 1, 2])), 'invalid_image');
     assertPixels(await image.fromFile('fixtures', 'fixture.png'));
     assertPixels(await image.fromFile('fixtures', 'fixture.ico'));
+    const indexed = await image.fromFile('fixtures', 'indexed.png');
+    const palettePixels = [10, 20, 30, 0, 40, 50, 60, 128, 70, 80, 90, 255];
+    if (indexed.width !== 3 || indexed.height !== 1 || indexed.rgba.byteLength !== palettePixels.length ||
+        !new Uint8Array(indexed.rgba).every((channel, index) => channel === palettePixels[index]))
+      throw new Error('Indexed PNG lost palette or transparency');
     const bytes = new Uint8Array(await fs.readFile('fixtures', 'fixture.png'));
     const padded = new Uint8Array(bytes.length + 2);
     padded.set(bytes, 1);
