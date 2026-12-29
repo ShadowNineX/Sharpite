@@ -57,7 +57,7 @@ public sealed class MobileOpenerOptions
     public MobileOpenerOptions AllowScheme(string scheme)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
-        if (!Uri.CheckSchemeName(scheme) || !MobileOpener.IsExternalScheme(scheme.ToLowerInvariant()))
+        if (!Uri.CheckSchemeName(scheme) || !OpenerUris.IsExternalScheme(scheme.ToLowerInvariant()))
             throw new ArgumentException("Supply a permitted non-web URI scheme.", nameof(scheme));
         Schemes.Add(scheme);
         return this;
@@ -68,7 +68,7 @@ public sealed class MobileOpenerOptions
     public MobileOpenerOptions AllowUri(string uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        if (!MobileOpener.TryParse(uri, out var address) || !MobileOpener.IsExternalScheme(address.Scheme))
+        if (!OpenerUris.TryParse(uri, out var address) || !OpenerUris.IsExternalScheme(address.Scheme))
             throw new ArgumentException("Supply an absolute non-web URI for external handoff.", nameof(uri));
         ExactUris.Add(address.AbsoluteUri);
         return this;
@@ -78,8 +78,8 @@ public sealed class MobileOpenerOptions
     {
         ArgumentNullException.ThrowIfNull(url);
         MobileOpener.CheckPresentation(presentation);
-        if (!MobileOpener.TryParse(url, out var address) || !MobileOpener.IsWeb(address) ||
-            url.Contains('?') || url.Contains('#') || !MobileOpener.TryGetWebPath(address, out var path))
+        if (!OpenerUris.TryParse(url, out var address) || !OpenerUris.IsWeb(address) ||
+            url.Contains('?') || url.Contains('#') || !OpenerUris.TryGetHierarchicalPath(address, out var path))
             throw new ArgumentException("Supply an HTTP or HTTPS URL with an unambiguous path, without a query or fragment.", nameof(url));
         var prefix = descendants ? (path.EndsWith('/') ? path : path + "/") : null;
         WebRules.Add(new(WebOrigin.Key(address), path, prefix, presentation, allowed));
@@ -103,7 +103,7 @@ internal abstract class MobileOpener(MobileOpenerOptions options) : IMobileOpene
     public Task OpenUrlAsync(string url, MobileUrlPresentation presentation, CancellationToken cancellationToken)
     {
         CheckPresentation(presentation);
-        if (!TryParse(url, out var address) || !Allowed(address, presentation)) throw new MobileOpenerDeniedException();
+        if (!OpenerUris.TryParse(url, out var address) || !Allowed(address, presentation)) throw new MobileOpenerDeniedException();
         cancellationToken.ThrowIfCancellationRequested();
         return OpenCoreAsync(address, presentation, cancellationToken);
     }
@@ -112,9 +112,9 @@ internal abstract class MobileOpener(MobileOpenerOptions options) : IMobileOpene
 
     private bool Allowed(Uri uri, MobileUrlPresentation presentation)
     {
-        if (!IsWeb(uri)) return presentation == MobileUrlPresentation.External && IsExternalScheme(uri.Scheme) &&
+        if (!OpenerUris.IsWeb(uri)) return presentation == MobileUrlPresentation.External && OpenerUris.IsExternalScheme(uri.Scheme) &&
             (schemes.Contains(uri.Scheme) || exactUris.Contains(uri.AbsoluteUri));
-        if (!TryGetWebPath(uri, out var path)) return false;
+        if (!OpenerUris.TryGetHierarchicalPath(uri, out var path)) return false;
         var origin = WebOrigin.Key(uri);
         var allowed = false;
         foreach (var rule in webRules)
@@ -130,38 +130,5 @@ internal abstract class MobileOpener(MobileOpenerOptions options) : IMobileOpene
     {
         if (presentation is not (MobileUrlPresentation.External or MobileUrlPresentation.InAppBrowser))
             throw new ArgumentOutOfRangeException(nameof(presentation));
-    }
-
-    internal static bool IsWeb(Uri uri) => uri.Scheme is "http" or "https";
-
-    internal static bool IsExternalScheme(string scheme) => scheme is not ("http" or "https" or "file" or "content" or
-        "intent" or "android-app" or "javascript" or "data" or "about" or "blob" or "filesystem" or "view-source" or
-        "chrome" or "chrome-extension" or "sharpite");
-
-    internal static bool TryParse(string? value, out Uri address)
-    {
-        if (value is { Length: > 0 and <= 8192 } && !value.Contains('\\') &&
-            !value.Any(char.IsWhiteSpace) && !value.Any(char.IsControl) &&
-            Uri.TryCreate(value, UriKind.Absolute, out var candidate) && candidate.IsWellFormedOriginalString())
-        {
-            // System.Uri treats the recipient of an opaque mailto URI as a user-info component.
-            if (candidate.UserInfo.Length == 0 || candidate.Scheme == "mailto" &&
-                !value.AsSpan("mailto:".Length).StartsWith("//", StringComparison.Ordinal) && !candidate.UserInfo.Contains(':'))
-            {
-                address = candidate;
-                return true;
-            }
-        }
-        address = null!;
-        return false;
-    }
-
-    internal static bool TryGetWebPath(Uri address, out string path)
-    {
-        path = "";
-        if (address.HostNameType is UriHostNameType.Unknown or UriHostNameType.Basic || address.IdnHost.Contains('%')) return false;
-        try { path = DesktopHttpRule.NormalPath(address); }
-        catch (ArgumentException) { return false; }
-        return true;
     }
 }

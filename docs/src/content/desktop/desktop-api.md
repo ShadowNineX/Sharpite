@@ -173,6 +173,12 @@ Focus moves inside the palette or to its owned windows keep it open. An unmodifi
 
 The system webviews on Windows, macOS and GTK 3 support these options. On Linux, focus loss follows the compositor's activation policy. On Windows, the Chromium backend also supports focus-loss dismissal. Escape dismissal requires input from the system webview. [Wails 3.2.0 transient window options](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L237-L245).
 
+## Set the macOS activation policy
+
+For an app using the macOS system webview, call `builder.UseMacActivationPolicy(MacActivationPolicy.Accessory)` before startup to omit its Dock icon while retaining the ability to activate windows. `Regular` is the default. `Prohibited` starts without opening configured windows. Switch to `Regular` or `Accessory` before opening them.
+
+Trusted C# code can read the current policy with `GetMacActivationPolicyAsync()` and request a change with `SetMacActivationPolicyAsync(policy)`. Close all Sharpite windows before requesting `Prohibited`. The setter returns whether AppKit accepted the request. This API is available only through the macOS system host. [AppKit activation policies](https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy-swift.enum).
+
 ## Accept the first click in a macOS webview
 
 Call `AcceptMacFirstMouse()` on a window's options to let the initial click on an inactive window also reach its webview. Pass `false` to restore the normal WKWebView behavior in the window configuration. Other windows keep their own settings.
@@ -371,6 +377,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `AllowClipboardImageWrite()` | `clipboard.writeImage(width, height, rgba)` | `app.WriteClipboardImageAsync(image)` replaces the system clipboard with an image. |
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
 | `AllowOpenerPath` | `opener.openPath(path)`, `opener.reveal(pathOrPaths)` | `app.OpenPathAsync(path)`, `app.RevealPathsAsync(paths)` |
+| `AllowOpenerUrl` | `opener.openUrl(url)` | `app.OpenExternalUriAsync(url)` |
 | `AllowFileRoot` | `fs.roots()`, `fs.stat()`, `fs.readDir()`, `fs.readFile()`, `fs.readTextFile()`, `fs.readChunks()`, `fs.open()`, `fs.writeFile()`, `fs.writeTextFile()`, `fs.truncate()`, `fs.mkdir()`, `fs.copyFile()`, `fs.rename()`, `fs.remove()`, `fs.watch()` | `builder.AddFileRoot(name, directory)` defines a root. `WindowOptions.AllowFileRoot` grants operations to a local page. |
 | `AllowFileAssets` | `fs.assetUrl(root, path)`, `fs.revokeAssetUrl(url)` | Creates and revokes a document-scoped webview resource URL for a readable file. |
 | `LogWrite` | `log.trace`, `log.debug`, `log.info`, `log.warn`, `log.error`, `log.critical` | Write to a service's `ILogger` or resolve `ILoggerFactory` from the host. |
@@ -1260,6 +1267,23 @@ const revealed = await desktop.opener.reveal([reportPath, summaryPath]);
 Grants match an exact, case-sensitive absolute path by default. Windows accepts drive-qualified paths and normalizes the drive letter. Use `includeDescendants: true` to grant a directory and its descendants. Denies take precedence. Sharpite resolves existing links in paths configured by the host and checks the requested paths for links introduced after configuration. Grant `Open` only where the local page should be able to launch the default handler. Use `Reveal` on its own when a page only needs to show files in the desktop file manager.
 
 A reveal takes up to 64 paths and verifies the entire selection before contacting the desktop. `true` means the request was accepted. `false` means an item was missing or the desktop could not accept the request, such as a Linux desktop without a FileManager1 service. Requests outside the window's grants reject with `forbidden`. C# host code can call `OpenPathAsync` and `RevealPathsAsync` directly.
+
+### Open scoped external URLs
+
+Grant a local window individual URLs it can open in the desktop's default handler. URL grants are independent of file opener grants and `DesktopAccess.Browser`.
+
+```csharp
+builder.MainWindow(w => w
+    .AllowOpenerUrl("https://support.example.com/guides", includeDescendants: true)
+    .DenyOpenerUrl("https://support.example.com/guides/internal", includeDescendants: true)
+    .AllowOpenerUrl("mailto:support@example.com"));
+```
+
+```ts
+const accepted = await desktop.opener.openUrl('mailto:support@example.com');
+```
+
+An exact grant includes any query and fragment. Descendant grants require a URL with an authority and no query or fragment. They match the same scheme, authority and port and stay within the configured path. Deny rules take precedence. Embedded credentials, local-file URLs and browser-internal schemes are rejected. A valid URL outside the grants rejects with `forbidden`. The result indicates whether the desktop accepted the request. The system chooses the handler. Trusted C# host code can call `OpenExternalUriAsync` directly.
 
 ### Remember native file selections
 

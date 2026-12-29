@@ -33,11 +33,19 @@ if (OperatingSystem.IsLinux())
 Probe.Paths = [folder, report, readme, privateFile, outside, link];
 Probe.UseFileHandler = args.Contains("--file-handler");
 Probe.ExpectUnavailable = args.Contains("--expect-unavailable");
+Probe.AllowedUrl = Environment.GetEnvironmentVariable("SHARPITE_OPENER_EXPECTED_URL") ?? "";
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.opener." + Guid.NewGuid().ToString("N"), "Opener probe")
-    .CaptureFrontendErrors().MainWindow(w => w.Profile("opener").AllowOpenerPath(folder, OpenerAccess.Open)
-        .AllowOpenerPath(report, OpenerAccess.Open)
-        .AllowOpenerPath(folder, OpenerAccess.Reveal, includeDescendants: true)
-        .DenyOpenerPath(privateFolder, OpenerAccess.Reveal, includeDescendants: true));
+    .CaptureFrontendErrors().MainWindow(w =>
+    {
+        w.Profile("opener").AllowOpenerPath(folder, OpenerAccess.Open)
+            .AllowOpenerPath(report, OpenerAccess.Open)
+            .AllowOpenerPath(folder, OpenerAccess.Reveal, includeDescendants: true)
+            .DenyOpenerPath(privateFolder, OpenerAccess.Reveal, includeDescendants: true);
+        if (Probe.AllowedUrl.Length != 0)
+            w.AllowOpenerUrl("sharpite-opener-test://hand-off/allowed", includeDescendants: true)
+                .DenyOpenerUrl("sharpite-opener-test://hand-off/allowed/private", includeDescendants: true);
+    });
+if (Probe.AllowedUrl.Length != 0) builder.Window("url-peer", w => w.Navigate("/?url-peer"));
 if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
 using var app = builder.Build();
 Environment.ExitCode = 1;
@@ -59,45 +67,68 @@ app.Run();
 /// <summary>Provides fixture paths and records the opener smoke outcome.</summary>
 public static class Probe
 {
+    private static int completed;
     internal static string[] Paths = [];
+    internal static string AllowedUrl = "";
     internal static bool UseFileHandler, ExpectUnavailable;
     internal static SmokeTest Smoke = null!;
     /// <summary>Returns the generated fixture paths.</summary>
     [JsFunction] public static string[] Inputs() => Paths;
     /// <summary>Returns the expected opener and file manager availability.</summary>
     [JsFunction] public static bool[] Mode() => [UseFileHandler, ExpectUnavailable];
+    /// <summary>Returns the URI expected by the isolated default handler.</summary>
+    [JsFunction] public static string UrlInput() => AllowedUrl;
     /// <summary>Records a completed check.</summary>
     [JsFunction] public static void Checkpoint(string message) => Console.WriteLine(message);
     /// <summary>Completes the smoke test.</summary>
-    [JsFunction] public static void Finish(string? error) { if (error is null) Smoke.Pass(); else Smoke.Fail(error); }
+    [JsFunction] public static void Finish(bool peer, string? error)
+    {
+        if (error is not null) { Smoke.Fail(error); return; }
+        int flag = peer ? 2 : 1;
+        int expected = AllowedUrl.Length == 0 ? 1 : 3;
+        if ((Interlocked.Or(ref completed, flag) | flag) == expected) Smoke.Pass();
+    }
 }
 '@
 Set-Content "$probe/frontend/index.html" @'
 <!DOCTYPE html><html><body>Sharpite opener probe<script type="module">
-import {desktop, inputs, mode, checkpoint, finish} from './sharpite/bindings.js';
+import {desktop, inputs, mode, urlInput, checkpoint, finish} from './sharpite/bindings.js';
 const {opener} = desktop;
+const peer = location.search === '?url-peer';
 async function forbidden(request) {
   try { await request; }
   catch (error) { if (error.message === 'forbidden') return; throw error; }
-  throw new Error('A path outside the operation grant was accepted.');
+  throw new Error('A request outside the operation grant was accepted.');
 }
 try {
-  const [folder, report, readme, privateFile, outside, link] = await inputs();
-  const [fileHandler, unavailable] = await mode();
-  await forbidden(opener.openPath(readme));
-  await forbidden(opener.reveal(privateFile));
-  await forbidden(opener.reveal(outside));
-  await forbidden(opener.reveal([report, outside]));
-  if (link) await forbidden(opener.reveal(link));
-  const missing = await opener.reveal(report + '.missing');
-  if (missing !== false) throw new Error('A missing item was submitted.');
-  await checkpoint('OK: operation grants, exact paths, descendant excludes, missing files and a denied batch');
-  if (!unavailable && !await opener.openPath(fileHandler ? report : folder)) throw new Error('The default handler refused an existing path.');
-  const selected = await opener.reveal([report, readme, report]);
-  if (selected === unavailable) throw new Error('Unexpected file manager response.');
-  await checkpoint(unavailable ? 'OK: reveal reported unavailable without a file manager' : 'OK: default open and batch reveal accepted');
-  await finish(null);
-} catch (error) { await finish(String(error)); }
+  const allowedUrl = await urlInput();
+  if (peer) {
+    await forbidden(opener.openUrl(allowedUrl));
+    await checkpoint('OK: the ungranted peer cannot dispatch the allowed URI');
+  } else {
+    const [folder, report, readme, privateFile, outside, link] = await inputs();
+    const [fileHandler, unavailable] = await mode();
+    await forbidden(opener.openPath(readme));
+    await forbidden(opener.reveal(privateFile));
+    await forbidden(opener.reveal(outside));
+    await forbidden(opener.reveal([report, outside]));
+    if (link) await forbidden(opener.reveal(link));
+    const missing = await opener.reveal(report + '.missing');
+    if (missing !== false) throw new Error('A missing item was submitted.');
+    await checkpoint('OK: operation grants, exact paths, descendant excludes, missing files and a denied batch');
+    if (!unavailable && !await opener.openPath(fileHandler ? report : folder)) throw new Error('The default handler refused an existing path.');
+    const selected = await opener.reveal([report, readme, report]);
+    if (selected === unavailable) throw new Error('Unexpected file manager response.');
+    await checkpoint(unavailable ? 'OK: reveal reported unavailable without a file manager' : 'OK: default open and batch reveal accepted');
+    if (allowedUrl) {
+      await forbidden(opener.openUrl('sharpite-opener-test://hand-off/allowed/private/file'));
+      await forbidden(opener.openUrl(allowedUrl.replace('sharpite-opener-test:', 'sharpite-opener-other:')));
+      if (!await opener.openUrl(allowedUrl)) throw new Error('GIO refused the allowed URI.');
+      await checkpoint('OK: URI descendant grant, deny override, and separate scheme exclusion');
+    }
+  }
+  await finish(peer, null);
+} catch (error) { await finish(peer, String(error)); }
 </script></body></html>
 '@
 
