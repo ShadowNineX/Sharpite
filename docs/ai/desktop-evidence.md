@@ -275,6 +275,8 @@ The [managed first-click fixture](../../eng/test-macos-first-mouse.ps1) built fo
 
 The [Windows focus-family fixture](../../tests/Sharpite.Tests/Windows/WindowsTransientDismissalTests.cs) passed on Windows x64 with private HWNDs, including owned popups, nested children and unrelated peers. Two [WebView2 Escape-routing tests](../../rust/src/win32/transient_escape.rs) passed on x64 and x86 under WOW64. The fixtures did not send an actual keystroke. Native ARM64, live focus loss and WebView2 keystroke delivery remain open.
 
+The [hosted Windows transient fixture](../../eng/test-windows-transient-dismissal.ps1) published as self-contained x86, x64, and ARM64 apphosts, and its local input guard refused execution. Hosted runs validate fixture-owned HWNDs and WebView2 focus before sending one Escape press and release. A runner that cannot focus the fixture reports an inconclusive result. Live keyboard and focus results remain open.
+
 The [AppKit dismissal probe](../../rust/src/macos/transient_hide.rs) passed locked cross-checks for Intel and Apple Silicon. It covers Escape precedence, real window ownership, sheets, a nested child leaving the owner family and reopening a hidden window. It uses private delegate callbacks and fixture NSEvents. Hosted AppKit results remain open.
 
 The [GTK 3 WebKitGTK fixture](../../rust/src/linux/transient_hide.rs) passed on Linux x64 under Openbox X11, including native Escape delivery, modified Escape, reopen, modal focus and the owner-to-child-to-unrelated transition. In private Weston, the desktop shell delivered Escape and the kiosk shell moved focus between actual fullscreen surfaces to exercise modal preservation and owner dismissal. Native Wayland activation remains compositor-controlled. Linux ARM64 remains open.

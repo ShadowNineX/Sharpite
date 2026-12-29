@@ -194,6 +194,23 @@ jobs:
             }
           }
           if ($failed) { throw ($failed -join [Environment]::NewLine) }
+      - name: Exercise Windows transient focus and WebView2 Escape
+        if: runner.os == 'Windows' && github.repository == 'ShadowNineX/Sharpite' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $rids = @('${{ matrix.rid }}')
+          if ('${{ matrix.rid }}' -eq 'win-x64') { $rids += 'win-x86' }
+          foreach ($rid in $rids) {
+            pwsh -NoLogo -NoProfile -File ./eng/test-windows-transient-dismissal.ps1 -WithHostedInput -RuntimeIdentifier $rid
+            if ($LASTEXITCODE -eq 77) {
+              "- $rid transient dismissal inconclusive because the runner could not focus the fixture." >> $env:GITHUB_STEP_SUMMARY
+            } elseif ($LASTEXITCODE -ne 0) {
+              throw "$rid transient dismissal exited with code $LASTEXITCODE"
+            }
+          }
+          $global:LASTEXITCODE = 0
       - name: Verify native cursor movement on the disposable Windows runner
         if: runner.os == 'Windows'
         shell: pwsh
