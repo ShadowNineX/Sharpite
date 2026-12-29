@@ -165,3 +165,10 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-machine-msi-stage.ps1 -Architecture ${{ matrix.target }} -WithCiGuest -PipeOnly
+      - name: Verify the scoped external URL opener on the disposable desktop
+        if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-windows-opener-url.ps1 -RuntimeIdentifier win-${{ matrix.target }}
