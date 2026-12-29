@@ -1124,6 +1124,221 @@ static void test_cursor(void *library)
     puts("PASS: GTK4 native WebKit cursor properties reflected icon, hidden precedence, current base reset, and isolated peer and closed windows");
 }
 
+enum { DIALOG_OK = -5, DIALOG_CANCEL = -6 };
+enum dialog_action { CLICK_OK, CLICK_CANCEL, CLOSE_DIALOG, VETO_OWNER, CLOSE_OWNER, QUIT_HOST };
+
+struct dialog_probe {
+    const char *parent_title;
+    int32_t owner, severity, confirm;
+    enum dialog_action action;
+    int attempts;
+    int observed;
+};
+
+static int32_t (*show_message)(int32_t, const char *, const char *, int32_t, int32_t);
+static void (*show_alert)(int32_t, const char *, const char *);
+static unsigned (*gtk_timeout)(unsigned, int32_t (*)(void *), void *);
+static void (*gtk_get_property)(void *, const char *, ...);
+static void (*gtk_signal)(void *, const char *, ...);
+static void (*gtk_free)(void *);
+static int32_t (*gtk_visible)(void *);
+static void (*gtk_close)(void *);
+static void *(*gtk_button)(void *, int32_t);
+static const char message_title[] = "GTK4 native message fixture";
+static const char message_body[] = "Literal 100% <b>body</b> Δ";
+static const char message_owner[] = "GTK4 message owner";
+static const char message_peer[] = "GTK4 message peer";
+static const char message_quit_owner[] = "GTK4 message quit owner";
+static int32_t message_ready, message_closing, message_closed, message_returned;
+static int32_t quit_ready, quit_returned, quit_closed;
+
+static int32_t interact_with_message(void *context)
+{
+    struct dialog_probe *probe = context;
+    void *dialog = owner_window(message_title);
+    if (!dialog) {
+        assert(++probe->attempts < 75);
+        return 1;
+    }
+
+    void *parent = owner_window(probe->parent_title);
+    assert(parent && gtk_visible(dialog));
+    assert(gtk_transient_for(dialog) == parent && gtk_window_modal(dialog));
+    assert(gtk_window_destroy_with_parent(dialog));
+    int32_t severity = -1;
+    int32_t markup = 1;
+    char *text = NULL;
+    gtk_get_property(dialog, "message-type", &severity, "use-markup", &markup, "text", &text, NULL);
+    int32_t native_severity = probe->severity == 2 ? 3 : probe->severity;
+    assert(severity == native_severity && !markup && text && strcmp(text, message_body) == 0);
+    gtk_free(text);
+    void *ok = gtk_button(dialog, DIALOG_OK);
+    void *cancel = gtk_button(dialog, DIALOG_CANCEL);
+    assert(ok && ((cancel != NULL) == probe->confirm));
+    probe->observed++;
+    // Let accepted closure destroy the owner even before this modal call returns.
+    gtk_unref(parent);
+
+    switch (probe->action) {
+    case VETO_OWNER:
+        close_window(probe->owner);
+        assert(message_closing == 1 && message_closed == 0 && gtk_visible(dialog));
+        /* fall through */
+    case CLICK_OK:
+        gtk_signal(ok, "clicked");
+        break;
+    case CLICK_CANCEL:
+        gtk_signal(cancel, "clicked");
+        break;
+    case CLOSE_DIALOG:
+        gtk_close(dialog);
+        break;
+    case CLOSE_OWNER:
+        close_window(probe->owner);
+        assert(message_closing == 2);
+        break;
+    case QUIT_HOST:
+        quit();
+        break;
+    }
+    gtk_unref(dialog);
+    return 0;
+}
+
+static int32_t probe_message(int32_t owner, const char *parent, int32_t severity, int32_t confirm,
+                             enum dialog_action action, int32_t legacy)
+{
+    struct dialog_probe probe = {
+        .parent_title = parent, .owner = owner, .severity = severity, .confirm = confirm, .action = action
+    };
+    assert(gtk_timeout(20, interact_with_message, &probe));
+    int32_t result = 1;
+    if (legacy)
+        show_alert(owner, message_title, message_body);
+    else
+        result = show_message(owner, message_title, message_body, confirm, severity);
+    assert(probe.observed == 1 && !owner_window(message_title));
+    return result;
+}
+
+static void *message_from_worker(void *arg)
+{
+    (void)arg;
+    assert(show_message(91, message_title, message_body, 0, 0) == -1);
+    show_alert(91, message_title, message_body);
+    return NULL;
+}
+
+static int32_t message_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert((id == 91 || id == 92) && value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert((id == 91 || id == 92) && value && strcmp(value, "about:blank") == 0);
+        if (++message_ready == 2) wake();
+        break;
+    case WAKE:
+        assert(id == 0 && !value);
+        assert(show_message(99, message_title, message_body, 0, 0) == -1);
+        assert(show_message(91, message_title, message_body, 2, 0) == -1);
+        assert(show_message(91, message_title, message_body, 0, 3) == -1);
+        worker(message_from_worker);
+        assert(probe_message(91, message_owner, 0, 0, CLICK_OK, 1) == 1);
+        assert(probe_message(91, message_owner, 0, 0, CLICK_OK, 0) == 1);
+        assert(probe_message(91, message_owner, 1, 1, CLICK_CANCEL, 0) == 0);
+        assert(probe_message(91, message_owner, 2, 1, CLOSE_DIALOG, 0) == 0);
+        assert(probe_message(91, message_owner, 1, 1, VETO_OWNER, 0) == 1);
+        assert(probe_message(91, message_owner, 2, 1, CLOSE_OWNER, 0) == 0);
+        assert(message_closed == 0);
+        assert(show_message(91, message_title, message_body, 0, 0) == -1);
+        message_returned++;
+        break;
+    case CLOSING:
+        assert(!value);
+        if (id == 91) return ++message_closing == 1;
+        assert(id == 92 && message_returned == 1);
+        break;
+    case CLOSED:
+        assert(!value && message_returned == 1);
+        if (id == 91) {
+            assert(message_closed++ == 0);
+            assert(show_message(91, message_title, message_body, 0, 0) == -1);
+            struct window_info peer;
+            assert(inspect(92, &peer) == 1 && peer.visible);
+            close_window(92);
+        } else {
+            assert(id == 92 && message_closed++ == 1);
+            quit();
+        }
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static int32_t message_quit_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert(id == 93 && value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert(id == 93 && value && strcmp(value, "about:blank") == 0);
+        assert(++quit_ready == 1);
+        wake();
+        break;
+    case WAKE:
+        assert(id == 0 && !value);
+        assert(probe_message(93, message_quit_owner, 1, 1, QUIT_HOST, 0) == 0);
+        assert(quit_closed == 0);
+        assert(show_message(93, message_title, message_body, 0, 0) == -1);
+        quit_returned++;
+        break;
+    case CLOSED:
+        assert(id == 93 && !value && quit_returned == 1);
+        quit_closed++;
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void test_message_dialogs(void *library)
+{
+    show_message = symbol(library, "sp_message_with_severity");
+    show_alert = symbol(library, "sp_alert");
+    gtk_timeout = symbol(library, "g_timeout_add");
+    gtk_get_property = symbol(library, "g_object_get");
+    gtk_signal = symbol(library, "g_signal_emit_by_name");
+    gtk_free = symbol(library, "g_free");
+    gtk_visible = symbol(library, "gtk_widget_get_visible");
+    gtk_close = symbol(library, "gtk_window_close");
+    gtk_button = symbol(library, "gtk_dialog_get_widget_for_response");
+    assert(init(message_events, assets, uploads) == 1);
+    assert(create_window(91, message_owner, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    assert(create_window(92, message_peer, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    show_window(91);
+    show_window(92);
+    run();
+    assert(message_ready == 2 && message_closing == 2 && message_closed == 2 && message_returned == 1);
+    puts("PASS: GTK4 modal message severity and literal body, legacy alert, OK/Cancel/close, isolated peer and owner close veto/acceptance");
+
+    assert(init(message_quit_events, assets, uploads) == 1);
+    assert(create_window(93, message_quit_owner, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    show_window(93);
+    run();
+    assert(quit_returned == 1 && quit_closed == 1);
+    puts("PASS: GTK4 pending owned dialog unwound on app quit from inside a host-dispatched operation");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -1179,6 +1394,7 @@ int main(int argc, char **argv)
     test_size_zoom_and_history();
     test_owned_windows(library);
     test_cursor(library);
+    test_message_dialogs(library);
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;

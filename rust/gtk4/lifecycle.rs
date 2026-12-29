@@ -25,6 +25,8 @@ mod ipc;
 #[cfg(all(target_os = "linux", feature = "managed-fixture"))]
 mod managed_fixture;
 #[cfg(target_os = "linux")]
+mod message_dialog;
+#[cfg(target_os = "linux")]
 #[path = "../src/webkit_asset_response.rs"]
 mod webkit_asset_response;
 #[cfg(target_os = "linux")]

@@ -19,7 +19,7 @@ use std::{
     collections::BTreeMap,
     ffi::{c_char, c_void, CStr, CString, OsStr},
     ptr::null,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Mutex, OnceLock},
     thread::{self, ThreadId},
 };
@@ -141,6 +141,30 @@ fn emit_with_source(id: i32, kind: i32, value: *const c_char, source: *const c_c
 
 fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
     HOST.with_borrow(|host| host.as_ref()?.windows.get(&id).cloned())
+}
+
+pub(super) struct DialogParent(Weak<NativeWindow>);
+
+impl DialogParent {
+    pub(super) fn with_window<T>(&self, action: impl FnOnce(&Window) -> T) -> Option<T> {
+        if CONTROL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|control| control.quitting)
+        {
+            return None;
+        }
+        let parent = self
+            .0
+            .upgrade()
+            .filter(|parent| parent.accepts_controls())?;
+        Some(action(&parent.window))
+    }
+}
+
+pub(super) fn dialog_parent(id: i32) -> Option<DialogParent> {
+    find_window(id).map(|window| DialogParent(Rc::downgrade(&window)))
 }
 
 unsafe extern "C" fn cursor_changed(view: *mut GtkWidget, _: *mut GParamSpec, data: gpointer) {

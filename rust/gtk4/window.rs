@@ -16,6 +16,10 @@ pub(super) struct Window(NonNull<GtkWindow>);
 type CloseRequest = Rc<dyn Fn() -> bool>;
 
 impl Window {
+    pub(super) fn as_ptr(&self) -> *mut GtkWindow {
+        self.0.as_ptr()
+    }
+
     /// Create a hidden window and attach an unparented WebKit view.
     ///
     /// Call on the initialized GTK UI thread.
