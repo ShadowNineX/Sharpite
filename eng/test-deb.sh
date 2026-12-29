@@ -85,8 +85,65 @@ test ! -e "$root/usr/lib/sharpite-demo/obsolete.txt"
 cmp "$fixture/publish input/help.txt" "$root/usr/lib/sharpite-demo/help.txt"
 export XDG_DATA_HOME="$fixture/profile/data" XDG_CONFIG_HOME="$fixture/profile/config" XDG_CACHE_HOME="$fixture/profile/cache"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$fixture/profile/dotnet"
+packaged_url='sharpite-demo://open/package'
+# Optional test dependencies: bubblewrap, D-Bus, and PyGObject for the system Python.
+# Leave the installed desktop file intact and provide its absolute Exec path only inside the namespace.
+check_desktop_registration() {
+  phase=$1
+  mkdir -p "$fixture/desktop/data" "$fixture/desktop/config"
+  cat > "$fixture/record-desktop-launch" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$#" "$@" > "$SHARPITE_DESKTOP_LAUNCH"
+EOF
+  chmod 700 "$fixture/record-desktop-launch"
+  dbus-run-session -- bwrap --unshare-user --ro-bind / / --dev /dev --bind "$fixture" "$fixture" \
+    --tmpfs /usr/bin --ro-bind /usr/bin/sh /usr/bin/sh --ro-bind /usr/bin/python3 /usr/bin/python3 \
+    --ro-bind "$fixture/record-desktop-launch" /usr/bin/sharpite-demo \
+    --setenv XDG_DATA_HOME "$fixture/desktop/data" --setenv XDG_DATA_DIRS "$root/usr/share" \
+    --setenv XDG_CONFIG_HOME "$fixture/desktop/config" --setenv XDG_CONFIG_DIRS "$fixture/desktop/config" \
+    --setenv XDG_CURRENT_DESKTOP SharpiteFixture --setenv SHARPITE_DESKTOP_LAUNCH "$fixture/url-launch" \
+    -- /usr/bin/python3 -I - "$phase" "$packaged_url" "$root/usr/share/applications" <<'EOF'
+import os
+from pathlib import Path
+import sys
+import time
+
+from gi.repository import Gio
+
+phase, url, applications = sys.argv[1:]
+desktop_id = "sharpite-demo.desktop"
+scheme = "sharpite-demo"
+menu = [app for app in Gio.AppInfo.get_all() if app.get_id() == desktop_id and app.should_show()]
+if phase == "removed":
+    assert not menu, menu
+    assert Gio.AppInfo.get_default_for_uri_scheme(scheme) is None
+else:
+    assert len(menu) == 1, menu
+    handler = menu[0]
+    assert Path(handler.get_filename()) == Path(applications) / desktop_id
+    assert handler.get_display_name() == "Sharpite Demo"
+    assert handler.get_executable() == "/usr/bin/sharpite-demo"
+    assert handler.supports_uris()
+    assert f"x-scheme-handler/{scheme}" in handler.get_supported_types()
+    assert handler.set_as_default_for_type(f"x-scheme-handler/{scheme}")
+    assert Gio.AppInfo.get_default_for_uri_scheme(scheme).get_id() == desktop_id
+    assert Gio.AppInfo.launch_default_for_uri(url, None)
+    record = Path(os.environ["SHARPITE_DESKTOP_LAUNCH"])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if record.exists() and record.read_text().endswith("\n" + url + "\n"):
+            break
+        time.sleep(0.02)
+    assert record.read_text().splitlines() == ["1", url]
+EOF
+}
+if [ "${SHARPITE_VERIFY_DEB_DESKTOP:-0}" = 1 ]; then
+  check_desktop_registration installed
+  packaged_url=$(sed -n '2p' "$fixture/url-launch")
+  echo 'PASS: GIO discovered the installed menu entry and dispatched the default URL'
+fi
 if ! timeout -k 5s 90s "$root/usr/bin/sharpite-demo" --smoke --no-tray \
-    --test-packaged-activation 'sharpite-demo://open/package' > "$fixture/launch.log" 2>&1; then
+    --test-packaged-activation "$packaged_url" > "$fixture/launch.log" 2>&1; then
   cat "$fixture/launch.log" >&2
   exit 1
 fi
@@ -101,4 +158,8 @@ test ! -e "$root/usr/lib/sharpite-demo/Sharpite.Demo"
 test ! -L "$root/usr/bin/sharpite-demo"
 test ! -e "$root/usr/share/applications/sharpite-demo.desktop"
 test ! -e "$root/usr/share/mime/packages/sharpite-demo.xml"
+if [ "${SHARPITE_VERIFY_DEB_DESKTOP:-0}" = 1 ]; then
+  check_desktop_registration removed
+  echo 'PASS: GIO no longer resolves the menu entry or default URL after removal'
+fi
 echo "PASS: Debian install, launch, upgrade and removal evidence at $fixture"
