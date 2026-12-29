@@ -139,6 +139,10 @@ fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
     HOST.with_borrow(|host| host.as_ref()?.windows.get(&id).cloned())
 }
 
+pub(super) fn has_ui_host() -> bool {
+    HOST.with_borrow(Option::is_some)
+}
+
 pub(super) fn asset_owner(view: *mut WebKitWebView) -> Option<(i32, sp_asset_fn)> {
     HOST.with_borrow(|host| {
         let host = host.as_ref()?;

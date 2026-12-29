@@ -7,6 +7,8 @@ mod abi;
 mod app_icon;
 #[cfg(target_os = "linux")]
 mod assets;
+#[cfg(target_os = "linux")]
+mod clipboard;
 
 #[cfg(target_os = "linux")]
 mod event_loop;
