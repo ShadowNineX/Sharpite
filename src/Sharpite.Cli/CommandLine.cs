@@ -5,7 +5,7 @@ namespace Sharpite.Cli;
 /// <summary>Routes public commands and private MSBuild invocations.</summary>
 internal sealed class CommandLine(ProjectCommands projects, Packaging packaging, DevelopmentSession development,
     DebianBundle debian, RpmBundle rpm, MacBundle mac, AppImageBundle appImage, PacmanBundle pacman,
-    NsisBundle nsis, MsiBundle msi)
+    NsisBundle nsis, MsiBundle msi, MsixBundle msix)
 {
     internal async Task<int> RunAsync(string[] args, CancellationToken token)
     {
@@ -117,6 +117,8 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         BundleCommand("rpm", "Bundle a published Linux app using rpmbuild.", "Published Linux app directory.", rpm.BuildAsync),
         BundleCommand("nsis", "Build a Windows setup executable using NSIS.", "Published Windows app directory.", nsis.BuildAsync, "exe"),
         WindowsInstaller(),
+        BundleCommand("msix", "Build an unsigned Windows MSIX package using MakeAppx.", "Published Windows app directory.", msix.BuildAsync,
+            manifestDescription: "Authored AppxManifest.xml to include in the MSIX package."),
         Pacman(),
         AppImage(),
         BundleCommand("app", "Assemble a published macOS app into an application bundle.", "Published macOS app directory.", mac.BuildAsync),
@@ -177,10 +179,11 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
     }
 
     private static Command BundleCommand(string format, string description, string source,
-        Func<string, string, string?, CancellationToken, Task<int>> build, string? extension = null)
+        Func<string, string, string?, CancellationToken, Task<int>> build, string? extension = null,
+        string manifestDescription = "Package metadata in JSON.")
     {
         var input = new Option<string>("--input") { Required = true, Description = source };
-        var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = manifestDescription };
         var output = new Option<string>("--output", "-o") { Description = $"Destination .{extension ?? format} path. Defaults to the current directory." };
         var command = new Command(format, description) { input, manifest, output };
         command.SetAction((result, token) => build(result.GetRequiredValue(input),

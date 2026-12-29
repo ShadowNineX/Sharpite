@@ -340,7 +340,7 @@ jobs:
       - name: Verify the demo MSIX package
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot
+        run: ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot -Cli src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Verify the demo Debian package
         if: runner.os == 'Linux'
         env:

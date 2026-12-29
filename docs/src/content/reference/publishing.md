@@ -269,7 +269,17 @@ dotnet publish -c Release -r win-x64 --self-contained true -o ../msix-stage
 
 For an ARM64 System app, use `win-arm64` with a Sharpite build that includes the ARM64 adapter and set `ProcessorArchitecture="arm64"` in the manifest. Run the package on a Windows ARM64 machine before distribution. See [platform support](implementation.md#what-runs-today) for the current qualification status.
 
+For a 32-bit System app, use a managed `win-x86` publish with the x86 adapter and set `ProcessorArchitecture="x86"`.
+
 Place an `AppxManifest.xml` in the staging directory. Adapt the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml) with your package name, publisher, four-part version, architecture and published executable. Put the 50×50 store logo, 150×150 tile logo and 44×44 app logo in `Assets/`. Set the publisher to the subject of your signing certificate. Keep your package identity stable across upgrades. Change or remove the sample protocol and file association declarations as appropriate for your app. [Windows desktop package components](https://learn.microsoft.com/windows/msix/desktop/desktop-to-uwp-manual-conversion).
+
+```powershell
+sharpite bundle msix --input ../msix-stage --manifest ../msix-stage/AppxManifest.xml --output ../MyApp.msix
+```
+
+The CLI checks the manifest architecture against its published application executables and any Sharpite adapter. It passes the staged files and your authored manifest to MakeAppx for validation. You can also supply the manifest from outside the staging directory when the staging directory has no manifest. The CLI finds MakeAppx on `PATH` or in the Windows SDK installation for the CLI's architecture. It writes an unsigned package to a new output file. [MakeAppx options](https://learn.microsoft.com/windows/msix/package/create-app-package-with-makeappx-tool).
+
+To package the same staged input directly with the SDK, use this command.
 
 ```powershell
 MakeAppx.exe pack /no /d ../msix-stage /p ../MyApp.msix

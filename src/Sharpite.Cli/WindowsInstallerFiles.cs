@@ -271,7 +271,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         return BundleFiles.ResolveDestination(source, Path.Combine(parent, Path.GetFileName(requested)), extension);
     }
 
-    private static void CopyTree(string source, string destination, string relative, List<string> files,
+    internal static void CopyTree(string source, string destination, string relative, List<string> files,
         CancellationToken token)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -299,7 +299,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         }
     }
 
-    private static void CopyFile(string source, string destination)
+    internal static void CopyFile(string source, string destination)
     {
         File.Copy(source, destination);
         if (!OperatingSystem.IsWindows()) return;
@@ -308,7 +308,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             File.SetAttributes(destination, attributes & ~FileAttributes.ReadOnly);
     }
 
-    private static string ReadTarget(string path, bool isLibrary)
+    internal static string ReadTarget(string path, bool isLibrary)
     {
         using var file = File.OpenRead(path);
         using var image = new PEReader(file);
@@ -328,7 +328,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         };
     }
 
-    private static bool IsWindowsLeaf(string name) =>
+    internal static bool IsWindowsLeaf(string name) =>
         name.Length is > 0 and <= 255 && !name.EndsWith('.') && !name.EndsWith(' ') &&
         !name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c)) &&
         !ReservedNames.Contains(name.Split('.', 2)[0].TrimEnd(' '));
