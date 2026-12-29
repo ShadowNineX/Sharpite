@@ -158,6 +158,21 @@ WebKit decides when a view qualifies as detached and idle. Media playback and ca
 
 On macOS 13.3 and later, call `await window.SetMacWebInspectorAllowedAsync(true)` from your running app's C# host. Select the app's webview in Safari's **Develop** menu to attach Web Inspector. Call `GetMacWebInspectorAllowedAsync()` to read the setting or pass `false` to revoke access and close an attached inspector. The setting is per window and independent of the page's desktop grants. [Apple WKWebView inspection](https://developer.apple.com/documentation/webkit/wkwebview/isinspectable).
 
+## Hide transient windows on focus loss or Escape
+
+Configure a top-level palette or tray companion with either or both policies before it opens.
+
+```csharp
+builder.Window("palette", window => window
+    .OwnedBy("main")
+    .HideOnFocusLost()
+    .HideOnEscape());
+```
+
+Focus moves inside the palette or to its owned windows keep it open. An unmodified Escape press dismisses the focused palette. Both policies hide the native window without firing its close handlers. Call `Show()` or `FocusWindow("palette")` to use the same window and page again.
+
+The system webviews on Windows, macOS and GTK 3 support these options. On Linux, focus loss follows the compositor's activation policy. On Windows, the Chromium backend also supports focus-loss dismissal. Escape dismissal requires input from the system webview. [Wails 3.2.0 transient window options](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L237-L245).
+
 ## Accept the first click in a macOS webview
 
 Call `AcceptMacFirstMouse()` on a window's options to let the initial click on an inactive window also reach its webview. Pass `false` to restore the normal WKWebView behavior in the window configuration. Other windows keep their own settings.
