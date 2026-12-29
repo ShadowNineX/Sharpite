@@ -24,6 +24,7 @@ The same supervised CLI and target fixture passed on Linux x64 using WSL's nativ
 | `2e8878f` | Named desktop Opener, macOS history gestures and retained Windows broker identity | 1,118 Windows x64 managed tests passed. Six hosted-only checks were skipped by explicit filtering. The pinned source quality gate and the 43-page documentation build passed. |
 | `b5deff7` | Per-window AppKit appearance readback and independent frontend grant | 1,121 Windows x64 managed tests passed, including the exhaustive grant fixture. Six hosted-only tests were skipped. The preceding `02e1cb9` snapshot passed the source quality gate and the 43-page documentation build. |
 | `6081053` | Scoped development watch directories and WKWebView minimum font size | 1,128 Windows x64 managed tests passed. Six hosted-only tests were skipped. The pinned source quality gate passed. |
+| `fb5f0ae` | Windows move notifications and MSI and NSIS signing command | 1,132 Windows x64 managed tests passed. Six hosted-only tests were skipped. The source quality gate and the 43-page documentation build passed. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
 

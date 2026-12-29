@@ -126,7 +126,7 @@ jobs:
           }
           if ($hostRid -eq 'win-x64') { rustup target add i686-pc-windows-msvc }
           else { rustup target add aarch64-pc-windows-msvc }
-          ./eng/build.ps1 -Test -Pack -PublishTests
+          ./eng/build.ps1 -Test -Pack -PublishTests -CollectSmokeFailures
       - name: Run 32-bit Windows interop tests and the WebView2 demo
         if: matrix.rid == 'win-x64'
         shell: pwsh
@@ -295,7 +295,7 @@ jobs:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -PublishTests
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" pwsh -NoProfile -File ./eng/build.ps1 -Test -Pack -PublishTests -CollectSmokeFailures
       - name: Exercise WebKitGTK permission decisions with mock capture devices
         if: runner.os == 'Linux'
         env:
