@@ -16,7 +16,7 @@ internal sealed class MacBundle(ProcessRunner processes)
     private sealed record Manifest(string Identifier, string Name, string Executable, string Version,
         string? BuildVersion = null, string? MinimumSystemVersion = null, string? Icon = null,
         string[]? Schemes = null, string? InfoPlist = null, string[]? Resources = null,
-        FileAssociation[]? FileAssociations = null);
+        FileAssociation[]? FileAssociations = null, JsonElement? ResourceFiles = null);
 
     internal Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -38,6 +38,7 @@ internal sealed class MacBundle(ProcessRunner processes)
             .Select(item => Path.TrimEndingDirectorySeparator(Path.GetFullPath(item, config))).ToArray();
         foreach (var resource in extraResources)
             if (Directory.Exists(resource)) RequireOutside(BundleFiles.ResolveDirectory(resource), destination);
+        var mappedResources = ReadResourceFiles(manifest.ResourceFiles, config, destination, extraResources, manifest.Icon is not null);
 
         var app = MacMachO.Read(RegularFile(Path.Combine(source, manifest.Executable)));
         var minVersion = app.Values.Max()!;
@@ -79,6 +80,14 @@ internal sealed class MacBundle(ProcessRunner processes)
                 if (Path.Exists(target)) throw new IOException($"Duplicate bundle resource '{target}'.");
                 if (Directory.Exists(path)) CopyDirectory(BundleFiles.ResolveDirectory(path), target, token);
                 else File.Copy(RegularFile(path), target);
+            }
+            foreach (var (sourcePath, relativeTarget, directory) in mappedResources)
+            {
+                token.ThrowIfCancellationRequested();
+                var target = Path.Combine(resources, relativeTarget);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (directory) CopyDirectory(sourcePath, target, token, mapped: true);
+                else MacBundleMappedFile.Copy(sourcePath, target);
             }
             plist.Save(Path.Combine(contents, "Info.plist"));
             token.ThrowIfCancellationRequested();
@@ -220,6 +229,57 @@ internal sealed class MacBundle(ProcessRunner processes)
             throw new ArgumentException($"Use a nonempty filename without path separators for {kind}.");
     }
 
+    private static List<(string Source, string Target, bool Directory)> ReadResourceFiles(JsonElement? files,
+        string config, string destination, string[] legacyResources, bool hasIcon)
+    {
+        if (files is null) return [];
+        if (files.Value.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("Use an object mapping relative resource destinations to sources in resourceFiles.");
+
+        var claims = legacyResources.Select(path => Path.GetFileName(path).Normalize()).ToList();
+        if (hasIcon) claims.Add("AppIcon.icns");
+        var parents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<(string, string, bool)>();
+        foreach (var file in files.Value.EnumerateObject())
+        {
+            var segments = file.Name.Split('/');
+            foreach (var segment in segments) ValidateName(segment, "a resourceFiles destination component");
+            if (file.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(file.Value.GetString()))
+                throw new ArgumentException($"Set a source path for resourceFiles destination '{file.Name}'.");
+
+            // Detect case and normalization conflicts on Linux too, before staging for a Mac volume.
+            var key = file.Name.Normalize();
+            if (claims.Any(other => Includes(key, other) || Includes(other, key)))
+                throw new ArgumentException($"Conflicting bundle resource destination '{file.Name}'.");
+            claims.Add(key);
+            int slash = file.Name.IndexOf('/');
+            while (slash >= 0)
+            {
+                string parent = file.Name[..slash];
+                string normalized = parent.Normalize();
+                if (!parents.TryAdd(normalized, parent) && parents[normalized] != parent)
+                    throw new ArgumentException($"Conflicting bundle resource directory spelling '{parent}'.");
+                slash = file.Name.IndexOf('/', slash + 1);
+            }
+
+            var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(file.Value.GetString()!, config));
+            if (Directory.Exists(source))
+            {
+                if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException($"Refusing bundle input link '{source}'.");
+                source = BundleFiles.ResolveDirectory(source);
+                RequireOutside(source, destination);
+                entries.Add((source, file.Name, true));
+            }
+            else entries.Add((MacBundleMappedFile.RequireRegular(source), file.Name, false));
+        }
+        return entries;
+
+        static bool Includes(string root, string path) =>
+            string.Equals(root, path, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string Destination(string source, string requested, string extension)
     {
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
@@ -249,20 +309,24 @@ internal sealed class MacBundle(ProcessRunner processes)
     }
 
     [SupportedOSPlatform("macos"), SupportedOSPlatform("linux")]
-    private static void CopyDirectory(string source, string destination, CancellationToken token)
+    private static void CopyDirectory(string source, string destination, CancellationToken token, bool mapped = false)
     {
         Directory.CreateDirectory(destination);
+        var names = mapped ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         foreach (var entry in new DirectoryInfo(source).EnumerateFileSystemInfos())
         {
             token.ThrowIfCancellationRequested();
+            if (names?.Add(entry.Name.Normalize()) == false)
+                throw new IOException($"Conflicting bundle resource entry '{entry.FullName}'.");
             var target = Path.Combine(destination, entry.Name);
             if (entry.LinkTarget is { } link)
             {
-                if (Path.IsPathRooted(link) || link.Split('/').Contains("..", StringComparer.Ordinal))
+                if (mapped || Path.IsPathRooted(link) || link.Split('/').Contains("..", StringComparer.Ordinal))
                     throw new InvalidDataException($"Refusing bundle input link '{entry.FullName}'.");
                 File.CreateSymbolicLink(target, link);
             }
-            else if (entry.Attributes.HasFlag(FileAttributes.Directory)) CopyDirectory(entry.FullName, target, token);
+            else if (entry.Attributes.HasFlag(FileAttributes.Directory)) CopyDirectory(entry.FullName, target, token, mapped);
+            else if (mapped) MacBundleMappedFile.Copy(entry.FullName, target);
             else
             {
                 File.Copy(entry.FullName, target);

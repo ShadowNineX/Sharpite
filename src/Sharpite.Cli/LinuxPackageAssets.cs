@@ -1,12 +1,13 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
 
 namespace Sharpite.Cli;
 
 internal sealed class LinuxPackageAssets(string packageKind, string rootKind, string[]? reservedRootEntries = null)
 {
-    private const int AtCurrentDirectory = -100, NoFollow = 0x100, Missing = 2;
+    private const int AtCurrentDirectory = -100, NoFollow = 0x100, ByHandle = 0x1000, Missing = 2;
     private const uint TypeAndMode = 0x3;
     private const ushort TypeMask = 0xf000, DirectoryType = 0x4000, RegularType = 0x8000;
     // Output files are owner-writable and keep the source's ordinary execute bits.
@@ -97,16 +98,23 @@ internal sealed class LinuxPackageAssets(string packageKind, string rootKind, st
             throw new IOException($"{packageKind} files destination conflicts with an existing entry: '{path}'.");
     }
 
-    private ushort? ReadMode(string path)
+    private ushort? ReadMode(string path) => ReadMode(path, packageKind, null);
+
+    internal static bool IsRegularFile(string path, string kind, SafeFileHandle? handle) =>
+        (ReadMode(path, kind, handle) & TypeMask) == RegularType;
+
+    private static ushort? ReadMode(string path, string kind, SafeFileHandle? handle)
     {
-        if (Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out var status) == 0)
+        var result = handle is null ? Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out var status)
+            : Stat(handle.DangerousGetHandle().ToInt32(), "", ByHandle, TypeAndMode, out status);
+        if (result == 0)
         {
             if ((status.Mask & TypeAndMode) == TypeAndMode) return status.Mode;
-            throw new IOException($"Could not determine the {packageKind} files type at '{path}'.");
+            throw new IOException($"Could not determine the {kind} files type at '{path}'.");
         }
 
         var error = Marshal.GetLastPInvokeError();
         if (error == Missing) return null;
-        throw new IOException($"Could not read the {packageKind} files entry at '{path}'.", new Win32Exception(error));
+        throw new IOException($"Could not read the {kind} files entry at '{path}'.", new Win32Exception(error));
     }
 }

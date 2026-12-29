@@ -333,6 +333,21 @@ For distribution outside the Mac App Store, follow Apple's signing, notarization
 
 For the Mac App Store, sign your sandboxed app with the App Store distribution identity, then [build the signed submission package](macos-app-store.md).
 
+### Choose destinations for macOS bundle resources
+
+Set `resourceFiles` in the app manifest to map destinations under `Contents/Resources` to individual files or directories. A destination can rename a file or place a directory under a nested path.
+
+```json
+{
+  "resourceFiles": {
+    "guides/intro.txt": "content/readme.txt",
+    "guides/library": "content/catalog"
+  }
+}
+```
+
+In this example, `sharpite bundle app` resolves the sources relative to the manifest and copies the catalog tree under `Contents/Resources/guides/library`. Absolute source paths also work. Choose relative destinations with forward slashes and distinct file or directory paths. Sharpite rejects links in mapped resources and overlapping targets, including a target that collides with an app icon or an entry in the existing `resources` list. At runtime, [resolve a packaged resource](../desktop/desktop-api.md#resolve-packaged-resources) using a path such as `guides/intro.txt`. [Tauri CLI 2.13.1 bundled resource map](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-utils/src/config.rs#L1904-L1944).
+
 For confined Linux applications, see the [Flatpak manifest](flatpak.md) and [Snapcraft project](snapcraft.md) workflows. Both stage a self-contained publish. Test the final package under its own sandbox before distributing it.
 
 ## Package for Debian and Ubuntu
