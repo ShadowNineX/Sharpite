@@ -51,13 +51,13 @@ public sealed class ApplicationMenuRoleTests
         Assert.Throws<ArgumentException>(() => menu.ApplicationRole(ApplicationMenuRole.About, "Invalid\tTitle"));
     }
 
-    /// <summary>Windows roles reuse ordinary menu commands while the remaining roles stay disabled.</summary>
+    /// <summary>Checks Windows wire flags and the role callbacks supported by the running adapter.</summary>
     [Theory]
     [InlineData(ApplicationMenuRole.About, 0)]
     [InlineData(ApplicationMenuRole.Hide, 0)]
     [InlineData(ApplicationMenuRole.HideOthers, 16)]
     [InlineData(ApplicationMenuRole.ShowAll, 16)]
-    public void WindowsRolesUseExistingFlagsAndCommandRouting(ApplicationMenuRole role, int flags)
+    public void WindowsRoleFlagsAndRuntimeCommandRoutingPreserveIndexes(ApplicationMenuRole role, int flags)
     {
         int clicks = 0;
         var menu = new MenuBuilder().Submenu("App", items => items
@@ -70,7 +70,13 @@ public sealed class ApplicationMenuRoleTests
         ApplicationMenuRole? invoked = null;
         menu.Click(1, null!, windowsRole: selected => invoked = selected);
         menu.Click(2, null!, windowsRole: _ => throw new InvalidOperationException("Command used the role route."));
-        Assert.Equal(flags == 0 && Native.Windows ? role : (ApplicationMenuRole?)null, invoked);
+        ApplicationMenuRole? expectedRole = role switch
+        {
+            ApplicationMenuRole.About when Native.Windows || Native.GtkAboutAvailable => role,
+            ApplicationMenuRole.Hide when Native.Windows => role,
+            _ => null
+        };
+        Assert.Equal(expectedRole, invoked);
         Assert.Equal(1, clicks);
     }
 
