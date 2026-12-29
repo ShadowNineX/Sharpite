@@ -77,29 +77,43 @@ fn presentation_for(current: Presentation) -> Presentation {
     next
 }
 
-pub(super) unsafe fn refresh_presentation() {
-    let app = app::application();
-    let key: *mut AnyObject = msg_send![app, keyWindow];
-    let active = !is_quitting()
-        && !key.is_null()
+unsafe fn wants_presentation(key: *mut AnyObject) -> bool {
+    !key.is_null()
         && [key, msg_send![key, sheetParent]]
             .into_iter()
             .any(|window| {
                 !window.is_null() && owner(window).is_some_and(|w| w.simple_fullscreen.active())
-            });
-    let current: Presentation = msg_send![app, presentationOptions];
+            })
+}
+
+fn presentation_update(
+    held: &Cell<Option<(Presentation, Presentation)>>,
+    current: Presentation,
+    active: bool,
+) -> Option<Presentation> {
     if active && !current.contains(Presentation::FullScreen) {
-        if PRESENTATION.get().is_none() {
+        if held.get().is_none() {
             let next = presentation_for(current);
             if next != current {
-                PRESENTATION.set(Some((current, next)));
-                let _: () = msg_send![app, setPresentationOptions: next];
+                held.set(Some((current, next)));
+                return Some(next);
             }
         }
-    } else if let Some((original, applied)) = PRESENTATION.take() {
+    } else if let Some((original, applied)) = held.take() {
         if current == applied {
-            let _: () = msg_send![app, setPresentationOptions: original];
+            return Some(original);
         }
+    }
+    None
+}
+
+pub(super) unsafe fn refresh_presentation() {
+    let app = app::application();
+    let key: *mut AnyObject = msg_send![app, keyWindow];
+    let active = !is_quitting() && wants_presentation(key);
+    let current: Presentation = msg_send![app, presentationOptions];
+    if let Some(next) = PRESENTATION.with(|held| presentation_update(held, current, active)) {
+        let _: () = msg_send![app, setPresentationOptions: next];
     }
 }
 
@@ -275,12 +289,12 @@ pub(super) unsafe fn probe() {
     };
     let app = app::application();
     let presentation = || -> Presentation { msg_send![app, presentationOptions] };
-    let until = |condition: &dyn Fn() -> bool| {
+    let until = |phase: &str, condition: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !condition() {
             assert!(
                 Instant::now() < deadline,
-                "AppKit fullscreen fixture did not settle"
+                "AppKit fullscreen fixture did not settle: {phase}"
             );
             let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
             let date: *mut AnyObject =
@@ -290,6 +304,14 @@ pub(super) unsafe fn probe() {
     };
     let set = sp_window_simple_fullscreen;
     let base = presentation();
+    let held = Cell::new(None);
+    let apply_presentation =
+        |current, key| presentation_update(&held, current, wants_presentation(key));
+    // Test which fixture window would own the presentation without waiting for
+    // the runner's Window Server to give this process foreground keyboard focus.
+    let policy_base = Presentation::Default;
+    let expected_presentation = presentation_for(policy_base);
+    assert_ne!(expected_presentation, policy_base);
     assert_eq!(set(MAIN, 1), 0);
     let main = create(MAIN);
     let peer = create(PEER);
@@ -297,10 +319,10 @@ pub(super) unsafe fn probe() {
     let peer_window = native(&peer);
     // The adapter shows ordinary windows during creation.
     webview::sp_hide(MAIN);
-    until(&|| !main_window.isVisible());
+    until("hide main window", &|| !main_window.isVisible());
     assert_eq!(set(MAIN, 1), 0, "hidden window accepted simple fullscreen");
     webview::sp_show(MAIN);
-    until(&|| main_window.isKeyWindow());
+    until("show main window", &|| main_window.isVisible());
     main.fullscreen_transition.set(true);
     assert_eq!(set(MAIN, 1), 0);
     main.fullscreen_transition.set(false);
@@ -317,7 +339,17 @@ pub(super) unsafe fn probe() {
     assert!(!main_window
         .styleMask()
         .intersects(FRAME_STYLE | Style::FullScreen));
-    assert_eq!(presentation(), presentation_for(base));
+    assert!(wants_presentation(main.window));
+    assert!(!wants_presentation(peer.window));
+    assert_eq!(
+        apply_presentation(policy_base, main.window),
+        Some(expected_presentation)
+    );
+    assert_eq!(apply_presentation(expected_presentation, main.window), None);
+    assert_eq!(
+        apply_presentation(expected_presentation, peer.window),
+        Some(policy_base)
+    );
     assert_eq!(
         fullscreen_target::sp_window_fullscreen_on_monitor(MAIN, 0, 0),
         0
@@ -327,11 +359,14 @@ pub(super) unsafe fn probe() {
     assert_eq!(info.fullscreen, 2);
     assert_eq!(window::sp_control(MAIN, SP_RESIZABLE, 0, 0, null()), 1);
 
-    webview::sp_show(PEER);
-    until(&|| peer_window.isKeyWindow() && presentation() == base);
+    assert!(peer_window.isVisible());
     let peer_frame = peer_window.frame();
     assert_eq!(set(PEER, 1), 1);
-    assert_eq!(presentation(), presentation_for(base));
+    assert!(wants_presentation(peer.window));
+    assert_eq!(
+        apply_presentation(policy_base, peer.window),
+        Some(expected_presentation)
+    );
     assert_eq!(window::sp_control(MAIN, SP_FULLSCREEN, 0, 0, null()), 1);
     assert!(!main.simple_fullscreen.active());
     assert!(same_frame(main_window.frame(), main_frame));
@@ -339,7 +374,7 @@ pub(super) unsafe fn probe() {
     assert_eq!(main_window.collectionBehavior(), main_collection);
     assert_eq!(main_window.isMovable(), main_movable);
     assert!(!same_frame(peer_window.frame(), peer_frame));
-    assert_eq!(presentation(), presentation_for(base));
+    assert!(!wants_presentation(main.window));
 
     let top = main_frame.origin.y + main_frame.size.height;
     for (min_width, min_height, max_width, max_height, width, height) in
@@ -360,16 +395,19 @@ pub(super) unsafe fn probe() {
         assert!((frame.origin.y + frame.size.height - top).abs() <= 0.5);
     }
 
-    webview::sp_show(MAIN);
-    until(&|| main_window.isKeyWindow() && presentation() == base);
     assert!(peer.simple_fullscreen.active());
-    webview::sp_show(PEER);
-    until(&|| peer_window.isKeyWindow() && presentation() == presentation_for(base));
     webview::sp_close(PEER);
-    until(&|| entry(PEER).is_none() && presentation() == base);
+    until("close peer window", &|| entry(PEER).is_none());
+    assert_eq!(
+        apply_presentation(expected_presentation, std::ptr::null_mut()),
+        Some(policy_base)
+    );
+    assert!(held.get().is_none());
     webview::sp_close(MAIN);
     assert!(entry(MAIN).is_none());
+    refresh_presentation();
+    assert_eq!(presentation(), base);
     println!(
-        "PASS: macOS same-Space fullscreen, frame and constraints restore, peer focus and presentation cleanup"
+        "PASS: macOS same-Space fullscreen, frame and constraints restore, peer presentation policy and cleanup"
     );
 }
