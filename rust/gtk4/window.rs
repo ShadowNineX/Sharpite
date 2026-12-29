@@ -174,7 +174,7 @@ impl Window {
         }
     }
 
-    unsafe fn toplevel(&self) -> Option<NonNull<GdkToplevel>> {
+    pub(super) unsafe fn toplevel(&self) -> Option<NonNull<GdkToplevel>> {
         NonNull::new(gtk_native_get_surface(self.0.as_ptr().cast()).cast())
     }
 

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Sharpite;
 
@@ -11,17 +12,29 @@ if (!NativeLibrary.TryGetExport(adapter, "sp_abi_version", out _))
 NativeLibrary.SetDllImportResolver(typeof(SharpiteApp).Assembly, (name, _, _) =>
     name == "sharpite_native" ? adapter : nint.Zero);
 
+const string identity = "org.sharpite.probe.gtk4managed";
+const string title = "GTK4 managed window";
+using var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("Sharpite.Icon")
+    ?? throw new InvalidOperationException("The default Sharpite build icon was not embedded.");
+FixtureIcons.SetProgramName(identity);
+var iconCheck = Environment.GetEnvironmentVariable("SHARPITE_GTK4_ICON_PROBE");
 using var app = SharpiteApp.CreateBuilder([])
-    .Identity("org.sharpite.probe.gtk4managed", "GTK4 managed fixture")
+    .Identity(identity, "GTK4 managed fixture")
     .UseBackend(WebViewBackend.System)
-    .MainWindow(window => window.Title("GTK4 managed window").Size(500, 300).Resizable(false))
+    .MainWindow(window => window.Title(title).Size(500, 300).Resizable(false))
     .Build();
 
 Exception? failure = null;
 int ready = 0, closing = 0, closed = 0;
 var firstClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var peerReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 app.WindowReady += async window =>
 {
+    if (window.Name == "icon-peer")
+    {
+        peerReady.TrySetResult();
+        return;
+    }
     try
     {
         if (++ready != 1 || window.Name != "main")
@@ -34,11 +47,31 @@ app.WindowReady += async window =>
         };
         window.Closed += () => closed++;
 
+        const string peerTitle = "GTK4 managed icon peer";
+        var peer = iconCheck == "x11"
+            ? app.OpenWindow("icon-peer", options => options.Title(peerTitle).Navigate("/peer.html"))
+            : null;
         var state = await window.GetStateAsync();
         if (!state.IsVisible || state.IsResizable || state.Width != 500 || state.Height is <= 0 or > 300)
             throw new InvalidOperationException($"Unexpected native window state: {state}");
 
         await ManagedFixtureBindings.Received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        if (peer is not null)
+        {
+            await peerReady.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await FixtureIcons.CheckX11Async(app, window, title, peer, peerTitle, icon);
+            peer.Close();
+        }
+        else if (iconCheck == "wayland-toplevel-icon")
+        {
+            await FixtureIcons.CheckWaylandAsync(app, window);
+        }
+        else if (iconCheck == "wayland-no-toplevel-icon")
+        {
+            if (await window.SetIconAsync() || await app.SetIconAsync())
+                throw new InvalidOperationException("A legacy Wayland compositor unexpectedly accepted icon changes.");
+            Console.WriteLine("PASS: GTK4 declined runtime icon updates without the Wayland toplevel icon protocol.");
+        }
         window.Close();
         await firstClose.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (!(await window.GetStateAsync()).IsVisible)

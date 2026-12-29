@@ -20,4 +20,21 @@ timeout -k 5s 45s dotnet "$build/app/ManagedFixture.dll" \
 The fixture uses the normal Sharpite app builder, generated bindings and
 embedded HTML assets. Its private native resolver selects the explicit GTK4
 library for this process. The fixture ABI imports cover startup with default
-asset handling. The project omits the startup icon and defines no tray or menu.
+asset handling. The project includes Sharpite's standard startup icon and
+defines no tray or menu.
+
+Set `SHARPITE_GTK4_ICON_PROBE=x11` in X11 to verify the stock icon, runtime
+changes and the oversized PNG fallback through `xprop` and the real
+`_NET_WM_ICON` property. On native Wayland,
+runtime bitmap updates require GTK 4.20 or newer and a compositor advertising
+`xdg_toplevel_icon_manager_v1`. Set
+`SHARPITE_GTK4_ICON_PROBE=wayland-no-toplevel-icon` in a compositor without that
+protocol to verify that the managed runtime icon setters report unavailable.
+With the protocol, use `SHARPITE_GTK4_ICON_PROBE=wayland-toplevel-icon` and
+`WAYLAND_DEBUG=client` to verify startup, changes and square buffer dimensions
+for a rectangular PNG.
+The embedded icon can still load at startup. Where the compositor uses desktop
+entries for launcher icons, it chooses that icon using the Wayland application
+ID and the matching installed desktop entry. The fixture sets its own GLib
+program name before GTK initialization so the test can observe that identity in
+`WAYLAND_DEBUG=client`.

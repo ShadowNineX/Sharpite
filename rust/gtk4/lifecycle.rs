@@ -4,6 +4,8 @@
 #[path = "../src/abi.rs"]
 mod abi;
 #[cfg(target_os = "linux")]
+mod app_icon;
+#[cfg(target_os = "linux")]
 mod assets;
 
 #[cfg(target_os = "linux")]

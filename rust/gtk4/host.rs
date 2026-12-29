@@ -5,6 +5,7 @@ use crate::{
         SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_READY, SP_RESIZABLE,
         SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
     },
+    app_icon::{self, Texture},
     assets,
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
@@ -15,7 +16,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
-    ffi::{c_char, CStr, CString, OsStr},
+    ffi::{c_char, c_void, CStr, CString, OsStr},
     ptr::null,
     rc::Rc,
     sync::{Mutex, OnceLock},
@@ -31,6 +32,8 @@ struct NativeWindow {
     start_uri: CString,
     started: Cell<bool>,
     close_phase: Cell<ClosePhase>,
+    icon: RefCell<Option<Rc<Texture>>>,
+    applied_icon: Cell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +101,18 @@ struct Host {
     profile: Session,
     event_loop: Rc<EventLoop>,
     running: bool,
+    icon_backend: Option<app_icon::Backend>,
+    startup_icon: Option<Rc<Texture>>,
+    runtime_icon: Option<Rc<Texture>>,
+}
+
+impl Host {
+    fn app_icon(&self) -> Option<Rc<Texture>> {
+        self.runtime_icon
+            .as_ref()
+            .or(self.startup_icon.as_ref())
+            .cloned()
+    }
 }
 
 struct Control {
@@ -183,6 +198,9 @@ pub unsafe extern "C" fn sp_init(
         profile,
         event_loop: Rc::new(event_loop),
         running: false,
+        icon_backend: app_icon::backend(gdk_display_get_default()),
+        startup_icon: None,
+        runtime_icon: None,
     }));
     *control = Some(Control {
         dispatch,
@@ -194,6 +212,123 @@ pub unsafe extern "C" fn sp_init(
 #[no_mangle]
 pub extern "C" fn sp_supports_upload() -> i32 {
     0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_app_icon(_: *const c_char, image: *const c_void, length: i32) {
+    if image.is_null() || length <= 0 {
+        return;
+    }
+    if let Some(texture) =
+        Texture::from_png(std::slice::from_raw_parts(image.cast(), length as usize))
+    {
+        replace_app_icon(Some(Rc::new(texture)), false);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_app_icon_file(path: *const c_char) -> i32 {
+    if path.is_null() {
+        return 0;
+    }
+    let Some(texture) = Texture::from_file(CStr::from_ptr(path)) else {
+        return 0;
+    };
+    replace_app_icon(Some(Rc::new(texture)), false) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_runtime_app_icon_file(path: *const c_char) -> i32 {
+    if !has_native_icons() {
+        return 0;
+    }
+    let icon = if path.is_null() {
+        None
+    } else {
+        let Some(texture) = Texture::from_file(CStr::from_ptr(path)) else {
+            return 0;
+        };
+        Some(Rc::new(texture))
+    };
+    replace_app_icon(icon, true) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_window_icon_file(id: i32, path: *const c_char) -> i32 {
+    if !has_native_icons() {
+        return 0;
+    }
+    let Some(window) = find_window(id).filter(|window| window.accepts_controls()) else {
+        return 0;
+    };
+    let icon = if path.is_null() {
+        None
+    } else {
+        let Some(texture) = Texture::from_file(CStr::from_ptr(path)) else {
+            return 0;
+        };
+        Some(Rc::new(texture))
+    };
+    window.icon.replace(icon);
+    apply_current_icon(id, &window);
+    find_window(id).is_some_and(|active| Rc::ptr_eq(&active, &window)) as i32
+}
+
+fn has_native_icons() -> bool {
+    HOST.with_borrow(|host| {
+        host.as_ref()
+            .is_some_and(|host| host.icon_backend.is_some())
+    })
+}
+
+fn replace_app_icon(icon: Option<Rc<Texture>>, runtime: bool) -> bool {
+    let windows = HOST.with_borrow_mut(|host| {
+        let host = host.as_mut()?;
+        if runtime {
+            host.runtime_icon = icon;
+        } else {
+            host.startup_icon = icon;
+        }
+        Some(
+            host.windows
+                .iter()
+                .map(|(&id, window)| (id, Rc::clone(window)))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let Some(windows) = windows else { return false };
+    for (id, window) in windows {
+        if window.icon.borrow().is_none() {
+            apply_current_icon(id, &window);
+        }
+    }
+    true
+}
+
+fn apply_current_icon(id: i32, window: &Rc<NativeWindow>) {
+    let icon = HOST.with_borrow(|host| {
+        let host = host.as_ref()?;
+        let active = host.windows.get(&id)?;
+        if !Rc::ptr_eq(active, window) || !window.accepts_controls() {
+            return None;
+        }
+        Some((
+            host.icon_backend?,
+            window.icon.borrow().clone().or_else(|| host.app_icon()),
+        ))
+    });
+    if let Some((backend, icon)) = icon {
+        // A native notification can cause a nested update or close.
+        // Keep the window and texture alive without borrowing the host.
+        unsafe {
+            if let Some(toplevel) = window.window.toplevel() {
+                let had_icon = window.applied_icon.replace(icon.is_some());
+                if had_icon || icon.is_some() {
+                    app_icon::apply(toplevel.as_ptr(), backend, icon.as_deref());
+                }
+            }
+        }
+    }
 }
 
 #[no_mangle]
@@ -352,6 +487,8 @@ pub unsafe extern "C" fn sp_create_window(
                 start_uri: url.to_owned(),
                 started: Cell::new(false),
                 close_phase: Cell::new(ClosePhase::Open),
+                icon: RefCell::new(None),
+                applied_icon: Cell::new(false),
             }),
         );
         1
@@ -369,6 +506,7 @@ pub extern "C" fn sp_show(id: i32) {
     if let Some(window) = find_window(id) {
         if window.accepts_controls() {
             window.window.present();
+            apply_current_icon(id, &window);
             if !window.started.replace(true) {
                 unsafe {
                     webkit_web_view_load_uri(window.view.as_ptr(), window.start_uri.as_ptr())
