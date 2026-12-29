@@ -261,6 +261,19 @@ jobs:
           path: artifacts/${{ matrix.rid }}.tar.gz
           retention-days: 1
           if-no-files-found: error
+      - name: Verify the scoped external URL opener on the disposable Mac
+        if: ${{ !cancelled() && runner.os == 'macOS' && github.repository == 'ShadowNineX/Sharpite' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!(Test-Path -LiteralPath 'src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll' -PathType Leaf)) {
+            dotnet build src/Sharpite.Cli -c Release -m:1 -p:UseSharedCompilation=false
+          }
+          ./eng/test-macos-opener-url.ps1
 
   universal-app:
     name: Universal app on ${{ matrix.os }}
