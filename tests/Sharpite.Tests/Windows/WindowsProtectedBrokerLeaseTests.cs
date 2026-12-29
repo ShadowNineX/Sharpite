@@ -60,6 +60,10 @@ public sealed class WindowsProtectedBrokerLeaseTests
         Assert.Equal(first.VolumeSerial, second.VolumeSerial);
         Assert.Equal(first.FileIndex, second.FileIndex);
         Assert.NotEqual(0ul, first.FileIndex);
+        Assert.Equal(first.ImageFile, second.ImageFile);
+        using (var ordinaryRead = File.OpenRead(path))
+            Assert.Equal(WindowsMachineMsiUpdate.FileIdentity.Read(ordinaryRead.SafeFileHandle), first.ImageFile);
+        Assert.NotEqual(default, first.ImageFile);
         Assert.Throws<IOException>(() => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None).Dispose());
 
         digest[0] ^= 0xff;

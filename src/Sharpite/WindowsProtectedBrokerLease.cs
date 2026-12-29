@@ -26,19 +26,22 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     private readonly FileStream broker;
 
     private WindowsProtectedBrokerLease(DirectoryLease parents, FileStream broker, string resolvedPath,
-        uint volumeSerial, ulong fileIndex)
+        uint volumeSerial, ulong fileIndex, WindowsMachineMsiUpdate.FileIdentity imageFile)
     {
         this.parents = parents;
         this.broker = broker;
         ResolvedPath = resolvedPath;
         VolumeSerial = volumeSerial;
         FileIndex = fileIndex;
+        ImageFile = imageFile;
     }
 
     // Pass this resolved identity to any separate launch qualification. The DOS drive letter can be remapped.
     internal string ResolvedPath { get; }
     internal uint VolumeSerial { get; }
     internal ulong FileIndex { get; }
+    // Pair this full file identity with ResolvedPath when building a peer expectation from this lease.
+    internal WindowsMachineMsiUpdate.FileIdentity ImageFile { get; }
 
     // The calling app must get the pinned hash from protected machine provisioning before opening this lease.
     internal static WindowsProtectedBrokerLease OpenForInstalledBroker(string appId, ReadOnlySpan<byte> pinnedSha256)
@@ -69,7 +72,8 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
                     !CryptographicOperations.FixedTimeEquals(SHA256.HashData(file), pinnedSha256))
                     throw Unprotected();
                 return new(parents, file, filePath, identity.dwVolumeSerialNumber,
-                    ((ulong)identity.nFileIndexHigh << 32) | identity.nFileIndexLow);
+                    ((ulong)identity.nFileIndexHigh << 32) | identity.nFileIndexLow,
+                    WindowsMachineMsiUpdate.FileIdentity.Read(file.SafeFileHandle));
             }
             catch
             {
