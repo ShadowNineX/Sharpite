@@ -226,6 +226,10 @@ The [managed role tests](../../tests/Sharpite.Tests/ApplicationMenuRoleTests.cs)
 
 The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. The self-contained Windows x86 fixture under WOW64 and the default x64 fixture also passed with private WebView2 profiles. The x86 process and native adapter architectures were checked explicitly. Context selection dispatch passed on both architectures by delivering the selection at the popup completion boundary and checking that it was consumed before the native action. Actual context menu display and selection, tray activation and native ARM64 remain open.
 
+## Configured About metadata
+
+The [configured About fixture](../../eng/test-windows-application-roles.ps1) passed on Windows x64 and x86 under WOW64 via the real window-menu command and the context selection completion boundary. It verified the overridden title, native owner and Task Dialog dismissal. Twenty focused managed cases passed. The [AppKit options probe](../../rust/src/macos/services/about.rs) and configured-menu dispatch checks compiled for Intel and Apple Silicon. Live AppKit presentation, actual context popup and tray input and Linux metadata support remain open.
+
 ## Windows x86 log destinations
 
 The [logging fixture](../../eng/test-logging.ps1) passed in a self-contained Windows x86 WebView2 apphost under WOW64 using a compatible x86 adapter. It verified frontend filtering, structured metadata, live delivery, listener detach, JSON Lines persistence, and configured text rotation preserving the previous session and both host and frontend records. The test used a private browser profile and did not require elevation.
@@ -296,7 +300,9 @@ The [private GTK 4 lifecycle library](../../rust/gtk4/host.rs) and [dynamic-load
 
 The private library now also loads [local assets](../../rust/gtk4/assets.rs) through the existing native callback. Its x64 harness passed on X11 and Wayland, preserving escaped URI and query text, associating requests with the correct native window and checking owner-only access. It blocked reserved paths, traversal and unauthorized navigation, and verified status, response headers, scoped CSP and streamed bytes. Stale reply tokens were ignored, and accepted, rejected and duplicate streams followed exactly-once cleanup. Managed application integration and production packaging remain open.
 
-The [private IPC path](../../rust/gtk4/ipc.rs) passed on Linux x64 under X11 and Weston Wayland. The C harness used the existing `sp_send` and `SP_MESSAGE` conventions and observed exact payloads and committed source URIs across two real document navigations. It checked stale document tokens, malformed messages, wrong-thread sends, close and window-ID reuse. The test used a local page receiver. The generated document-start initializer and production adapter integration remain open.
+The [private IPC path](../../rust/gtk4/ipc.rs) passed on Linux x64 under X11 and Weston Wayland. The C harness used the existing `sp_send` and `SP_MESSAGE` conventions and observed exact payloads and committed source URIs across two real document navigations. It checked stale document tokens, malformed messages, wrong-thread sends, close and window-ID reuse. The first test used a local page receiver.
+
+The generated document-start qualification then passed on both x64 display protocols with the real Bun-built bridge, managed bridge substitutions and generator-emitted `bindings.js`. The local module saw the bridge at startup and called `desktop.app.getFrameworkVersion()` through the C fixture host. A child frame stayed unprivileged and the existing stale-generation cases still passed. Managed application startup and production adapter integration remain open.
 
 ## Installed packages at c60c63b
 
@@ -374,7 +380,9 @@ At `6152b84`, the per-user fixture passed signed loopback updates for both NSIS 
 
 The [machine-target tests](../../tests/Sharpite.Tests/AppUpdaterTests.cs) exercised distinct signed MSI and EXE feeds for x86, x64 and ARM64, including target mismatch, preservation of the authenticated envelope's original bytes and rejection before invoking the existing installer helper. The CLI signed all six inert fixtures. All 106 focused updater tests passed on Windows x64. The protected machine installer handoff and UAC behavior remain open.
 
-The [machine policy tests](../../tests/Sharpite.Tests/Windows/WindowsMachineUpdatePolicyTests.cs) passed all 44 Windows x64 cases. The policy derives the app identity and architecture from the installed broker path and checks the corresponding HKLM registry view. Tests cover registry descriptor ownership and write rights, the pinned publisher key, target and version checks, and wrong-scope or modified envelopes. No broker was launched and no machine policy was provisioned. Artifact-level package family checks, filesystem trust at launch and live UAC remain open.
+The [machine policy tests](../../tests/Sharpite.Tests/Windows/WindowsMachineUpdatePolicyTests.cs) passed all 44 Windows x64 cases. The policy derives the app identity and architecture from the installed broker path and checks the corresponding HKLM registry view. Tests cover registry descriptor ownership and write rights, the pinned publisher key, target and version checks, and wrong-scope or modified envelopes. The fixture used isolated policy data and never provisioned a registered machine policy.
+
+The [machine MSI validator](../../src/Sharpite/WindowsMachineMsiUpdate.cs) verified the signed bytes, package family, architecture, version, machine scope and embedded payload in Sharpite-generated WiX packages for x86, x64 and ARM64. All 64 related tests passed on Windows x64. The verifier retains a file lease that denies writes and deletion. The broker still needs to hold a trusted parent path through launch and prove protected installation and restart in a disposable Windows session.
 
 At f402700 all three [Windows x64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430372787), [x86 under WOW64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430373068) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/51890440167/job/160430373122) jobs passed with the Rust helpers. Each ran the [portable updater](../../eng/test-windows-update-helper.ps1) through mismatch rejection, rollback on failed readiness and successful replacement. The [installer guest](../../eng/windows-installer-guest.ps1) checked per-user and machine-wide installation, Start menu shortcuts, shell delivery of documents and custom URLs, upgrades, WebView2 launch and complete removal for NSIS and MSI. These are unsigned packages. The installer guest invokes setup directly. A signed feed driving MSI through the running app is a separate check.
 
@@ -518,6 +526,10 @@ The [localization fixture](../../eng/test-windows-msi-localization.ps1) passed r
 
 The [localization lifecycle fixture](../../eng/test-windows-msi-localization-lifecycle.ps1) built and inspected nine MSI packages across x86, x64 and ARM64 without installing them. It is wired to check same-version locale rejection, an actual cross-language upgrade, survival of persisted data and exact uninstall in the hosted Windows installer workflow.
 
+## Relocatable MSI authoring
+
+The [authoring export fixture](../../eng/test-windows-msi-authoring.ps1) passed on x86, x64 and ARM64. WiX 5.0.2 compiled each standard MSI and relocated export after the original inputs were moved. Read-only inspection matched the product, component, upgrade, prerequisite, sequence and file tables, and confirmed that a separately authored component group added its file to the application feature. A separate export passed with WiX absent from the process PATH. Live installation of a customized package remains open.
+
 ## MSI installer-time WebView2 download
 
 The [native Type 2 launcher](../../rust/windows/msi/src/launcher.rs) passed all 11 standard DLL and launcher tests and five opt-in no-install cases on Windows x64 and x86 under WOW64. The opt-in cases included acceptance of an unelevated interactive identity with its exact loaded user hive, protected staging ownership and cleanup, and signed-file verification and tamper rejection. Each real release executable rejected an invalid scope before staging or network access.
@@ -543,6 +555,10 @@ The [owned-window fixture at 9befb9b](https://github.com/ShadowNineX/Sharpite/bl
 ## Linux local webview navigation
 
 The [navigation fixture at b9811ed](https://github.com/ShadowNineX/Sharpite/blob/b9811ed/eng/test-webview-navigation.ps1) passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. Both sessions verified zoom limits, native back and forward history, pending call cancellation on reload, committed-origin event delivery, revocation of a grant and denial to an ungranted peer. The fixture used local pages.
+
+## Linux autostart launcher
+
+The [Linux startup tests](../../tests/Sharpite.Tests/LinuxStartupTests.cs) passed all ten x64 cases on Ubuntu 26.04.1 WSL. GIO launched a fixture with exact backslash, dollar sign, backtick, apostrophe, empty and multiline arguments. The real systemd XDG generator emitted the unit, and executing its verified `ExecStart` command directly passed the same arguments. The disposable XDG path contained spaces and double quotes. Tests also checked unsafe ancestry rejection and preservation of existing registrations and foreign files. An actual desktop sign-in remains open.
 
 ## Distribution limits
 

@@ -714,7 +714,9 @@ After changing the configured arguments, enable startup again to update the exis
 
 On Windows, Sharpite creates a Shell Link to the stable apphost in the user's Startup folder and encodes the configured arguments for the Windows command line. Existing Sharpite zero-argument shortcuts remain compatible. [Windows startup applications](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows) · [Shell Link arguments](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-setarguments).
 
-On Linux, Sharpite writes a `Sharpite-<storage-key>.desktop` entry in `$XDG_CONFIG_HOME/autostart`. If the variable is absent or relative, Sharpite uses `~/.config/autostart`. Use the installed apphost or original AppImage at a printable ASCII path that excludes `=` and `%`. For systemd-based XDG autostart, choose an install path without backslashes, dollar signs or backticks. Arguments can contain Unicode and literal percent signs. The supported control characters are tabs, carriage returns and line feeds. Sharpite rejects backslashes, dollar signs and backticks in arguments because the systemd XDG generator cannot preserve these values. The desktop session must process XDG autostart entries for sign-in launch. [XDG autostart specification](https://specifications.freedesktop.org/autostart/latest/) · [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/) · [Desktop Entry `Exec` key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) · [systemd XDG issue](https://github.com/systemd/systemd/issues/36044).
+On Linux, Sharpite writes a `Sharpite-<storage-key>.desktop` entry in `$XDG_CONFIG_HOME/autostart`. If the variable is absent or relative, Sharpite uses `~/.config/autostart`. Use the installed apphost or original AppImage at a printable ASCII path that excludes `=` and `%`. Arguments can contain Unicode, literal percent signs, tabs, carriage returns and line feeds. When arguments or the executable path contain a backslash, dollar sign or backtick, Sharpite uses a private adjacent launcher that passes the configured values literally.
+
+The launcher directory must have a stable absolute path through real directories owned by the current user or root. Its pathname must use printable ASCII and exclude `=`, `%`, backslashes, dollar signs and backticks. Group-writable and other-writable ancestors are refused, except for root-owned sticky directories such as `/tmp`. The desktop session must process XDG autostart entries for sign-in launch. [XDG autostart specification](https://specifications.freedesktop.org/autostart/latest/) · [XDG base directory specification](https://specifications.freedesktop.org/basedir/latest/) · [Desktop Entry `Exec` key](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) · [systemd XDG issue](https://github.com/systemd/systemd/issues/36044).
 
 On macOS, use the main executable of an installed `.app` at a stable local path. Install the app before enabling startup if you distribute it on a mounted disk image. Sharpite writes a per-user LaunchAgent in `~/Library/LaunchAgents` for the graphical login session. The executable path comes first in `ProgramArguments`, followed by each argument as a separate string. Use characters supported by XML property lists. Sharpite associates the entry with the installed bundle identifier. Review the system's Login Items and background activity controls when testing sign-in. [Apple LaunchAgents guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) · [Login Items settings](https://support.apple.com/guide/mac-help/open-items-automatically-when-you-log-in-mh15189/mac).
 
@@ -983,6 +985,24 @@ These roles also work in native context and tray menus configured in C#. Linux d
 ### Use standard Windows menu actions
 
 On Windows 10 and later, add `ApplicationMenuRole.About` and `ApplicationMenuRole.Hide` to a trusted C# window, context, or tray menu. About shows the app name and version in a native Task Dialog. A custom app manifest without Common Controls v6 uses an informational message box. Hide hides the invoking window while keeping it open. In a tray menu, Hide targets the main window when it is open, and About can open when no main window is present. Hide Others and Show All appear as disabled entries on Windows.
+
+### Customize an About item
+
+Use `MenuBuilder.About` in a trusted C# window, context, or tray menu to set metadata for that one item. The optional label changes the menu text. Omit metadata fields to use the platform's defaults where available.
+
+```csharp
+builder.MainWindow(window => window.Menu(menu => menu.Submenu("Help", help => help
+    .About(new AboutMetadata
+    {
+        Name = "Notes",
+        Version = "2.1.0",
+        Copyright = "© 2026 Notes contributors",
+        Authors = ["Notes contributors"],
+        Comments = "A desktop notebook."
+    }, "About Notes"))));
+```
+
+Windows and macOS show the optional name, version and copyright. Windows also displays the short version, authors, comments, license and website as plain text. The AppKit About panel uses the short version, credits and optional RGBA icon. Linux displays this item as disabled.
 
 ### Choose which window state to restore
 
