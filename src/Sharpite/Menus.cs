@@ -35,14 +35,18 @@ internal readonly record struct Accelerator(int Modifiers, string Key)
 
 public sealed partial class MenuBuilder
 {
+    private const int NativeSectionHeader = 32;
     private sealed record Entry(string Label, Action<SharpiteApp>? Click, int Flags = 0, int Depth = 0,
-        Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null);
+        Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null, bool IsSectionHeader = false);
     private readonly List<Entry> entries = [];
 
-    internal string Labels => entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
+    internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14));
+
+    internal string SerializeLabels(bool nativeSectionHeaders) =>
+        entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
         ? string.Join('\n', entries.Select(e => e.Label))
         : string.Join('\n', entries.Select(e => FormattableString.Invariant(
-            $"{e.Depth}\t{e.Flags}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}")));
+            $"{e.Depth}\t{e.Flags | (e.IsSectionHeader && nativeSectionHeaders ? NativeSectionHeader : 0)}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}")));
 
     private void Add(Entry entry)
     {
@@ -74,6 +78,8 @@ public sealed partial class MenuBuilder
         var index = entries.FindIndex(e => e.Id == id);
         if (index < 0) throw new KeyNotFoundException($"No menu item named '{id}'.");
         var item = entries[index];
+        if (item.IsSectionHeader && enabled == true)
+            throw new InvalidOperationException("Menu section headings cannot be enabled.");
         if (isChecked.HasValue && item.Toggle is null) throw new InvalidOperationException("The menu item is not a checkbox.");
         var flags = item.Flags;
         if (enabled.HasValue) flags = enabled.Value ? flags & ~16 : flags | 16;
@@ -97,6 +103,17 @@ public sealed partial class MenuBuilder
 
     /// <summary>Adds a non-interactive menu item.</summary>
     public MenuBuilder Disabled(string label) { Add(new(label, null, Flags: 16)); return this; }
+
+    /// <summary>Adds a non-interactive heading for a group of menu items.</summary>
+    /// <param name="label">The heading to display.</param>
+    /// <returns>This menu.</returns>
+    /// <remarks>macOS 14 and later use a native section heading. Other desktop versions use a disabled item.</remarks>
+    public MenuBuilder SectionHeader(string label)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        Add(new(label, null, Flags: 16, IsSectionHeader: true));
+        return this;
+    }
 
     /// <summary>Adds a checkable item and reports its new value when toggled.</summary>
     public MenuBuilder Checkbox(string label, bool isChecked, Action<bool> changed)
@@ -143,6 +160,15 @@ public sealed partial class MenuBuilder
             foreach (var row in rows.EnumerateArray())
             {
                 if (++count > 512) throw new ArgumentException("Menu item limit exceeded.");
+                if (row.TryGetProperty("sectionHeader", out var sectionHeader) && sectionHeader.GetBoolean())
+                {
+                    if (row.TryGetProperty("id", out _) || row.TryGetProperty("children", out _) ||
+                        row.TryGetProperty("checked", out _) || row.TryGetProperty("accelerator", out _) ||
+                        row.TryGetProperty("separator", out _) || row.TryGetProperty("disabled", out _))
+                        throw new ArgumentException("Section headings cannot have command properties.");
+                    target.SectionHeader(row.GetProperty("label").GetString() ?? throw new ArgumentException("Missing label."));
+                    continue;
+                }
                 if (row.TryGetProperty("separator", out var separator) && separator.GetBoolean()) { target.Separator(); continue; }
                 var label = row.GetProperty("label").GetString() ?? throw new ArgumentException("Missing label.");
                 if (row.TryGetProperty("children", out var children))

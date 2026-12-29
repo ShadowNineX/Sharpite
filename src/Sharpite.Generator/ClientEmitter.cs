@@ -183,7 +183,8 @@ internal sealed class ClientEmitter
             };
             export type WindowSizeConstraints = { minWidth?: number; minHeight?: number; maxWidth?: number; maxHeight?: number };
             export type MenuItem = { separator: true } | { label: string; children: readonly MenuItem[] }
-              | { label: string; disabled: true } | { label: string; id: string; checked?: boolean };
+              | { label: string; sectionHeader: true } | { label: string; disabled: true }
+              | { label: string; id: string; checked?: boolean };
             export type FileDragEvent =
               | { readonly phase: 'enter' | 'drop'; readonly x: number; readonly y: number; readonly paths: readonly string[] }
               | { readonly phase: 'over'; readonly x: number; readonly y: number }

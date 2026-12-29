@@ -42,6 +42,7 @@ extern "C" {
 static WINDOW_KEY: u8 = 1;
 static KIND_KEY: u8 = 2;
 static TARGET_KEY: u8 = 3;
+const SECTION_HEADER: i64 = 32;
 
 #[derive(Default)]
 struct TrayActivation {
@@ -134,7 +135,14 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
             continue;
         }
         let label = NSString::from_str(if structured { parts[4] } else { line });
-        let mut key = if structured {
+        let header = flags & SECTION_HEADER != 0;
+        if header && objc2::available!(macos = 14.0) {
+            let item: *mut AnyObject =
+                msg_send![class!(NSMenuItem), sectionHeaderWithTitle: &*label];
+            let _: () = msg_send![levels[depth as usize], addItem: item];
+            continue;
+        }
+        let mut key = if structured && !header {
             parts[3].to_lowercase()
         } else {
             String::new()
@@ -149,7 +157,7 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
         }
         let key = NSString::from_str(&key);
         let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
-        let action = if flags & 2 != 0 {
+        let action = if header || flags & 2 != 0 {
             None
         } else {
             Some(sel!(click:))
@@ -157,8 +165,10 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
         let item: *mut AnyObject =
             msg_send![item, initWithTitle: &*label, action: action, keyEquivalent: &*key];
         let _: () = msg_send![item, setTag: i as isize];
-        let _: () = msg_send![item, setTarget: target];
-        let _: () = msg_send![item, setEnabled: Bool::new(flags & 16 == 0)];
+        if !header {
+            let _: () = msg_send![item, setTarget: target];
+        }
+        let _: () = msg_send![item, setEnabled: Bool::new(!header && flags & 16 == 0)];
         let _: () = msg_send![item, setState: if flags & 12 == 12 {1isize} else {0isize}];
         let mask: usize = ((mods as usize & 1) << 19)
             | ((mods as usize & 2) << 17)
@@ -463,6 +473,41 @@ pub(super) unsafe fn tray_button() -> *mut AnyObject {
 }
 
 #[cfg(feature = "native-probes")]
+unsafe fn section_header_probe() {
+    let items = c"0\t2\t0\t\tTools\n1\t48\t0\t\tEditing\n1\t0\t8\tt\tRun";
+    for kind in [SP_MENU, SP_CONTEXT] {
+        let menu = Retained::from_raw(build_menu(1, items.as_ptr(), kind)).expect("native menu");
+        let root: *mut AnyObject = msg_send![&*menu, itemAtIndex: 0isize];
+        let group: *mut AnyObject = msg_send![root, submenu];
+        let count: isize = msg_send![group, numberOfItems];
+        assert_eq!(count, 2);
+        let header: *mut AnyObject = msg_send![group, itemAtIndex: 0isize];
+        let title: *mut AnyObject = msg_send![header, title];
+        let title: *const c_char = msg_send![title, UTF8String];
+        assert!(!title.is_null(), "native section title is missing");
+        assert_eq!(CStr::from_ptr(title), c"Editing");
+        let action: Option<objc2::runtime::Sel> = msg_send![header, action];
+        let key: *mut AnyObject = msg_send![header, keyEquivalent];
+        let key_length: usize = msg_send![key, length];
+        assert!(action.is_none());
+        assert_eq!(key_length, 0);
+        if objc2::available!(macos = 14.0) {
+            let native: Bool = msg_send![header, isSectionHeader];
+            assert!(native.as_bool());
+        } else {
+            let enabled: Bool = msg_send![header, isEnabled];
+            assert!(!enabled.as_bool());
+        }
+        let command: *mut AnyObject = msg_send![group, itemAtIndex: 1isize];
+        let tag: isize = msg_send![command, tag];
+        let action: Option<objc2::runtime::Sel> = msg_send![command, action];
+        assert_eq!(tag, 2);
+        assert_eq!(action, Some(sel!(click:)));
+    }
+    println!("PASS: AppKit menu section header, command isolation and nested indexes");
+}
+
+#[cfg(feature = "native-probes")]
 pub(in crate::macos) unsafe fn tray_activation_probe() {
     use super::super::EVENTS;
     use std::sync::atomic::Ordering;
@@ -492,6 +537,7 @@ pub(in crate::macos) unsafe fn tray_activation_probe() {
         }
     }
 
+    section_header_probe();
     let _events = RestoreEvents(EVENTS.swap(capture as *mut (), Ordering::AcqRel));
     let tray = || TRAY.with_borrow(|item| Retained::retain(*item)).expect("native status item");
     let label = c"Sharpite tray activation probe";

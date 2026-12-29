@@ -152,7 +152,8 @@ const examples = {
     onReleased: ['shortcuts.released', 'Ctrl+Shift+K'],
   },
   menus: {
-    popup: [[[{ label: 'Options', children: [{ id: 'wrap', label: 'Wrap', checked: false },
+    popup: [[[{ label: 'Options', children: [{ label: 'Text layout', sectionHeader: true },
+      { id: 'wrap', label: 'Wrap', checked: false },
       { separator: true }, { label: 'Locked', disabled: true }] }]], null],
     onSelected: ['menus.selected', 'wrap'],
   },
