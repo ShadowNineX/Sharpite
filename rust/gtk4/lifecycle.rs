@@ -10,6 +10,8 @@ mod assets;
 #[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
+mod clipboard_image;
+#[cfg(target_os = "linux")]
 mod cursor_appearance;
 
 #[cfg(target_os = "linux")]

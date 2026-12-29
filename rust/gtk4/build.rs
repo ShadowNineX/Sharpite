@@ -7,7 +7,7 @@ fn main() {
     let mut bindings = bindgen::Builder::default()
         .header_contents(
             "sharpite_gtk4.h",
-            "#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n#include <jsc/jsc.h>\n#include <libsoup/soup.h>",
+            "#include <gtk/gtk.h>\n#include <gdk-pixbuf/gdk-pixbuf.h>\n#include <webkit/webkit.h>\n#include <jsc/jsc.h>\n#include <libsoup/soup.h>",
         )
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .allowlist_function("gtk_(init_check|widget_get_(parent|visible)|window_(new|set_title|set_default_size|set_child|present|close|destroy))")
@@ -16,10 +16,12 @@ fn main() {
         .allowlist_function("gtk_widget_(get|set)_cursor|gdk_cursor_new_from_name")
         .allowlist_function("gdk_(display_get_default|toplevel_get_state)")
         .allowlist_function("gdk_(display_get_(clipboard|default_seat)|clipboard_(read_text_(async|finish)|set_content|store_(async|finish))|content_provider_new_(typed|for_bytes|union))")
+        .allowlist_function("gdk_(clipboard_(get_formats|read_(async|finish))|content_formats_get_mime_types)")
+        .allowlist_function("gdk_pixbuf_(new_from_bytes|save_to_bufferv|read_pixels|get_(width|height|n_channels|rowstride|byte_length)|loader_(new_with_type|write|close|get_pixbuf))")
         .allowlist_function("g_type_from_name")
         .allowlist_function("gtk_check_version")
         .allowlist_function("gdk_(texture_(new_from_bytes|get_(width|height)|download)|memory_texture_new|toplevel_set_icon_list)")
-        .allowlist_function("g_bytes_new")
+        .allowlist_function("g_bytes_new(_take)?")
         .allowlist_function("cairo_(image_surface_(create(_for_data)?|get_(data|stride))|create|scale|set_source_surface|get_source|pattern_set_filter|paint|destroy|surface_(flush|status|destroy))")
         .allowlist_function("webkit_(network_session_(get_default|get_website_data_manager|is_ephemeral|new|new_ephemeral)|web_context_(new|get_security_manager|register_uri_scheme)|security_manager_register_uri_scheme_as_(secure|cors_enabled))")
         .allowlist_function("webkit_(navigation_policy_decision_get_navigation_action|navigation_action_get_request|uri_request_get_uri|policy_decision_ignore|uri_scheme_request_get_http_method)")
@@ -33,6 +35,7 @@ fn main() {
         .allowlist_function("g_(error_(new_literal|free)|quark_from_static_string|free|strcmp0|main_loop_(new|run|quit|unref)|source_remove|timeout_add(_seconds)?)")
         .allowlist_function("g_idle_add_full")
         .allowlist_function("g_(input_stream_get_type|cancellable_(set_error_if_cancelled|connect|disconnect)|io_error_quark|set_error_literal)")
+        .allowlist_function("g_input_stream_read_bytes_(async|finish)")
         .allowlist_function("g_(memdup2|memory_input_stream_new_from_data|str_has_prefix|strchug|strchomp|strsplit|strfreev)")
         .allowlist_function("g_uri_unescape_segment")
         .allowlist_function("g_(uuid_string_random|cancellable_(new|cancel)|bytes_(get_data|unref))")
@@ -40,12 +43,14 @@ fn main() {
         .allowlist_type("G(InputStreamClass|IOErrorEnum)|WebKit(LoadEvent|PolicyDecisionType)")
         .allowlist_var("G_IO_ERROR_FAILED|G_PRIORITY_DEFAULT_IDLE|SOUP_MESSAGE_HEADERS_RESPONSE|WEBKIT_LOAD_(STARTED|COMMITTED|FINISHED)")
         .allowlist_var("WEBKIT_USER_CONTENT_INJECT_TOP_FRAME|WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START")
+        .allowlist_var("GDK_COLORSPACE_RGB")
         .prepend_enum_name(false)
         .generate_comments(false)
         .layout_tests(false);
     let mut probe_libraries = std::collections::HashSet::new();
     for package in [
         "gtk4",
+        "gdk-pixbuf-2.0",
         "webkitgtk-6.0",
         "javascriptcoregtk-6.0",
         "gio-2.0",

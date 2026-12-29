@@ -26,5 +26,7 @@ and cookie before sending input, and removes its private session on exit.
 
 The cross-process checks cover Unicode transfer in both directions, HTML with
 a plain-text fallback, empty strings, clear, and a timed-out clipboard read.
+The image checks compare exact RGBA pixels in both directions over PNG and
+exercise absent, malformed, oversized, and stalled transfers.
 Sensitive writes report unavailable and preserve the previous selection because
 the GTK4 clipboard API cannot reliably provide KDE's sensitive marker.

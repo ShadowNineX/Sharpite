@@ -7,9 +7,9 @@ use std::{
     rc::Rc,
 };
 
-const READ_TIMEOUT_MS: u32 = 2000;
+pub(super) const READ_TIMEOUT_MS: u32 = 2000;
 
-unsafe fn clipboard() -> *mut GdkClipboard {
+pub(super) unsafe fn clipboard() -> *mut GdkClipboard {
     if !has_ui_host() {
         return null_mut();
     }
@@ -124,7 +124,7 @@ unsafe extern "C" fn store_done(source: *mut GObject, result: *mut GAsyncResult,
     gdk_clipboard_store_finish(source.cast(), result, null_mut());
 }
 
-unsafe fn write(clipboard: *mut GdkClipboard, provider: *mut GdkContentProvider) -> i32 {
+pub(super) unsafe fn write(clipboard: *mut GdkClipboard, provider: *mut GdkContentProvider) -> i32 {
     let assigned = gdk_clipboard_set_content(clipboard, provider);
     if !provider.is_null() {
         g_object_unref(provider.cast());

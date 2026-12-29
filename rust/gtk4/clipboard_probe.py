@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 
 POINTER = ctypes.c_void_p
 INT = ctypes.c_int
@@ -30,11 +31,28 @@ EVENT = ctypes.CFUNCTYPE(INT, INT, INT, STRING, STRING)
 ASSET = ctypes.CFUNCTYPE(None, INT, STRING, STRING, STRING, STRING, POINTER, POINTER)
 UPLOAD = ctypes.CFUNCTYPE(INT, INT, STRING, POINTER, POINTER)
 REPLY = ctypes.CFUNCTYPE(None, POINTER, INT, STRING, POINTER, INT)
+IMAGE_REPLY = ctypes.CFUNCTYPE(None, POINTER, INT, INT, INT, POINTER, INT)
+SELECTION_GET = ctypes.CFUNCTYPE(None, POINTER, POINTER, ctypes.c_uint, POINTER)
+SELECTION_CLEAR = ctypes.CFUNCTYPE(None, POINTER, POINTER)
 TEXT = "Private clipboard Δ🌱".encode()
 HTML = "<strong>Δ🌱</strong>".encode()
 SECRET_FORMAT = b"x-kde-passwordManagerHint"
 PRIVATE_TEST_SECRET = b"Fixture-only value that must not be copied"
+PIXELS = bytes((255, 0, 3, 255, 15, 97, 233, 129, 1, 200, 80, 0, 227, 9, 119, 17))
+PNG = b"image/png"
 TEST_SEAT = os.environ.get("SHARPITE_GTK4_CLIPBOARD_XVFB_SEAT") == "1"
+
+
+def png_fixture(width=2, height=2):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\0" + PIXELS[:8] + b"\0" + PIXELS[8:])) + chunk(b"IEND", b""))
+
+
+class TargetEntry(ctypes.Structure):
+    _fields_ = (("target", STRING), ("flags", ctypes.c_uint), ("info", ctypes.c_uint))
 
 
 def bind(library, name, result, *arguments):
@@ -147,6 +165,8 @@ def gtk4(path, role, case):
     read = bind(library, "sp_clipboard_read", None, POINTER, REPLY)
     write = bind(library, "sp_clipboard_write", INT, STRING)
     formats = bind(library, "sp_clipboard_write_formats", INT, STRING, STRING, INT)
+    read_image = bind(library, "sp_clipboard_read_image", None, POINTER, IMAGE_REPLY)
+    write_image = bind(library, "sp_clipboard_write_image", INT, INT, INT, POINTER, INT)
     replies = []
     passed = False
     clear_staged = False
@@ -158,6 +178,16 @@ def gtk4(path, role, case):
     def read_once():
         replies.clear()
         read(123, reply)
+        assert len(replies) == 1 and replies[0][0] == 123, replies
+        return replies[0][1:]
+
+    @IMAGE_REPLY
+    def image_reply(context, status, width, height, data, length):
+        replies.append((context, status, width, height, ctypes.string_at(data, length) if data else None, length))
+
+    def read_image_once():
+        replies.clear()
+        read_image(123, image_reply)
         assert len(replies) == 1 and replies[0][0] == 123, replies
         return replies[0][1:]
 
@@ -173,8 +203,15 @@ def gtk4(path, role, case):
             if case == "seatless":
                 assert write(TEXT) == write(None) == formats(TEXT, HTML, 0) == 0
                 assert read_once() == (204, None, None)
+                assert write_image(2, 2, PIXELS, len(PIXELS)) == 0
+                assert read_image_once() == (-1, 0, 0, None, 0)
             elif role == "produce":
-                if case == "html":
+                if case == "image":
+                    assert write_image(2, 2, PIXELS, len(PIXELS)) == 1
+                    assert write_image(2, 2, PIXELS, len(PIXELS) - 1) == 0
+                    assert write_image(4096, 4096, PIXELS, len(PIXELS)) == 0
+                    assert write_image(2, 2, None, len(PIXELS)) == 0
+                elif case == "html":
                     assert formats(TEXT, HTML, 0) == 1
                 elif case == "sensitive":
                     assert write(TEXT) == 1
@@ -199,6 +236,17 @@ def gtk4(path, role, case):
                 started = time.monotonic()
                 assert read_once() == (204, None, None)
                 assert 1.5 <= time.monotonic() - started < 4, "Expected bounded remote read timeout"
+            elif case == "image-timeout":
+                started = time.monotonic()
+                actual = read_image_once()
+                elapsed = time.monotonic() - started
+                assert actual == (-1, 0, 0, None, 0), actual
+                assert 1.5 <= elapsed < 4, f"Expected bounded remote image timeout, got {elapsed:.3f}s"
+            elif case in ("image-none", "image-oversized", "image-malformed"):
+                status = 0 if case == "image-none" else -1
+                assert read_image_once() == (status, 0, 0, None, 0)
+            elif case == "image":
+                assert read_image_once() == (1, 2, 2, PIXELS, len(PIXELS))
             else:
                 assert read_once() == (200, b"text/plain", TEXT)
             passed = True
@@ -230,7 +278,28 @@ def gtk4(path, role, case):
     assert create(1, b"Private GTK4 clipboard", 320, 180, b"about:blank", b"", 0, 0, b"", 0) == 1
     show(1)
     run()
-    return passed and (case != "timeout" or len(replies) == 1)
+    return passed and (case not in ("timeout", "image-timeout") or len(replies) == 1)
+
+
+def verify_png(data, length):
+    pixbuf = ctypes.CDLL("libgdk_pixbuf-2.0.so.0")
+    gobject = ctypes.CDLL("libgobject-2.0.so.0")
+    unref = bind(gobject, "g_object_unref", None, POINTER)
+    loader = bind(pixbuf, "gdk_pixbuf_loader_new_with_type", POINTER, STRING, POINTER)(b"png", None)
+    assert loader
+    try:
+        assert bind(pixbuf, "gdk_pixbuf_loader_write", INT, POINTER, POINTER, ctypes.c_size_t, POINTER)(
+            loader, data, length, None)
+        assert bind(pixbuf, "gdk_pixbuf_loader_close", INT, POINTER, POINTER)(loader, None)
+        image = bind(pixbuf, "gdk_pixbuf_loader_get_pixbuf", POINTER, POINTER)(loader)
+        assert image
+        for field, expected in (("width", 2), ("height", 2), ("n_channels", 4), ("bits_per_sample", 8)):
+            assert bind(pixbuf, f"gdk_pixbuf_get_{field}", INT, POINTER)(image) == expected
+        stride = bind(pixbuf, "gdk_pixbuf_get_rowstride", INT, POINTER)(image)
+        rgba = bind(pixbuf, "gdk_pixbuf_read_pixels", POINTER, POINTER)(image)
+        assert ctypes.string_at(rgba, 8) + ctypes.string_at(rgba + stride, 8) == PIXELS
+    finally:
+        unref(loader)
 
 
 def gtk3(role, case):
@@ -244,6 +313,9 @@ def gtk3(role, case):
     atom = bind(gdk, "gdk_atom_intern_static_string", POINTER, STRING)
     clipboard = bind(gtk, "gtk_clipboard_get", POINTER, POINTER)(atom(b"CLIPBOARD"))
     set_text = bind(gtk, "gtk_clipboard_set_text", None, POINTER, STRING, INT)
+    set_with_data = bind(gtk, "gtk_clipboard_set_with_data", INT, POINTER, ctypes.POINTER(TargetEntry),
+                         ctypes.c_uint, SELECTION_GET, SELECTION_CLEAR, POINTER)
+    set_data = bind(gtk, "gtk_selection_data_set", None, POINTER, POINTER, INT, POINTER, INT)
     wait_text = bind(gtk, "gtk_clipboard_wait_for_text", STRING, POINTER)
     wait_data = bind(gtk, "gtk_clipboard_wait_for_contents", POINTER, POINTER, POINTER)
     get_data = bind(gtk, "gtk_selection_data_get_data", POINTER, POINTER)
@@ -252,6 +324,23 @@ def gtk3(role, case):
     quit_ = bind(gtk, "gtk_main_quit", None)
     schedule = bind(glib, "g_timeout_add", INT, INT, IDLE, POINTER)
     passed = False
+
+    @SELECTION_GET
+    def image_data(_clipboard, selection, _info, _data):
+        if case == "image-timeout" and not TEST_SEAT:
+            # X11 clients must negotiate targets with the owner before requesting PNG.
+            os.kill(os.getpid(), signal.SIGSTOP)
+        if case == "image-oversized":
+            data = png_fixture(4096, 4096)
+        elif case == "image-malformed":
+            data = png_fixture()[:24]
+        else:
+            data = png_fixture()
+        set_data(selection, atom(PNG), 8, data, len(data))
+
+    @SELECTION_CLEAR
+    def image_clear(_clipboard, _data):
+        pass
 
     @IDLE
     def published(_):
@@ -262,11 +351,26 @@ def gtk3(role, case):
     def ready(_):
         nonlocal passed
         if role == "produce":
-            set_text(clipboard, TEXT, -1)
+            if case in ("image", "image-timeout", "image-oversized", "image-malformed"):
+                target = TargetEntry(PNG, 0, 0)
+                if not set_with_data(clipboard, ctypes.byref(target), 1, image_data, image_clear, None):
+                    quit_()
+                    return 0
+            else:
+                set_text(clipboard, TEXT, -1)
             passed = True
             schedule(100, published, None)
             return 0
         try:
+            if case == "image":
+                selection = wait_data(clipboard, atom(PNG))
+                assert selection, "Missing image/png"
+                try:
+                    verify_png(get_data(selection), get_length(selection))
+                finally:
+                    free(selection)
+                passed = True
+                return 0
             actual = wait_text(clipboard)
             expected = {"clear": None, "empty-string": b""}.get(case, TEXT)
             assert actual == expected, actual
@@ -286,7 +390,8 @@ def gtk3(role, case):
             passed = True
         except Exception as error:
             print(f"GTK3 clipboard peer failed: {error!r}", file=sys.stderr, flush=True)
-        quit_()
+        finally:
+            quit_()
         return 0
 
     @IDLE
@@ -316,7 +421,8 @@ def exchange(path, source, target, case):
                     assert selector.select(8) and producer.stdout.readline() == b"NEXT INPUT\n"
                     fixture_keypress()
             assert selector.select(8) and producer.stdout.readline() == b"READY\n", f"{source} did not publish {case}"
-        if case == "timeout":
+        if case == "timeout" or (case == "image-timeout" and TEST_SEAT):
+            # Wayland delivers the published MIME offer independently of the owner.
             producer.send_signal(signal.SIGSTOP)
         subprocess.run(
             [*interpreter, target, "consume", case],
@@ -324,7 +430,7 @@ def exchange(path, source, target, case):
             check=True,
         )
     finally:
-        if case == "timeout":
+        if case in ("timeout", "image-timeout"):
             producer.send_signal(signal.SIGCONT)
         producer.terminate()
         try:
@@ -360,6 +466,9 @@ def main(path, *args):
             exchange(path, "gtk4", "gtk3", case)
         exchange(path, "gtk3", "gtk4", "text")
         exchange(path, "gtk3", "gtk4", "timeout")
+        exchange(path, "gtk4", "gtk3", "image")
+        for case in ("image", "image-none", "image-oversized", "image-malformed", "image-timeout"):
+            exchange(path, "gtk3", "gtk4", case)
 
 
 if __name__ == "__main__":
