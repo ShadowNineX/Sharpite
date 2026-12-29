@@ -123,7 +123,7 @@ public sealed class AppUpdater
             throw new InvalidDataException("The signed artifact size does not match the discovery metadata.");
         token.ThrowIfCancellationRequested();
         return version.CompareTo(installedVersion) > 0
-            ? new AppUpdate(this, manifest.Version, manifest.Size, manifest.Notes, uri, hash, source) : null;
+            ? new AppUpdate(this, manifest.Version, manifest.Size, manifest.Notes, uri, hash, source, bytes) : null;
     }
 
     /// <summary>Downloads a verified release to a new file in an app-controlled directory.</summary>
@@ -209,7 +209,11 @@ public sealed class AppUpdate
     internal Uri Uri { get; }
     internal byte[] Hash { get; }
     internal UpdateSource? Source { get; }
+    // Keep the original envelope so a separate update host can verify it against its own trust configuration.
+    internal ReadOnlyMemory<byte> SignedEnvelope { get; }
 
-    internal AppUpdate(AppUpdater updater, string version, long size, string? notes, Uri uri, byte[] hash, UpdateSource? source = null) =>
-        (Updater, Version, Size, Notes, Uri, Hash, Source) = (updater, version, size, notes, uri, hash, source);
+    internal AppUpdate(AppUpdater updater, string version, long size, string? notes, Uri uri, byte[] hash,
+        UpdateSource? source = null, ReadOnlyMemory<byte> signedEnvelope = default) =>
+        (Updater, Version, Size, Notes, Uri, Hash, Source, SignedEnvelope) =
+        (updater, version, size, notes, uri, hash, source, signedEnvelope);
 }

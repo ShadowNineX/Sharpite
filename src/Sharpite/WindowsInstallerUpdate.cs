@@ -53,9 +53,17 @@ internal sealed class WindowsInstallerUpdate(DirectoryInfo directory, WindowsIns
         _ => Machine.Unknown
     };
 
+    internal static void RejectMachineTarget(string target)
+    {
+        if (target is "win-x86-machine-msi" or "win-x64-machine-msi" or "win-arm64-machine-msi" or
+            "win-x86-machine-exe" or "win-x64-machine-exe" or "win-arm64-machine-exe")
+            throw new PlatformNotSupportedException("Machine-wide Windows updates require a protected installer handoff.");
+    }
+
     internal static async Task<WindowsInstallerUpdate> StageAsync(AppUpdate release, WindowsInstallerKind kind,
         IProgress<long>? progress, CancellationToken token, string? portablePath = null)
     {
+        RejectMachineTarget(release.Updater.Target);
         using var helper = Assembly.GetEntryAssembly()?.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException("Enable SharpiteWindowsUpdater when publishing the Windows app.");
         var staging = portablePath is null ? Directory.CreateTempSubdirectory("sharpite-win-update-")

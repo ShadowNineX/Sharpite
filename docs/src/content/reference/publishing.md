@@ -527,6 +527,8 @@ Set `<SharpiteWindowsUpdater>true</SharpiteWindowsUpdater>` in the app project. 
 
 Sign the finished installer with `sharpite update sign`, using the corresponding target `win-x86-msi`, `win-x64-msi`, `win-arm64-msi`, `win-x86-exe`, `win-x64-exe` or `win-arm64-exe`. Use a separate signed feed for each target. Apply your normal Windows code signing before signing the feed.
 
+Machine-wide releases use separate signed target names such as `win-x64-machine-msi` and `win-x64-machine-exe`. Substitute `x86`, `x64` or `arm64` for the package architecture. Use a matching machine target only for a package you built for all users. The target records the publisher's scope declaration. The current installer updater declines machine-wide feed targets before staging or shutdown. Applying these feeds in-app requires a protected installer handoff.
+
 ```csharp
 var kind = WindowsInstallerKind.Exe;
 if (OperatingSystem.IsWindows() && app.GetWindowsInstallerUpdateTarget(kind) is { } target)

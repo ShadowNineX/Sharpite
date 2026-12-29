@@ -97,6 +97,37 @@ public sealed class AppUpdaterTests
         await Assert.ThrowsAsync<InvalidDataException>(() => Create(key, client).CheckAsync(TestContext.Current.CancellationToken));
     }
 
+    /// <summary>Machine feeds retain the original envelope and cannot use the existing Windows installer helper.</summary>
+    /// <param name="target">The machine distribution target.</param>
+    /// <param name="kind">Its package format.</param>
+    /// <param name="legacyTarget">The existing unscoped target for the same package and architecture.</param>
+    [Theory]
+    [InlineData("win-x86-machine-msi", WindowsInstallerKind.Msi, "win-x86-msi")]
+    [InlineData("win-x64-machine-msi", WindowsInstallerKind.Msi, "win-x64-msi")]
+    [InlineData("win-arm64-machine-msi", WindowsInstallerKind.Msi, "win-arm64-msi")]
+    [InlineData("win-x86-machine-exe", WindowsInstallerKind.Exe, "win-x86-exe")]
+    [InlineData("win-x64-machine-exe", WindowsInstallerKind.Exe, "win-x64-exe")]
+    [InlineData("win-arm64-machine-exe", WindowsInstallerKind.Exe, "win-arm64-exe")]
+    public async Task MachineFeedIsBoundToItsTargetAndCannotUseTheExistingHelper(
+        string target, WindowsInstallerKind kind, string legacyTarget)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        // Outer whitespace survives authentication and distinguishes the original envelope from a reserialization.
+        byte[] signed = [.. "\n  "u8, .. (Manifest() with { Target = target }).Sign(key), .. "\n"u8];
+        using var client = Client(uri => uri == Feed ? Ok(signed) : throw new InvalidOperationException("Unexpected artifact request."));
+        var token = TestContext.Current.CancellationToken;
+        var publicKey = key.ExportSubjectPublicKeyInfoPem();
+        var machine = new AppUpdater(AppId, target, "1.0.0", Feed, publicKey, client);
+        var legacy = new AppUpdater(AppId, legacyTarget, "1.0.0", Feed, publicKey, client);
+
+        var release = Assert.IsType<AppUpdate>(await machine.CheckAsync(token));
+        Assert.Equal(signed, release.SignedEnvelope.ToArray());
+        Assert.Equal(target, UpdateManifest.Verify(release.SignedEnvelope.Span, key).Target);
+        await Assert.ThrowsAsync<InvalidDataException>(() => legacy.CheckAsync(token));
+        await Assert.ThrowsAsync<PlatformNotSupportedException>(() => WindowsInstallerUpdate.StageAsync(release, kind, null, token));
+        WindowsInstallerUpdate.RejectMachineTarget(legacyTarget);
+    }
+
     /// <summary>Limits the size of the feed before decoding the signature envelope.</summary>
     [Fact]
     public async Task CheckCapsAnOversizedFeedWithoutTrustingContentLength()

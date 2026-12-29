@@ -45,6 +45,7 @@ public sealed partial class SharpiteApp
         IProgress<long>? progress, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(release);
+        WindowsInstallerUpdate.RejectMachineTarget(release.Updater.Target);
         var target = GetWindowsInstallerUpdateTarget(kind)
             ?? throw new PlatformNotSupportedException("Publish an unpackaged Windows apphost with SharpiteWindowsUpdater enabled.");
         if (!running || quitting) throw new InvalidOperationException("App is not running.");
