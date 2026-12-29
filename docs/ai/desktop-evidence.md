@@ -212,9 +212,17 @@ The expanded PNG and ICO tests passed 26 cases on Windows x64. The [PNG fixtures
 
 The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs) passed all eight cases on Windows x64, including unselectable headings, preserved callback indexes, and rejection of conflicting context item fields. The [generated client fixture](../../tests/Generator/DesktopClient.mts) forwarded a nested heading through the WebView2, WebKit and Chromium transport shims. The AppKit probe compiled with locked dependencies for Intel and Apple Silicon. It checks AppKit heading identity, absent action and shortcut, nesting, and the following command tag. Live AppKit presentation and native keyboard navigation remain open.
 
+## Standard application menu roles
+
+The [managed role tests](../../tests/Sharpite.Tests/ApplicationMenuRoleTests.cs) and heading regression tests passed all 14 cases on Windows x64. The [AppKit probe](../../rust/src/macos/services/menu.rs) compiled for Intel and Apple Silicon, including role identity, default shortcuts, unknown-role fallback and command indexes in application, context and tray menus. Live AppKit presentation and action dispatch remain open.
+
 ## Windows x86 log destinations
 
-The [logging fixture](../../eng/test-logging.ps1) passed in a self-contained Windows x86 WebView2 apphost under WOW64 using a compatible x86 adapter. It verified frontend filtering, structured metadata, live delivery, listener detach, JSON Lines persistence, and configured text rotation preserving the previous session and both host and frontend records. The test used a private browser profile and did not require elevation. Other system targets still need the same configured file-mode run.
+The [logging fixture](../../eng/test-logging.ps1) passed in a self-contained Windows x86 WebView2 apphost under WOW64 using a compatible x86 adapter. It verified frontend filtering, structured metadata, live delivery, listener detach, JSON Lines persistence, and configured text rotation preserving the previous session and both host and frontend records. The test used a private browser profile and did not require elevation.
+
+## Per-destination log record filtering
+
+All eleven [file destination tests](../../tests/Sharpite.Tests/FileLogProviderTests.cs) passed on Windows x64. A rejected record or throwing predicate left the previous log untouched, and an accepted record triggered rotation. Another destination received the unfiltered records. The [live fixture](../../eng/test-logging.ps1) passed in Windows x64 WebView2, self-contained x86 under WOW64, and Linux x64 WebKitGTK over private X11 and Weston Wayland. The configured JSON Lines destination kept only the matching frontend record. The original host and frontend delivery, detach, persistence, and text rotation checks also passed.
 
 ## NSIS custom installer translations
 
@@ -475,6 +483,10 @@ The [managed fixture](../../eng/test-workspaces.ps1) passed on Windows x64 WebVi
 ## Linux and macOS message severity
 
 The [GTK fixture](../../rust/src/linux/message_dialog_fixture.rs) passed on Ubuntu x64 in private X11 and Weston Wayland sessions and on [Linux ARM64 at `586777f`](https://github.com/ShadowNineX/Sharpite/actions/runs/52083128939/job/161044317834) in X11. It exercised nine native dialogs across information, warning and error types. Each checked the transient owner, literal dialog text, actual response buttons and the result of programmatically selecting a button. The [AppKit fixture](../../rust/src/macos/services/dialogs.rs) compiles on Intel and Apple Silicon and checks native styles, legacy defaults, button results and modal cleanup. The revised probe exercises AppKit's localized alert button when it is implicit. Live AppKit results remain pending.
+
+## NSIS installer-time WebView2 download
+
+All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. MakeNSIS 3.13 compiled the online mode with x86, x64 and ARM64 payloads in fixed current-user, fixed per-machine and selectable scopes. A standalone x86 probe under WOW64 resolved and invoked the real installer-helper export with an empty input, returning Win32 error 87 before network access. The [native helper tests](../../rust/windows/msi/src/evergreen.rs) passed nine cases, including real Microsoft HTTPS acquisition and Authenticode verification without execution. The CLI rejected online mode for MSI and rejected file and hash fields in NSIS online mode. Full NSIS installation, upgrade and minimum-version recovery with the online prerequisite remain open.
 
 ## Distribution limits
 
