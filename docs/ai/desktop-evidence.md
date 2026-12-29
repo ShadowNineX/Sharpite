@@ -206,6 +206,16 @@ All nine [managed image tests](../../tests/Sharpite.Tests/DesktopImageTests.cs) 
 
 The [published image fixture](../../eng/test-desktop-images.ps1) passed in x64 WebView2 and self-contained x86 under WOW64 with compatible native adapters, and in Linux x64 WebKitGTK over private X11 and Weston Wayland. It exercised PNG and ICO file decoding, offset binary input, invalid image errors, copied RGBA, and exact pixels across multiple chunks. The two peer pages checked the image grant and file-read grant independently. Windows ARM64, Linux ARM64 and macOS live results remain open.
 
+The expanded PNG and ICO tests passed 26 cases on Windows x64. The [PNG fixtures](../../tests/Sharpite.Tests/PngFormatTests.cs) cover packed and 16-bit samples, palette and transparent colors, filters, and all Adam7 passes. The [ICO fixtures](../../tests/Sharpite.Tests/IcoPaletteTests.cs) cover indexed rows, BGR555, PNG-backed palettes, and transparency masks. The CLI's original PNG acceptance and fit behavior also passed. The updated live fixture verified exact indexed PNG colors and three alpha values in WebView2 on Windows x64 and x86 under WOW64, and WebKitGTK on Linux x64 under private X11 and Weston Wayland.
+
+## Native menu section headings
+
+The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs) passed all eight cases on Windows x64, including unselectable headings, preserved callback indexes, and rejection of conflicting context item fields. The [generated client fixture](../../tests/Generator/DesktopClient.mts) forwarded a nested heading through the WebView2, WebKit and Chromium transport shims. The AppKit probe compiled with locked dependencies for Intel and Apple Silicon. It checks AppKit heading identity, absent action and shortcut, nesting, and the following command tag. Live AppKit presentation and native keyboard navigation remain open.
+
+## Windows x86 log destinations
+
+The [logging fixture](../../eng/test-logging.ps1) passed in a self-contained Windows x86 WebView2 apphost under WOW64 using a compatible x86 adapter. It verified frontend filtering, structured metadata, live delivery, listener detach, JSON Lines persistence, and configured text rotation preserving the previous session and both host and frontend records. The test used a private browser profile and did not require elevation. Other system targets still need the same configured file-mode run.
+
 ## NSIS custom installer translations
 
 All 37 [language fixture tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. NSIS 3.13 compiled fixed current-user, fixed per-machine and mixed-scope installers with UTF-8 German overrides. The compiler reported two language tables each in setup and uninstall. The fixture included literal quotes and dollar syntax, unknown and duplicate-key rejection, and English fallback. The compilation checks left installer execution and live language selection open.

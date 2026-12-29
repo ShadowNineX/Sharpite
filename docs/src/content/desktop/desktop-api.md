@@ -421,7 +421,7 @@ DesktopImage image = DesktopImage.Decode(encodedBytes);
 var clipboardImage = new ClipboardImage(image.Width, image.Height, image.Rgba);
 ```
 
-PNG support covers non-interlaced, 8-bit RGB and RGBA images up to 4096 pixels per side. ICO support covers frames with those PNG encodings and uncompressed 24- and 32-bit bitmap frames. Sharpite selects the supported frame with the best color depth, then the largest pixel area, then the earliest directory entry. Pixels are tightly packed, top-down RGBA with straight alpha. RGB input becomes opaque, and legacy ICO transparency follows the frame mask.
+PNG support covers grayscale, indexed, RGB and alpha color formats up to 4096 pixels per side, including packed samples, 16-bit samples, palette transparency, and Adam7 interlacing. ICO support covers PNG frames and uncompressed 1-, 4-, 8-, 16-, 24- and 32-bit bitmap frames. Sharpite selects the supported frame with the best color depth, then the largest pixel area, then the earliest directory entry. Pixels are tightly packed, top-down RGBA with straight alpha. Input without transparency becomes opaque, and legacy ICO transparency follows the frame mask.
 
 Grant `AllowImageDecoding()` to decode bytes in a local page. To decode a file by name, also grant read access to a [named or picker-owned filesystem root](#work-with-files-in-a-named-root).
 
@@ -947,6 +947,20 @@ builder.UseTray(tray => tray.Menu(menu => menu
 
 // After the app starts
 await app.UpdateTrayMenuItemAsync("sync", isChecked: false);
+```
+
+### Add headings to native menus
+
+Use `MenuBuilder.SectionHeader(label)` to label a group of commands in an application, context, or tray menu. Native macOS 14 and later use an AppKit section header. Windows, Linux, and older macOS use a disabled row. A section header never runs a command. [AppKit menu section headers](https://developer.apple.com/documentation/macos-release-notes/appkit-release-notes-for-macos-14) · [Tauri predefined menu items](https://v2.tauri.app/reference/javascript/api/namespacemenu/#predefinedmenuitemkind).
+
+A local page with the `Menus` grant can add section headings to its context menu. Supply a label and `sectionHeader: true` without command properties.
+
+```ts
+await desktop.menus.popup([
+  { label: 'Text layout', sectionHeader: true },
+  { label: 'Wrap lines', id: 'wrap', checked: true },
+  { label: 'Show line numbers', id: 'line-numbers', checked: false },
+]);
 ```
 
 ### Choose which window state to restore
