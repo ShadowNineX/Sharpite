@@ -137,9 +137,11 @@ jobs:
         run: |
           ./eng/test-windows-application-roles.ps1
           ./eng/test-windows-application-roles.ps1 -ContextDispatch
+          ./eng/test-windows-application-roles.ps1 -ContextDispatch -ConfiguredAbout
           if ('${{ matrix.rid }}' -eq 'win-x64') {
             ./eng/test-windows-application-roles.ps1 -RuntimeIdentifier win-x86
             ./eng/test-windows-application-roles.ps1 -RuntimeIdentifier win-x86 -ContextDispatch
+            ./eng/test-windows-application-roles.ps1 -RuntimeIdentifier win-x86 -ContextDispatch -ConfiguredAbout
           }
       - name: Exercise the WinUI 3 tray on Windows 11 ARM64
         if: matrix.rid == 'win-arm64'

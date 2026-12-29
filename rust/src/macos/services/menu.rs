@@ -44,6 +44,7 @@ static KIND_KEY: u8 = 2;
 static TARGET_KEY: u8 = 3;
 const SECTION_HEADER: i64 = 32;
 const APPLICATION_ROLE_SHIFT: u32 = 6;
+const CONFIGURED_ABOUT: i64 = 16 | (5 << APPLICATION_ROLE_SHIFT);
 
 fn application_role(flags: i64) -> Option<(objc2::runtime::Sel, &'static str, NSEventModifierFlags)> {
     // The disabled bit keeps this entry inert with older native adapters.
@@ -176,7 +177,9 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
             let _: () = msg_send![levels[depth as usize], addItem: item];
             continue;
         }
-        let inert = header || flags >> APPLICATION_ROLE_SHIFT != 0;
+        // A configured About uses the existing click target. Older readers leave the disabled bit in force.
+        let configured_about = flags == CONFIGURED_ABOUT;
+        let inert = header || (flags >> APPLICATION_ROLE_SHIFT != 0 && !configured_about);
         let mut key = if structured && !inert {
             parts[3].to_lowercase()
         } else {
@@ -203,7 +206,8 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
         if !inert {
             let _: () = msg_send![item, setTarget: target];
         }
-        let _: () = msg_send![item, setEnabled: Bool::new(!inert && flags & 16 == 0)];
+        let _: () =
+            msg_send![item, setEnabled: Bool::new(!inert && (flags & 16 == 0 || configured_about))];
         let _: () = msg_send![item, setState: if flags & 12 == 12 {1isize} else {0isize}];
         let mask: usize = ((mods as usize & 1) << 19)
             | ((mods as usize & 2) << 17)
@@ -509,7 +513,7 @@ pub(super) unsafe fn tray_button() -> *mut AnyObject {
 
 #[cfg(feature = "native-probes")]
 unsafe fn application_roles_probe() {
-    let rows = c"0\t2\t0\t\tApplication\n1\t80\t0\t\tAbout\n1\t144\t0\t\tHide\n1\t208\t0\t\tHide Others\n1\t272\t0\t\tShow All\n1\t336\t0\t\tUnknown role\n1\t0\t0\t\tCustom";
+    let rows = c"0\t2\t0\t\tApplication\n1\t80\t0\t\tAbout\n1\t144\t0\t\tHide\n1\t208\t0\t\tHide Others\n1\t272\t0\t\tShow All\n1\t400\t0\t\tUnknown role\n1\t336\t0\t\tConfigured About\n1\t0\t0\t\tCustom";
     let app = super::super::app::application();
     let command = NSEventModifierFlags::Command;
     let expected = [
@@ -523,7 +527,7 @@ unsafe fn application_roles_probe() {
         let root: *mut AnyObject = msg_send![&*menu, itemAtIndex: 0isize];
         let group: *mut AnyObject = msg_send![root, submenu];
         let count: isize = msg_send![group, numberOfItems];
-        assert_eq!(count, 6);
+        assert_eq!(count, 7);
         for (index, (action, key, modifiers)) in expected.iter().enumerate() {
             let item: *mut AnyObject = msg_send![group, itemAtIndex: index as isize];
             let actual: Option<objc2::runtime::Sel> = msg_send![item, action];
@@ -545,11 +549,17 @@ unsafe fn application_roles_probe() {
         let enabled: Bool = msg_send![unknown, isEnabled];
         let action: Option<objc2::runtime::Sel> = msg_send![unknown, action];
         assert!(!enabled.as_bool() && action.is_none());
-        let custom: *mut AnyObject = msg_send![group, itemAtIndex: 5isize];
-        let action: Option<objc2::runtime::Sel> = msg_send![custom, action];
-        let tag: isize = msg_send![custom, tag];
-        assert_eq!(action, Some(sel!(click:)));
-        assert_eq!(tag, 6);
+        for index in [5isize, 6] {
+            let custom: *mut AnyObject = msg_send![group, itemAtIndex: index];
+            let action: Option<objc2::runtime::Sel> = msg_send![custom, action];
+            let enabled: Bool = msg_send![custom, isEnabled];
+            let target: *mut AnyObject = msg_send![custom, target];
+            let tag: isize = msg_send![custom, tag];
+            assert_ne!(target, app);
+            assert!(!target.is_null() && enabled.as_bool());
+            assert_eq!(action, Some(sel!(click:)));
+            assert_eq!(tag, index + 1);
+        }
     }
     println!("PASS: AppKit application menu roles, targets, shortcuts and stable command indexes");
 }

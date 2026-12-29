@@ -33,17 +33,35 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         };
     }
 
-    internal static void ShowAbout(nint owner, AppInfo info)
+    internal static (string Title, string Name, string Content) AboutText(AppInfo info, AboutMetadata? metadata)
     {
-        var title = $"About {info.Name}";
-        var version = $"Version {info.Version}";
+        var name = metadata?.Name ?? info.Name;
+        var version = metadata?.Version ?? info.Version;
+        if (metadata?.ShortVersion is { } shortVersion) version = $"{version} ({shortVersion})";
+        var lines = new List<string> { $"Version {version}" };
+        if (metadata is not null)
+        {
+            if (metadata.Authors is { Count: > 0 } authors) lines.Add($"Authors: {string.Join(", ", authors)}");
+            if (metadata.License is { } license) lines.Add($"License: {license}");
+            var website = metadata.Website?.AbsoluteUri;
+            if (metadata.WebsiteLabel is { } label) website = website is null ? label : $"{label} ({website})";
+            if (website is not null) lines.Add($"Website: {website}");
+            if (metadata.Comments is { } comments) lines.Add($"\n{comments}");
+            if (metadata.Copyright is { } copyright) lines.Add($"\n{copyright}");
+        }
+        return ($"About {name}", name, string.Join('\n', lines));
+    }
+
+    internal static void ShowAbout(nint owner, AppInfo info, AboutMetadata? metadata)
+    {
+        var (title, name, content) = AboutText(info, metadata);
         try
         {
-            fixed (char* caption = title, name = info.Name, content = version)
+            fixed (char* caption = title, main = name, body = content)
             {
                 // TD_INFORMATION_ICON is the MAKEINTRESOURCE value for the standard information glyph.
                 var icon = new PCWSTR((char*)65533);
-                PInvoke.TaskDialog((HWND)owner, default, caption, name, content,
+                PInvoke.TaskDialog((HWND)owner, default, caption, main, body,
                     TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_OK_BUTTON, icon, null).ThrowOnFailure();
                 return;
             }
@@ -52,7 +70,7 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         {
             // Custom manifests may load common controls v5, which does not export TaskDialog.
         }
-        if (PInvoke.MessageBox((HWND)owner, $"{info.Name}\n{version}", title,
+        if (PInvoke.MessageBox((HWND)owner, $"{name}\n{content}", title,
             MessageStyle(false, DialogMessageKind.Info)) != MESSAGEBOX_RESULT.IDOK)
             throw new InvalidOperationException("The desktop operation failed.");
     }

@@ -1,4 +1,5 @@
 //! AppKit desktop services and Carbon shortcuts.
+mod about;
 mod auth;
 mod clipboard;
 mod clipboard_image;
@@ -7,6 +8,10 @@ mod hotkeys;
 mod menu;
 #[cfg(feature = "native-probes")]
 pub(super) use dialogs::message_severity_probe;
+#[cfg(feature = "native-probes")]
+pub(super) unsafe fn about_probe() {
+    about::probe();
+}
 #[cfg(feature = "native-probes")]
 pub(super) use menu::tray_activation_probe;
 

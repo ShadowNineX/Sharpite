@@ -53,9 +53,10 @@ public sealed partial class MenuBuilder
 {
     private const int NativeSectionHeader = 32;
     private const int NativeApplicationRoleShift = 6;
+    private const int NativeConfiguredAbout = 5 << NativeApplicationRoleShift;
     private sealed record Entry(string Label, Action<SharpiteApp>? Click, int Flags = 0, int Depth = 0,
         Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null, bool IsSectionHeader = false,
-        ApplicationMenuRole? Role = null);
+        ApplicationMenuRole? Role = null, AboutMetadata? About = null);
     private readonly List<Entry> entries = [];
 
     internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14), OperatingSystem.IsMacOS(),
@@ -71,7 +72,7 @@ public sealed partial class MenuBuilder
             if (e.IsSectionHeader && nativeSectionHeaders) flags |= NativeSectionHeader;
             if (e.Role is { } role)
             {
-                if (nativeApplicationRoles) flags |= (int)role << NativeApplicationRoleShift;
+                if (nativeApplicationRoles) flags |= e.About is null ? (int)role << NativeApplicationRoleShift : NativeConfiguredAbout;
                 else if (windowsApplicationRoles && HasWindowsApplicationRole(role)) flags &= ~16;
             }
             return FormattableString.Invariant($"{e.Depth}\t{flags}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}");
@@ -166,6 +167,18 @@ public sealed partial class MenuBuilder
         return this;
     }
 
+    /// <summary>Adds an About command with presentation details specific to this menu item.</summary>
+    /// <param name="metadata">The trusted desktop About details.</param>
+    /// <param name="label">Optional menu label. A null value selects About.</param>
+    /// <returns>This menu.</returns>
+    /// <remarks>Windows and macOS display a native dialog. Linux displays a disabled entry.</remarks>
+    public MenuBuilder About(AboutMetadata metadata, string? label = null)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        Add(new(label ?? "About", null, Flags: 16, Role: ApplicationMenuRole.About, About: metadata.Snapshot()));
+        return this;
+    }
+
     /// <summary>Adds a checkable item and reports its new value when toggled.</summary>
     public MenuBuilder Checkbox(string label, bool isChecked, Action<bool> changed)
     {
@@ -191,10 +204,15 @@ public sealed partial class MenuBuilder
         role is ApplicationMenuRole.About or ApplicationMenuRole.Hide;
 
     internal void Click(int index, SharpiteApp app, Action? refresh = null,
-        Action<ApplicationMenuRole>? windowsRole = null)
+        Action<ApplicationMenuRole>? windowsRole = null, Action<AboutMetadata>? configuredAbout = null)
     {
         if ((uint)index >= entries.Count) return;
         var item = entries[index];
+        if (item.About is { } metadata)
+        {
+            if (Native.Windows || OperatingSystem.IsMacOS()) configuredAbout?.Invoke(metadata);
+            return;
+        }
         if (item.Role is { } role && Native.Windows && HasWindowsApplicationRole(role))
         {
             windowsRole?.Invoke(role);
@@ -287,6 +305,7 @@ public sealed partial class Window
         var selected = contextMenu;
         contextMenu = null;
         if (selected is not null)
-            app.Post(() => selected.Click(index, app, windowsRole: role => app.InvokeWindowsApplicationRole(Id, role)));
+            app.Post(() => selected.Click(index, app, windowsRole: role => app.InvokeWindowsApplicationRole(Id, role),
+                configuredAbout: metadata => app.InvokeConfiguredAbout(Id, metadata)));
     }
 }

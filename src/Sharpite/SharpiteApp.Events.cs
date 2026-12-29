@@ -13,10 +13,17 @@ public sealed partial class SharpiteApp
             if (id == 0 && builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) == TrayStatus.Active;
             else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
-        }, role => InvokeWindowsApplicationRole(id, role));
+        }, role => InvokeWindowsApplicationRole(id, role), metadata => InvokeConfiguredAbout(id, metadata));
     }
 
-    internal void InvokeWindowsApplicationRole(int sourceId, ApplicationMenuRole role)
+    internal void InvokeConfiguredAbout(int sourceId, AboutMetadata metadata)
+    {
+        if (sourceId != 0 && !windows.ContainsKey(sourceId)) return;
+        if (OperatingSystem.IsMacOS()) Native.ShowMacAbout(metadata);
+        else InvokeWindowsApplicationRole(sourceId, ApplicationMenuRole.About, metadata);
+    }
+
+    internal void InvokeWindowsApplicationRole(int sourceId, ApplicationMenuRole role, AboutMetadata? metadata = null)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
         Window? owner;
@@ -28,7 +35,7 @@ public sealed partial class SharpiteApp
         else if (role == ApplicationMenuRole.About)
         {
             nint hwnd = owner is not null ? Native.sp_win32_window(owner.Id) : 0;
-            if (hwnd != 0 || sourceId == 0) WindowsDialogs.ShowAbout(hwnd, Info);
+            if (hwnd != 0 || sourceId == 0) WindowsDialogs.ShowAbout(hwnd, Info, metadata);
         }
     }
 
