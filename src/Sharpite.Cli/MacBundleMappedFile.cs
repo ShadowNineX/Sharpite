@@ -69,10 +69,22 @@ internal static class MacBundleMappedFile
     private static bool IsRegularMacFile(string path, SafeFileHandle? handle)
     {
         var attributes = new TypeAttributes { BitmapCount = 5, CommonAttributes = 8 };
-        int status = handle is null ? GetType(path, attributes, out var result, ResultSize, NoFollow)
-            : GetType(handle.DangerousGetHandle().ToInt32(), attributes, out result, ResultSize, 0);
+        NodeType result;
+        int status, error;
+        var retained = false;
+        try
+        {
+            handle?.DangerousAddRef(ref retained);
+            status = handle is null ? GetType(path, attributes, out result, ResultSize, NoFollow)
+                : GetType(handle.DangerousGetHandle().ToInt32(), attributes, out result, ResultSize, 0);
+            error = Marshal.GetLastPInvokeError();
+        }
+        finally
+        {
+            if (retained) handle!.DangerousRelease();
+        }
         if (status != 0)
-            throw new IOException($"Could not read mapped bundle resource type at '{path}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
+            throw new IOException($"Could not read mapped bundle resource type at '{path}'.", new Win32Exception(error));
         return result.Length == ResultSize && result.Type == RegularNode;
     }
 }

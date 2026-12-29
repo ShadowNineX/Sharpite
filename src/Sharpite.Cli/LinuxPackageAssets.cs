@@ -105,15 +105,26 @@ internal sealed class LinuxPackageAssets(string packageKind, string rootKind, st
 
     private static ushort? ReadMode(string path, string kind, SafeFileHandle? handle)
     {
-        var result = handle is null ? Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out var status)
-            : Stat(handle.DangerousGetHandle().ToInt32(), "", ByHandle, TypeAndMode, out status);
+        FileStatus status;
+        int result, error;
+        var retained = false;
+        try
+        {
+            handle?.DangerousAddRef(ref retained);
+            result = handle is null ? Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out status)
+                : Stat(handle.DangerousGetHandle().ToInt32(), "", ByHandle, TypeAndMode, out status);
+            error = Marshal.GetLastPInvokeError();
+        }
+        finally
+        {
+            if (retained) handle!.DangerousRelease();
+        }
         if (result == 0)
         {
             if ((status.Mask & TypeAndMode) == TypeAndMode) return status.Mode;
             throw new IOException($"Could not determine the {kind} files type at '{path}'.");
         }
 
-        var error = Marshal.GetLastPInvokeError();
         if (error == Missing) return null;
         throw new IOException($"Could not read the {kind} files entry at '{path}'.", new Win32Exception(error));
     }
