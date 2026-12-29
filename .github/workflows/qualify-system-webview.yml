@@ -150,7 +150,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libxtst-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm
+          sudo apt-get install -y --no-install-recommends libclang-dev libx11-dev libxtst-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 rpm binutils bzip2 zstd
       - name: Verify the build host and SDK target
         shell: pwsh
         env:
@@ -183,7 +183,7 @@ jobs:
           dotnet publish samples/Sharpite.Demo -c Release -r linux-arm64 --self-contained true -o artifacts/demo-linux
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
             sh eng/test-deb.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
-            sh eng/test-deb-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+            SHARPITE_DEB_TEST_EXTRA_COMPRESSION=1 sh eng/test-deb-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
             sh eng/test-rpm.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Verify the ARM64 AppImage
