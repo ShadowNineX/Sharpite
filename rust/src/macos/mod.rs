@@ -27,6 +27,7 @@ mod inactive_scheduling;
 mod input_enabled;
 mod link_preview;
 mod magnification;
+mod minimum_font_size;
 mod notch;
 mod profile_cookies;
 #[cfg(feature = "native-probes")]

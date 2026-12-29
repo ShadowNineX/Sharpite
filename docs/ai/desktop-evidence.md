@@ -16,6 +16,7 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 | `979cf88` | Shared transient options and Windows focus and Escape paths | 1,026 Windows x64 managed tests passed. The one hosted-only test was skipped as intended. The source snapshot included the staged Windows changes. |
 | `ad707ad` | Scoped URL handoff, AppImage paths and deterministic OLE release fixture | 1,098 Windows x64 managed tests passed. Four hosted-only checks were skipped by explicit filtering. The pinned source quality gate passed. |
 | `2e8878f` | Named desktop Opener, macOS history gestures and retained Windows broker identity | 1,118 Windows x64 managed tests passed. Six hosted-only checks were skipped by explicit filtering. The pinned source quality gate and the 43-page documentation build passed. |
+| `b5deff7` | Per-window AppKit appearance readback and independent frontend grant | 1,121 Windows x64 managed tests passed, including the exhaustive grant fixture. Six hosted-only tests were skipped. The preceding `02e1cb9` snapshot passed the source quality gate and the 43-page documentation build. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
 
@@ -302,6 +303,10 @@ Six managed magnification and swipe tests passed together. Locked AppKit checks 
 ## macOS effective window appearance
 
 Fifty desktop contract tests, the blanket grant test, and the generator test passed on Windows x64. Both locked Apple targets compiled the AppKit probe. The [managed fixture](../../eng/test-macos-title-bar.ps1) built and verifies generated and trusted reads, inheritance and independent peer denial. Live AppKit results remain pending. [Native probe](../../rust/src/macos/appearance.rs) · [AppKit appearance inheritance](https://developer.apple.com/documentation/AppKit/NSAppearanceCustomization).
+
+## macOS webview minimum font size
+
+Thirteen managed minimum-font-size, magnification and swipe tests passed on Windows x64. The [native fixture](../../rust/src/macos/minimum_font_size.rs) compiled for Intel and Apple Silicon. It reads the actual WKWebView configuration and checks fractional points, explicit zero, an unconfigured peer and cleanup after failed creation. Run `sh rust/test.sh macos-minimum-font-size` on macOS to qualify the readback. [Wails 3.2.0 WebKit settings](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L837-L840) · [Apple minimum font size](https://developer.apple.com/documentation/webkit/wkpreferences/minimumfontsize).
 
 ## Native cursor appearance
 

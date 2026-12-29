@@ -253,8 +253,9 @@ unsafe fn create_window(
             return 0;
         }
     }
-    if inactive_scheduling::requested(id)
-        .is_some_and(|policy| !inactive_scheduling::apply(config, policy))
+    if !minimum_font_size::apply_prepared(id, config)
+        || inactive_scheduling::requested(id)
+            .is_some_and(|policy| !inactive_scheduling::apply(config, policy))
     {
         let _: () = msg_send![config, release];
         return 0;

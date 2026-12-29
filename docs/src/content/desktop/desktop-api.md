@@ -152,6 +152,10 @@ Use `AllowMacMagnification()` on a window's options to enable WebKit's pinch-to-
 
 Call `WindowOptions.AllowMacSwipeNavigation()` before creating a window to enable back and forward history gestures in its WKWebView. Pass `false` to disable them. Omit the option or pass `null` to keep WebKit's default. The setting applies to the macOS system webview and is independent of pinch-to-zoom. [Wails 3.2.0 webview options](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L831-L836) · [WebKit](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures).
 
+## Set a minimum font size in a macOS webview
+
+Set `options.UseMacWebViewMinimumFontSize(14)` before opening a window to give its system WKWebView a text size floor of 14 points. The setting accepts finite nonnegative numbers, including fractional points. Omit the option or pass `null` to keep WebKit's default. A configured value requires the macOS system webview. [Apple minimum font size](https://developer.apple.com/documentation/webkit/wkpreferences/minimumfontsize).
+
 ## Set macOS inactive webview scheduling
 
 Use `UseMacInactiveSchedulingPolicy(MacInactiveSchedulingPolicy.Throttle)` on a window's options to select how WKWebView schedules work while it is idle and detached from the view hierarchy. The choices are `Suspend`, `Throttle` and `None` (normal scheduling). Pass `null` to leave WebKit's default unchanged. The setting is per window and requires the macOS 14 or later system webview.
