@@ -15,6 +15,7 @@ mod downloads;
 mod file_drop;
 mod profile_cookies;
 mod stream;
+mod transient_escape;
 
 #[no_mangle]
 pub unsafe extern "C" fn sp_winui_show(
@@ -68,6 +69,7 @@ struct Window {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     web: RefCell<Option<ICoreWebView2>>,
     handlers: Cell<events::Handlers>,
+    escape: transient_escape::Callback,
     latest: Cell<u64>,
     committed: Cell<u64>,
     error_page: Cell<bool>,
@@ -695,6 +697,7 @@ unsafe fn attach(
             .then_some(flags & ATTACH_ENABLE_SWIPE_NAVIGATION != 0),
         password_autosave: (flags & ATTACH_PASSWORD_AUTOSAVE != 0)
             .then_some(flags & ATTACH_ENABLE_PASSWORD_AUTOSAVE != 0),
+        escape: transient_escape::take(id),
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,

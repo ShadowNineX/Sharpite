@@ -5,6 +5,7 @@ using System.Runtime.Versioning;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.HiDpi;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Sharpite;
@@ -83,7 +84,10 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             !WindowsNativeChild.IsValid(child.Parent))) return 0;
         var owner = nativeOwner != 0 ? (HWND)nativeOwner : ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
         if (ownerId != 0 && owner.IsNull) return 0;
-        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme);
+        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme)
+        {
+            Dismissal = pendingDismissals.GetValueOrDefault(id)
+        };
         if (!frames.TryAdd(id, frame)) return 0;
         bool created = false;
         try
@@ -106,6 +110,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             if (cooperativeOwner is { } capturedOwner &&
                 (!capturedOwner.Matches(frame.Handle) || !ReferenceEquals(Find(id), frame))) return 0;
             created = true;
+            pendingDismissals.Remove(id);
             return 1;
         }
         finally
@@ -168,8 +173,14 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (result < 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 if (result == 0) break;
                 HWND root = PInvoke.GetAncestor(msg.hwnd, GET_ANCESTOR_FLAGS.GA_ROOT);
-                if (Find(root) is { } frame && (nint)frame.Accelerators != 0 &&
-                    PInvoke.TranslateAccelerator(root, frame.Accelerators, &msg) != 0) continue;
+                if (Find(root) is { } frame)
+                {
+                    if (msg.hwnd == root && msg.message == PInvoke.WM_KEYDOWN &&
+                        (nuint)msg.wParam == (nuint)VIRTUAL_KEY.VK_ESCAPE &&
+                        ((nuint)(nint)msg.lParam & (1u << 30)) == 0 && QueueEscape(frame)) continue;
+                    if ((nint)frame.Accelerators != 0 &&
+                        PInvoke.TranslateAccelerator(root, frame.Accelerators, &msg) != 0) continue;
+                }
                 PInvoke.TranslateMessage(in msg);
                 PInvoke.DispatchMessage(in msg);
             }
@@ -181,6 +192,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     {
         if (quitting || !initialized) return;
         quitting = true;
+        ClearTransientDismissals();
         WindowsCursorConfinement.ReleaseAll();
         WindowsShortcuts.Detach();
         foreach (var frame in frames.Values.ToArray()) PInvoke.DestroyWindow(frame.Handle);
@@ -242,6 +254,12 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             case RefreshTaskbarTab:
                 frame.RefreshTaskbarVisibility();
                 return (LRESULT)0;
+            case DismissOnEscape:
+                CompleteEscape(frame, (uint)(nuint)wp);
+                return (LRESULT)0;
+            case PInvoke.WM_TIMER when (nuint)wp == FocusDismissalTimer:
+                DismissIfFocusLeft(frame);
+                return (LRESULT)0;
             case PInvoke.WM_MOVE:
             case PInvoke.WM_SIZE:
                 WindowsCursorConfinement.Refresh(frame);
@@ -251,12 +269,23 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (msg == PInvoke.WM_SIZE) return (LRESULT)0;
                 break;
             case PInvoke.WM_SHOWWINDOW:
-                if ((nuint)wp == 0) WindowsCursorConfinement.Release(frame);
+                if ((nuint)wp == 0)
+                {
+                    DisarmTransientDismissal(frame);
+                    WindowsCursorConfinement.Release(frame);
+                }
+                else if (frame.Dismissal != TransientDismissal.None && PInvoke.GetForegroundWindow() == frame.Handle)
+                    ArmFocusDismissal(frame);
                 frame.QueueTaskbarRefresh();
                 Emit(id, 15);
                 break;
             case PInvoke.WM_ACTIVATE:
-                if (((nuint)wp & 0xffff) == 0) WindowsCursorConfinement.Release(frame);
+                if (((nuint)wp & 0xffff) == 0)
+                {
+                    frame.PendingEscape = 0;
+                    WindowsCursorConfinement.Release(frame);
+                }
+                else if (((nuint)wp >> 16) == 0) ArmFocusDismissal(frame);
                 Emit(id, 15);
                 break;
             case PInvoke.WM_ACTIVATEAPP:
@@ -270,6 +299,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (quitting || Emit(id, 5) == 0) PInvoke.DestroyWindow(frame.Handle);
                 return (LRESULT)0;
             case PInvoke.WM_DESTROY:
+                DisarmTransientDismissal(frame);
                 WindowsCursorConfinement.Release(frame);
                 frame.SetIcon(null);
                 handles.Remove(frame.Handle);

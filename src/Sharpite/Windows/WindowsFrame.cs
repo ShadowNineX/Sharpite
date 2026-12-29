@@ -42,6 +42,9 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private WINDOWPLACEMENT savedPlacement;
     internal int Id { get; }
     internal HWND Handle { get; set; }
+    internal TransientDismissal Dismissal { get; init; }
+    internal bool FocusDismissalArmed { get; set; }
+    internal uint PendingEscape { get; set; }
     internal bool Decorated { get; private set; }
     internal bool Fullscreen { get; private set; }
     internal bool Resizable { get; private set; } = true;

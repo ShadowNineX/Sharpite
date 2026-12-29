@@ -85,6 +85,7 @@ public sealed partial class Window
         macLinkPreviewsDisabled = options.MacLinkPreviewsDisabled;
         macAcceptFirstMouse = options.MacAcceptFirstMouse;
         macMagnification = options.MacMagnification;
+        dismissal = options.Dismissal;
         macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         nativeOwnerHandle = options.NativeOwnerHandle;
         cooperativeOwnerProcessId = options.CooperativeOwnerProcessId;
@@ -144,9 +145,11 @@ public sealed partial class Window
         bool privateBrowserSessionPrepared = false;
         bool hostDownloadsPrepared = false, shellCreated = false;
         bool macMagnificationPrepared = false;
+        bool transientDismissalPrepared = false;
         bool macTabbingPrepared = false, macTitleBarPrepared = false, macShadowPrepared = false, macTrafficLightsPrepared = false;
         try
         {
+            transientDismissalPrepared = PrepareTransientDismissal();
             PrepareMacLinkPreview();
             PrepareMacFirstMouse();
             macMagnificationPrepared = PrepareMacMagnification();
@@ -172,6 +175,7 @@ public sealed partial class Window
         }
         finally
         {
+            if (transientDismissalPrepared) CancelTransientDismissal();
             if (privateBrowserSessionPrepared) Native.sp_private_webview_cancel(Id);
             if (hostDownloadsPrepared) Native.CancelHostBrowserDownloads(Id);
             if (!shellCreated) ReleaseHostBrowserDownloads();

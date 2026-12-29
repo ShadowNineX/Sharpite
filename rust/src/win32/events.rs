@@ -14,6 +14,7 @@ pub(super) struct Handlers {
     title: Option<i64>,
     permission: Option<i64>,
     download: Option<i64>,
+    escape: Option<i64>,
 }
 
 impl Handlers {
@@ -27,6 +28,9 @@ impl Handlers {
         let _ = web.remove_ProcessFailed(self.process);
         let _ = web.remove_HistoryChanged(self.history);
         let _ = controller.remove_ZoomFactorChanged(self.zoom);
+        if let Some(token) = self.escape {
+            let _ = controller.remove_AcceleratorKeyPressed(token);
+        }
         if let Some(token) = self.title {
             let _ = web.remove_DocumentTitleChanged(token);
         }
@@ -317,6 +321,7 @@ unsafe fn register(
         &mut h.zoom,
     )?;
     let mut title_token = 0;
+    h.escape = transient_escape::register(window, c)?;
     if web
         .add_DocumentTitleChanged(
             &callback!(DocumentTitleChangedEventHandler, |w, sender, _args| {

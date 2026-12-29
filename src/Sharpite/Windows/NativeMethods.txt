@@ -74,6 +74,7 @@ GetDpiForWindow
 GetFileInformationByHandle
 GetForegroundWindow
 GetGUIThreadInfo
+GetKeyState
 GetMenu
 GetMenuItemCount
 GetMenuItemInfo
@@ -88,6 +89,7 @@ GetSystemMetrics
 GetThreadDesktop
 GetUserObjectInformation
 GetWindowLong
+GetWindow
 GetWindowPlacement
 GetWindowRect
 GlobalAlloc
@@ -250,6 +252,7 @@ WM_SIZE
 WM_SYSCOMMAND
 WM_THEMECHANGED
 WM_TIMER
+WM_KEYDOWN
 WM_WINDOWPOSCHANGING
 WM_WTSSESSION_CHANGE
 WINDOWPOS
