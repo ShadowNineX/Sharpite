@@ -2,7 +2,7 @@
 use super::*;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSView;
-use objc2_foundation::{NSPoint, NSRect};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::ffi::CString;
 use std::ptr;
 
@@ -84,14 +84,14 @@ unsafe fn can_copy(sender: Obj) -> bool {
     operations & COPY != 0
 }
 
-fn from_backing(point: NSPoint, bounds: NSRect, flipped: bool) -> (f64, f64) {
+fn content_pixels(point: NSPoint, bounds: NSRect, flipped: bool, scale: NSSize) -> (f64, f64) {
     let x = point.x - bounds.origin.x;
     let y = if flipped {
         point.y - bounds.origin.y
     } else {
         bounds.origin.y + bounds.size.height - point.y
     };
-    (x, y)
+    (x * scale.width, y * scale.height)
 }
 
 unsafe fn position(w: &WindowEntry, sender: Obj) -> Option<(f64, f64)> {
@@ -102,9 +102,10 @@ unsafe fn position(w: &WindowEntry, sender: Obj) -> Option<(f64, f64)> {
     let view = &*w.view.cast::<NSView>();
     let location: NSPoint = msg_send![sender, draggingLocation];
     let point = view.convertPoint_fromView(location, None);
-    let point = view.convertPointToBacking(point);
-    let bounds = view.convertRectToBacking(view.bounds());
-    let (x, y) = from_backing(point, bounds, view.isFlipped());
+    // Measure the offset from the view's visual top left before changing units.
+    // The local view's orientation need not describe the backing store's axes.
+    let scale = view.convertSizeToBacking(NSSize::new(1.0, 1.0));
+    let (x, y) = content_pixels(point, view.bounds(), view.isFlipped(), scale);
     (x.is_finite() && y.is_finite()).then_some((x, y))
 }
 
@@ -438,7 +439,9 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
 
     let view = &*w.view.cast::<NSView>();
     let bounds = view.bounds();
-    let backing_bounds = view.convertRectToBacking(bounds);
+    let window = &*w.window.cast::<objc2_app_kit::NSWindow>();
+    let scale = window.backingScaleFactor();
+    assert!(scale.is_finite() && scale > 0.0);
     let cursor = |x, y| {
         view.convertPoint_toView(
             NSPoint::new(
@@ -461,9 +464,6 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
     }));
     let operation: usize = msg_send![w.view, draggingEntered: sender];
     assert_eq!(operation, COPY);
-    let actual = position(&w, sender).expect("backing position");
-    assert!((actual.0 - 10.0 * backing_bounds.size.width / bounds.size.width).abs() < 0.1);
-    assert!((actual.1 - 20.0 * backing_bounds.size.height / bounds.size.height).abs() < 0.1);
     assert_eq!(
         paths(sender).as_slice(),
         &[c"/tmp/Sharpite drag fixture.txt".to_owned()]
@@ -483,20 +483,22 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
         assert_eq!(local_file_path(url).as_deref(), expected);
     }
     assert_eq!(
-        from_backing(
+        content_pixels(
             NSPoint::new(12.0, 27.0),
             NSRect::new(NSPoint::new(2.0, 7.0), NSSize::new(80.0, 100.0)),
-            true
+            true,
+            NSSize::new(2.0, 2.0),
         ),
-        (10.0, 20.0)
+        (20.0, 40.0)
     );
     assert_eq!(
-        from_backing(
-            NSPoint::new(12.0, 27.0),
+        content_pixels(
+            NSPoint::new(-8.0, 87.0),
             NSRect::new(NSPoint::new(2.0, 7.0), NSSize::new(80.0, 100.0)),
-            false
+            false,
+            NSSize::new(2.0, 2.0),
         ),
-        (10.0, 80.0)
+        (-20.0, 40.0)
     );
 
     INFO.set(Some(Info {
@@ -530,14 +532,14 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
     assert_eq!(claimed(&w, 11), None);
     let events = FIXTURE_EVENTS.with_borrow_mut(std::mem::take);
     assert_eq!(events.len(), 8);
-    for (index, phase) in [
-        (0, "enter"),
-        (1, "over"),
-        (2, "leave"),
-        (3, "enter"),
-        (4, "drop"),
-        (6, "enter"),
-        (7, "leave"),
+    for (index, phase, point) in [
+        (0, "enter", Some((10.0, 20.0))),
+        (1, "over", Some((35.0, 42.0))),
+        (2, "leave", None),
+        (3, "enter", Some((35.0, 42.0))),
+        (4, "drop", Some((35.0, 42.0))),
+        (6, "enter", Some((35.0, 42.0))),
+        (7, "leave", None),
     ] {
         let (kind, json) = &events[index];
         assert_eq!(*kind, SP_FILE_DRAG_CHANGED);
@@ -545,6 +547,7 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
             json.contains(&format!("\"phase\":\"{phase}\"")),
             "unexpected drag payload {json}"
         );
+        assert_event_position(json, point, scale);
     }
     assert_eq!(
         events[5],
@@ -558,4 +561,28 @@ pub(in crate::macos) unsafe fn file_drag_probe() {
     println!(
         "PASS: AppKit file drag phase ownership, exclusive Drop/Leave, and backing coordinates"
     );
+}
+
+#[cfg(feature = "native-probes")]
+unsafe fn assert_event_position(json: &str, point: Option<(f64, f64)>, scale: f64) {
+    let data: Obj = msg_send![class!(NSData), dataWithBytes: json.as_ptr(), length: json.len()];
+    let parsed: Obj = msg_send![class!(NSJSONSerialization), JSONObjectWithData: data,
+        options: 0usize, error: ptr::null_mut::<Obj>()];
+    assert!(!parsed.is_null(), "invalid drag payload: {json}");
+    for (key, expected) in [("x", point.map(|p| p.0)), ("y", point.map(|p| p.1))] {
+        let value: Obj = msg_send![parsed, objectForKey: &*NSString::from_str(key)];
+        if let Some(expected) = expected {
+            assert!(
+                !value.is_null(),
+                "{key} is missing from drag payload: {json}"
+            );
+            let actual: f64 = msg_send![value, doubleValue];
+            assert!(
+                (actual - expected * scale).abs() < 0.1,
+                "{key} was {actual}, expected {expected} logical points at scale {scale}: {json}"
+            );
+        } else {
+            assert!(value.is_null(), "{key} unexpectedly present: {json}");
+        }
+    }
 }
