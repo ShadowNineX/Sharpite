@@ -17,6 +17,11 @@ mod cursor_appearance;
 #[cfg(target_os = "linux")]
 mod event_loop;
 #[cfg(target_os = "linux")]
+mod file_dialog;
+#[cfg(target_os = "linux")]
+#[path = "../src/file_dialog_filters.rs"]
+mod file_dialog_filters;
+#[cfg(target_os = "linux")]
 mod gtk;
 #[cfg(target_os = "linux")]
 mod host;

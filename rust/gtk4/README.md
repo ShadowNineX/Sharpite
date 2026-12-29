@@ -4,6 +4,14 @@ The GTK4 probe library is separate from the desktop runtime package. Build it
 with the GTK4 and WebKitGTK 6 development libraries and the repository's Rust
 toolchain.
 
+## File choosers
+
+The private adapter supports opening a single existing file or folder.
+Run `SHARPITE_GTK4_TEST_FILE_CHOOSERS=1 GDK_DEBUG=no-portals bash eng/test-gtk4.sh`
+inside a disposable X11 or Wayland session to exercise GTK's native fallback.
+The [hosted job](../../.github/workflows/qualify-gtk4.yml) configures those sessions.
+GTK file dialogs require GTK 4.10 or later.
+
 ## Clipboard
 
 Run from the repository root on Linux with Python 3, D-Bus, Xvfb, Openbox,

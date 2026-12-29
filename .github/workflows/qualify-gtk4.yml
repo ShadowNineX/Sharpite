@@ -42,6 +42,8 @@ jobs:
       - name: Exercise the probe on X11
         env:
           GDK_BACKEND: x11
+          GDK_DEBUG: no-portals
+          SHARPITE_GTK4_TEST_FILE_CHOOSERS: '1'
           XDG_SESSION_TYPE: x11
         run: |
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash -eu -c '
@@ -60,6 +62,8 @@ jobs:
       - name: Exercise the probe on Wayland
         env:
           GDK_BACKEND: wayland
+          GDK_DEBUG: no-portals
+          SHARPITE_GTK4_TEST_FILE_CHOOSERS: '1'
           XDG_SESSION_TYPE: wayland
           WAYLAND_DISPLAY: sharpite-gtk4
         run: |

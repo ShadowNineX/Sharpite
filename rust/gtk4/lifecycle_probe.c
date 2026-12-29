@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
@@ -1339,6 +1341,356 @@ static void test_message_dialogs(void *library)
     puts("PASS: GTK4 pending owned dialog unwound on app quit from inside a host-dispatched operation");
 }
 
+enum { PICK_FOLDER = 2, PICK_FILE = 5, PICK_ACCEPT = -3 };
+enum picker_action { SELECT_PATH, PICK_CANCEL, PICK_CLOSE, PICK_CLOSE_OWNER, PICK_QUIT };
+
+typedef void (*picker_reply)(void *, int32_t, const char *, const void *, int32_t);
+static void (*pick_legacy)(int32_t, void *, picker_reply);
+static void (*pick_simple)(int32_t, int32_t, const char *, const char *, void *, picker_reply);
+static void (*pick_options)(int32_t, int32_t, const char *, const char *, const char *,
+                            const char *, void *, picker_reply);
+static void (*pick_named)(int32_t, int32_t, const char *, const char *, const char *,
+                          const char *, void *, picker_reply);
+static int32_t (*chooser_action)(void *);
+static int32_t (*chooser_multiple)(void *);
+static void *(*chooser_get_folder)(void *);
+static void *(*chooser_get_filters)(void *);
+static void *(*chooser_get_filter)(void *);
+static void (*chooser_set_filter)(void *, void *);
+static void *(*chooser_get_file)(void *);
+static int32_t (*chooser_set_file)(void *, void *, void **);
+static const char *(*filter_name)(void *);
+static int32_t (*filter_match)(void *, void *);
+static void *(*file_info_new)(void);
+static void (*file_info_name)(void *, const char *);
+static void *(*new_file)(const char *);
+static char *(*file_path)(void *);
+static int32_t (*gtk_sensitive)(void *);
+
+static char picker_dir[] = "/tmp/sharpite-gtk4-picker.XXXXXX";
+static char picker_txt[256], picker_zip[256], picker_folder[256], picker_missing[256];
+static const char picker_title[] = "GTK4 single chooser";
+static const char picker_owner[] = "GTK4 single chooser owner";
+static const char picker_quit_owner[] = "GTK4 chooser quit owner";
+static int32_t picker_returned, picker_closed, picker_quit_returned, picker_quit_closed;
+
+struct picked {
+    int32_t active, replies, status;
+    char path[256];
+};
+
+struct picker_probe {
+    const char *title, *owner, *directory, *first_filter, *second_filter, *target;
+    int32_t id, kind, attempts, selected, sent;
+    enum picker_action action;
+    struct timespec interrupted;
+};
+
+static void receive_picker(void *context, int32_t status, const char *mime, const void *bytes, int32_t length)
+{
+    struct picked *reply = context;
+    assert(pthread_equal(ui_thread, pthread_self()) && reply->active && ++reply->replies == 1);
+    reply->status = status;
+    if (status == 200) {
+        assert(mime && strcmp(mime, "text/plain") == 0 && bytes && length > 0);
+        assert((size_t)length < sizeof(reply->path));
+        memcpy(reply->path, bytes, (size_t)length);
+        reply->path[length] = '\0';
+    } else {
+        assert((status == 204 || status == 500) && !mime && !bytes && length == 0);
+    }
+}
+
+static int file_has_path(void *file, const char *expected)
+{
+    if (!file) return 0;
+    char *path = file_path(file);
+    int match = path && strcmp(path, expected) == 0;
+    gtk_free(path);
+    gtk_unref(file);
+    return match;
+}
+
+static int match_filename(void *filter, const char *name)
+{
+    void *info = file_info_new();
+    assert(info);
+    file_info_name(info, name);
+    int match = filter_match(filter, info);
+    gtk_unref(info);
+    return match;
+}
+
+static void choose_picker_filter(void *chooser, const struct picker_probe *probe)
+{
+    void *filters = chooser_get_filters(chooser);
+    assert(filters && gtk_list_count(filters) == (probe->second_filter != NULL ? 2u : 1u));
+    void *first = gtk_list_item(filters, 0);
+    assert(first && strcmp(filter_name(first), probe->first_filter) == 0);
+    assert(chooser_get_filter(chooser) == first);
+    assert(match_filename(first, "source.TXT"));
+    assert(!match_filename(first, "source.txt.zip"));
+    if (probe->second_filter) {
+        void *second = gtk_list_item(filters, 1);
+        assert(second && strcmp(filter_name(second), probe->second_filter) == 0);
+        assert(match_filename(second, "résumé.ZIP") && !match_filename(second, "example.zip.txt"));
+        chooser_set_filter(chooser, second);
+        assert(chooser_get_filter(chooser) == second);
+        gtk_unref(second);
+    }
+    gtk_unref(first);
+    gtk_unref(filters);
+}
+
+static int32_t interact_with_picker(void *context)
+{
+    struct picker_probe *probe = context;
+    assert(++probe->attempts < 120);
+    void *dialog = owner_window(probe->title);
+    if (!dialog) return 1;
+    void *parent = owner_window(probe->owner);
+    assert(parent && gtk_visible(dialog));
+    assert(gtk_transient_for(dialog) == parent && gtk_window_modal(dialog));
+    gtk_unref(parent);
+    assert(chooser_action(dialog) == (probe->kind == PICK_FOLDER ? 2 : 0));
+    assert(!chooser_multiple(dialog));
+    void *accept = gtk_button(dialog, PICK_ACCEPT);
+    void *cancel = gtk_button(dialog, DIALOG_CANCEL);
+    assert(accept && cancel);
+
+    if (probe->action == SELECT_PATH) {
+        if (!probe->selected) {
+            if (!file_has_path(chooser_get_folder(dialog), probe->directory)) {
+                gtk_unref(dialog);
+                return 1;
+            }
+            if (probe->first_filter) choose_picker_filter(dialog, probe);
+            void *file = new_file(probe->target);
+            assert(file && chooser_set_file(dialog, file, NULL));
+            gtk_unref(file);
+            probe->selected = 1;
+        }
+        if (!gtk_sensitive(accept) || !file_has_path(chooser_get_file(dialog), probe->target)) {
+            gtk_unref(dialog);
+            return 1;
+        }
+        gtk_signal(accept, "clicked");
+    } else if (probe->action == PICK_CANCEL) {
+        gtk_signal(cancel, "clicked");
+    } else if (probe->action == PICK_CLOSE) {
+        gtk_close(dialog);
+    } else if (probe->action == PICK_CLOSE_OWNER) {
+        assert(clock_gettime(CLOCK_MONOTONIC, &probe->interrupted) == 0);
+        close_window(probe->id);
+    } else {
+        assert(clock_gettime(CLOCK_MONOTONIC, &probe->interrupted) == 0);
+        quit();
+    }
+    probe->sent++;
+    gtk_unref(dialog);
+    return 0;
+}
+
+static void probe_picker(struct picker_probe probe, int expected)
+{
+    struct picked result = {.active = 1};
+    assert(gtk_timeout(25, interact_with_picker, &probe));
+    if (probe.second_filter) {
+        pick_named(probe.id, probe.kind, probe.title, "", probe.directory,
+                   "Documents Δ\ttxt\nArchives é\tzip", &result, receive_picker);
+    } else if (strcmp(probe.title, "Open") == 0) {
+        pick_legacy(probe.id, &result, receive_picker);
+    } else if (probe.action == PICK_CLOSE) {
+        pick_simple(probe.id, probe.kind, probe.title, "", &result, receive_picker);
+    } else {
+        pick_options(probe.id, probe.kind, probe.title, "", probe.directory,
+                     probe.first_filter, &result, receive_picker);
+    }
+    result.active = 0;
+    assert(probe.sent == 1 && result.replies == 1 && result.status == expected);
+    if (expected == 200) assert(strcmp(result.path, probe.target) == 0);
+    assert(!owner_window(probe.title));
+    if (probe.action == PICK_CLOSE_OWNER || probe.action == PICK_QUIT) {
+        struct timespec returned;
+        assert(clock_gettime(CLOCK_MONOTONIC, &returned) == 0);
+        double elapsed = (returned.tv_sec - probe.interrupted.tv_sec) +
+            (returned.tv_nsec - probe.interrupted.tv_nsec) / 1000000000.0;
+        assert(elapsed >= 0.0 && elapsed < 1.0);
+        printf("GTK4 chooser cancellation after %s returned in %.3f seconds\n",
+               probe.action == PICK_CLOSE_OWNER ? "owner close" : "app quit", elapsed);
+    }
+}
+
+static void expect_bad_picker(int32_t id, int32_t kind, const char *flat, const char *named)
+{
+    struct picked result = {.active = 1};
+    if (named)
+        pick_named(id, kind, picker_title, "", picker_dir, named, &result, receive_picker);
+    else
+        pick_options(id, kind, picker_title, "", picker_dir, flat, &result, receive_picker);
+    result.active = 0;
+    assert(result.replies == 1 && result.status == 500 && !owner_window(picker_title));
+}
+
+static void receive_worker_rejection(void *context, int32_t status, const char *mime,
+                                     const void *bytes, int32_t length)
+{
+    int *replies = context;
+    assert(!pthread_equal(ui_thread, pthread_self()) && ++*replies == 1);
+    assert(status == 500 && !mime && !bytes && length == 0);
+}
+
+static void *picker_from_worker(void *arg)
+{
+    (void)arg;
+    int replies = 0;
+    pick_options(101, PICK_FILE, picker_title, "", picker_dir, NULL, &replies, receive_worker_rejection);
+    assert(replies == 1);
+    return NULL;
+}
+
+static int32_t chooser_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert(id == 101 && value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert(id == 101 && value && strcmp(value, "about:blank") == 0);
+        wake();
+        break;
+    case WAKE:
+        assert(id == 0 && !value);
+        worker(picker_from_worker);
+        expect_bad_picker(99, PICK_FILE, NULL, NULL);
+        expect_bad_picker(101, 1, NULL, NULL);
+        expect_bad_picker(101, PICK_FILE, "*.txt", NULL);
+        expect_bad_picker(101, PICK_FILE, NULL, "Bad\t.zip");
+        expect_bad_picker(101, PICK_FOLDER, NULL, "Documents\ttxt");
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FILE, .directory = picker_dir, .first_filter = "txt", .target = picker_txt,
+            .action = SELECT_PATH}, 200);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FILE, .directory = picker_dir, .first_filter = "Documents Δ",
+            .second_filter = "Archives é", .target = picker_zip, .action = SELECT_PATH}, 200);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FOLDER, .directory = picker_dir, .target = picker_folder, .action = SELECT_PATH}, 200);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FILE, .directory = picker_missing, .action = PICK_CANCEL}, 204);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FOLDER, .action = PICK_CLOSE}, 204);
+        probe_picker((struct picker_probe){.title = "Open", .owner = picker_owner, .id = 101,
+            .kind = PICK_FILE, .action = PICK_CANCEL}, 204);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_owner, .id = 101,
+            .kind = PICK_FILE, .directory = picker_dir, .action = PICK_CLOSE_OWNER}, 204);
+        assert(picker_closed == 0);
+        expect_bad_picker(101, PICK_FILE, NULL, NULL);
+        picker_returned++;
+        break;
+    case CLOSING:
+        assert(id == 101 && !value);
+        break;
+    case CLOSED:
+        assert(id == 101 && !value && picker_returned == 1);
+        picker_closed++;
+        quit();
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static int32_t chooser_quit_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert(id == 102 && value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert(id == 102 && value && strcmp(value, "about:blank") == 0);
+        wake();
+        break;
+    case WAKE:
+        assert(id == 0 && !value);
+        probe_picker((struct picker_probe){.title = picker_title, .owner = picker_quit_owner, .id = 102,
+            .kind = PICK_FOLDER, .directory = picker_dir, .action = PICK_QUIT}, 204);
+        assert(picker_quit_closed == 0);
+        picker_quit_returned++;
+        break;
+    case CLOSED:
+        assert(id == 102 && !value && picker_quit_returned == 1);
+        picker_quit_closed++;
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void picker_path(char *target, size_t capacity, const char *name)
+{
+    int length = snprintf(target, capacity, "%s/%s", picker_dir, name);
+    assert(length > 0 && (size_t)length < capacity);
+}
+
+static void create_picker_file(const char *path)
+{
+    FILE *file = fopen(path, "wx");
+    assert(file && fputs("Private GTK4 picker fixture\n", file) > 0 && fclose(file) == 0);
+}
+
+static void test_file_choosers(void *library)
+{
+    pick_legacy = symbol(library, "sp_pick_file");
+    pick_simple = symbol(library, "sp_dialog");
+    pick_options = symbol(library, "sp_dialog_ex");
+    pick_named = symbol(library, "sp_dialog_named_filters");
+    chooser_action = symbol(library, "gtk_file_chooser_get_action");
+    chooser_multiple = symbol(library, "gtk_file_chooser_get_select_multiple");
+    chooser_get_folder = symbol(library, "gtk_file_chooser_get_current_folder");
+    chooser_get_filters = symbol(library, "gtk_file_chooser_get_filters");
+    chooser_get_filter = symbol(library, "gtk_file_chooser_get_filter");
+    chooser_set_filter = symbol(library, "gtk_file_chooser_set_filter");
+    chooser_get_file = symbol(library, "gtk_file_chooser_get_file");
+    chooser_set_file = symbol(library, "gtk_file_chooser_set_file");
+    filter_name = symbol(library, "gtk_file_filter_get_name");
+    filter_match = symbol(library, "gtk_filter_match");
+    file_info_new = symbol(library, "g_file_info_new");
+    file_info_name = symbol(library, "g_file_info_set_display_name");
+    new_file = symbol(library, "g_file_new_for_path");
+    file_path = symbol(library, "g_file_get_path");
+    gtk_sensitive = symbol(library, "gtk_widget_get_sensitive");
+
+    assert(mkdtemp(picker_dir));
+    picker_path(picker_txt, sizeof(picker_txt), "source.TXT");
+    picker_path(picker_zip, sizeof(picker_zip), "résumé.ZIP");
+    picker_path(picker_folder, sizeof(picker_folder), "Sous-dossier é");
+    picker_path(picker_missing, sizeof(picker_missing), "nonexistent");
+    create_picker_file(picker_txt);
+    create_picker_file(picker_zip);
+    assert(mkdir(picker_folder, 0700) == 0);
+    assert(init(chooser_events, assets, uploads) == 1);
+    assert(create_window(101, picker_owner, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    show_window(101);
+    run();
+    assert(picker_closed == 1 && picker_returned == 1);
+    puts("PASS: GTK4 single file and folder choosers verified owner, initial directory, filters, exact paths, cancellation and accepted owner close");
+
+    assert(init(chooser_quit_events, assets, uploads) == 1);
+    assert(create_window(102, picker_quit_owner, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    show_window(102);
+    run();
+    assert(picker_quit_returned == 1 && picker_quit_closed == 1);
+    puts("PASS: GTK4 pending native chooser cancelled exactly once before host-dispatched quit teardown");
+    assert(unlink(picker_zip) == 0 && unlink(picker_txt) == 0);
+    assert(rmdir(picker_folder) == 0 && rmdir(picker_dir) == 0);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -1395,6 +1747,8 @@ int main(int argc, char **argv)
     test_owned_windows(library);
     test_cursor(library);
     test_message_dialogs(library);
+    const char *file_choosers = getenv("SHARPITE_GTK4_TEST_FILE_CHOOSERS");
+    if (file_choosers && strcmp(file_choosers, "1") == 0) test_file_choosers(library);
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;
