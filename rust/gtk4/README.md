@@ -6,7 +6,9 @@ toolchain.
 
 ## File choosers
 
-The private adapter supports opening a single existing file or folder.
+The private adapter supports opening one or more existing files or folders and
+selecting a save destination. The save chooser confirms overwrite in GTK and
+returns the chosen path to the host without writing the file.
 Run `SHARPITE_GTK4_TEST_FILE_CHOOSERS=1 GDK_DEBUG=no-portals bash eng/test-gtk4.sh`
 inside a disposable X11 or Wayland session to exercise GTK's native fallback.
 The [hosted job](../../.github/workflows/qualify-gtk4.yml) configures those sessions.

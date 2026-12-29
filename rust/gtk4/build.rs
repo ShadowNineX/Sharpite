@@ -14,7 +14,7 @@ fn main() {
         .allowlist_function("gtk_(widget_(set_visible|get_(width|height|display))|native_get_surface|window_(get_(title|resizable|default_size)|set_resizable|is_active|minimize|unminimize|maximize|unmaximize))")
         .allowlist_function("gtk_window_(get|set)_transient_for")
         .allowlist_function("gtk_message_dialog_new")
-        .allowlist_function("gtk_(dialog_error_quark|file_dialog_(new|set_(title|modal|initial_folder|filters|default_filter)|open(_finish)?|select_folder(_finish)?)|file_filter_(new|get_type|set_name|add_suffix))")
+        .allowlist_function("gtk_(dialog_error_quark|file_dialog_(new|set_(title|modal|initial_folder|initial_name|filters|default_filter)|(open|open_multiple|save|select_folder|select_multiple_folders)(_finish)?)|file_filter_(new|get_type|set_name|add_suffix))")
         .allowlist_function("gtk_widget_(get|set)_cursor|gdk_cursor_new_from_name")
         .allowlist_function("gdk_(display_get_default|toplevel_get_state)")
         .allowlist_function("gdk_(display_get_(clipboard|default_seat)|clipboard_(read_text_(async|finish)|set_content|store_(async|finish))|content_provider_new_(typed|for_bytes|union))")
@@ -38,7 +38,7 @@ fn main() {
         .allowlist_function("g_idle_add_full")
         .allowlist_function("g_(input_stream_get_type|cancellable_(set_error_if_cancelled|connect|disconnect)|io_error_quark|set_error_literal)")
         .allowlist_function("g_input_stream_read_bytes_(async|finish)")
-        .allowlist_function("g_(file_(new_for_(path|uri)|get_path|is_native)|filename_(from|to)_utf8|list_store_(new|append)|error_matches)")
+        .allowlist_function("g_(file_(new_for_(path|uri)|get_path|get_type|is_native)|filename_(from|to)_utf8|list_store_(new|append)|list_model_get_(n_items|item)|error_matches)")
         .allowlist_function("g_(memdup2|memory_input_stream_new_from_data|str_has_prefix|strchug|strchomp|strsplit|strfreev)")
         .allowlist_function("g_uri_unescape_segment")
         .allowlist_function("g_(uuid_string_random|cancellable_(new|cancel)|bytes_(get_data|unref))")
@@ -64,7 +64,12 @@ fn main() {
         "glib-2.0",
         "libsoup-3.0",
     ] {
-        let library = pkg_config::probe_library(package)
+        let mut config = pkg_config::Config::new();
+        if package == "gtk4" {
+            config.atleast_version("4.10");
+        }
+        let library = config
+            .probe(package)
             .unwrap_or_else(|error| panic!("Expected development files for {package}: {error}"));
         // Cargo attaches pkg-config's rustc-link-lib directives to the library
         // target. The independent probe binary also compiles the GTK bindings.

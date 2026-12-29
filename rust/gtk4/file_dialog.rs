@@ -1,6 +1,8 @@
-//! Single-file and single-folder choosers for the private GTK 4 UI host.
+//! Open and save choosers for the private GTK 4 UI host.
 use crate::{
-    abi::{sp_reply_fn, SP_OPEN_FILE, SP_OPEN_FOLDER},
+    abi::{
+        sp_reply_fn, SP_OPEN_FILE, SP_OPEN_FILES, SP_OPEN_FOLDER, SP_OPEN_FOLDERS, SP_SAVE_FILE,
+    },
     file_dialog_filters::{parse_named_filters, NamedFilter},
     gtk::*,
     host::{dialog_parent, DialogParent},
@@ -8,6 +10,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, c_void, CStr, CString, OsStr},
+    io::ErrorKind,
     os::unix::ffi::OsStrExt,
     path::Path,
     ptr::{null, null_mut, NonNull},
@@ -36,11 +39,52 @@ impl<T> Drop for Object<T> {
 #[derive(Clone, Copy)]
 enum Kind {
     File,
+    Files,
     Folder,
+    Folders,
+    Save,
+}
+
+impl Kind {
+    fn from_abi(kind: i32) -> Option<Self> {
+        match kind {
+            SP_OPEN_FILE => Some(Self::File),
+            SP_OPEN_FILES => Some(Self::Files),
+            SP_OPEN_FOLDER => Some(Self::Folder),
+            SP_OPEN_FOLDERS => Some(Self::Folders),
+            SP_SAVE_FILE => Some(Self::Save),
+            _ => None,
+        }
+    }
+
+    fn filters(self) -> bool {
+        matches!(self, Self::File | Self::Files | Self::Save)
+    }
+
+    fn accepts_path(self, path: &Path) -> bool {
+        if !path.is_absolute() {
+            return false;
+        }
+        match self {
+            Self::File | Self::Files => path.is_file(),
+            Self::Folder | Self::Folders => path.is_dir(),
+            Self::Save => match path.metadata() {
+                Ok(metadata) => metadata.is_file(),
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    // A missing destination is valid. A broken link is not a new file.
+                    path.parent().is_some_and(Path::is_dir)
+                        && path
+                            .symlink_metadata()
+                            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+                }
+                Err(_) => false,
+            },
+        }
+    }
 }
 
 enum Selection {
-    Path(Vec<u8>),
+    Paths(Vec<Vec<u8>>),
     Cancelled,
     Unavailable,
 }
@@ -105,12 +149,7 @@ unsafe fn local_path(file: &Object<GFile>, kind: Kind) -> Option<Vec<u8>> {
         return None;
     }
     let native = Path::new(OsStr::from_bytes(CStr::from_ptr(path).to_bytes()));
-    let valid = native.is_absolute()
-        && native.metadata().is_ok_and(|metadata| match kind {
-            Kind::File => metadata.is_file(),
-            Kind::Folder => metadata.is_dir(),
-        });
-    let utf8 = if valid {
+    let utf8 = if kind.accepts_path(native) {
         g_filename_to_utf8(path, -1, null_mut(), null_mut(), null_mut())
     } else {
         null_mut()
@@ -124,13 +163,58 @@ unsafe fn local_path(file: &Object<GFile>, kind: Kind) -> Option<Vec<u8>> {
     i32::try_from(bytes.len()).ok().map(|_| bytes)
 }
 
+enum NativeSelection {
+    File(Object<GFile>),
+    Files(Object<GListModel>),
+}
+
+impl NativeSelection {
+    unsafe fn paths(&self, kind: Kind) -> Option<Vec<Vec<u8>>> {
+        match self {
+            Self::File(file) => Some(vec![local_path(file, kind)?]),
+            Self::Files(files) => {
+                let count = g_list_model_get_n_items(files.as_ptr());
+                if count == 0 {
+                    return None;
+                }
+                let mut paths = Vec::new();
+                paths.try_reserve_exact(count as usize).ok()?;
+                for index in 0..count {
+                    let file = Object::owned(g_list_model_get_item(files.as_ptr(), index).cast())?;
+                    paths.push(local_path(&file, kind)?);
+                }
+                Some(paths)
+            }
+        }
+    }
+}
+
+unsafe fn finish_selection(
+    kind: Kind,
+    dialog: *mut GtkFileDialog,
+    result: *mut GAsyncResult,
+    error: *mut *mut GError,
+) -> Option<NativeSelection> {
+    match kind {
+        Kind::Files => Object::owned(gtk_file_dialog_open_multiple_finish(dialog, result, error))
+            .map(NativeSelection::Files),
+        Kind::Folders => Object::owned(gtk_file_dialog_select_multiple_folders_finish(
+            dialog, result, error,
+        ))
+        .map(NativeSelection::Files),
+        Kind::File => Object::owned(gtk_file_dialog_open_finish(dialog, result, error))
+            .map(NativeSelection::File),
+        Kind::Folder => Object::owned(gtk_file_dialog_select_folder_finish(dialog, result, error))
+            .map(NativeSelection::File),
+        Kind::Save => Object::owned(gtk_file_dialog_save_finish(dialog, result, error))
+            .map(NativeSelection::File),
+    }
+}
+
 unsafe extern "C" fn ready(source: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
     let picker = Rc::from_raw(data.cast::<Picker>());
     let mut error = null_mut();
-    let file = Object::owned(match picker.kind {
-        Kind::File => gtk_file_dialog_open_finish(source.cast(), result, &mut error),
-        Kind::Folder => gtk_file_dialog_select_folder_finish(source.cast(), result, &mut error),
-    });
+    let chosen = finish_selection(picker.kind, source.cast(), result, &mut error);
     let dismissed = !error.is_null()
         && (g_error_matches(
             error,
@@ -152,9 +236,10 @@ unsafe extern "C" fn ready(source: *mut GObject, result: *mut GAsyncResult, data
     {
         Selection::Cancelled
     } else {
-        file.as_ref()
-            .and_then(|file| local_path(file, picker.kind))
-            .map_or(Selection::Unavailable, Selection::Path)
+        chosen
+            .as_ref()
+            .and_then(|selection| selection.paths(picker.kind))
+            .map_or(Selection::Unavailable, Selection::Paths)
     };
     picker.finish(outcome);
 }
@@ -203,6 +288,7 @@ unsafe fn pick(
     id: i32,
     kind: Kind,
     title: &CStr,
+    text: &CStr,
     directory: &CStr,
     groups: &[NamedFilter<'_>],
 ) -> Option<Selection> {
@@ -212,6 +298,13 @@ unsafe fn pick(
     let dialog = Object::owned(gtk_file_dialog_new())?;
     gtk_file_dialog_set_title(dialog.as_ptr(), title.as_ptr());
     gtk_file_dialog_set_modal(dialog.as_ptr(), 1);
+    if matches!(kind, Kind::Save) && !text.is_empty() {
+        let name = text.to_str().ok()?;
+        if matches!(name, "." | "..") || name.contains(['/', '\\', ':']) {
+            return None;
+        }
+        gtk_file_dialog_set_initial_name(dialog.as_ptr(), text.as_ptr());
+    }
     initial_folder(&dialog, directory);
     set_filters(&dialog, groups)?;
     let picker = Rc::new(Picker {
@@ -229,7 +322,10 @@ unsafe fn pick(
         let data = Rc::into_raw(Rc::clone(&picker)).cast_mut().cast();
         let open = match kind {
             Kind::File => gtk_file_dialog_open,
+            Kind::Files => gtk_file_dialog_open_multiple,
             Kind::Folder => gtk_file_dialog_select_folder,
+            Kind::Folders => gtk_file_dialog_select_multiple_folders,
+            Kind::Save => gtk_file_dialog_save,
         };
         open(
             dialog.as_ptr(),
@@ -262,13 +358,17 @@ unsafe fn or_empty<'a>(value: *const c_char) -> &'a CStr {
 unsafe fn reply_selection(context: *mut c_void, reply: sp_reply_fn, selection: Option<Selection>) {
     if let Some(reply) = reply {
         match selection {
-            Some(Selection::Path(path)) => reply(
-                context,
-                200,
-                c"text/plain".as_ptr(),
-                path.as_ptr().cast(),
-                path.len() as i32,
-            ),
+            Some(Selection::Paths(paths)) => {
+                for path in paths {
+                    reply(
+                        context,
+                        200,
+                        c"text/plain".as_ptr(),
+                        path.as_ptr().cast(),
+                        path.len() as i32,
+                    );
+                }
+            }
             Some(Selection::Cancelled) => reply(context, 204, null(), null(), 0),
             Some(Selection::Unavailable) | None => reply(context, 500, null(), null(), 0),
         }
@@ -296,7 +396,7 @@ pub unsafe extern "C" fn sp_dialog_ex(
     id: i32,
     kind: i32,
     title: *const c_char,
-    _: *const c_char,
+    text: *const c_char,
     directory: *const c_char,
     extensions: *const c_char,
     context: *mut c_void,
@@ -308,13 +408,15 @@ pub unsafe extern "C" fn sp_dialog_ex(
     let title = or_empty(title);
     let directory = or_empty(directory);
     let extensions = or_empty(extensions);
-    let selection = match kind {
-        SP_OPEN_FILE if extensions.is_empty() => pick(id, Kind::File, title, directory, &[]),
-        SP_OPEN_FILE => legacy_group(extensions)
-            .and_then(|group| pick(id, Kind::File, title, directory, &[group])),
-        SP_OPEN_FOLDER => pick(id, Kind::Folder, title, directory, &[]),
-        _ => None,
-    };
+    let selection = Kind::from_abi(kind).and_then(|kind| {
+        let suggested_name = or_empty(text);
+        if kind.filters() && !extensions.is_empty() {
+            let group = legacy_group(extensions)?;
+            pick(id, kind, title, suggested_name, directory, &[group])
+        } else {
+            pick(id, kind, title, suggested_name, directory, &[])
+        }
+    });
     reply_selection(context, reply, selection);
 }
 
@@ -323,7 +425,7 @@ pub unsafe extern "C" fn sp_dialog_named_filters(
     id: i32,
     kind: i32,
     title: *const c_char,
-    _: *const c_char,
+    text: *const c_char,
     directory: *const c_char,
     groups: *const c_char,
     context: *mut c_void,
@@ -332,19 +434,19 @@ pub unsafe extern "C" fn sp_dialog_named_filters(
     if reply.is_none() {
         return;
     }
-    let selection = if kind == SP_OPEN_FILE && !groups.is_null() {
-        parse_named_filters(CStr::from_ptr(groups)).and_then(|groups| {
+    let selection = Kind::from_abi(kind)
+        .filter(|kind| kind.filters() && !groups.is_null())
+        .and_then(|kind| {
+            let groups = parse_named_filters(CStr::from_ptr(groups))?;
             pick(
                 id,
-                Kind::File,
+                kind,
                 or_empty(title),
+                or_empty(text),
                 or_empty(directory),
                 &groups,
             )
-        })
-    } else {
-        None
-    };
+        });
     reply_selection(context, reply, selection);
 }
 
@@ -384,6 +486,31 @@ mod tests {
             let missing = Object::owned(g_file_new_for_path(path.as_ptr())).unwrap();
             assert!(local_path(&missing, Kind::File).is_none());
             assert!(local_path(&missing, Kind::Folder).is_none());
+            assert!(local_path(&missing, Kind::Save).is_some());
+            let missing_parent = CString::new([path.to_bytes(), b"/destination"].concat()).unwrap();
+            let missing_parent =
+                Object::owned(g_file_new_for_path(missing_parent.as_ptr())).unwrap();
+            assert!(local_path(&missing_parent, Kind::Save).is_none());
+        }
+    }
+
+    #[test]
+    fn multi_selection_rejects_an_invalid_batch_after_a_valid_path() {
+        unsafe {
+            let temp = std::env::temp_dir();
+            let path = CString::new(temp.as_os_str().as_bytes()).unwrap();
+            let local = Object::owned(g_file_new_for_path(path.as_ptr())).unwrap();
+            let remote = Object::owned(g_file_new_for_uri(
+                c"https://example.invalid/folder".as_ptr(),
+            ))
+            .unwrap();
+            let files = Object::owned(g_list_store_new(g_file_get_type())).unwrap();
+            g_list_store_append(files.as_ptr(), local.as_ptr().cast());
+            g_list_store_append(files.as_ptr(), remote.as_ptr().cast());
+            assert!(local_path(&local, Kind::Folders).is_some());
+            let model = Object(NonNull::new(files.as_ptr().cast::<GListModel>()).unwrap());
+            g_object_ref(model.as_ptr().cast());
+            assert!(NativeSelection::Files(model).paths(Kind::Folders).is_none());
         }
     }
 }
