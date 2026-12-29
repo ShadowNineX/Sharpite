@@ -16,6 +16,7 @@ mod event_loop;
 mod probe;
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // The lifecycle library also uses webview controls.
 mod webview;
 
 #[cfg(target_os = "linux")]

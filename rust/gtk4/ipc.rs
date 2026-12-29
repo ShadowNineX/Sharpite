@@ -33,9 +33,14 @@ const POST_SCRIPT: &[u8] = br#"(()=>{
 if(globalThis!==globalThis.top||!location.href.startsWith('sharpite://localhost/'))return;
 const pipe=globalThis.webkit.messageHandlers.sharpite;
 const post=pipe.postMessage.bind(pipe);
-let token=null, live=false, pending=[], queuedLength=0;
+let token=null, live=false, suspended=false, pending=[], queuedLength=0;
+globalThis.addEventListener('pagehide',()=>{
+token=null;live=false;suspended=true;pending=[];queuedLength=0;
+});
+globalThis.addEventListener('pageshow',()=>{suspended=false;});
 Object.defineProperty(globalThis,'__sharpiteGtk4Document',{get:()=>token});
 Object.defineProperty(globalThis,'__sharpiteGtk4Connect',{value:(candidate,release)=>{
+if(suspended)return null;
 if(!release){if(live)return null;token=candidate;return token;}
 if(live||candidate!==token)return null;
 live=true;
@@ -44,7 +49,7 @@ for(const text of messages)post(token+'\n'+text);
 return token;
 }});
 Object.defineProperty(globalThis,'__sharpitePost',{value:text=>{
-if(typeof text!=='string'||globalThis!==globalThis.top)return;
+if(typeof text!=='string'||globalThis!==globalThis.top||suspended)return;
 if(live)post(token+'\n'+text);
 else if(pending.length<64&&queuedLength+text.length<=2000000){
 pending.push(text);queuedLength+=text.length;

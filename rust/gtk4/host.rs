@@ -1,14 +1,15 @@
 //! Private native ABI slice for the GTK 4 loop and local app assets.
 use crate::{
     abi::{
-        sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_CLOSED, SP_CLOSING,
-        SP_COMMITTED, SP_MESSAGE, SP_READY, SP_TITLE, SP_WAKE,
+        sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_BACK, SP_CLOSED, SP_CLOSING,
+        SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_READY, SP_RESIZABLE,
+        SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
     },
     assets,
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
     ipc::Channel,
-    webview::{Context, Session, View},
+    webview::{Context, HistoryDirection, Session, View},
     window::Window,
 };
 use std::{
@@ -63,10 +64,29 @@ impl NativeWindow {
 
     fn permits_navigation(&self, uri: &CStr) -> bool {
         if self.is_local() {
-            assets::allowed(uri)
+            let bytes = uri.to_bytes();
+            bytes.len() <= 65536
+                && !bytes
+                    .iter()
+                    .any(|byte| byte.is_ascii_control() || *byte == b'\\')
+                && assets::allowed(uri)
         } else {
             uri == c"about:blank"
         }
+    }
+
+    fn has_history(&self, direction: HistoryDirection) -> bool {
+        self.view
+            .history_uri(direction)
+            .is_some_and(|uri| self.permits_navigation(uri))
+    }
+
+    fn go(&self, direction: HistoryDirection) -> bool {
+        if self.is_closing() || !self.has_history(direction) {
+            return false;
+        }
+        self.view.go(direction);
+        true
     }
 }
 
@@ -369,22 +389,41 @@ pub extern "C" fn sp_window_action(id: i32, action: i32) {
 pub unsafe extern "C" fn sp_control(
     id: i32,
     command: i32,
-    _: i32,
-    _: i32,
+    a: i32,
+    b: i32,
     text: *const c_char,
 ) -> i32 {
     let Some(window) = find_window(id) else {
         return 0;
     };
-    if command != SP_TITLE || !window.accepts_controls() {
+    if !window.accepts_controls() {
         return 0;
     }
-    let title = if text.is_null() {
-        c""
-    } else {
-        CStr::from_ptr(text)
+    let accepted = match command {
+        SP_TITLE => {
+            let title = if text.is_null() {
+                c""
+            } else {
+                CStr::from_ptr(text)
+            };
+            window.window.set_title(title)
+        }
+        SP_SIZE => window.window.set_size(a, b),
+        SP_RESIZABLE if matches!(a, 0 | 1) => window.window.set_resizable(a != 0),
+        SP_ZOOM => window.view.set_zoom(a),
+        SP_BACK => window.go(HistoryDirection::Back),
+        SP_FORWARD => window.go(HistoryDirection::Forward),
+        SP_NAVIGATE if !window.is_closing() && window.started.get() && !text.is_null() => {
+            let uri = CStr::from_ptr(text);
+            if !window.permits_navigation(uri) {
+                return 0;
+            }
+            webkit_web_view_load_uri(window.view.as_ptr(), uri.as_ptr());
+            true
+        }
+        _ => false,
     };
-    window.window.set_title(title) as i32
+    accepted as i32
 }
 
 #[no_mangle]
@@ -395,8 +434,26 @@ pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
     if out.is_null() || !window.accepts_controls() {
         return 0;
     }
-    out.write(window.window.inspect(&window.view));
+    let mut info = window.window.inspect(&window.view);
+    info.can_back = window.has_history(HistoryDirection::Back) as i32;
+    info.can_forward = window.has_history(HistoryDirection::Forward) as i32;
+    out.write(info);
     1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_reload(id: i32) {
+    let Some(window) = find_window(id) else {
+        return;
+    };
+    if window.is_closing() || !window.started.get() {
+        return;
+    }
+    let view = window.view.as_ptr();
+    let uri = webkit_web_view_get_uri(view);
+    if !uri.is_null() && window.permits_navigation(CStr::from_ptr(uri)) {
+        webkit_web_view_reload(view);
+    }
 }
 
 #[no_mangle]
@@ -563,6 +620,8 @@ unsafe extern "C" fn navigation_policy(
                 && !window.is_closing()
                 && !uri.is_null()
                 && window.permits_navigation(CStr::from_ptr(uri))
+                && emit(data as isize as i32, SP_NAVIGATING, uri) == 0
+                && !window.is_closing()
             {
                 return 0;
             }

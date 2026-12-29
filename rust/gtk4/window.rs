@@ -81,6 +81,23 @@ impl Window {
         }
     }
 
+    pub(super) fn set_size(&self, width: i32, height: i32) -> bool {
+        if width <= 0 || height <= 0 {
+            return false;
+        }
+        // GTK sizes the logical toplevel. Client-side decorations can take
+        // space from the WebKit allocation reported by inspect after mapping.
+        unsafe { gtk_window_set_default_size(self.0.as_ptr(), width, height) };
+        true
+    }
+
+    pub(super) fn set_resizable(&self, resizable: bool) -> bool {
+        unsafe {
+            gtk_window_set_resizable(self.0.as_ptr(), resizable as gboolean);
+            gtk_window_get_resizable(self.0.as_ptr()) == resizable as gboolean
+        }
+    }
+
     pub(super) fn action(&self, action: i32) {
         if !self.is_visible() {
             return;
@@ -127,8 +144,9 @@ impl Window {
         unsafe {
             let window = self.0.as_ptr();
             let widget = window.cast();
-            let mut width = gtk_widget_get_width(widget);
-            let mut height = gtk_widget_get_height(widget);
+            let view = view.as_ptr();
+            let mut width = gtk_widget_get_width(view.cast());
+            let mut height = gtk_widget_get_height(view.cast());
             if width <= 0 || height <= 0 {
                 gtk_window_get_default_size(window, &mut width, &mut height);
             }
@@ -136,7 +154,6 @@ impl Window {
                 .toplevel()
                 .map_or(0, |surface| gdk_toplevel_get_state(surface.as_ptr()));
             let x11 = self.backend() == Some(c"GdkX11Display");
-            let view = view.as_ptr();
             sp_window_info {
                 // GTK4's portable APIs don't expose global window coordinates.
                 x: 0,
@@ -151,8 +168,8 @@ impl Window {
                 topmost: (x11 && state & GDK_TOPLEVEL_STATE_ABOVE != 0) as i32,
                 resizable: gtk_window_get_resizable(window),
                 zoom: (webkit_web_view_get_zoom_level(view) * 100.0 + 0.5) as i32,
-                can_back: webkit_web_view_can_go_back(view),
-                can_forward: webkit_web_view_can_go_forward(view),
+                can_back: 0,
+                can_forward: 0,
             }
         }
     }

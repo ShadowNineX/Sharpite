@@ -1,7 +1,7 @@
 //! GTK 4 UI-thread ownership and WebKitGTK 6 session construction.
 use crate::gtk::*;
 use std::{
-    ffi::{c_char, CString},
+    ffi::{c_char, CStr, CString},
     os::unix::ffi::OsStrExt,
     path::Path,
     ptr::{null, NonNull},
@@ -77,6 +77,12 @@ impl Drop for Session {
 /// Owns the initial widget reference independently of its GTK parent.
 pub(super) struct View(NonNull<WebKitWebView>);
 
+#[derive(Clone, Copy)]
+pub(super) enum HistoryDirection {
+    Back,
+    Forward,
+}
+
 impl View {
     /// Call on the initialized GTK UI thread.
     pub(super) unsafe fn new(context: &Context, session: &Session) -> Result<Self, &'static str> {
@@ -98,6 +104,38 @@ impl View {
 
     pub(super) fn as_ptr(&self) -> *mut WebKitWebView {
         self.0.as_ptr()
+    }
+
+    pub(super) fn set_zoom(&self, percent: i32) -> bool {
+        if !(25..=500).contains(&percent) {
+            return false;
+        }
+        unsafe { webkit_web_view_set_zoom_level(self.as_ptr(), f64::from(percent) / 100.0) };
+        true
+    }
+
+    pub(super) fn history_uri(&self, direction: HistoryDirection) -> Option<&CStr> {
+        unsafe {
+            let list = NonNull::new(webkit_web_view_get_back_forward_list(self.as_ptr()))?;
+            let item = match direction {
+                HistoryDirection::Back => webkit_back_forward_list_get_back_item(list.as_ptr()),
+                HistoryDirection::Forward => {
+                    webkit_back_forward_list_get_forward_item(list.as_ptr())
+                }
+            };
+            let item = NonNull::new(item)?;
+            let uri = webkit_back_forward_list_item_get_uri(item.as_ptr());
+            (!uri.is_null()).then(|| CStr::from_ptr(uri))
+        }
+    }
+
+    pub(super) fn go(&self, direction: HistoryDirection) {
+        unsafe {
+            match direction {
+                HistoryDirection::Back => webkit_web_view_go_back(self.as_ptr()),
+                HistoryDirection::Forward => webkit_web_view_go_forward(self.as_ptr()),
+            }
+        }
     }
 }
 

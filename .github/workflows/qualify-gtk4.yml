@@ -27,6 +27,7 @@ jobs:
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
       WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      SHARPITE_GTK4_TEST_WINDOW_CONTROLS: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,12 +36,25 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth weston dbus-x11 apparmor
+          sudo apt-get install -y --no-install-recommends libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth openbox x11-utils weston dbus-x11 apparmor
       - name: Exercise the probe on X11
         env:
           GDK_BACKEND: x11
           XDG_SESSION_TYPE: x11
-        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash eng/test-gtk4.sh
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' bash -eu -c '
+            openbox --sm-disable &
+            wm=$!
+            trap '\''kill "$wm" 2>/dev/null || true; wait "$wm" || true'\'' EXIT
+            ready() { xprop -root _NET_SUPPORTING_WM_CHECK | grep -Eq "window id # 0x[1-9a-f][0-9a-f]*"; }
+            for attempt in {1..100}; do
+              ready && break
+              kill -0 "$wm" 2>/dev/null || break
+              sleep 0.1
+            done
+            ready || { echo "Openbox did not become ready" >&2; exit 1; }
+            bash eng/test-gtk4.sh
+          '
       - name: Exercise the probe on Wayland
         env:
           GDK_BACKEND: wayland

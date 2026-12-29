@@ -10,9 +10,9 @@
 #include <string.h>
 #include <time.h>
 
-enum { WAKE = 1, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
+enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
-enum { TITLE = 1, POSITION = 3 };
+enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13, NAVIGATE = 17 };
 
 struct asset_stream;
 typedef int32_t (*event_fn)(int32_t, int32_t, const char *, const char *);
@@ -47,6 +47,7 @@ static void (*window_action)(int32_t, int32_t);
 static int32_t (*control)(int32_t, int32_t, int32_t, int32_t, const char *);
 static int32_t (*inspect)(int32_t, struct window_info *);
 static void (*close_window)(int32_t);
+static void (*reload_window)(int32_t);
 static void (*send_message)(int32_t, const char *);
 static void (*wake)(void);
 static void (*run)(void);
@@ -123,6 +124,9 @@ static int32_t events(int32_t id, int32_t kind, const char *value, const char *s
             assert(ready == 1 && requests == 1 && first_closed == 0);
             close_window(1);
         }
+        break;
+    case NAVIGATING:
+        assert(id == 1 && value && strcmp(value, "about:blank") == 0);
         break;
     case COMMITTED:
         assert(id == 1 && value && strcmp(value, "about:blank") == 0 && committed == 0);
@@ -308,7 +312,7 @@ static void local_assets(int32_t id, const char *uri, const char *method, const 
 static int32_t local_events(int32_t id, int32_t kind, const char *value, const char *status)
 {
     assert(pthread_equal(ui_thread, pthread_self()) && status == NULL);
-    if (kind == COMMITTED || kind == READY) {
+    if (kind == NAVIGATING || kind == COMMITTED || kind == READY) {
         assert(id == 10 || id == 20);
         assert(value && strcmp(value, id == 10 ? primary_uri : peer_uri) == 0);
         if (kind == READY && ++local_ready == 2 && peer_done) quit();
@@ -403,7 +407,9 @@ static int32_t ipc_events(int32_t id, int32_t kind, const char *value, const cha
     }
 
     assert(source == NULL);
-    if (kind == COMMITTED) {
+    if (kind == NAVIGATING) {
+        assert(value != NULL);
+    } else if (kind == COMMITTED) {
         send_message(id, "uncommitted bridge must not send");
     } else if (kind == READY) {
         assert(value);
@@ -527,7 +533,7 @@ static int32_t generated_events(int32_t id, int32_t kind, const char *value, con
             assert(length > 0 && (size_t)length < sizeof(envelope));
             send_message(id, envelope);
         }
-    } else if (kind == COMMITTED) {
+    } else if (kind == NAVIGATING || kind == COMMITTED) {
         assert(source == NULL && value && strcmp(value, generated_uri) == 0);
     } else if (kind == READY) {
         assert(source == NULL && value && strcmp(value, generated_uri) == 0 && generated_ready++ == 0);
@@ -685,7 +691,7 @@ static int32_t controls_events(int32_t id, int32_t kind, const char *value, cons
         assert(id == 51 && inspect(id, &state) == 0 && control_closes++ == 0);
         quit();
     } else {
-        assert(kind == COMMITTED && id == 51);
+        assert((kind == NAVIGATING || kind == COMMITTED) && id == 51);
     }
     return 0;
 }
@@ -712,6 +718,165 @@ static void test_window_controls(void)
     }
 }
 
+static const char history_first[] = "sharpite://localhost/history/first";
+static const char history_second[] = "sharpite://localhost/history/second?name=a%2Bb";
+static const char history_vetoed[] = "sharpite://localhost/history/vetoed";
+static int32_t history_ready, history_commits, history_closed, history_veto, resize_polls;
+static int32_t original_content_width, original_content_height;
+
+static void history_assets(int32_t id, const char *uri, const char *method, const char *range,
+                           const char *origin, void *token, asset_reply_fn reply)
+{
+    assert(id == 61 && method == NULL && range == NULL && origin == NULL);
+    if (strcmp(uri, history_first) == 0 || strcmp(uri, history_second) == 0) {
+        reply_text(reply, token, 200, "text/html", NULL,
+            "<!doctype html><meta charset=utf-8><title>GTK4 history</title><script src=/history.js></script>");
+    } else if (strcmp(uri, "sharpite://localhost/history.js") == 0) {
+        reply_text(reply, token, 200, "text/javascript", NULL,
+            "Object.defineProperty(globalThis,'__sharpiteReceive',{value:(message)=>__sharpitePost(message)});");
+    } else {
+        fprintf(stderr, "Unexpected GTK4 history asset: %s\n", uri);
+        abort();
+    }
+}
+
+static void verify_resize_and_request_navigation(void)
+{
+    struct window_info state;
+    assert(inspect(61, &state) == 1 && state.visible == 1 && state.resizable == 1);
+    if (state.width - original_content_width != 60 || state.height - original_content_height != 40) {
+        const struct timespec delay = { 0, 10000000 };
+        if (++resize_polls == 600) {
+            fprintf(stderr, "GTK4 content did not grow by 60x40: %dx%d -> %dx%d\n",
+                    original_content_width, original_content_height, state.width, state.height);
+            abort();
+        }
+        nanosleep(&delay, NULL);
+        wake();
+        return;
+    }
+    assert(state.zoom == 147 && !state.can_back && !state.can_forward);
+    printf("GTK4 allocated content grew from %dx%d to %dx%d\n",
+           original_content_width, original_content_height, state.width, state.height);
+    assert(control(61, NAVIGATE, 0, 0, history_vetoed) == 1);
+}
+
+static void history_loaded(const char *uri)
+{
+    struct window_info state;
+    assert(inspect(61, &state) == 1 && state.visible == 1);
+    assert(++history_ready == history_commits);
+    switch (history_ready) {
+    case 1:
+        assert(strcmp(uri, history_first) == 0);
+        /* GTK client chrome can reduce the available content after mapping. */
+        assert(state.width > 0 && state.width <= 400 && state.height > 0 && state.height <= 270);
+        assert(state.zoom == 125 && state.resizable == 0);
+        original_content_width = state.width;
+        original_content_height = state.height;
+        assert(!state.can_back && !state.can_forward);
+        assert(control(61, BACK, 0, 0, "") == 0 && control(61, FORWARD, 0, 0, "") == 0);
+        assert(control(61, RESIZABLE, 1, 0, "") == 1);
+        assert(control(61, SIZE, 460, 310, "") == 1);
+        assert(control(61, ZOOM, 147, 0, "") == 1);
+        wake();
+        break;
+    case 2:
+        assert(strcmp(uri, history_second) == 0 && state.can_back && !state.can_forward);
+        assert(control(61, BACK, 0, 0, "") == 1);
+        break;
+    case 3:
+        assert(strcmp(uri, history_first) == 0 && !state.can_back && state.can_forward);
+        assert(control(61, FORWARD, 0, 0, "") == 1);
+        break;
+    case 4:
+        assert(strcmp(uri, history_second) == 0 && state.can_back && !state.can_forward);
+        reload_window(61);
+        break;
+    case 5:
+        assert(strcmp(uri, history_second) == 0 && state.can_back && !state.can_forward);
+        assert(control(61, BACK, 0, 0, "") == 1);
+        break;
+    case 6:
+        /* Reload did not append an extra history entry. */
+        assert(strcmp(uri, history_first) == 0 && !state.can_back && state.can_forward);
+        close_window(61);
+        break;
+    default:
+        abort();
+    }
+}
+
+static int32_t history_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()));
+    switch (kind) {
+    case NAVIGATING:
+        assert(id == 61 && value && !source);
+        if (strcmp(value, history_vetoed) == 0) {
+            assert(history_veto++ == 0);
+            wake();
+            return 1;
+        }
+        assert(strcmp(value, history_first) == 0 || strcmp(value, history_second) == 0);
+        break;
+    case COMMITTED:
+        assert(id == 61 && value && !source);
+        assert(strcmp(value, history_first) == 0 || strcmp(value, history_second) == 0);
+        history_commits++;
+        break;
+    case READY:
+        assert(id == 61 && value && !source);
+        history_loaded(value);
+        break;
+    case WAKE:
+        assert(id == 0 && value == NULL && source == NULL && history_ready == 1);
+        if (history_veto) send_message(61, "document survived veto");
+        else verify_resize_and_request_navigation();
+        break;
+    case MESSAGE:
+        assert(id == 61 && history_ready == 1 && history_commits == 1 && history_veto == 1);
+        assert(value && strcmp(value, "document survived veto") == 0);
+        assert(source && strcmp(source, history_first) == 0);
+        assert(control(61, NAVIGATE, 0, 0, history_second) == 1);
+        break;
+    case CLOSING:
+        assert(id == 61 && history_ready == 6);
+        break;
+    case CLOSED:
+        assert(id == 61 && history_closed++ == 0);
+        quit();
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void test_size_zoom_and_history(void)
+{
+    assert(init(history_events, history_assets, uploads) == 1);
+    assert(create_window(61, "GTK4 local history", 320, 180, history_first,
+                         "", 0, 0, "", 0) == 1);
+    assert(control(61, SIZE, 400, 270, "") == 1);
+    assert(control(61, SIZE, 0, 270, "") == 0 && control(61, SIZE, 400, -1, "") == 0);
+    assert(control(61, RESIZABLE, 0, 0, "") == 1 && control(61, RESIZABLE, 2, 0, "") == 0);
+    assert(control(61, ZOOM, 125, 0, "") == 1);
+    assert(control(61, ZOOM, 24, 0, "") == 0 && control(61, ZOOM, 501, 0, "") == 0);
+    struct window_info state;
+    assert(inspect(61, &state) == 1 && !state.visible && !state.resizable);
+    assert(state.width == 400 && state.height == 270 && state.zoom == 125);
+    assert(control(61, NAVIGATE, 0, 0, history_second) == 0);
+    show_window(61);
+    assert(control(61, NAVIGATE, 0, 0, "about:blank") == 0);
+    assert(control(61, NAVIGATE, 0, 0, "sharpite://other/history") == 0);
+    assert(control(61, NAVIGATE, 0, 0, "sharpite://localhost/%5Fsharpite/binary/ticket") == 0);
+    run();
+    assert(history_ready == 6 && history_commits == 6 && history_veto == 1 && history_closed == 1);
+    puts("PASS: GTK4 applied pre-show size and resizability, settled a live resize, and round-tripped WebKit zoom");
+    puts("PASS: GTK4 scoped navigate, back, forward and reload used native history and preserved the document after a navigation veto");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -728,6 +893,7 @@ int main(int argc, char **argv)
     control = symbol(library, "sp_control");
     inspect = symbol(library, "sp_inspect");
     close_window = symbol(library, "sp_close");
+    reload_window = symbol(library, "sp_reload");
     send_message = symbol(library, "sp_send");
     wake = symbol(library, "sp_wake");
     run = symbol(library, "sp_run");
@@ -762,6 +928,7 @@ int main(int argc, char **argv)
     test_local_assets();
     test_local_ipc();
     test_window_controls();
+    test_size_zoom_and_history();
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;
