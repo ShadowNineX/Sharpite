@@ -324,13 +324,21 @@ $start = [Diagnostics.ProcessStartInfo]::new($exe)
 $start.WorkingDirectory = $fixture
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
 $process = [Diagnostics.Process]::Start($start)
 try {
+    $standardOutput = $process.StandardOutput.ReadToEndAsync()
+    $standardError = $process.StandardError.ReadToEndAsync()
     if (!$process.WaitForExit(20000)) {
         $process.Kill()
         $process.WaitForExit()
         throw 'The single-window capture fixture exceeded its 20-second limit.'
     }
+    $output = $standardOutput.GetAwaiter().GetResult().TrimEnd()
+    $errors = $standardError.GetAwaiter().GetResult().TrimEnd()
+    if ($output) { Write-Output $output }
+    if ($errors) { Write-Warning $errors }
     if ($process.ExitCode) { throw "The single-window capture fixture exited with code $($process.ExitCode)." }
 } finally {
     $process.Dispose()

@@ -11,6 +11,7 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 | `d1ef5ea` | Bottommost window ordering and optional NSIS license page | 692 .NET tests. An isolated Windows frame check covered bottom placement state, position flags and rollback without creating a window. |
 | `cb32e50` | Built-in NSIS language selection | 707 .NET tests. The final focused license and language run passed 26 tests. NSIS 3.13 compiled a UTF-8 license and three language tables in both installer scopes. Archive extraction confirmed the expected artwork bytes. |
 | `c4df6ef` | Dedicated frontend permission for clearing an entire browser profile | The Windows x64 workspace suite passed 711 desktop tests and 25 generator tests. The complete grant fixture includes the new opt-in and still checks denial for remote documents. |
+| `c9a280c` | GTK 3 About metadata and protected machine MSI staging | All 976 Windows x64 managed tests passed from the committed snapshot. The pinned source quality gate passed. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
 
