@@ -74,6 +74,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
         stores = CreateStores(builder);
         fileRoots = new(builder.FileRoots, StringComparer.Ordinal);
         ShellCommands = new Dictionary<string, ShellCommand>(builder.ShellCommands, StringComparer.Ordinal);
+        OpenerHandlers = new Dictionary<string, DesktopOpenerHandler>(builder.OpenerHandlers, StringComparer.Ordinal);
         builder.Services.AddSingleton(Settings);
         builder.Services.AddSingleton(this);
         host = builder.BuildHost();

@@ -197,6 +197,8 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("log.critical", "message: string, options?: FrontendLogOptions"),
         new("opener.openPath", "path: string", "boolean"),
         new("opener.openUrl", "url: string", "boolean"),
+        new("opener.openPathWith", "path: string, handler: string", "boolean"),
+        new("opener.openUrlWith", "url: string, handler: string", "boolean"),
         new("opener.reveal", "path: string | readonly string[]", "boolean"),
         new("fs.roots", Result: "string[]"),
         new("fs.stat", "root: string, path: string", "FileRootEntry | null"),

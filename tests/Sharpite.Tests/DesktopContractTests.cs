@@ -231,7 +231,8 @@ public sealed class DesktopContractTests
     [InlineData(true)]
     public async Task DeniedCallsReturnCorrelatedErrorsAndCannotSubscribe(bool remote)
     {
-        await using var app = SharpiteApp.CreateBuilder().Build();
+        await using var app = SharpiteApp.CreateBuilder()
+            .RegisterOpener("viewer", NamedDesktopOpenerTests.ApplicationPath).Build();
         var options = new WindowOptions("viewer");
         var names = DesktopMethod.All.Select(method => method.WireName)
             .Concat(DesktopMethod.Events.Select(e => DesktopMethod.Prefix + e.Name)).ToHashSet(StringComparer.Ordinal);
@@ -243,6 +244,8 @@ public sealed class DesktopContractTests
                 .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
                 .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
                 .AllowOpenerUrl("https://support.example.invalid/")
+                .AllowOpenerPathWith("viewer", Path.GetTempPath(), includeDescendants: true)
+                .AllowOpenerUrlWith("viewer", "https://support.example.invalid/")
                 .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
                 .AllowFileAssets()
                 .PersistPickedFileSelections()
@@ -274,7 +277,8 @@ public sealed class DesktopContractTests
     [Fact]
     public async Task EveryMethodRejectsMissingExtraAndNonArrayArguments()
     {
-        await using var app = SharpiteApp.CreateBuilder().Build();
+        await using var app = SharpiteApp.CreateBuilder()
+            .RegisterOpener("viewer", NamedDesktopOpenerTests.ApplicationPath).Build();
         var owner = new Window(app, 1, new WindowOptions("editor").AllowDesktop(All).AllowStore("preferences")
             .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
             .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
@@ -297,6 +301,8 @@ public sealed class DesktopContractTests
             .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
             .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
             .AllowOpenerUrl("https://support.example.invalid/")
+            .AllowOpenerPathWith("viewer", Path.GetTempPath(), includeDescendants: true)
+            .AllowOpenerUrlWith("viewer", "https://support.example.invalid/")
             .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
             .AllowFileAssets()
             .PersistPickedFileSelections()

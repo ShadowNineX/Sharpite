@@ -154,7 +154,8 @@ public sealed class FeatureTests
     [Fact]
     public async Task GrantsCoverAllMethodsAndEvents()
     {
-        using var app = SharpiteApp.CreateBuilder().AddStore("preferences").Build();
+        using var app = SharpiteApp.CreateBuilder().AddStore("preferences")
+            .RegisterOpener("viewer", NamedDesktopOpenerTests.ApplicationPath).Build();
         var all = Enum.GetValues<DesktopAccess>().Aggregate((a, b) => a | b);
         foreach (bool remote in new[] { false, true })
         {
@@ -180,6 +181,8 @@ public sealed class FeatureTests
                 .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
                 .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
                 .AllowOpenerUrl("https://support.example.invalid/")
+                .AllowOpenerPathWith("viewer", Path.GetTempPath(), includeDescendants: true)
+                .AllowOpenerUrlWith("viewer", "https://support.example.invalid/")
                 .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
                 .AllowFileAssets()
                 .PersistPickedFileSelections()

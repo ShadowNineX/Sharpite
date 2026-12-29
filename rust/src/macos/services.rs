@@ -6,6 +6,7 @@ mod clipboard_image;
 mod dialogs;
 mod hotkeys;
 mod menu;
+mod opener;
 #[cfg(feature = "native-probes")]
 pub(super) use dialogs::message_severity_probe;
 #[cfg(feature = "native-probes")]

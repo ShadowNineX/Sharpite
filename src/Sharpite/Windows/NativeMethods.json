@@ -1,3 +1,11 @@
 {
-  "allowMarshaling": false
+  "allowMarshaling": false,
+  "comInterop": {
+    "preserveSigMethods": [
+      "IEnumAssocHandlers.Next",
+      "IAssocHandler.GetName",
+      "IAssocHandler.Invoke",
+      "IShellItem.BindToHandler"
+    ]
+  }
 }

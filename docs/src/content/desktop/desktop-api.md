@@ -382,6 +382,7 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 | `Browser` | `browser.openUrl(url)` | `app.OpenUrlAsync(url)` accepts absolute HTTP or HTTPS addresses without credentials. |
 | `AllowOpenerPath` | `opener.openPath(path)`, `opener.reveal(pathOrPaths)` | `app.OpenPathAsync(path)`, `app.RevealPathsAsync(paths)` |
 | `AllowOpenerUrl` | `opener.openUrl(url)` | `app.OpenExternalUriAsync(url)` |
+| `AllowOpenerPathWith`, `AllowOpenerUrlWith` | `opener.openPathWith(path, handler)`, `opener.openUrlWith(url, handler)` | `app.OpenPathWithAsync(path, handler)`, `app.OpenExternalUriWithAsync(url, handler)` |
 | `AllowFileRoot` | `fs.roots()`, `fs.stat()`, `fs.readDir()`, `fs.readFile()`, `fs.readTextFile()`, `fs.readChunks()`, `fs.open()`, `fs.writeFile()`, `fs.writeTextFile()`, `fs.truncate()`, `fs.mkdir()`, `fs.copyFile()`, `fs.rename()`, `fs.remove()`, `fs.watch()` | `builder.AddFileRoot(name, directory)` defines a root. `WindowOptions.AllowFileRoot` grants operations to a local page. |
 | `AllowFileAssets` | `fs.assetUrl(root, path)`, `fs.revokeAssetUrl(url)` | Creates and revokes a document-scoped webview resource URL for a readable file. |
 | `LogWrite` | `log.trace`, `log.debug`, `log.info`, `log.warn`, `log.error`, `log.critical` | Write to a service's `ILogger` or resolve `ILoggerFactory` from the host. |
@@ -1288,6 +1289,25 @@ const accepted = await desktop.opener.openUrl('mailto:support@example.com');
 ```
 
 An exact grant includes any query and fragment. Descendant grants require a URL with an authority and no query or fragment. They match the same scheme, authority and port and stay within the configured path. Deny rules take precedence. Embedded credentials, local-file URLs and browser-internal schemes are rejected. A valid URL outside the grants rejects with `forbidden`. The result indicates whether the desktop accepted the request. The system chooses the handler. Trusted C# host code can call `OpenExternalUriAsync` directly.
+
+### Open with a registered application
+
+Register a trusted absolute application path from C# under a case-sensitive name. Use an installed `.exe` on Windows, a `.desktop` file on Linux, or an `.app` bundle on macOS. Pair the name with each path or URL the local window can open. Use the same exact or descendant scope rules as the default opener. Named denies take precedence for that application.
+
+```csharp
+builder.RegisterOpener("reader", readerApplicationPath);
+builder.MainWindow(w => w
+    .AllowOpenerPathWith("reader", reportsDirectory, includeDescendants: true)
+    .DenyOpenerPathWith("reader", privateDirectory, includeDescendants: true)
+    .AllowOpenerUrlWith("reader", "https://support.example.com/guide"));
+```
+
+```ts
+const requested = await desktop.opener.openPathWith(reportPath, 'reader');
+const opened = await desktop.opener.openUrlWith('https://support.example.com/guide', 'reader');
+```
+
+The page supplies the registered name and a target. The host chooses the application path. Keep application paths under trusted control. Windows matches the executable to a handler registered for the URL scheme or file extension. Its named file route requires an existing file with an extension. The selected Linux desktop entry or macOS app must accept the requested target. A missing or incompatible application returns `false`. A valid request outside its named grants rejects with `forbidden`. Trusted C# code can call `OpenPathWithAsync` and `OpenExternalUriWithAsync` directly. [Tauri Opener 2.7.3](https://v2.tauri.app/release/opener/v2.7.3/).
 
 ### Remember native file selections
 
