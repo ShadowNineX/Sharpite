@@ -397,6 +397,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-cursor-grab-lifecycle" => super::cursor_grab::probe(),
         "macos-about-metadata" => super::services::about_probe(),
         "macos-magnification" => super::magnification::probe(),
+        "macos-swipe-navigation" => super::swipe_navigation::probe(),
         "macos-transient-hide" => super::transient_hide::probe(),
         "macos-file-drag" => delegate::file_drag_probe(),
         _ => panic!("Unknown macOS probe: {scope}"),

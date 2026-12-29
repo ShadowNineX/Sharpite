@@ -148,6 +148,10 @@ This setting requires the Windows system webview and a WebView2 runtime that sup
 
 Use `AllowMacMagnification()` on a window's options to enable WebKit's pinch-to-zoom before the first navigation. Pass `false` to disable magnification or `null` to keep WebKit's default. The setting is specific to the configured WKWebView. [Apple `allowsMagnification`](https://developer.apple.com/documentation/webkit/wkwebview/allowsmagnification).
 
+## Allow history swipe gestures in a macOS webview
+
+Call `WindowOptions.AllowMacSwipeNavigation()` before creating a window to enable back and forward history gestures in its WKWebView. Pass `false` to disable them. Omit the option or pass `null` to keep WebKit's default. The setting applies to the macOS system webview and is independent of pinch-to-zoom. [Wails 3.2.0 webview options](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L831-L836) · [WebKit](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures).
+
 ## Set macOS inactive webview scheduling
 
 Use `UseMacInactiveSchedulingPolicy(MacInactiveSchedulingPolicy.Throttle)` on a window's options to select how WKWebView schedules work while it is idle and detached from the view hierarchy. The choices are `Suspend`, `Throttle` and `None` (normal scheduling). Pass `null` to leave WebKit's default unchanged. The setting is per window and requires the macOS 14 or later system webview.

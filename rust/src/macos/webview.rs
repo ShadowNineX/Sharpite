@@ -335,7 +335,7 @@ unsafe fn create_window(
         || wrong_private_store
         || user_agent.is_some_and(|agent| !set_user_agent(view, agent))
         || (link_preview::disabled(id) && !link_preview::apply(view))
-        || !magnification::apply_prepared(id, view)
+        || !webview_gestures::apply_prepared(id, view)
     {
         if panel {
             notch::closed(id);

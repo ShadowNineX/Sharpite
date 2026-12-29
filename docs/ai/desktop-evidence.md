@@ -292,6 +292,10 @@ The [GTK 3 WebKitGTK fixture](../../rust/src/linux/transient_hide.rs) passed on 
 
 The [WKWebView magnification probe](../../rust/src/macos/magnification.rs) compiled for Intel and Apple Silicon. Six managed tests passed for omitted, enabled and disabled settings, startup isolation and unsupported backends. Hosted property readback and physical trackpad behavior remain open. [Wails 3.2.0 WebKit preferences](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L831-L835) · [Apple WKWebView magnification](https://developer.apple.com/documentation/webkit/wkwebview/allowsmagnification).
 
+## macOS webview history gestures
+
+Six managed magnification and swipe tests passed together. Locked AppKit checks compiled the native fixture for Intel and Apple Silicon. The [native probe](../../rust/src/macos/swipe_navigation.rs) compares explicit enable, explicit disable and the untouched WebKit default across separate windows, checks independence from magnification and tests cleanup after a failed window creation. Live hosted readback and physical trackpad navigation remain open.
+
 ## Native cursor appearance
 
 The [GTK native fixture](../../rust/src/linux/cursor_appearance.rs) passed on Ubuntu x64 under Xvfb and nested Weston with an input seat. It verified that the override targeted the owned surface, left the peer alone and restored the previous device cursor. A separate local WebKitGTK test moved an isolated pointer, observed crosshair and transparent cursor pixels through XFixes on X11, and tested browser click delivery. On native Wayland it observed the compositor detach the cursor surface while hidden. Both displays restored the selected icon on show and returned to the current CSS cursor on clear. Native Linux ARM64 and the separately owned X11 Chromium child remain open.
