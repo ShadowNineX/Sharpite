@@ -65,6 +65,8 @@ jobs:
           dotnet restore samples/Sharpite.Demo -r "win-$env:TARGET" -p:SelfContained=true
           ./rust/build.ps1 -Architecture $env:TARGET
           dotnet publish samples/Sharpite.Demo -r "win-$env:TARGET" -c Release --self-contained true -o artifacts/demo-install
+          $nativeDotnet = (Get-Command dotnet.exe -CommandType Application).Source
+          "native-dotnet=$nativeDotnet" >> $env:GITHUB_OUTPUT
       - name: Check portable update replacement, integrity rejection and rollback
         shell: pwsh
         run: ./eng/test-windows-update-helper.ps1 -Architecture ${{ matrix.target }}
@@ -152,11 +154,28 @@ jobs:
         if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
         shell: pwsh
         timeout-minutes: 8
+        env:
+          NATIVE_DOTNET: ${{ steps.demo.outputs.native-dotnet }}
+          NATIVE_DOTNET_ARCH: ${{ matrix.host }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $target = '${{ matrix.target }}'
-          dotnet restore src/Sharpite.Windows.UpdateBroker -r "win-$target"
+          # WiX uses an x64 SDK. The broker needs the original native SDK, including on ARM64.
+          $nativeDotnet = (Get-Item -LiteralPath $env:NATIVE_DOTNET).FullName
+          $env:DOTNET_ROOT = Split-Path -Parent $nativeDotnet
+          Set-Item "env:DOTNET_ROOT_$($env:NATIVE_DOTNET_ARCH.ToUpperInvariant())" $env:DOTNET_ROOT
+          $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
+          $env:DOTNET_CLI_UI_LANGUAGE = 'en-US'
+          $sdk = (& $nativeDotnet --info) -join "`n"
+          $arch = [regex]::Escape($env:NATIVE_DOTNET_ARCH)
+          if ($sdk -notmatch "(?m)^\s+RID:\s+win-$arch\s*$" -or
+              $sdk -notmatch "(?m)^\s+Architecture:\s+$arch\s*$" -or
+              (Get-Command dotnet).Source -ine $nativeDotnet) {
+            throw "Could not select the native win-$env:NATIVE_DOTNET_ARCH SDK for the win-$target broker."
+          }
+          Write-Host "Using native win-$env:NATIVE_DOTNET_ARCH .NET SDK $(& $nativeDotnet --version) for the win-$target broker."
+          & $nativeDotnet restore src/Sharpite.Windows.UpdateBroker -r "win-$target"
           ./eng/test-windows-machine-broker-artifact.ps1 -Architecture $target
       - name: Verify the local machine broker pipe rendezvous without sending data
         if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
