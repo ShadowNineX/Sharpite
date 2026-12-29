@@ -223,6 +223,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                     PInvoke.SetWindowLong(Handle, WINDOW_LONG_PTR_INDEX.GWL_STYLE,
                         ApplyCaptionButtonPreferences(Resizable ? style | frameMask : style & ~frameMask));
                     PInvoke.SetWindowPos(Handle, default, 0, 0, 0, 0, RefreshFrame);
+                    RefreshMaximizeRegion();
                 }
                 WindowsHost.Emit(Id, 15);
                 return true;
