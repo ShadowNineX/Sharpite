@@ -36,6 +36,7 @@ on:
       - eng/test-opener-linux.sh
       - eng/test-linux-x11-hotkeys.sh
       - eng/test-wayland.sh
+      - eng/test-windows-capture-affinity-output.ps1
       - src/Sharpite/DesktopOpener.cs
       - src/Sharpite/DesktopLogging.cs
       - src/Sharpite/FileLogProvider.cs
@@ -75,6 +76,43 @@ permissions:
   contents: read
 
 jobs:
+  windows-arm64-capture-affinity:
+    name: Windows ARM64 single-window capture affinity
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify native Windows Graphics Capture output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
+              throw 'This capture check requires a native Windows ARM64 runner.'
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+              throw 'The hosted runner is missing the installed Visual Studio discovery tool.'
+          }
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath |
+              Select-Object -First 1
+          if (!$installation) { throw 'The hosted runner is missing the installed MSVC ARM64 component.' }
+          $devShell = Join-Path $installation 'Common7/Tools/Launch-VsDevShell.ps1'
+          & $devShell -Arch arm64 -HostArch arm64 -SkipAutomaticLocation
+          $compiler = (Get-Command cl.exe -CommandType Application).Source
+          $prefix = [IO.Path]::TrimEndingDirectorySeparator($installation) + [IO.Path]::DirectorySeparatorChar
+          if ($env:VSCMD_ARG_TGT_ARCH -cne 'arm64' -or
+              !$compiler.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+              $compiler -notmatch '\\Hostarm64\\arm64\\cl\.exe$') {
+              throw 'Visual Studio did not select its native ARM64 compiler for the ARM64 target.'
+          }
+          # The probe fails when WGC or its interactive desktop output is unavailable.
+          ./eng/test-windows-capture-affinity-output.ps1 -Architecture arm64 -OutputDirectory $env:RUNNER_TEMP
+          'ARM64 single-HWND Windows Graphics Capture passed before, during and after exclusion.' |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
   system-webview:
     name: ${{ matrix.rid }} system webview
     runs-on: ${{ matrix.os }}
