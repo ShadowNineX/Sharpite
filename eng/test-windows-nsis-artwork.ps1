@@ -13,7 +13,12 @@ if (!(Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyCon
 }
 if (!$ArchiveTool) {
     $ArchiveTool = (Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (!$ArchiveTool) {
+        $installedArchiveTool = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+        if (Test-Path -LiteralPath $installedArchiveTool -PathType Leaf) { $ArchiveTool = $installedArchiveTool }
+    }
 }
+if (!$ArchiveTool -and $env:GITHUB_ACTIONS -ceq 'true') { throw '7z.exe is required for hosted NSIS archive checks.' }
 
 function New-TestBitmap([string] $Path, [int] $Width, [int] $Height, [byte] $Blue) {
     $stride = [int] (4 * [Math]::Ceiling(3 * $Width / 4))
@@ -77,6 +82,15 @@ function Confirm-UninstallerHeader([string] $SetupFiles, [string] $Source) {
     Confirm-FileBytes $uninstallerFiles 'modern-header.bmp' $Source
 }
 
+function Confirm-ArchiveMethod([string] $Package, [string] $ExpectedMethod) {
+    # The first Method field describes the archive. Individual entries may be stored.
+    $listing = & $ArchiveTool l -slt $Package
+    $method = $listing | Select-String '^Method = ' | Select-Object -First 1
+    if (!$method -or $method.Line -cnotmatch "^Method = $ExpectedMethod$") {
+        throw "The NSIS archive $(Split-Path -Leaf $Package) reported '$($method.Line)' instead of '$ExpectedMethod'."
+    }
+}
+
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root "artifacts/nsis-artwork-$([Guid]::NewGuid().ToString('N'))"
 $payload = Join-Path $probe 'payload'
@@ -117,8 +131,8 @@ New-TestIcon $uninstallerIcon 40 80 220
 '@, [Text.UTF8Encoding]::new($false))
 
 $build = Join-Path $probe 'cli'
-dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release -o $build -p:UseSharedCompilation=false -warnaserror -v:q
-$cli = Join-Path $build 'Sharpite.Cli.dll'
+dotnet build "$root/src/Sharpite.Cli/Sharpite.Cli.csproj" -c Release --artifacts-path $build -p:UseSharedCompilation=false -warnaserror -v:q
+$cli = Join-Path $build 'bin/Sharpite.Cli/release/Sharpite.Cli.dll'
 $manifestFile = Join-Path $probe 'manifest.json'
 $manifest = @{
     id = 'org.sharpite.probe.nsis.artwork'
@@ -138,6 +152,7 @@ $manifest = @{
         installerHooks = Join-Path $artworkFolder 'installer hooks.nsh'
     }
 }
+$archiveMethods = [ordered] @{ none = 'Copy'; zlib = 'Deflate'; bzip2 = 'BZip2'; lzma = 'LZMA(:\d+)?' }
 foreach ($scope in 'currentUser', 'perMachine', 'both') {
     if ($scope -eq 'both') {
         $manifest.Remove('scope')
@@ -146,20 +161,29 @@ foreach ($scope in 'currentUser', 'perMachine', 'both') {
     else {
         $manifest.scope = $scope
     }
-    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
-    $package = Join-Path $probe "$scope.exe"
-    dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
-    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "The $scope package was not built." }
-    if ($ArchiveTool) {
-        $extracted = Join-Path $probe "$scope-files"
-        & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
-        Confirm-FileBytes $extracted 'modern-header.bmp' $header
-        Confirm-FileBytes $extracted 'modern-wizard.bmp' $sidebar
-        Confirm-UninstallerHeader $extracted $uninstallerHeader
+    foreach ($compression in $archiveMethods.Keys) {
+        $manifest.nsis.compression = $compression
+        $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
+        $packageName = "$scope-$compression"
+        $package = Join-Path $probe "$packageName.exe"
+        dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
+        if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "The $packageName package was not built." }
+        if ($ArchiveTool) {
+            Confirm-ArchiveMethod $package $archiveMethods[$compression]
+            $extracted = Join-Path $probe "$packageName-files"
+            & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
+            Confirm-FileBytes $extracted $Executable (Join-Path $payload $Executable)
+            if ($compression -eq 'lzma') {
+                Confirm-FileBytes $extracted 'modern-header.bmp' $header
+                Confirm-FileBytes $extracted 'modern-wizard.bmp' $sidebar
+                Confirm-UninstallerHeader $extracted $uninstallerHeader
+            }
+        }
     }
 }
 
 $manifest.nsis.Remove('installMode')
+$manifest.nsis.Remove('compression')
 $manifest.scope = 'currentUser'
 $manifest.nsis.Remove('headerImage')
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
@@ -179,18 +203,14 @@ if ($ArchiveTool) {
 
 $manifest.nsis.Remove('uninstallerHeaderImage')
 $manifest.nsis.headerImage = Join-Path $artworkFolder 'header.bmp'
-foreach ($compression in 'none', 'zlib', 'bzip2', 'lzma') {
-    $manifest.nsis.compression = $compression
+if ($ArchiveTool) {
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestFile
-    $package = Join-Path $probe "compression-$compression.exe"
+    $package = Join-Path $probe 'inherited-uninstaller-header.exe'
     dotnet $cli bundle nsis --input $payload --manifest $manifestFile --output $package
-    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "The $compression package was not built." }
-    if ($ArchiveTool) {
-        $extracted = Join-Path $probe "compression-$compression-files"
-        & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
-        Confirm-FileBytes $extracted $Executable (Join-Path $payload $Executable)
-        if ($compression -eq 'lzma') { Confirm-UninstallerHeader $extracted $header }
-    }
+    $extracted = Join-Path $probe 'inherited-uninstaller-header-files'
+    Confirm-ArchiveMethod $package $archiveMethods.lzma
+    & $ArchiveTool x -y -bso0 -bsp0 $package "-o$extracted"
+    Confirm-UninstallerHeader $extracted $header
 }
 
 function Confirm-RejectedImage([string] $File, [string] $Message, [string] $Setting = 'headerImage') {
@@ -233,9 +253,10 @@ Confirm-RejectedImage 'truncated.bmp' 'has an incomplete BMP pixel payload'
 if ($ArchiveTool) {
     Write-Output 'PASS: NSIS setup archives contain the exact header and sidebar bitmap bytes.'
     Write-Output 'PASS: NSIS uninstall archives contain the exact custom and inherited header bitmap bytes; uninstaller-only artwork preserved the default setup header.'
+    Write-Output 'PASS: all 12 NSIS archive methods match the configured compression and their extracted executables match the input SHA-256.'
 }
 Write-Output 'PASS: fixed-scope and mixed-scope NSIS setups compiled custom artwork, independent setup and uninstall icons, a UTF-8 license and an English/French/Japanese language chooser. Invalid BMP inputs were rejected.'
-Write-Output 'PASS: NSIS compiled all four payload compression settings.'
+Write-Output 'PASS: NSIS compiled none, zlib, bzip2 and lzma payload compression for current-user, per-machine and mixed scopes.'
 # GitHub Actions uses the last native exit code as the PowerShell step result.
 # The final compiler rejection above is expected and has already been checked.
 $global:LASTEXITCODE = 0
