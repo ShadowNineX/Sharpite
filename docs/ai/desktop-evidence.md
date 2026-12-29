@@ -492,9 +492,17 @@ All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTes
 
 The [native MSI evaluator](../../rust/windows/msi/src/lib.rs) still checks machine-wide Evergreen first. A per-user fallback obtains and closes the registry handle for the current thread token. Six standard tests passed on Windows x64 and x86 under WOW64, including a read-only query under self-impersonation. A different-account MSI installation and native ARM64 runtime verification remain open. [Microsoft RegOpenCurrentUser](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopencurrentuser).
 
+## MSI prerequisite tables
+
+[The read-only fixture](../../eng/test-windows-msi-prerequisite-tables.ps1) passed 18 WiX 5 MSI inspections on Windows with .NET 11. It built the current CLI and used cached architecture-matched apphosts and version checker binaries for x86, x64 and ARM64, both scopes, and minimum-only, embedded bootstrapper and offline installer modes. It checked the fixed minimum and scope, embedded binary entries, custom-action flags and data, and action conditions and sequence before file installation. No MSI or fixture executable ran.
+
 ## Linux in-app owned windows
 
 The [owned-window fixture at 9befb9b](https://github.com/ShadowNineX/Sharpite/blob/9befb9b/eng/test-owned-windows.ps1) passed on Linux x64 WebKitGTK over private Xvfb and Weston. Both runs checked startup and runtime nested ownership, a canceled owner close that preserved the child relationships, and the survival of a child that detached when the owner closed. The live Wayland trace recorded both `xdg_toplevel.set_parent` relationships. Detachment was confirmed through managed state and survival after the owner surface was destroyed.
+
+## Linux local webview navigation
+
+The [navigation fixture at b9811ed](https://github.com/ShadowNineX/Sharpite/blob/b9811ed/eng/test-webview-navigation.ps1) passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. Both sessions verified zoom limits, native back and forward history, pending call cancellation on reload, committed-origin event delivery, revocation of a grant and denial to an ungranted peer. The fixture used local pages.
 
 ## Distribution limits
 
