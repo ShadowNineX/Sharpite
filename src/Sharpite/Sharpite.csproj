@@ -39,6 +39,7 @@
     <InternalsVisibleTo Include="Sharpite.iOS" />
     <InternalsVisibleTo Include="Sharpite.Razor" />
     <InternalsVisibleTo Include="Sharpite.WebHost" />
+    <InternalsVisibleTo Include="sharpite-update-broker" />
   </ItemGroup>
   <Target Name="BuildBridge" BeforeTargets="PrepareForBuild" Inputs="@(_WebInput)"
           Outputs="$(_Web)/dist/runtime/bridge.js;$(_Web)/dist/obfuscate/index.js;$(_Web)/vite/dist/dev.js;$(_Web)/razor-interop/dist/index.js">
