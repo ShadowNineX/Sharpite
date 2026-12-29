@@ -12,8 +12,8 @@ use windows_sys::{
                 MsiRecordSetStringW, MsiSetPropertyW, INSTALLMESSAGE_ERROR, MSIHANDLE,
             },
             Registry::{
-                RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND,
-                RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RRF_ZEROONFAILURE,
+                RegCloseKey, RegGetValueW, RegOpenCurrentUser, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+                RRF_NOEXPAND, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RRF_ZEROONFAILURE,
             },
         },
     },
@@ -128,9 +128,28 @@ unsafe fn meets_registration(root: HKEY, view: u32, minimum: &Version) -> bool {
     at_least(&value[..end], minimum)
 }
 
+struct CurrentUserKey(HKEY);
+
+impl CurrentUserKey {
+    fn open() -> Option<Self> {
+        let mut key = ptr::null_mut();
+        // Deferred per-user actions can impersonate the installing user. The
+        // predefined HKCU handle is cached for the process and can refer to a different user.
+        let status = unsafe { RegOpenCurrentUser(KEY_READ, &mut key) };
+        (status == ERROR_SUCCESS && !key.is_null()).then(|| Self(key))
+    }
+}
+
+impl Drop for CurrentUserKey {
+    fn drop(&mut self) {
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
 unsafe fn meets_requirement(scope: &[u16], minimum: &Version) -> bool {
     meets_registration(HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY, minimum)
-        || (scope == USER && meets_registration(HKEY_CURRENT_USER, 0, minimum))
+        || (scope == USER
+            && CurrentUserKey::open().is_some_and(|key| meets_registration(key.0, 0, minimum)))
 }
 
 unsafe fn read_property<const N: usize>(
@@ -211,6 +230,10 @@ pub unsafe extern "system" fn VerifyWebView2Minimum(session: MSIHANDLE) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::{
+        Security::{ImpersonateSelf, RevertToSelf, SecurityImpersonation},
+        System::Registry::{RegQueryInfoKeyW, HKEY_CURRENT_USER},
+    };
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
     }
@@ -241,5 +264,31 @@ mod tests {
         assert!(valid_scope(&wide("machine")));
         assert!(!valid_scope(&wide("User")));
         assert!(!valid_scope(&wide("machine|user")));
+    }
+
+    #[test]
+    fn opens_a_readable_current_user_handle_under_self_impersonation() {
+        unsafe {
+            assert_ne!(ImpersonateSelf(SecurityImpersonation), 0);
+            let result = CurrentUserKey::open().map(|key| {
+                let status = RegQueryInfoKeyW(
+                    key.0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                );
+                (key.0 != HKEY_CURRENT_USER, status)
+            });
+            assert_ne!(RevertToSelf(), 0);
+            assert_eq!(result, Some((true, ERROR_SUCCESS)));
+        }
     }
 }
