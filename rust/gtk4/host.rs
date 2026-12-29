@@ -11,7 +11,7 @@ use crate::{
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
     ipc::Channel,
-    webview::{Context, HistoryDirection, Session, View},
+    webview::{valid_profile_key, Context, HistoryDirection, Session, View},
     window::Window,
 };
 use std::{
@@ -103,6 +103,7 @@ struct Host {
     windows: BTreeMap<i32, Rc<NativeWindow>>,
     context: Context,
     profile: Session,
+    named_profiles: BTreeMap<CString, Session>,
     event_loop: Rc<EventLoop>,
     running: bool,
     icon_backend: Option<app_icon::Backend>,
@@ -261,6 +262,7 @@ pub unsafe extern "C" fn sp_init(
         windows: BTreeMap::new(),
         context,
         profile,
+        named_profiles: BTreeMap::new(),
         event_loop: Rc::new(event_loop),
         running: false,
         icon_backend: app_icon::backend(gdk_display_get_default()),
@@ -464,11 +466,18 @@ pub unsafe extern "C" fn sp_create_window(
         || width <= 0
         || height <= 0
         || url.is_null()
-        || (!profile.is_null() && *profile != 0)
         || transparent != 0
         || borderless != 0
         || title_bar_theme != 0
     {
+        return 0;
+    }
+    let profile = if profile.is_null() {
+        c""
+    } else {
+        CStr::from_ptr(profile)
+    };
+    if !profile.is_empty() && !valid_profile_key(profile) {
         return 0;
     }
     let url = CStr::from_ptr(url);
@@ -487,7 +496,20 @@ pub unsafe extern "C" fn sp_create_window(
         if host.windows.contains_key(&id) {
             return 0;
         }
-        let Ok(view) = View::new(&host.context, &host.profile) else {
+        let session = if profile.is_empty() {
+            &host.profile
+        } else {
+            match host.named_profiles.entry(profile.to_owned()) {
+                std::collections::btree_map::Entry::Occupied(profile) => profile.into_mut(),
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    let Ok(session) = Session::named(profile) else {
+                        return 0;
+                    };
+                    slot.insert(session)
+                }
+            }
+        };
+        let Ok(view) = View::new(&host.context, session) else {
             return 0;
         };
         let ipc = if url == c"about:blank" {

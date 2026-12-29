@@ -14,6 +14,14 @@ inside a disposable X11 or Wayland session to exercise GTK's native fallback.
 The [hosted job](../../.github/workflows/qualify-gtk4.yml) configures those sessions.
 GTK file dialogs require GTK 4.10 or later.
 
+## Named WebKit sessions
+
+`bash eng/test-gtk4.sh` creates disposable XDG data and cache roots and runs
+separate writer and reader processes. The fixture checks that views with the
+same key share a session, distinct keys stay isolated, and each named profile
+reopens its own persistent cookie store. Its synthetic cookie domain is never
+requested over the network.
+
 ## Clipboard
 
 Run from the repository root on Linux with Python 3, D-Bus, Xvfb, Openbox,

@@ -32,3 +32,13 @@ fi
 
 timeout -k 5s 45s "$out/probe"
 timeout -k 5s 45s "$out/lifecycle-probe" "$library"
+
+(
+    SHARPITE_GTK4_TEST_PROFILE_ROOT=$(mktemp -d "$out/profile.XXXXXXXX")
+    XDG_DATA_HOME="$SHARPITE_GTK4_TEST_PROFILE_ROOT/data"
+    XDG_CACHE_HOME="$SHARPITE_GTK4_TEST_PROFILE_ROOT/cache"
+    export SHARPITE_GTK4_TEST_PROFILE_ROOT XDG_DATA_HOME XDG_CACHE_HOME
+    mkdir -m 700 "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+    timeout -k 5s 45s "$out/lifecycle-probe" "$library" --profile-write
+    timeout -k 5s 45s "$out/lifecycle-probe" "$library" --profile-read
+)

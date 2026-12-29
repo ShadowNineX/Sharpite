@@ -1886,9 +1886,253 @@ static void test_file_choosers(void *library)
     assert(rmdir(picker_folder) == 0 && rmdir(picker_folder2) == 0 && rmdir(picker_dir) == 0);
 }
 
+struct cookie_list {
+    void *cookie;
+    struct cookie_list *next, *previous;
+};
+
+struct cookie_result {
+    int done, add;
+    const char *expected;
+};
+
+static void *(*view_session)(void *);
+static void *(*data_manager)(void *);
+static const char *(*data_path)(void *);
+static const char *(*cache_path)(void *);
+static int32_t (*session_ephemeral)(void *);
+static void *(*cookie_manager)(void *);
+static void *(*cookie_new)(const char *, const char *, const char *, const char *, int32_t);
+static void (*cookie_free)(void *);
+static const char *(*cookie_name)(void *);
+static const char *(*cookie_value)(void *);
+static void (*cookies_add)(void *, void *, void *, void (*)(void *, void *, void *), void *);
+static int32_t (*cookies_add_finish)(void *, void *, void **);
+static void (*cookies_get)(void *, const char *, void *, void (*)(void *, void *, void *), void *);
+static struct cookie_list *(*cookies_get_finish)(void *, void *, void **);
+static void (*free_cookies)(struct cookie_list *, void (*)(void *));
+static int32_t (*iterate_context)(void *, int32_t);
+
+static const char profile_titles[][32] = { "GTK4 profile A", "GTK4 profile A peer", "GTK4 profile B", "GTK4 default profile" };
+static const char cookie_uri[] = "https://profile-fixture.invalid/";
+static const char profile_cookie[] = "sharpite_profile_fixture";
+static int32_t profile_ready, profile_closed, profile_write;
+
+static void make_profile_path(char *path, size_t capacity, const char *base, const char *suffix)
+{
+    int length = snprintf(path, capacity, "%s/%s", base, suffix);
+    assert(length > 0 && (size_t)length < capacity);
+}
+
+static void check_private_profile_directory(const char *path)
+{
+    struct stat info;
+    assert(path && path[0] == '/' && lstat(path, &info) == 0);
+    assert(S_ISDIR(info.st_mode) && info.st_uid == getuid() && (info.st_mode & 0777) == 0700);
+}
+
+static void check_profile_fixture_root(void)
+{
+    const char *root = getenv("SHARPITE_GTK4_TEST_PROFILE_ROOT");
+    check_private_profile_directory(root);
+    const char *variables[] = { "XDG_DATA_HOME", "XDG_CACHE_HOME" };
+    const char *children[] = { "data", "cache" };
+    for (size_t index = 0; index < 2; index++) {
+        char expected[1024];
+        make_profile_path(expected, sizeof(expected), root, children[index]);
+        const char *actual = getenv(variables[index]);
+        assert(actual && strcmp(actual, expected) == 0);
+        check_private_profile_directory(expected);
+    }
+}
+
+static void profile_cookie_done(void *manager, void *operation, void *context)
+{
+    struct cookie_result *result = context;
+    assert(pthread_equal(ui_thread, pthread_self()) && !result->done);
+    void *error = NULL;
+    if (result->add) {
+        assert(cookies_add_finish(manager, operation, &error) && !error);
+    } else {
+        struct cookie_list *cookies = cookies_get_finish(manager, operation, &error);
+        assert(!error);
+        if (result->expected) {
+            assert(cookies && !cookies->next);
+            assert(strcmp(cookie_name(cookies->cookie), profile_cookie) == 0);
+            assert(strcmp(cookie_value(cookies->cookie), result->expected) == 0);
+        } else {
+            assert(!cookies);
+        }
+        free_cookies(cookies, cookie_free);
+    }
+    result->done = 1;
+}
+
+static void read_profile_cookie(void *session, const char *expected)
+{
+    struct cookie_result result = { .expected = expected };
+    void *manager = cookie_manager(session);
+    assert(manager);
+    cookies_get(manager, cookie_uri, NULL, profile_cookie_done, &result);
+    while (!result.done) iterate_context(NULL, 1);
+}
+
+static void write_profile_cookie(void *session, const char *value)
+{
+    struct cookie_result result = { .add = 1 };
+    void *manager = cookie_manager(session);
+    void *cookie = cookie_new(profile_cookie, value, "profile-fixture.invalid", "/", 3600);
+    assert(manager && cookie);
+    cookies_add(manager, cookie, NULL, profile_cookie_done, &result);
+    while (!result.done) iterate_context(NULL, 1);
+    cookie_free(cookie);
+}
+
+static void *window_profile(const char *title)
+{
+    void *window = owner_window(title);
+    assert(window);
+    void *view = gtk_child(window);
+    assert(view);
+    void *session = view_session(view);
+    assert(session && !session_ephemeral(session));
+    gtk_unref(window);
+    return session;
+}
+
+static void expect_profile_paths(void *session, const char *suffix)
+{
+    void *manager = data_manager(session);
+    assert(manager);
+    char expected[1024];
+    make_profile_path(expected, sizeof(expected), getenv("XDG_DATA_HOME"), suffix);
+    assert(strcmp(data_path(manager), expected) == 0);
+    make_profile_path(expected, sizeof(expected), getenv("XDG_CACHE_HOME"), suffix);
+    assert(strcmp(cache_path(manager), expected) == 0);
+}
+
+static void probe_named_profile_storage(void)
+{
+    void *first = window_profile(profile_titles[0]);
+    void *peer = window_profile(profile_titles[1]);
+    void *second = window_profile(profile_titles[2]);
+    void *default_profile = window_profile(profile_titles[3]);
+    assert(first == peer && first != second && first != default_profile && second != default_profile);
+    expect_profile_paths(first, "sharpite/profiles/PolicyAlpha");
+    expect_profile_paths(second, "sharpite/profiles/PolicyBeta");
+    read_profile_cookie(default_profile, NULL);
+    if (profile_write) {
+        read_profile_cookie(first, NULL);
+        read_profile_cookie(second, NULL);
+        write_profile_cookie(first, "alpha-only");
+        read_profile_cookie(second, NULL);
+        write_profile_cookie(second, "beta-only");
+    }
+    read_profile_cookie(first, "alpha-only");
+    read_profile_cookie(peer, "alpha-only");
+    read_profile_cookie(second, "beta-only");
+    read_profile_cookie(default_profile, NULL);
+    quit();
+}
+
+static int32_t profile_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && !source);
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        assert(id >= 111 && id <= 114 && value && strcmp(value, "about:blank") == 0);
+        break;
+    case READY:
+        assert(id >= 111 && id <= 114 && value && strcmp(value, "about:blank") == 0);
+        if (++profile_ready == 4) wake();
+        break;
+    case WAKE:
+        assert(id == 0 && !value);
+        probe_named_profile_storage();
+        break;
+    case CLOSED:
+        assert(id >= 111 && id <= 114 && !value);
+        profile_closed++;
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static int32_t create_profile_window(int id, const char *title, const char *key)
+{
+    return create_window(id, title, 320, 180, "about:blank", "", 0, 0, key, 0);
+}
+
+static void check_cookie_database(const char *suffix)
+{
+    char path[1024];
+    make_profile_path(path, sizeof(path), getenv("XDG_DATA_HOME"), suffix);
+    struct stat info;
+    assert(lstat(path, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0);
+}
+
+static void test_named_profiles(void *library, const char *mode)
+{
+    check_profile_fixture_root();
+    profile_write = strcmp(mode, "--profile-write") == 0;
+    gtk_toplevels = symbol(library, "gtk_window_get_toplevels");
+    gtk_list_count = symbol(library, "g_list_model_get_n_items");
+    gtk_list_item = symbol(library, "g_list_model_get_item");
+    gtk_title = symbol(library, "gtk_window_get_title");
+    gtk_unref = symbol(library, "g_object_unref");
+    gtk_child = symbol(library, "gtk_window_get_child");
+    view_session = symbol(library, "webkit_web_view_get_network_session");
+    data_manager = symbol(library, "webkit_network_session_get_website_data_manager");
+    data_path = symbol(library, "webkit_website_data_manager_get_base_data_directory");
+    cache_path = symbol(library, "webkit_website_data_manager_get_base_cache_directory");
+    session_ephemeral = symbol(library, "webkit_network_session_is_ephemeral");
+    cookie_manager = symbol(library, "webkit_network_session_get_cookie_manager");
+    cookie_new = symbol(library, "soup_cookie_new");
+    cookie_free = symbol(library, "soup_cookie_free");
+    cookie_name = symbol(library, "soup_cookie_get_name");
+    cookie_value = symbol(library, "soup_cookie_get_value");
+    cookies_add = symbol(library, "webkit_cookie_manager_add_cookie");
+    cookies_add_finish = symbol(library, "webkit_cookie_manager_add_cookie_finish");
+    cookies_get = symbol(library, "webkit_cookie_manager_get_cookies");
+    cookies_get_finish = symbol(library, "webkit_cookie_manager_get_cookies_finish");
+    free_cookies = symbol(library, "g_list_free_full");
+    iterate_context = symbol(library, "g_main_context_iteration");
+
+    if (!profile_write) {
+        check_cookie_database("sharpite/profiles/PolicyAlpha/cookies.sqlite");
+        check_cookie_database("sharpite/profiles/PolicyBeta/cookies.sqlite");
+    }
+    assert(init(profile_events, assets, uploads) == 1);
+    assert(create_profile_window(119, "Invalid profile", "../Outside") == 0);
+    assert(create_profile_window(119, "Invalid profile", "Policy-Alpha") == 0);
+    assert(create_profile_window(119, "Invalid profile", "Profilé") == 0);
+    assert(create_profile_window(111, profile_titles[0], "PolicyAlpha") == 1);
+    assert(create_profile_window(112, profile_titles[1], "PolicyAlpha") == 1);
+    assert(create_profile_window(113, profile_titles[2], "PolicyBeta") == 1);
+    assert(create_profile_window(114, profile_titles[3], NULL) == 1);
+
+    if (profile_write) {
+        char alias[1024];
+        make_profile_path(alias, sizeof(alias), getenv("XDG_DATA_HOME"), "sharpite/profiles/PolicyAlias");
+        assert(symlink("PolicyAlpha", alias) == 0);
+        assert(create_profile_window(119, "Invalid profile alias", "PolicyAlias") == 0);
+        assert(unlink(alias) == 0);
+    }
+
+    for (int id = 111; id <= 114; id++) show_window(id);
+    run();
+    assert(profile_ready == 4 && profile_closed == 4);
+    puts(profile_write
+        ? "PASS: GTK4 named sessions reused their own native storage, shared only same-key cookies, rejected a redirected profile, and isolated the default profile"
+        : "PASS: GTK4 fresh process reopened the two exact SQLite cookie stores independently and preserved same-key sharing");
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 2 || argc == 4);
+    assert(argc == 2 || argc == 3 || argc == 4);
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) {
         fprintf(stderr, "%s\n", dlerror());
@@ -1909,6 +2153,13 @@ int main(int argc, char **argv)
     run = symbol(library, "sp_run");
     quit = symbol(library, "sp_quit");
     ui_thread = pthread_self();
+
+    if (argc == 3) {
+        assert(strcmp(argv[2], "--profile-write") == 0 || strcmp(argv[2], "--profile-read") == 0);
+        test_named_profiles(library, argv[2]);
+        assert(dlclose(library) == 0);
+        return 0;
+    }
 
     assert(init(NULL, assets, uploads) == 0);
     assert(init(events, assets, uploads) == 1);

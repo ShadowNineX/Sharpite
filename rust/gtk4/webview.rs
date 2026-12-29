@@ -2,10 +2,45 @@
 use crate::gtk::*;
 use std::{
     ffi::{c_char, CStr, CString},
-    os::unix::ffi::OsStrExt,
-    path::Path,
+    fs::{self, DirBuilder},
+    io::ErrorKind,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt},
+    },
+    path::{Path, PathBuf},
     ptr::{null, NonNull},
 };
+
+pub(super) fn valid_profile_key(profile: &CStr) -> bool {
+    let bytes = profile.to_bytes();
+    (1..=255).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_alphanumeric)
+}
+
+fn profile_directory(base: &Path, key: &str) -> Result<PathBuf, &'static str> {
+    if !base.is_absolute() {
+        return Err("WebKit session data and cache paths must be absolute");
+    }
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(base)
+        .map_err(|_| "could not open the WebKit XDG directory")?;
+    let mut path = base.to_owned();
+    for component in ["sharpite", "profiles", key] {
+        path.push(component);
+        if let Err(error) = DirBuilder::new().mode(0o700).create(&path) {
+            if error.kind() != ErrorKind::AlreadyExists {
+                return Err("could not create the WebKit profile directory");
+            }
+        }
+        // Avoid reusing a different profile through a redirected leaf or parent.
+        if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+            return Err("WebKit profile directories must be real directories");
+        }
+    }
+    Ok(path)
+}
 
 /// A separate context lets each host register its own schemes.
 pub(super) struct Context(NonNull<WebKitWebContext>);
@@ -46,6 +81,48 @@ impl Session {
         NonNull::new(webkit_network_session_new_ephemeral())
             .map(Self)
             .ok_or("could not create an ephemeral WebKit network session")
+    }
+
+    /// Create a named session on the UI thread, using Sharpite's GTK profile layout.
+    pub(super) unsafe fn named(profile: &CStr) -> Result<Self, &'static str> {
+        if !valid_profile_key(profile) {
+            return Err("invalid WebKit profile key");
+        }
+        let key = profile.to_str().map_err(|_| "invalid WebKit profile key")?;
+        let data = g_get_user_data_dir();
+        let cache = g_get_user_cache_dir();
+        if data.is_null() || cache.is_null() {
+            return Err("WebKit XDG directories are unavailable");
+        }
+        let data = profile_directory(
+            Path::new(std::ffi::OsStr::from_bytes(CStr::from_ptr(data).to_bytes())),
+            key,
+        )?;
+        let cache = profile_directory(
+            Path::new(std::ffi::OsStr::from_bytes(
+                CStr::from_ptr(cache).to_bytes(),
+            )),
+            key,
+        )?;
+        let cookies = data.join("cookies.sqlite");
+        match fs::symlink_metadata(&cookies) {
+            Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            _ => return Err("WebKit cookie database must be a regular file"),
+        }
+        let cookies = CString::new(cookies.as_os_str().as_bytes())
+            .map_err(|_| "invalid WebKit cookie database path")?;
+        let session = Self::persistent(&data, &cache)?;
+        let manager = webkit_network_session_get_cookie_manager(session.as_ptr());
+        if manager.is_null() {
+            return Err("could not open the WebKit cookie manager");
+        }
+        webkit_cookie_manager_set_persistent_storage(
+            manager,
+            cookies.as_ptr(),
+            WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE,
+        );
+        Ok(session)
     }
 
     /// Call on the initialized GTK UI thread. Reuse this session for other
