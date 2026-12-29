@@ -712,17 +712,79 @@ mod tests {
             DRAG_STARTED.set(true);
         }
 
-        unsafe fn pump_until(expected: &str, ready: impl Fn() -> bool) {
+        unsafe fn wait_until(ready: impl Fn() -> bool) -> bool {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !ready() {
-                assert!(
-                    Instant::now() < deadline,
-                    "GTK drag did not reach {expected}: {:?}",
-                    EVENTS_SEEN.with_borrow(|seen| seen.clone())
-                );
+            loop {
                 while g_main_context_iteration(null_mut(), 0) != 0 {}
+                if ready() {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        unsafe fn pump_until(expected: &str, ready: impl Fn() -> bool) {
+            assert!(
+                wait_until(ready),
+                "GTK drag did not reach {expected}: {:?}",
+                EVENTS_SEEN.with_borrow(|seen| seen.clone())
+            );
+        }
+
+        unsafe fn placement(
+            display: *mut Display,
+            top: *mut GtkWidget,
+            widget: *mut GtkWidget,
+            points: &[(i32, i32)],
+        ) -> (Option<[i32; 4]>, bool, [Window; 2]) {
+            let native = gtk_widget_get_window(top);
+            let client = gtk_widget_get_window(widget);
+            if native.is_null() || client.is_null() || gdk_window_is_viewable(client) == 0 {
+                return (None, false, [0; 2]);
+            }
+            let mut frame: GdkRectangle = std::mem::zeroed();
+            gdk_window_get_frame_extents(native, &mut frame);
+            let bounds = Some([frame.x, frame.y, frame.width, frame.height]);
+            let (mut root, mut parent, mut children, mut count) = (0, 0, null_mut(), 0);
+            let tree = XQueryTree(
+                display,
+                gdk_x11_window_get_xid(native),
+                &mut root,
+                &mut parent,
+                &mut children,
+                &mut count,
+            );
+            if !children.is_null() {
+                XFree(children.cast());
+            }
+            if tree == 0 || parent == 0 || parent == root {
+                return (bounds, false, [root, parent]);
+            }
+
+            let (mut x, mut y) = (0, 0);
+            let hits = gdk_window_get_origin(client, &mut x, &mut y) != 0
+                && points.iter().all(|&(dx, dy)| {
+                    let (mut rx, mut ry, mut hit) = (0, 0, 0);
+                    XTranslateCoordinates(
+                        display,
+                        root,
+                        root,
+                        x + dx,
+                        y + dy,
+                        &mut rx,
+                        &mut ry,
+                        &mut hit,
+                    ) != 0
+                        && hit == parent
+                });
+            (bounds, hits, [root, parent])
+        }
+
+        fn disjoint([x, y, w, h]: [i32; 4], [a, b, c, d]: [i32; 4]) -> bool {
+            x + w <= a || a + c <= x || y + h <= b || b + d <= y
         }
 
         fn phase(id: i32, name: &str) -> bool {
@@ -735,7 +797,7 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "requires an isolated Xvfb display with XTEST"]
+        #[ignore = "requires an isolated Xvfb display with XTEST and Openbox"]
         fn gtk_file_drag_phases_follow_owned_x11_pointer_and_preserve_legacy_drop() {
             unsafe {
                 assert_eq!(
@@ -749,6 +811,14 @@ mod tests {
                 );
                 assert_eq!(window::sp_chromium_mode(), 1);
                 assert_eq!(window::sp_init(Some(event), Some(asset), Some(upload)), 1);
+                let display = gdk_display_get_default();
+                let screen = gdk_display_get_default_screen(display);
+                let x11 = gdk_x11_display_get_xdisplay(display);
+                assert!(!x11.is_null());
+                pump_until("Openbox EWMH ownership", || {
+                    let name = gdk_x11_screen_get_window_manager_name(screen);
+                    !name.is_null() && CStr::from_ptr(name) == c"Openbox"
+                });
                 for (id, x) in [(1, 320), (2, 620)] {
                     assert_eq!(
                         window::sp_create_window(
@@ -807,26 +877,40 @@ mod tests {
                     0,
                 );
                 gtk_widget_show_all(source);
-                // GTK marks widgets mapped before the X11 window manager configures
-                // their real positions. Wait for the requested frame placement.
-                pump_until("window manager placement", || {
-                    [(source, 50), ((*lookup(1)).window, 320), ((*lookup(2)).window, 620)]
-                        .into_iter()
-                        .all(|(widget, x)| {
-                            let mut frame: GdkRectangle = std::mem::zeroed();
-                            gdk_window_get_frame_extents(gtk_widget_get_window(widget), &mut frame);
-                            (frame.x, frame.y) == (x, 200)
-                        })
-                });
+                let first = (*lookup(1)).surface;
+                let second = (*lookup(2)).surface;
+                let windows: [(_, _, &[(i32, i32)]); 3] = [
+                    (source, source_item, &[(25, 30), (60, 36)]),
+                    ((*lookup(1)).window, first, &[(31, 40), (70, 56)]),
+                    ((*lookup(2)).window, second, &[(45, 54)]),
+                ];
+                let observed = Cell::new([(None, false, [0; 2]); 3]);
+                let screen = XDefaultScreen(x11);
+                let screen_width = XDisplayWidth(x11, screen);
+                let screen_height = XDisplayHeight(x11, screen);
+                // Openbox places the frames asynchronously. Check the actual
+                // drag points against the reparented frames before injecting input.
+                assert!(
+                    wait_until(|| {
+                        let current = windows.map(|(top, widget, points)| placement(x11, top, widget, points));
+                        observed.set(current);
+                        let [(Some(a), true, _), (Some(b), true, _), (Some(c), true, _)] = current else {
+                            return false;
+                        };
+                        [a, b, c].into_iter().all(|[x, y, w, h]| {
+                            w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= screen_width && y + h <= screen_height
+                        }) && disjoint(a, b) && disjoint(a, c) && disjoint(b, c)
+                    }),
+                    "GTK drag windows did not reach distinct visible Openbox frames (bounds, hit, root/parent): {:?}",
+                    observed.get()
+                );
 
-                let x11 = gdk_x11_display_get_xdisplay(gtk_widget_get_display(source));
-                assert!(!x11.is_null());
                 let move_to = |widget, x, y| {
                     let mut root_x = 0;
                     let mut root_y = 0;
                     let native = gtk_widget_get_window(widget);
                     assert!(!native.is_null());
-                    gdk_window_get_origin(native, &mut root_x, &mut root_y);
+                    assert_ne!(gdk_window_get_origin(native, &mut root_x, &mut root_y), 0);
                     assert_ne!(
                         XTestFakeMotionEvent(x11, XDefaultScreen(x11), root_x + x, root_y + y, 0),
                         0
@@ -840,8 +924,6 @@ mod tests {
                 XSync(x11, 0);
                 move_to(source_item, 60, 36);
                 pump_until("source drag-begin", || DRAG_STARTED.get());
-                let first = (*lookup(1)).surface;
-                let second = (*lookup(2)).surface;
                 move_to(first, 31, 40);
                 pump_until("first target enter", || phase(1, "enter"));
                 move_to(first, 70, 56);

@@ -179,6 +179,8 @@ The GTK 3 drag fixture reproduced a hosted X11 race locally when GTK reported al
 
 At `cc6e7d0`, both hosted Ubuntu architectures passed real Openbox X11 file drag phases and legacy file delivery, native edge and corner resize, cursor shape and hiding, app and per-window icons, dialog severity and ownership, and print grant, cancellation and PDF content. These results cover GTK 3 and WebKitGTK over X11. Native Wayland on ARM64 requires separate results. [x64 job](https://github.com/ShadowNineX/Sharpite/actions/runs/52425972545/job/162173436279) · [ARM64 job](https://github.com/ShadowNineX/Sharpite/actions/runs/52425972545/job/162173436835).
 
+A later [ARM64 run](https://github.com/ShadowNineX/Sharpite/actions/runs/52428959459/job/162183360281) reached the drag fixture and timed out before injection while waiting for exact frame coordinates. The revised fixture checks that the actual drag coordinates hit distinct, on-screen Openbox frames. Four private Linux x64 repetitions passed after a preceding GTK client, matching the hosted suite's order. Standalone cold startup and the revised hosted ARM64 run still need evidence.
+
 The [disk-file drop fixture](../../eng/test-windows-webview2-file-drops.ps1) now waits for an actual generated managed call before sending a drop. Both earlier hosted Windows jobs timed out without naming the stage. The revised fixture passed on x64 and x86 under WOW64 against newly built adapters and Evergreen 159.0.4402.78. It checks trusted file delivery, synthetic-event rejection and internal text drag using a private DevTools port. Hosted x64 and ARM64 results remain open.
 
 ## Directional window resizing
