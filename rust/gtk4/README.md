@@ -48,3 +48,21 @@ The image checks compare exact RGBA pixels in both directions over PNG and
 exercise absent, malformed, oversized, and stalled transfers.
 Sensitive writes report unavailable and preserve the previous selection because
 the GTK4 clipboard API cannot reliably provide KDE's sensitive marker.
+
+## Media permissions
+
+The mock-media fixture uses WebKit's synthetic camera and microphone inside
+private X11 and Wayland sessions. Bubblewrap supplies a fresh device namespace,
+private application data and an isolated network namespace. Install the
+clipboard section's display tools, Bubblewrap and GStreamer's base and good
+plugin sets, then build the probe library as above.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror rust/gtk4/lifecycle_probe.c -pthread -ldl -o "$build/lifecycle-probe"
+bash rust/gtk4/mock-media-fixture.sh "$build/lifecycle-probe" "$build/$host/release/libsharpite_gtk4_lifecycle.so"
+```
+
+An optional third argument selects `x11` or `wayland`. Exit status 2 reports
+that a prerequisite or an isolated session is unavailable. The hosted
+workflow scopes Ubuntu's user namespace permission to its disposable fixture
+executables when the runner requires it.
