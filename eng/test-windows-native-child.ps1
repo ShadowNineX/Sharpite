@@ -15,7 +15,18 @@ $probe = Join-Path $root "artifacts/native-child-$id"
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'NativeChildProbe.csproj'
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
-Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Native child probe</title>'
+Set-Content "$probe/frontend/index.html" @'
+<!doctype html><meta charset="utf-8"><title>Native child probe</title>
+<button type="button" style="position:fixed;inset:0;width:100%;height:100%">Input probe</button>
+<script type="module">
+import { pointerClicked, pointerReady } from '/sharpite/bindings.js';
+const embedded = location.search === '?embedded';
+document.querySelector('button').addEventListener('click', event => {
+    if (event.isTrusted && event.button === 0) void pointerClicked(embedded);
+});
+await pointerReady(embedded);
+</script>
+'@
 Set-Content "$probe/Program.cs" ((@'
 using System.Runtime.InteropServices;
 using Sharpite;
@@ -52,6 +63,27 @@ public static partial class Probe
     private static int closing, closed;
     private static bool pendingReady;
     private const string ChildTitle = "Native child child PROBE_ID";
+    private const string ParentTitle = "Native child parent PROBE_ID";
+    private static bool CheckPointerInput => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
+    private static readonly TaskCompletionSource peerReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource childReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource clicked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static int childClicks, peerClicks;
+
+    /// <summary>Indicates that the document installed its pointer listener.</summary>
+    [JsFunction]
+    public static void PointerReady(bool embedded) => (embedded ? childReady : peerReady).TrySetResult();
+
+    /// <summary>Records a trusted primary-button click from the input probe.</summary>
+    [JsFunction]
+    public static void PointerClicked(bool embedded)
+    {
+        int count = embedded ? Interlocked.Increment(ref childClicks) : Interlocked.Increment(ref peerClicks);
+        if (CheckPointerInput && (!embedded || count != 1))
+            Smoke.Fail("A trusted click reached the peer or was dispatched more than once.");
+        clicked.TrySetResult();
+    }
 
     internal static void Ready(Window window)
     {
@@ -60,7 +92,8 @@ public static partial class Probe
             if (window.Name == "main")
             {
                 parent = MakeParent();
-                var child = App.OpenWindow("child", w => w.Title(ChildTitle).EmbedInNativeWindow(parent, 11, 13, 80, 60));
+                var child = App.OpenWindow("child", w => w.Title(ChildTitle).Navigate("/?embedded")
+                    .EmbedInNativeWindow(parent, 11, 13, 80, 60));
                 child.Closing += (_, e) => { closing++; e.Cancel = true; };
                 child.Closed += () => closed++;
                 Smoke.WaitingFor("embedded WebView2 page");
@@ -80,25 +113,110 @@ public static partial class Probe
                     throw new InvalidOperationException("A top-level operation accepted an embedded child.");
                 if ((GetWindowLong(child, -16) & 0x40000000) == 0)
                     throw new InvalidOperationException("A window operation removed WS_CHILD.");
-                if (!DestroyWindow(parent)) throw new InvalidOperationException("Could not destroy the disposable parent.");
-                parent = 0;
-                if (closing != 0 || closed != 1 || App.TryGetWindow("child", out _))
-                    throw new InvalidOperationException("Native child destruction did not force one clean child close.");
-                parent = MakeParent();
-                var pending = App.OpenWindow("pending", w => w.EmbedInNativeWindow(parent, 11, 13, 80, 60));
-                pending.Closing += (_, _) => closing++;
-                pending.Closed += () => closed++;
-                if (pendingReady) throw new InvalidOperationException("The early-destroy scenario already reached ready.");
-                if (!DestroyWindow(parent)) throw new InvalidOperationException("Could not destroy the second owner.");
-                parent = 0;
-                if (closing != 0 || closed != 2 || App.TryGetWindow("pending", out _))
-                    throw new InvalidOperationException("Early native child destruction did not retire the pending window.");
-                Smoke.WaitingFor("late WebView2 callbacks");
-                _ = VerifyLateCallbacks();
+                if (CheckPointerInput) _ = CheckHostedPointerInput(child);
+                else VerifyCleanup();
             }
             else if (window.Name == "pending") pendingReady = true;
         }
         catch (Exception ex) { Smoke.Fail(ex.Message); }
+    }
+
+    private static void VerifyCleanup()
+    {
+        if (!DestroyWindow(parent)) throw new InvalidOperationException("Could not destroy the disposable parent.");
+        parent = 0;
+        if (closing != 0 || closed != 1 || App.TryGetWindow("child", out _))
+            throw new InvalidOperationException("Native child destruction did not force one clean child close.");
+        parent = MakeParent();
+        var pending = App.OpenWindow("pending", w => w.EmbedInNativeWindow(parent, 11, 13, 80, 60));
+        pending.Closing += (_, _) => closing++;
+        pending.Closed += () => closed++;
+        if (pendingReady) throw new InvalidOperationException("The early-destroy scenario already reached ready.");
+        if (!DestroyWindow(parent)) throw new InvalidOperationException("Could not destroy the second owner.");
+        parent = 0;
+        if (closing != 0 || closed != 2 || App.TryGetWindow("pending", out _))
+            throw new InvalidOperationException("Early native child destruction did not retire the pending window.");
+        Smoke.WaitingFor("late WebView2 callbacks");
+        _ = VerifyLateCallbacks();
+    }
+
+    private static async Task CheckHostedPointerInput(nint child)
+    {
+        try
+        {
+            Smoke.WaitingFor("child and peer pointer listeners");
+            await Task.WhenAll(childReady.Task, peerReady.Task).WaitAsync(TimeSpan.FromSeconds(8));
+            await OnUi(() => ShowWindow(parent, 5));
+
+            Smoke.WaitingFor("foreground and hit-tested embedded child");
+            bool sent = false;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                while (!sent)
+                {
+                    sent = await OnUi(() => TryClick(child, timeout.Token));
+                    if (!sent) await Task.Delay(75, timeout.Token);
+                }
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                Console.WriteLine("SKIP: native child pointer input could not acquire the hosted foreground and hit target");
+            }
+            if (sent)
+            {
+                Smoke.WaitingFor("trusted embedded WebView2 click");
+                await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (Volatile.Read(ref childClicks) != 1 || Volatile.Read(ref peerClicks) != 0)
+                    throw new InvalidOperationException($"Trusted click counts were child={childClicks}, peer={peerClicks}.");
+                Console.WriteLine("PASS: native child routed one trusted pointer click to the embedded WebView2 page only");
+            }
+            await OnUi(() => { VerifyCleanup(); return true; });
+        }
+        catch (Exception ex) { Smoke.Fail(ex.Message); }
+    }
+
+    private static Task<T> OnUi<T>(Func<T> callback)
+    {
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        App.Dispatch(() =>
+        {
+            try { result.TrySetResult(callback()); }
+            catch (Exception ex) { result.TrySetException(ex); }
+        });
+        return result.Task;
+    }
+
+    private static bool TryClick(nint child, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!CheckPointerInput) throw new InvalidOperationException("Pointer injection requires a disposable hosted Windows runner.");
+        if (FindWindowEx(parent, 0, "SharpiteWindow", ChildTitle) != child || GetParent(child) != parent)
+            throw new InvalidOperationException("The original native child no longer belongs to the probe parent.");
+        if (GetForegroundWindow() != parent) SetForegroundWindow(parent);
+        if (GetForegroundWindow() != parent || !GetWindowRect(child, out var rect)) return false;
+        var point = new Point { X = rect.Left + (rect.Right - rect.Left) / 2, Y = rect.Top + (rect.Bottom - rect.Top) / 2 };
+        if (!HitChild() || !SetCursorPos(point.X, point.Y)) return false;
+        if (!GetCursorPos(out var cursor) || cursor.X != point.X || cursor.Y != point.Y ||
+            GetForegroundWindow() != parent || !HitChild()) return false;
+        if ((GetAsyncKeyState(0x01) & 0x8000) != 0)
+            throw new InvalidOperationException("Refusing to inject while the primary mouse button is pressed.");
+        if (Volatile.Read(ref childClicks) != 0 || Volatile.Read(ref peerClicks) != 0)
+            throw new InvalidOperationException("A trusted click arrived before the fixture injected input.");
+
+        Input[] input = [new() { Mouse = new() { Flags = 2 } }, new() { Mouse = new() { Flags = 4 } }];
+        int size = Marshal.SizeOf<Input>();
+        token.ThrowIfCancellationRequested();
+        uint accepted = SendInput((uint)input.Length, input, size);
+        if (accepted == input.Length) return true;
+        if (accepted == 1) SendInput(1, [input[1]], size);
+        throw new InvalidOperationException($"Windows accepted {accepted} of {input.Length} probe mouse inputs.");
+
+        bool HitChild()
+        {
+            nint hit = WindowFromPoint(point);
+            return hit == child || IsChild(child, hit);
+        }
     }
 
     private static async Task VerifyLateCallbacks()
@@ -114,7 +232,7 @@ public static partial class Probe
 
     private static nint MakeParent()
     {
-        var result = CreateWindowEx(0, "STATIC", "", 0x00CF0000, 0, 0, 200, 150, 0, 0, 0, 0);
+        var result = CreateWindowEx(0, "STATIC", ParentTitle, 0x00CF0000, 0, 0, 200, 150, 0, 0, 0, 0);
         return result != 0 ? result : throw new InvalidOperationException("Could not create the disposable owner.");
     }
 
@@ -122,6 +240,15 @@ public static partial class Probe
     private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input { public uint Type; public MouseInput Mouse; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public nuint ExtraInfo;
+    }
     private static void CheckBounds(nint child, int x, int y, int width, int height)
     {
         if (!GetWindowRect(child, out var rect)) throw new InvalidOperationException("GetWindowRect failed.");
@@ -153,6 +280,29 @@ public static partial class Probe
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DestroyWindow(nint window);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindow(nint window, int command);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial nint WindowFromPoint(Point point);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsChild(nint parentWindow, nint child);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetCursorPos(int x, int y);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorPos(out Point point);
+    [LibraryImport("user32.dll")]
+    private static partial short GetAsyncKeyState(int key);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    private static partial uint SendInput(uint count, [In] Input[] inputs, int size);
 }
 '@).Replace('PROBE_ID', $id))
 $arguments = @()
