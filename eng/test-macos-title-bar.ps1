@@ -10,6 +10,7 @@ New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'MacTitleBarProbe.csproj'
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
 Set-Content "$probe/Program.cs" @'
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
@@ -17,11 +18,11 @@ using Sharpite.Samples;
 using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.titlebar." + Guid.NewGuid().ToString("N"), "Native title-bar probe")
     .CaptureFrontendErrors()
-    .MainWindow(window => window.Title(Probe.Caption("main")).Size(470, 300)
+    .MainWindow(window => window.Title(Probe.Caption("main")).Size(470, 300).Navigate("/?fixture=main")
         .UseMacTitleBarStyle(MacTitleBarStyle.Hidden).AllowMacTitleBarStyleChanges().AllowWindowDecorations()
         .TitleBarTheme(TitleBarTheme.Dark).AllowDesktop(DesktopAccess.Window | DesktopAccess.Theme)
         .AllowMacWindowThemeRead())
-    .Window("peer", window => window.Title(Probe.Caption("peer")).Size(400, 250).Navigate("/?peer")
+    .Window("peer", window => window.Title(Probe.Caption("peer")).Size(400, 250).Navigate("/?fixture=peer")
         .AllowDesktop(DesktopAccess.Window))
     .Build();
 Environment.ExitCode = 1;
@@ -38,18 +39,54 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
 });
 Probe.App = app;
 Probe.Smoke = smoke;
-app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-smoke.Begin("the AppKit title-bar properties of both windows");
+app.Error += error => smoke.Fail($"{error.WindowName ?? "host"} {error.Source}: {error.Message}");
+app.WindowReady += window => Probe.ObserveStartup(window.Name, "native ready");
+Probe.CheckStartup();
 app.Run();
 
 /// <summary>Reads title-bar properties for the fixture's own AppKit windows.</summary>
 public static partial class Probe
 {
     private static readonly string Suffix = Guid.NewGuid().ToString("N");
+    private static readonly (string Window, string Stage)[] RequiredStartup =
+        [("main", "native ready"), ("main", "frontend started"), ("peer", "native ready"), ("peer", "frontend started")];
+    private static readonly ConcurrentDictionary<(string Window, string Stage), byte> ObservedStartup = new();
+    private static readonly TaskCompletionSource Startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource Peer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal static SharpiteApp App = null!;
     internal static SmokeTest Smoke = null!;
     internal static string Caption(string window) => $"{window} · {Suffix}";
+
+    internal static void ObserveStartup(string window, string stage)
+    {
+        if (!ObservedStartup.TryAdd((window, stage), 0)) return;
+        Console.WriteLine($"Title-bar fixture {window}: {stage}");
+        CheckStartup();
+    }
+
+    internal static void CheckStartup()
+    {
+        var pending = RequiredStartup.Where(milestone => !ObservedStartup.ContainsKey(milestone))
+            .Select(milestone => $"{milestone.Window}: {milestone.Stage}").ToArray();
+        if (pending.Length != 0)
+        {
+            Smoke.PageLoaded($"title-bar startup ({string.Join(", ", pending)})");
+            return;
+        }
+        if (Smoke.Begin("peer title-bar and appearance permission checks")) Startup.TrySetResult();
+    }
+
+    /// <summary>Reports that the named page started its generated bridge calls.</summary>
+    [JsFunction]
+    public static void FrontendStarted(string name) => ObserveStartup(name, "frontend started");
+
+    /// <summary>Waits for both native windows and their pages before checking AppKit properties.</summary>
+    [JsFunction]
+    public static Task WaitForStartup(CancellationToken cancellationToken) => Startup.Task.WaitAsync(cancellationToken);
+
+    /// <summary>Reports which feature the main page is exercising.</summary>
+    [JsFunction]
+    public static void Stage(string name) => Smoke.WaitingFor(name);
 
     /// <summary>Records the peer's denied style change.</summary>
     [JsFunction]
@@ -166,9 +203,10 @@ public static partial class Probe
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Title-bar fixture</title><script type="module" src="/check.js"></script>'
 Set-Content "$probe/frontend/check.js" @'
-import { desktop, finish, peerDenied, readManagedTheme, restoreVisible, setToolbarChrome,
-    verify, verifyDetachedToolbarChrome, waitForPeer } from './sharpite/bindings.js';
-const peer = new URLSearchParams(location.search).has('peer');
+import { desktop, finish, frontendStarted, peerDenied, readManagedTheme, restoreVisible, setToolbarChrome,
+    stage, verify, verifyDetachedToolbarChrome, waitForPeer, waitForStartup } from './sharpite/bindings.js';
+const name = new URLSearchParams(location.search).get('fixture');
+const peer = name === 'peer';
 const requireApplied = async (...args) => {
     if (!await desktop.window.setMacTitleBarStyle(...args)) throw new Error('Rejected title-bar style ' + args[0]);
 };
@@ -179,6 +217,9 @@ const requireTheme = async expected => {
         throw new Error(`Expected ${expected} effective theme, received ${nativeTheme} and ${managedTheme}.`);
 };
 try {
+    if (name !== 'main' && name !== 'peer') throw new Error('Missing fixture window identity.');
+    await frontendStarted(name);
+    await waitForStartup();
     if (peer) {
         const denied = await desktop.window.setMacTitleBarStyle('hidden').then(() => false, error => String(error).includes('forbidden'));
         if (!denied) throw new Error('The peer unexpectedly changed its title-bar style.');
@@ -187,6 +228,7 @@ try {
         await peerDenied();
     } else {
         await waitForPeer();
+        await stage('AppKit title-bar styles and decoration restoration');
         const appTheme = await desktop.theme.get();
         await requireTheme('dark');
         await verify('main', true, true, true, true, -1);
@@ -214,6 +256,7 @@ try {
         await verify('main', true, false, false, false, -1);
         await verifyDetachedToolbarChrome(4, 3);
         await verify('peer', true, false, false, false, -1);
+        await stage('AppKit effective theme overrides and inheritance');
         await desktop.window.setTitleBarTheme('light');
         await requireTheme('light');
         await desktop.window.setTitleBarTheme('dark');
