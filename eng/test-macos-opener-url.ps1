@@ -253,8 +253,6 @@ internal sealed class NamedProbe(string root, string nonce, string defaultId, st
 
     internal int RunRecorder(string[] args, string primary, string secondary)
     {
-        string actualBundle = MacWorkspace.VerifyBundle(defaultId + ".recorder");
-        if (actualBundle != RecorderBundle) throw new InvalidOperationException("Invalid recorder bundle path.");
         using var app = SharpiteApp.CreateBuilder(args).Identity(defaultId + ".recorder", RecorderName)
             .DeepLink(primary).DeepLink(secondary).HandleFileExtension(Extension)
             .MainWindow(w => w.Navigate("/?recorder")).Build();
@@ -277,6 +275,8 @@ internal sealed class NamedProbe(string root, string nonce, string defaultId, st
             if (window.Name != "main" || !smoke.Begin("selected recorder completion")) return;
             try
             {
+                string actualBundle = MacWorkspace.VerifyBundle(defaultId + ".recorder");
+                if (actualBundle != RecorderBundle) throw new InvalidOperationException("Invalid recorder bundle path.");
                 if (app.GetInitialFiles().Length != 0 || app.GetInitialDeepLinks().Length != 0)
                     throw new InvalidOperationException("The selected recorder had unsolicited startup inputs.");
                 File.WriteAllText(Ready, "ready");
