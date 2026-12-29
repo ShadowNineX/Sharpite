@@ -2,6 +2,7 @@
 param(
     [switch] $BuildOnly,
     [switch] $WithLocalProfile,
+    [switch] $ContextDispatch,
     [ValidateSet('win-x86', 'win-x64', 'win-arm64')] [string] $RuntimeIdentifier
 )
 
@@ -20,6 +21,7 @@ New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = "$probe/ApplicationRolesProbe.csproj"
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
 Set-Content "$probe/Program.cs" @'
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
@@ -34,17 +36,24 @@ var key = Guid.NewGuid().ToString("N");
 var appName = "Sharpite roles " + key;
 var ownerTitle = "Roles owner " + key;
 var peerTitle = "Roles peer " + key;
+bool contextDispatch = args.Contains("--context-dispatch", StringComparer.Ordinal);
 using var app = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.roles." + key, appName)
     .MainWindow(window => window.Title(ownerTitle))
-    .Window("peer", window => window.Title(peerTitle).Menu(menu => menu.Submenu("Application", items => items
-        .ApplicationRole(ApplicationMenuRole.About).ApplicationRole(ApplicationMenuRole.Hide))))
+    .Window("peer", window =>
+    {
+        window.Title(peerTitle);
+        if (!contextDispatch)
+            window.Menu(menu => menu.Submenu("Application", items => items
+                .ApplicationRole(ApplicationMenuRole.About).ApplicationRole(ApplicationMenuRole.Hide)));
+    })
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 35, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: Windows menu About TaskDialog and invoking-window Hide");
+        string route = contextDispatch ? "context selection dispatch" : "menu";
+        Console.WriteLine($"PASS: Windows {route} About TaskDialog and invoking-window Hide");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -56,7 +65,17 @@ app.WindowReady += async window =>
 {
     ready.Add(window.Name);
     if (ready.Count != 2 || !smoke.Begin("the Windows application role checks")) return;
-    try { await Task.Run(() => Probe.Check(ownerTitle, peerTitle, appName, smoke)); smoke.Pass(); }
+    try
+    {
+        Action<ApplicationMenuRole>? context = null;
+        if (contextDispatch)
+        {
+            var peer = app.GetWindow("peer");
+            context = role => app.Dispatch(() => ContextSelection.Deliver(peer, role));
+        }
+        await Task.Run(() => Probe.Check(ownerTitle, peerTitle, appName, context, smoke));
+        smoke.Pass();
+    }
     catch (Exception error) { smoke.Fail(error.ToString()); }
 };
 app.Run();
@@ -66,7 +85,8 @@ internal static partial class Probe
     private const uint Command = 0x0111, TaskDialogClick = 0x0466, GetOwner = 4;
     private const nuint About = 1001, Hide = 1002, Ok = 1;
 
-    internal static async Task Check(string ownerTitle, string peerTitle, string appName, SmokeTest smoke)
+    internal static async Task Check(string ownerTitle, string peerTitle, string appName,
+        Action<ApplicationMenuRole>? context, SmokeTest smoke)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         nint main = FindWindowW("SharpiteWindow", ownerTitle), invoking = FindWindowW("SharpiteWindow", peerTitle);
@@ -74,7 +94,8 @@ internal static partial class Probe
             throw new InvalidOperationException("The fixture's two visible windows were not found.");
 
         smoke.WaitingFor("the About dialog owned by the invoking window");
-        Send(invoking, Command, About);
+        if (context is null) Send(invoking, Command, About);
+        else context(ApplicationMenuRole.About);
         nint dialog;
         do
         {
@@ -87,7 +108,8 @@ internal static partial class Probe
         while (IsOurWindow(dialog)) await Task.Delay(20, deadline.Token);
 
         smoke.WaitingFor("the invoking window to hide");
-        Send(invoking, Command, Hide);
+        if (context is null) Send(invoking, Command, Hide);
+        else context(ApplicationMenuRole.Hide);
         while (Visible(invoking)) await Task.Delay(20, deadline.Token);
         if (!IsOurWindow(invoking) || !IsOurWindow(main) || !Visible(main))
             throw new InvalidOperationException("Hide closed the invoking window or affected its peer.");
@@ -115,6 +137,29 @@ internal static partial class Probe
     [LibraryImport("user32.dll")]
     private static partial int PostMessageW(nint window, uint message, nuint value, nint unused);
 }
+
+internal static class ContextSelection
+{
+    private const BindingFlags InstanceInternal = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly FieldInfo Pending = typeof(Window).GetField("contextMenu", InstanceInternal)
+        ?? throw new MissingFieldException("Window.contextMenu");
+    private static readonly MethodInfo Complete = typeof(Window).GetMethod("ContextSelected", InstanceInternal,
+        [typeof(int)]) ?? throw new MissingMethodException("Window.ContextSelected");
+
+    internal static void Deliver(Window owner, ApplicationMenuRole role)
+    {
+        // Supply the popup result at the managed completion boundary, without opening a menu at the desktop pointer.
+        if (Pending.GetValue(owner) is not null)
+            throw new InvalidOperationException("The fixture window already has a pending context menu.");
+        var menu = new MenuBuilder().ApplicationRole(ApplicationMenuRole.About).ApplicationRole(ApplicationMenuRole.Hide);
+        object[] selection = [role == ApplicationMenuRole.About ? 0 : 1];
+        Pending.SetValue(owner, menu);
+        Complete.Invoke(owner, selection);
+        if (Pending.GetValue(owner) is not null)
+            throw new InvalidOperationException("The selected context menu was not consumed.");
+        Complete.Invoke(owner, selection);
+    }
+}
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Windows application roles probe</title>'
 
@@ -130,6 +175,8 @@ if ($BuildOnly) { $program; return }
 $expectedRid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else {
     [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
 }
-Invoke-SharpiteSmoke $program @("--expect-rid=$expectedRid") -TimeoutSeconds 65 -Environment @{
+$arguments = @("--expect-rid=$expectedRid")
+if ($ContextDispatch) { $arguments += '--context-dispatch' }
+Invoke-SharpiteSmoke $program $arguments -TimeoutSeconds 65 -Environment @{
     WEBVIEW2_USER_DATA_FOLDER = "$probe/webview-profile"
 }
