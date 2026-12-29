@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharpite;
 
+namespace Sharpite.Gtk4.ManagedFixture;
+
 internal static class FixtureIcons
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -98,7 +100,15 @@ internal static class FixtureIcons
 
     private static async Task ExpectX11IconAsync(string windowTitle, int width, int height)
     {
-        var start = new ProcessStartInfo("xprop") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var executable = Environment.GetEnvironmentVariable("SHARPITE_GTK4_XPROP") ?? "/usr/bin/xprop";
+        if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
+            throw new InvalidOperationException("Set SHARPITE_GTK4_XPROP to the absolute path of an existing xprop executable.");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
         foreach (var argument in new[] { "-name", windowTitle, "_NET_WM_ICON" })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not run xprop.");

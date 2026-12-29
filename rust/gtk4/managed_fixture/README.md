@@ -25,9 +25,11 @@ defines no tray or menu.
 
 Set `SHARPITE_GTK4_ICON_PROBE=x11` in X11 to verify the stock icon, runtime
 changes and the oversized PNG fallback through `xprop` and the real
-`_NET_WM_ICON` property. On native Wayland,
-runtime bitmap updates require GTK 4.20 or newer and a compositor advertising
-`xdg_toplevel_icon_manager_v1`. Set
+`_NET_WM_ICON` property. The fixture uses `/usr/bin/xprop` by default. To use
+a private extraction, set `SHARPITE_GTK4_XPROP` to its absolute executable path.
+
+On native Wayland, runtime bitmap updates require GTK 4.20 or newer and a
+compositor advertising `xdg_toplevel_icon_manager_v1`. Set
 `SHARPITE_GTK4_ICON_PROBE=wayland-no-toplevel-icon` in a compositor without that
 protocol to verify that the managed runtime icon setters report unavailable.
 With the protocol, use `SHARPITE_GTK4_ICON_PROBE=wayland-toplevel-icon` and

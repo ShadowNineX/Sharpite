@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Sharpite;
+using Sharpite.Gtk4.ManagedFixture;
 
 if (!OperatingSystem.IsLinux() || args is not [var path] || !Path.IsPathFullyQualified(path) ||
     Path.GetFileName(path) != "libsharpite_gtk4_lifecycle.so")
