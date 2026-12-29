@@ -192,6 +192,11 @@ pub unsafe extern "C" fn sp_init(
 }
 
 #[no_mangle]
+pub extern "C" fn sp_supports_upload() -> i32 {
+    0
+}
+
+#[no_mangle]
 pub extern "C" fn sp_run() {
     let event_loop = HOST.with_borrow_mut(|host| {
         let host = host.as_mut()?;
@@ -277,7 +282,7 @@ pub unsafe extern "C" fn sp_create_window(
     {
         return 0;
     }
-    HOST.with_borrow_mut(|host| {
+    let result = HOST.with_borrow_mut(|host| {
         let Some(host) = host.as_mut() else { return 0 };
         if host.windows.contains_key(&id) {
             return 0;
@@ -350,7 +355,13 @@ pub unsafe extern "C" fn sp_create_window(
             }),
         );
         1
-    })
+    });
+    // Managed System windows open immediately after creation. The native
+    // qualification library's default mode lets the C probe show them itself.
+    if cfg!(feature = "managed-fixture") && result == 1 {
+        sp_show(id);
+    }
+    result
 }
 
 #[no_mangle]

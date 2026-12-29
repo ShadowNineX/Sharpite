@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Sharpite/Sharpite.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Sharpite.Build/Sharpite.targets" />
+  <Target Name="OmitGtk4FixtureIcon" AfterTargets="SharpiteGenerate" BeforeTargets="_GenerateCompileInputs">
+    <!-- Application icon handling is outside the private startup fixture. -->
+    <ItemGroup>
+      <EmbeddedResource Remove="@(EmbeddedResource)" Condition="'%(EmbeddedResource.LogicalName)' == 'Sharpite.Icon'" />
+    </ItemGroup>
+  </Target>
+</Project>

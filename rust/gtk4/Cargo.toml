@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+managed-fixture = []
+
 [lib]
 name = "sharpite_gtk4_lifecycle"
 path = "lifecycle.rs"
