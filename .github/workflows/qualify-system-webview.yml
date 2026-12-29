@@ -274,6 +274,13 @@ jobs:
             dotnet build src/Sharpite.Cli -c Release -m:1 -p:UseSharedCompilation=false
           }
           ./eng/test-macos-opener-url.ps1
+      - name: Verify named application handoff on the disposable Mac
+        if: ${{ !cancelled() && runner.os == 'macOS' && github.repository == 'ShadowNineX/Sharpite' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-macos-opener-url.ps1 -Named
 
   universal-app:
     name: Universal app on ${{ matrix.os }}

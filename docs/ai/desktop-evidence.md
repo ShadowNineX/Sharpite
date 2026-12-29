@@ -655,6 +655,8 @@ The [owned-window fixture at 9befb9b](https://github.com/ShadowNineX/Sharpite/bl
 
 The [Linux named Opener fixture](../../eng/test-opener-linux.sh) passed from the generated bindings in private X11 and Weston Wayland on x64. The explicitly selected desktop entry received one literal filename containing spaces, `#` and `%`, and one URI with its exact escapes, query and fragment. The separate default recorders received one target each, GIO associations stayed the same, and FileManager1 received the complete two-item selection. The fixture denied an ungranted peer, a different registered handler name, excluded targets, a link alias and an item covered only by a default grant. Linux ARM64, Windows and macOS named native handoff need separate results.
 
+The [hosted macOS named fixture](../../eng/test-macos-opener-url.ps1) uses separate app bundles for the default and selected receivers. The build-only checks passed for Intel and Apple Silicon, including both final bundle identifiers, document type, protocol metadata and matching Mach-O architecture. Live AppKit completion, delivery to the selected bundle and preservation of the observed defaults remain pending.
+
 ## Linux local webview navigation
 
 The [navigation fixture at b9811ed](https://github.com/ShadowNineX/Sharpite/blob/b9811ed/eng/test-webview-navigation.ps1) passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. Both sessions verified zoom limits, native back and forward history, pending call cancellation on reload, committed-origin event delivery, revocation of a grant and denial to an ungranted peer. The fixture used local pages.
