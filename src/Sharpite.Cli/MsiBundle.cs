@@ -29,8 +29,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
         var wix = files.AuthoringDestination is null
             ? processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.")
             : null;
-        if (files.Manifest.UpgradeCode is not { } upgradeCode || upgradeCode == Guid.Empty)
-            throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
+        var upgradeCode = WindowsInstallerFiles.RequireMsiUpgradeCode(files.Manifest);
         if (wix is null)
         {
             ExportAuthoring(files, upgradeCode, token);

@@ -8,6 +8,7 @@
 | `bun sharpite dev` or `bun run dev` | Run `bun install` in a Vite-based starter's `frontend/` folder. |
 | `sharpite dev` | [Install the global command](#use-the-global-command) to run it from any project subfolder. |
 | `sharpite tool checkport` | [Check a development endpoint](#check-a-development-port) with one TCP connection. |
+| `sharpite inspect wix-upgrade-code` | [Read a Windows MSI family code](#inspect-an-msi-upgrade-code) on any desktop host. |
 | `sharpite completions <shell>` | Generate command completions for your shell. |
 | `sharpite bundle deb` | Run on Linux with `dpkg-deb`, a published app and a [Debian manifest](publishing.md#package-for-debian-and-ubuntu). |
 | `sharpite bundle rpm` | Run on Linux with `rpmbuild`, a published app and an [RPM manifest](publishing.md#package-for-fedora-with-rpm). |
@@ -87,6 +88,22 @@ sharpite tool checkport --url http://127.0.0.1:5173/
 ```
 
 `--host` defaults to `localhost`. A URL supplies its own host and port, with defaults of 80 for HTTP and 443 for HTTPS. The command checks TCP reachability within a one-second deadline, including IPv4 or IPv6 fallback when a host resolves to both. Exit status `0` means the port accepted the connection, `1` means the check failed, and `2` means the endpoint or arguments were invalid. A successful connection produces no output. [Wails 3.2.0 checkport](https://github.com/wailsapp/wails/blob/v3.2.0/v3/internal/commands/tool_checkport.go)
+
+## Inspect an MSI upgrade code
+
+Read the exact `upgradeCode` configured in your [Windows packaging manifest](publishing.md#package-for-windows-with-nsis-or-msi).
+
+```sh
+sharpite inspect wix-upgrade-code --manifest windows.json
+```
+
+When migrating a Tauri app, use the product name from the release you shipped to calculate its default code. If that Tauri release configured `bundle.windows.wix.upgradeCode`, use the configured override to identify its package family.
+
+```sh
+sharpite inspect wix-upgrade-code --tauri-product-name 'My App'
+```
+
+Both forms print one GUID. This read-only command works without WiX, published files, or an installed MSI. Sharpite packaging still requires an explicit `upgradeCode` in the manifest. [Tauri CLI 2.13.1 derivation](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-cli/src/inspect.rs)
 
 ## Enable shell completions
 

@@ -56,12 +56,18 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
 
     private bool ownsStaging = true;
 
+    internal static WindowsInstallManifest ReadManifest(string manifestPath) =>
+        JsonSerializer.Deserialize<WindowsInstallManifest>(File.ReadAllText(manifestPath), BundleFiles.ManifestJson) ??
+        throw new InvalidDataException("Expected a Windows installer manifest object.");
+
+    internal static Guid RequireMsiUpgradeCode(WindowsInstallManifest manifest) =>
+        manifest.UpgradeCode is { } code && code != Guid.Empty ? code :
+        throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
+
     internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token,
         string? authoringOutput = null)
     {
-        var application = JsonSerializer.Deserialize<WindowsInstallManifest>(
-            File.ReadAllText(manifestPath), BundleFiles.ManifestJson) ??
-            throw new InvalidDataException("Expected a Windows installer manifest object.");
+        var application = ReadManifest(manifestPath);
         Validate(application);
         application = NormalizeMsiOptions(application);
         var minimum = NormalizeWebView2MinimumVersion(application.WebView2?.MinimumVersion);

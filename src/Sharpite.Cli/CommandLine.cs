@@ -19,7 +19,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             """)
         {
             Dev(args), Bindings(), Doctor(), Bundle(), Icons(), UpdateCommands.Create(), CheckPortCommand.Create(),
-            ShellCompletion.Create(), Assets(), Session()
+            InstallerInspection.Create(), ShellCompletion.Create(), Assets(), Session()
         };
 
         if (args is [ShellCompletion.Request, var prefix, .. var previous] && prefix.StartsWith('x'))
