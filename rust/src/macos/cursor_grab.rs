@@ -48,6 +48,10 @@ thread_local! {
 }
 
 fn associate(connected: bool) -> bool {
+    #[cfg(feature = "native-probes")]
+    if let Some(result) = native_probe::associate(connected) {
+        return result;
+    }
     CGAssociateMouseAndMouseCursorPosition(connected) == CGError::Success
 }
 
@@ -148,6 +152,15 @@ pub unsafe extern "C" fn sp_window_set_cursor_grab(id: i32, enabled: i32) -> i32
 
     retry_restore();
     i32::from(LEASE.with_borrow_mut(|lease| lease.acquire(id, associate)))
+}
+
+#[cfg(feature = "native-probes")]
+#[path = "cursor_grab_probe.rs"]
+mod native_probe;
+
+#[cfg(feature = "native-probes")]
+pub(super) unsafe fn probe() {
+    native_probe::run();
 }
 
 #[cfg(test)]

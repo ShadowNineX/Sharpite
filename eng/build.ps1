@@ -55,6 +55,7 @@ try {
             Invoke-DesktopCheck 'macos-window-shadow' { pwsh -NoProfile -File ./eng/test-macos-window-shadow.ps1 }
             Invoke-DesktopCheck 'macos-traffic-lights' { sh rust/test.sh macos-traffic-lights }
             Invoke-DesktopCheck 'macos-cursor-appearance' { sh rust/test.sh macos-cursor-appearance }
+            Invoke-DesktopCheck 'macos-cursor-grab-lifecycle' { sh rust/test.sh macos-cursor-grab-lifecycle }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
             Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
             Invoke-DesktopCheck 'macos-title-bar' { pwsh -NoProfile -File ./eng/test-macos-title-bar.ps1 }
