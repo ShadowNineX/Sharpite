@@ -2,18 +2,23 @@
 param(
     [switch] $BuildOnly,
     [switch] $Chromium,
-    [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
+    [switch] $CaptureAffinityOnly,
+    [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
+    [string] $ArtifactsPath,
+    [string] $NativeDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
-    throw 'Run this probe on a disposable GitHub-hosted Windows desktop, or use -BuildOnly on Windows.'
+if (!$IsWindows -or (!$BuildOnly -and !$CaptureAffinityOnly -and
+    ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
+    throw 'Run the full probe on a disposable GitHub-hosted Windows desktop. On other Windows desktops use -BuildOnly or -CaptureAffinityOnly.'
 }
 
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
-$probe = Join-Path $root "artifacts/window-policies-$([Guid]::NewGuid().ToString('N'))"
+$name = if ($CaptureAffinityOnly) { 'window-capture-affinity' } else { 'window-policies' }
+$probe = Join-Path $root "artifacts/$name-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = "$probe/WindowPoliciesProbe.csproj"
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
@@ -24,6 +29,7 @@ using Sharpite.Samples;
 
 const string architectureOption = "--architecture=";
 string? architecture = args.FirstOrDefault(value => value.StartsWith(architectureOption, StringComparison.Ordinal));
+bool captureOnly = args.Contains("--capture-affinity-only");
 if (architecture is not null &&
     !architecture[architectureOption.Length..].Equals(RuntimeInformation.ProcessArchitecture.ToString(), StringComparison.OrdinalIgnoreCase))
     throw new PlatformNotSupportedException($"Expected {architecture}, got {RuntimeInformation.ProcessArchitecture}.");
@@ -32,10 +38,11 @@ using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.window-policies." + Guid.NewGuid().ToString("N"), "Windows window policies probe")
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
     .MainWindow(window => window.Title(Probe.MainTitle).Size(440, 290).AllowDesktop(DesktopAccess.Window | DesktopAccess.Displays)
+        .Navigate(captureOnly ? "/?capture-affinity" : "/")
         .AllowWindowCaptionButtonChanges().AllowWindowEnabledChanges().AllowWindowBottomPlacementChanges()
         .AllowWindowContentProtectionChanges().AllowWindowFullscreenPlacement()
         .AllowTaskbarOverlayIcon("busy", "policy-overlay.ico"))
-    .Window("peer", window => window.Title(Probe.PeerTitle).Size(440, 290).Navigate("/?peer")
+    .Window("peer", window => window.Title(Probe.PeerTitle).Size(440, 290).Navigate(captureOnly ? "/?capture-peer" : "/?peer")
         .AllowDesktop(DesktopAccess.Window))
     .CaptureFrontendErrors().Build();
 Environment.ExitCode = 1;
@@ -43,7 +50,9 @@ using var smoke = new SmokeTest(TimeProvider.System, 35, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: native caption buttons, input gate, bottom placement, scoped denials and host close");
+        Console.WriteLine(captureOnly
+            ? "PASS: fixture-owned windows and scoped capture-affinity grant"
+            : "PASS: native caption buttons, input gate, bottom placement, scoped denials and host close");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -119,9 +128,9 @@ public static partial class Probe
     }
 
     /// <summary>Reads the fixture HWND's raw display affinity and checks the public readback.</summary>
-    [JsFunction] public static Task<string?> CheckCaptureAffinity(bool enabled, bool? reported) => OnUi<string?>(() =>
+    [JsFunction] public static Task<string?> CheckCaptureAffinity(bool enabled, bool? reported, bool peer) => OnUi<string?>(() =>
     {
-        if (GetWindowDisplayAffinity(WindowHandle(false), out uint affinity) == 0)
+        if (GetWindowDisplayAffinity(WindowHandle(peer), out uint affinity) == 0)
         {
             int error = Marshal.GetLastPInvokeError();
             if (reported is not null)
@@ -134,8 +143,9 @@ public static partial class Probe
         bool expected = enabled
             ? affinity == excludeFromCapture || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && affinity == monitorOnly
             : affinity == noAffinity;
-        if (!expected || reported != enabled)
+        if (!expected || (!peer && reported != enabled))
             throw new InvalidOperationException($"Unexpected display affinity 0x{affinity:x}, public state {reported}, enabled {enabled}.");
+        Console.WriteLine($"Native capture affinity {(peer ? "peer" : "main")}: 0x{affinity:x2}");
         return null;
     });
 
@@ -164,7 +174,8 @@ public static partial class Probe
     private static nint WindowHandle(bool peer)
     {
         nint result = FindWindowW("SharpiteWindow", peer ? PeerTitle : MainTitle);
-        if (result == 0) throw new InvalidOperationException("The expected fixture HWND was not found.");
+        if (result == 0 || GetWindowThreadProcessId(result, out uint process) == 0 || process != (uint)Environment.ProcessId)
+            throw new InvalidOperationException("The expected fixture-owned HWND was not found.");
         return result;
     }
 
@@ -181,6 +192,8 @@ public static partial class Probe
 
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint FindWindowW(string className, string title);
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint window, out uint process);
     [LibraryImport("user32.dll")]
     private static partial int GetWindowLongW(nint window, int index);
     [LibraryImport("user32.dll")]
@@ -222,8 +235,40 @@ async function deny(command) {
   }
   throw new Error('an ungranted window policy call succeeded');
 }
+async function checkCapture(required) {
+  let skip = await captureCompositionUnavailable();
+  if (skip === null && required) {
+    skip = await checkCaptureAffinity(false, await w.getContentProtected(), false);
+    verify(skip === null, skip);
+  }
+  if (skip === null) {
+    verify(await w.setContentProtected(true), 'capture protection was rejected');
+    try {
+      skip = await checkCaptureAffinity(true, await w.getContentProtected(), false);
+      if (required) {
+        verify(skip === null, skip);
+        const peer = await checkCaptureAffinity(false, null, true);
+        verify(peer === null, peer);
+      }
+    } finally {
+      verify(await w.setContentProtected(false), 'capture protection was not cleared');
+    }
+    const restored = await checkCaptureAffinity(false, await w.getContentProtected(), false);
+    skip ??= restored;
+  }
+  if (required) verify(skip === null, skip);
+  await reportCaptureAffinity(skip);
+}
 try {
-  if (location.search === '?peer') {
+  if (location.search === '?capture-peer') {
+    await deny(() => w.getContentProtected());
+    await deny(() => w.setContentProtected(true));
+    await peerVerified();
+  } else if (location.search === '?capture-affinity') {
+    await waitForPeer();
+    await checkCapture(true);
+    await finish();
+  } else if (location.search === '?peer') {
     for (const get of [w.getMinimizable, w.getMaximizable, w.getClosable, w.getInputEnabled, w.getAlwaysOnBottom, w.getContentProtected]) {
       await deny(() => get());
     }
@@ -276,18 +321,7 @@ try {
     await checkNative([true, true, true, true, true, true]);
     await w.setAlwaysOnTop(false);
 
-    let captureSkip = await captureCompositionUnavailable();
-    if (captureSkip === null) {
-      verify(await w.setContentProtected(true), 'capture protection was rejected');
-      try {
-        captureSkip = await checkCaptureAffinity(true, await w.getContentProtected());
-      } finally {
-        verify(await w.setContentProtected(false), 'capture protection was not cleared');
-      }
-      const restored = await checkCaptureAffinity(false, await w.getContentProtected());
-      captureSkip ??= restored;
-    }
-    await reportCaptureAffinity(captureSkip);
+    await checkCapture(false);
 
     verify(!await desktop.taskbar.setOverlayIcon('unregistered.ico'), 'an unregistered overlay was accepted');
     verify(await desktop.taskbar.setOverlayIcon('busy'), 'the Windows shell rejected the overlay icon');
@@ -301,15 +335,25 @@ try {
 
 $options = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
 $flags = @(if ($Chromium) { '--chromium' })
+if ($CaptureAffinityOnly) { $flags += '--capture-affinity-only' }
+if ($ArtifactsPath) {
+    $ArtifactsPath = [IO.Path]::GetFullPath($ArtifactsPath)
+    $options += @('--artifacts-path', $ArtifactsPath,
+        "-p:_SpGenerator=$ArtifactsPath/bin/Sharpite.Generator/release/Sharpite.Generator.dll",
+        "-p:_SpRunner=$ArtifactsPath/bin/Sharpite.Cli/release/Sharpite.Cli.dll")
+}
+if ($NativeDirectory) { $options += "-p:_SpNative=$([IO.Path]::GetFullPath($NativeDirectory))" }
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
     $flags += "--architecture=$($RuntimeIdentifier.Substring(4))"
 } else {
-    $output = "$probe/bin/Release/net11.0"
+    $output = if ($ArtifactsPath) { "$ArtifactsPath/bin/WindowPoliciesProbe/release" } else { "$probe/bin/Release/net11.0" }
     dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -v:q @options
 }
 $program = "$output/WindowPoliciesProbe.exe"
 Copy-Item -LiteralPath "$root/src/Sharpite.Build/sharpite.ico" -Destination "$output/policy-overlay.ico"
 if ($BuildOnly) { $program; return }
-Invoke-SharpiteSmoke $program $flags -TimeoutSeconds 75
+$environment = @{}
+if ($CaptureAffinityOnly -and !$Chromium) { $environment['WEBVIEW2_USER_DATA_FOLDER'] = "$probe/browser-profile" }
+Invoke-SharpiteSmoke $program $flags -TimeoutSeconds 75 -Environment $environment
