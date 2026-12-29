@@ -224,7 +224,6 @@ pub unsafe extern "C" fn sp_create_window(
         || width <= 0
         || height <= 0
         || url.is_null()
-        || (!init_js.is_null() && *init_js != 0)
         || (!profile.is_null() && *profile != 0)
         || transparent != 0
         || borderless != 0
@@ -233,7 +232,14 @@ pub unsafe extern "C" fn sp_create_window(
         return 0;
     }
     let url = CStr::from_ptr(url);
-    if url != c"about:blank" && !assets::allowed(url) {
+    let init_js = if init_js.is_null() {
+        c""
+    } else {
+        CStr::from_ptr(init_js)
+    };
+    if (url == c"about:blank" && !init_js.is_empty())
+        || (url != c"about:blank" && !assets::allowed(url))
+    {
         return 0;
     }
     HOST.with_borrow_mut(|host| {
@@ -247,7 +253,7 @@ pub unsafe extern "C" fn sp_create_window(
         let ipc = if url == c"about:blank" {
             None
         } else {
-            let Some(channel) = Channel::new(view.as_ptr(), id) else {
+            let Some(channel) = Channel::new(view.as_ptr(), id, init_js) else {
                 return 0;
             };
             Some(channel)
@@ -423,7 +429,12 @@ unsafe extern "C" fn load_changed(
     }
 }
 
-pub(super) unsafe fn bridge_installed(id: i32, view: *mut WebKitWebView, token: &CStr) {
+pub(super) unsafe fn bridge_connected(
+    id: i32,
+    view: *mut WebKitWebView,
+    token: &CStr,
+    released: bool,
+) {
     let Some(window) = find_window(id) else {
         return;
     };
@@ -432,8 +443,14 @@ pub(super) unsafe fn bridge_installed(id: i32, view: *mut WebKitWebView, token: 
     }
     let uri = webkit_web_view_get_uri(view);
     if let Some(ipc) = &window.ipc {
-        if !uri.is_null() && ipc.installed(CStr::from_ptr(uri), token) {
-            emit(id, SP_READY, uri);
+        if !uri.is_null() {
+            if released {
+                if ipc.released(CStr::from_ptr(uri), token) {
+                    emit(id, SP_READY, uri);
+                }
+            } else {
+                ipc.release(view, id, CStr::from_ptr(uri), token);
+            }
         }
     }
 }

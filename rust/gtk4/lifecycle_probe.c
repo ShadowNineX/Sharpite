@@ -442,9 +442,121 @@ static void test_local_ipc(void)
     puts("PASS: GTK4 sp_send and SP_MESSAGE preserved envelopes and rejected stale, unscoped, worker and closed-view messages");
 }
 
+static const char generated_uri[] = "sharpite://localhost/generated/index.html";
+static const char generated_name[] = "desktop:app.getFrameworkVersion";
+static char *generated_bindings;
+static char generated_document[96];
+static int32_t generated_hello, generated_invoke, generated_ready, generated_closed, generated_done;
+
+static void generated_assets(int32_t id, const char *uri, const char *method, const char *range,
+                             const char *origin, void *token, asset_reply_fn reply)
+{
+    assert(id == 41 && method == NULL && range == NULL && origin == NULL);
+    if (strcmp(uri, generated_uri) == 0) {
+        reply_text(reply, token, 200, "text/html", NULL,
+            "<!doctype html><meta charset=utf-8><title>Generated bridge</title>"
+            "<iframe src=/generated/blocked-frame.html></iframe>"
+            "<script type=module src=/generated/check.js></script>");
+    } else if (strcmp(uri, "sharpite://localhost/generated/bindings.js") == 0) {
+        reply_text(reply, token, 200, "text/javascript", NULL, generated_bindings);
+    } else if (strcmp(uri, "sharpite://localhost/generated/check.js") == 0) {
+        reply_text(reply, token, 200, "text/javascript", NULL,
+            "import {desktop} from './bindings.js';"
+            "try {"
+            " if(document.readyState==='complete'||typeof globalThis.__sharpite?.invoke!=='function')"
+            "   throw Error('initializer missed document start');"
+            " if(typeof document.querySelector('iframe')?.contentWindow?.__sharpitePost!=='undefined')"
+            "   throw Error('subframe got the host hook');"
+            " if(await desktop.app.getFrameworkVersion()!=='native-generated-reply')"
+            "   throw Error('generated reply did not decode');"
+            " await fetch('/generated/done');"
+            "} catch(error) {await fetch('/generated/failure?detail='+encodeURIComponent(error.message));}");
+    } else if (strcmp(uri, "sharpite://localhost/generated/done") == 0) {
+        assert(generated_hello == 1 && generated_invoke == 1 && generated_done++ == 0);
+        reply_text(reply, token, 200, "text/plain", NULL, "ok");
+        if (generated_ready) quit();
+    } else {
+        fprintf(stderr, "Unexpected generated bridge asset: %s\n", uri);
+        abort();
+    }
+}
+
+static int32_t generated_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(id == 41 && pthread_equal(ui_thread, pthread_self()));
+    if (kind == MESSAGE) {
+        assert(source && strcmp(source, generated_uri) == 0);
+        assert(value && strstr(value, "\"secret\":\"gtk4-generated-fixture\""));
+        char document[96];
+        const char *key = strstr(value, "\"documentId\":\"");
+        assert(key && sscanf(key, "\"documentId\":\"%95[0-9-]", document) == 1);
+        if (strstr(value, "\"kind\":\"hello\"")) {
+            assert(generated_hello++ == 0);
+            int stored = snprintf(generated_document, sizeof(generated_document), "%s", document);
+            assert(stored > 0 && (size_t)stored < sizeof(generated_document));
+        } else {
+            assert(generated_hello == 1 && generated_invoke++ == 0);
+            assert(strcmp(document, generated_document) == 0);
+            assert(strstr(value, "\"kind\":\"invoke\""));
+            char name[96];
+            key = strstr(value, "\"name\":\"");
+            assert(key && sscanf(key, "\"name\":\"%95[^\"]", name) == 1);
+            assert(strcmp(name, generated_name) == 0);
+            int call_id = 0;
+            key = strstr(value, "\"id\":");
+            assert(key && sscanf(key, "\"id\":%d", &call_id) == 1 && call_id > 0);
+            char envelope[360];
+            int length = snprintf(envelope, sizeof(envelope),
+                "{\"kind\":\"reply\",\"name\":\"%s\",\"data\":\"native-generated-reply\","
+                "\"id\":%d,\"documentId\":\"%s\"}", generated_name, call_id, document);
+            assert(length > 0 && (size_t)length < sizeof(envelope));
+            send_message(id, envelope);
+        }
+    } else if (kind == COMMITTED) {
+        assert(source == NULL && value && strcmp(value, generated_uri) == 0);
+    } else if (kind == READY) {
+        assert(source == NULL && value && strcmp(value, generated_uri) == 0 && generated_ready++ == 0);
+        if (generated_done) quit();
+    } else if (kind == CLOSED) {
+        assert(value == NULL && source == NULL && generated_closed++ == 0);
+    } else {
+        abort();
+    }
+    return 0;
+}
+
+static char *load_text(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    assert(file && fseek(file, 0, SEEK_END) == 0);
+    long length = ftell(file);
+    assert(length > 0 && length < 2000000 && fseek(file, 0, SEEK_SET) == 0);
+    char *text = malloc((size_t)length + 1);
+    assert(text && fread(text, 1, (size_t)length, file) == (size_t)length);
+    assert(fclose(file) == 0 && memchr(text, '\0', (size_t)length) == NULL);
+    text[length] = '\0';
+    return text;
+}
+
+static void test_generated_bridge(const char *initializer_path, const char *bindings_path)
+{
+    char *initializer = load_text(initializer_path);
+    generated_bindings = load_text(bindings_path);
+    assert(init(generated_events, generated_assets, uploads) == 1);
+    assert(create_window(41, "GTK4 generated bridge", 320, 180, generated_uri,
+                         initializer, 0, 0, "", 0) == 1);
+    free(initializer);
+    show_window(41);
+    run();
+    assert(generated_hello == 1 && generated_invoke == 1 && generated_done == 1);
+    assert(generated_ready == 1 && generated_closed == 1);
+    free(generated_bindings);
+    puts("PASS: GTK4 loaded the generated bridge at document start, exchanged hello and a generated binding reply, and kept the subframe unprivileged");
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 4);
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!library) {
         fprintf(stderr, "%s\n", dlerror());
@@ -487,6 +599,7 @@ int main(int argc, char **argv)
     puts("PASS: dynamically loaded GTK4 lifecycle ABI delivered worker wake, WebKit load, close veto, and shutdown on the UI thread");
     test_local_assets();
     test_local_ipc();
+    if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;
 }

@@ -10,9 +10,47 @@ struct Document {
     uri: CString,
     token: CString,
     cancel: NonNull<GCancellable>,
-    installing: bool,
-    ready: bool,
+    stage: Stage,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Committed,
+    Binding,
+    Releasing,
+    Ready,
+}
+
+impl Stage {
+    fn exchanges_messages(self) -> bool {
+        matches!(self, Self::Releasing | Self::Ready)
+    }
+}
+
+// The WebKit user script runs before the app's first script. Hold its hello and
+// early invokes until the UI process binds a token to the committed document.
+const POST_SCRIPT: &[u8] = br#"(()=>{
+if(globalThis!==globalThis.top||!location.href.startsWith('sharpite://localhost/'))return;
+const pipe=globalThis.webkit.messageHandlers.sharpite;
+const post=pipe.postMessage.bind(pipe);
+let token=null, live=false, pending=[], queuedLength=0;
+Object.defineProperty(globalThis,'__sharpiteGtk4Document',{get:()=>token});
+Object.defineProperty(globalThis,'__sharpiteGtk4Connect',{value:(candidate,release)=>{
+if(!release){if(live)return null;token=candidate;return token;}
+if(live||candidate!==token)return null;
+live=true;
+const messages=pending;pending=[];queuedLength=0;
+for(const text of messages)post(token+'\n'+text);
+return token;
+}});
+Object.defineProperty(globalThis,'__sharpitePost',{value:text=>{
+if(typeof text!=='string'||globalThis!==globalThis.top)return;
+if(live)post(token+'\n'+text);
+else if(pending.length<64&&queuedLength+text.length<=2000000){
+pending.push(text);queuedLength+=text.length;
+}
+}});
+"#;
 
 impl Drop for Document {
     fn drop(&mut self) {
@@ -30,8 +68,24 @@ pub(super) struct Channel {
 }
 
 impl Channel {
-    pub(super) unsafe fn new(view: *mut WebKitWebView, id: i32) -> Option<Self> {
+    pub(super) unsafe fn new(
+        view: *mut WebKitWebView,
+        id: i32,
+        initializer: &CStr,
+    ) -> Option<Self> {
         let manager = NonNull::new(webkit_web_view_get_user_content_manager(view))?;
+        let mut source = POST_SCRIPT.to_vec();
+        source.extend_from_slice(b"\n;(()=>{\n");
+        source.extend_from_slice(initializer.to_bytes());
+        source.extend_from_slice(b"\n})();\n})();");
+        let source = CString::new(source).ok()?;
+        let script = NonNull::new(webkit_user_script_new(
+            source.as_ptr(),
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            null(),
+            null(),
+        ))?;
         let handler = g_signal_connect_data(
             manager.as_ptr().cast(),
             c"script-message-received::sharpite".as_ptr(),
@@ -44,6 +98,7 @@ impl Channel {
             0,
         );
         if handler == 0 {
+            webkit_user_script_unref(script.as_ptr());
             return None;
         }
         if webkit_user_content_manager_register_script_message_handler(
@@ -53,8 +108,11 @@ impl Channel {
         ) == 0
         {
             g_signal_handler_disconnect(manager.as_ptr().cast(), handler);
+            webkit_user_script_unref(script.as_ptr());
             return None;
         }
+        webkit_user_content_manager_add_script(manager.as_ptr(), script.as_ptr());
+        webkit_user_script_unref(script.as_ptr());
         g_object_ref(manager.as_ptr().cast());
         Some(Self {
             manager,
@@ -80,8 +138,7 @@ impl Channel {
                 uri: uri.to_owned(),
                 token,
                 cancel,
-                installing: false,
-                ready: false,
+                stage: Stage::Committed,
             }));
         }
     }
@@ -91,41 +148,52 @@ impl Channel {
         let Some(document) = state.as_mut() else {
             return;
         };
-        if document.installing || document.uri.as_c_str() != uri {
+        if document.stage != Stage::Committed || document.uri.as_c_str() != uri {
             return;
         }
-        document.installing = true;
-        let mut js = b"(()=>{if(globalThis!==globalThis.top||location.href!==".to_vec();
-        quote(&mut js, &document.uri);
-        js.extend_from_slice(b")return null;const token=");
-        quote(&mut js, &document.token);
-        js.extend_from_slice(
-            br#";const pipe=globalThis.webkit.messageHandlers.sharpite;
-const post=pipe.postMessage.bind(pipe);
-Object.defineProperty(globalThis,'__sharpiteGtk4Document',{value:token});
-Object.defineProperty(globalThis,'__sharpitePost',{value:text=>{
-if(typeof text==='string'&&globalThis===globalThis.top)post(token+'\n'+text);
-}});
-return token;})()"#,
-        );
+        document.stage = Stage::Binding;
+        let js = connect_script(document, false);
         let cancel = document.cancel.as_ptr();
         drop(state);
-        evaluate(view, &js, cancel, Some(installed), id as isize as gpointer);
+        evaluate(view, &js, cancel, Some(bound), id as isize as gpointer);
     }
 
-    pub(super) fn installed(&self, uri: &CStr, token: &CStr) -> bool {
+    pub(super) unsafe fn release(
+        &self,
+        view: *mut WebKitWebView,
+        id: i32,
+        uri: &CStr,
+        token: &CStr,
+    ) {
+        let mut state = self.document.borrow_mut();
+        let Some(document) = state.as_mut() else {
+            return;
+        };
+        if document.stage != Stage::Binding
+            || document.uri.as_c_str() != uri
+            || document.token.as_c_str() != token
+        {
+            return;
+        }
+        document.stage = Stage::Releasing;
+        let js = connect_script(document, true);
+        let cancel = document.cancel.as_ptr();
+        drop(state);
+        evaluate(view, &js, cancel, Some(released), id as isize as gpointer);
+    }
+
+    pub(super) fn released(&self, uri: &CStr, token: &CStr) -> bool {
         let mut state = self.document.borrow_mut();
         let Some(document) = state.as_mut() else {
             return false;
         };
-        if !document.installing
-            || document.ready
+        if document.stage != Stage::Releasing
             || document.uri.as_c_str() != uri
             || document.token.as_c_str() != token
         {
             return false;
         }
-        document.ready = true;
+        document.stage = Stage::Ready;
         true
     }
 
@@ -137,7 +205,10 @@ return token;})()"#,
     ) -> Option<CString> {
         let state = self.document.borrow();
         let document = state.as_ref()?;
-        if !document.ready || document.uri.as_c_str() != uri || self.manager.as_ptr() != manager {
+        if !document.stage.exchanges_messages()
+            || document.uri.as_c_str() != uri
+            || self.manager.as_ptr() != manager
+        {
             return None;
         }
         let envelope = string_value(value)?;
@@ -154,7 +225,7 @@ return token;})()"#,
         let Some(document) = state.as_ref() else {
             return;
         };
-        if !document.ready || document.uri.as_c_str() != uri {
+        if !document.stage.exchanges_messages() || document.uri.as_c_str() != uri {
             return;
         }
         let mut js = b"if(globalThis===globalThis.top&&location.href===".to_vec();
@@ -170,6 +241,15 @@ return token;})()"#,
         drop(state);
         evaluate(view, &js, cancel, None, null_mut());
     }
+}
+
+fn connect_script(document: &Document, release: bool) -> Vec<u8> {
+    let mut js = b"globalThis===globalThis.top&&location.href===".to_vec();
+    quote(&mut js, &document.uri);
+    js.extend_from_slice(b"&&globalThis.__sharpiteGtk4Connect(");
+    quote(&mut js, &document.token);
+    js.extend_from_slice(if release { b",true)" } else { b",false)" });
+    js
 }
 
 impl Drop for Channel {
@@ -238,7 +318,20 @@ unsafe fn string_value(value: *mut JSCValue) -> Option<CString> {
     text
 }
 
-unsafe extern "C" fn installed(object: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
+unsafe extern "C" fn bound(object: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
+    connected(object, result, data, false);
+}
+
+unsafe extern "C" fn released(object: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
+    connected(object, result, data, true);
+}
+
+unsafe fn connected(
+    object: *mut GObject,
+    result: *mut GAsyncResult,
+    data: gpointer,
+    released: bool,
+) {
     let mut error = null_mut();
     let view = object.cast::<WebKitWebView>();
     let value = webkit_web_view_evaluate_javascript_finish(view, result, &mut error);
@@ -249,7 +342,7 @@ unsafe extern "C" fn installed(object: *mut GObject, result: *mut GAsyncResult, 
         let token = string_value(value);
         g_object_unref(value.cast());
         if let Some(token) = token {
-            host::bridge_installed(data as isize as i32, view, &token);
+            host::bridge_connected(data as isize as i32, view, &token, released);
         }
     }
 }

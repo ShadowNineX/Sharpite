@@ -16,6 +16,7 @@ fn main() {
         .allowlist_function("webkit_(navigation_policy_decision_get_navigation_action|navigation_action_get_request|uri_request_get_uri|policy_decision_ignore|uri_scheme_request_get_http_method)")
         .allowlist_function("webkit_(uri_scheme_request_(get_uri|get_web_view|finish_with_response|finish_error)|uri_scheme_response_(new|set_(content_type|http_headers|status))|web_view_(get_type|get_context|get_network_session|get_uri|get_user_content_manager|load_uri)|user_content_manager_register_script_message_handler|website_data_manager_get_base_(data|cache)_directory)")
         .allowlist_function("webkit_(web_view_evaluate_javascript(_finish)?|user_content_manager_unregister_script_message_handler)")
+        .allowlist_function("webkit_(user_script_(new|unref)|user_content_manager_add_script)")
         .allowlist_function("jsc_value_(is_string|to_string(_as_bytes)?)")
         .allowlist_function("g_(object_(new|ref|ref_sink|unref)|type_(name_from_instance|class_peek_parent|register_static_simple)|signal_(connect_data|handler_disconnect))")
         .allowlist_function("g_(error_(new_literal|free)|quark_from_static_string|free|strcmp0|main_loop_(new|run|quit|unref)|source_remove|timeout_add(_seconds)?)")
@@ -27,6 +28,7 @@ fn main() {
         .allowlist_function("soup_(message_headers_(new|append)|status_get_phrase)")
         .allowlist_type("G(InputStreamClass|IOErrorEnum)|WebKit(LoadEvent|PolicyDecisionType)")
         .allowlist_var("G_IO_ERROR_FAILED|G_PRIORITY_DEFAULT_IDLE|SOUP_MESSAGE_HEADERS_RESPONSE|WEBKIT_LOAD_(STARTED|COMMITTED|FINISHED)")
+        .allowlist_var("WEBKIT_USER_CONTENT_INJECT_TOP_FRAME|WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START")
         .prepend_enum_name(false)
         .generate_comments(false)
         .layout_tests(false);
