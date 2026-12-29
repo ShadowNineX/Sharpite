@@ -30,6 +30,37 @@ pub(super) fn can_release_cursor_with_escape() -> bool {
     !MONITOR.get().is_null()
 }
 
+pub(super) unsafe fn handle_key_down(event: Obj, key_window: impl FnOnce() -> Obj) -> Obj {
+    let characters: Obj = msg_send![event, charactersIgnoringModifiers];
+    let flags: NSEventModifierFlags = msg_send![event, modifierFlags];
+    let modifiers = NSEventModifierFlags::Shift
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Command;
+    let escape = !characters.is_null() && !flags.intersects(modifiers) && {
+        let length: usize = msg_send![characters, length];
+        let first = if length == 1 { msg_send![characters, characterAtIndex: 0usize] } else { 0u16 };
+        first == 0x1b
+    };
+    if !escape {
+        return event;
+    }
+    if cursor_grab::owns_lock() {
+        // The first Escape belongs to the existing cursor lock.
+        return if cursor_grab::release_escape() { null_mut() } else { event };
+    }
+    let repeat: Bool = msg_send![event, isARepeat];
+    if repeat.as_bool() {
+        return event;
+    }
+    let window: Obj = msg_send![event, window];
+    if let Some(target) = transient_hide::escape_target(window, key_window()) {
+        webview::sp_hide(target.id);
+        return null_mut();
+    }
+    event
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_theme() -> i32 {
     if !objc2::available!(macos = 10.14) {
@@ -198,25 +229,7 @@ pub unsafe extern "C" fn sp_init(
     let watch = RcBlock::new(|event: Obj| -> Obj {
         let kind: NSEventType = msg_send![event, type];
         if kind == NSEventType::KeyDown {
-            if !cursor_grab::owns_lock() {
-                return event;
-            }
-            let characters: Obj = msg_send![event, charactersIgnoringModifiers];
-            // Handle unmodified Escape only while our lock is active.
-            let flags: NSEventModifierFlags = msg_send![event, modifierFlags];
-            let modifiers = NSEventModifierFlags::Shift
-                | NSEventModifierFlags::Control
-                | NSEventModifierFlags::Option
-                | NSEventModifierFlags::Command;
-            let escape = !characters.is_null() && !flags.intersects(modifiers) && {
-                let same: Bool = msg_send![characters, isEqualToString: &*NSString::from_str("\u{1b}")];
-                same.as_bool()
-            };
-            return if escape && cursor_grab::release_escape() {
-                null_mut()
-            } else {
-                event
-            };
+            return handle_key_down(event, || msg_send![app, keyWindow]);
         }
         set_mouse(if kind == NSEventType::LeftMouseDown { event } else { null_mut() });
         event

@@ -54,7 +54,11 @@ unsafe extern "C-unwind" fn changed(this: Obj, selector: Sel, _: Obj) {
         return;
     }
     if selector == sel!(windowDidBecomeKey:) {
+        w.dismissal.cancel_focus_loss();
         services::window_became_key(w.id)
+    }
+    if selector == sel!(windowDidResignKey:) {
+        transient_hide::focus_lost(&w);
     }
     if selector == sel!(windowDidBecomeKey:) || selector == sel!(windowDidResignKey:) {
         simple_fullscreen::key_changed(&w);

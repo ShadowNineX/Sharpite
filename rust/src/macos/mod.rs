@@ -33,6 +33,7 @@ mod services;
 mod simple_fullscreen;
 mod tabbing;
 mod title_bar;
+mod transient_hide;
 mod web_inspector;
 mod webview;
 mod window;
@@ -65,6 +66,7 @@ struct WindowEntry {
     fullscreen_request: Cell<Option<u64>>,
     fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,
     simple_fullscreen: simple_fullscreen::State,
+    dismissal: transient_hide::Policy,
     focusable: Cell<bool>,
     input_blocker: input_enabled::InputBlocker,
     cursor_appearance: cursor_appearance::State,

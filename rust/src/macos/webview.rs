@@ -361,6 +361,7 @@ unsafe fn create_window(
         fullscreen_request: Cell::new(None),
         fullscreen_original_origin: Cell::new(None),
         simple_fullscreen: simple_fullscreen::State::default(),
+        dismissal: transient_hide::Policy::take_prepared(id),
         focusable: Cell::new(true),
         input_blocker: input_enabled::InputBlocker::default(),
         cursor_appearance: cursor_appearance::State::default(),
@@ -496,6 +497,7 @@ pub unsafe extern "C" fn sp_send(id: i32, message: *const c_char) {
 #[no_mangle]
 pub unsafe extern "C" fn sp_show(id: i32) {
     let Some(w) = entry(id) else { return };
+    w.dismissal.cancel_focus_loss();
     if w.notch {
         if notch::sp_notch_show(id) == 0 {
             return;
@@ -510,6 +512,7 @@ pub unsafe extern "C" fn sp_show(id: i32) {
 #[no_mangle]
 pub unsafe extern "C" fn sp_hide(id: i32) {
     let Some(w) = entry(id) else { return };
+    w.dismissal.cancel_focus_loss();
     cursor_grab::release_window(id);
     if w.notch {
         if notch::sp_notch_hide(id) == 0 {
