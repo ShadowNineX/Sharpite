@@ -157,16 +157,21 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         var input = new Option<string>("--input") { Required = true, Description = "Published Windows app directory." };
         var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
         var output = new Option<string>("--output", "-o") { Description = "Destination .msi path. Defaults to the current directory." };
+        var authoring = new Option<string>("--emit-authoring")
+        {
+            Description = "Export relocatable WiX source and staged files to a new directory without building an MSI."
+        };
         var acceptEula = new Option<string>("--accept-wix-eula")
         {
             Description = "Pass the WiX EULA ID you explicitly accept, such as wix7."
         };
         var command = new Command("msi", "Build a Windows Installer package using WiX.")
         {
-            input, manifest, output, acceptEula
+            input, manifest, output, acceptEula, authoring
         };
         command.SetAction((result, token) => msi.BuildAsync(result.GetRequiredValue(input),
-            result.GetRequiredValue(manifest), result.GetValue(output), result.GetValue(acceptEula), token));
+            result.GetRequiredValue(manifest), result.GetValue(output), result.GetValue(acceptEula), token,
+            result.GetValue(authoring)));
         return command;
     }
 

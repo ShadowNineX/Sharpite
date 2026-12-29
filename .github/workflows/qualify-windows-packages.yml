@@ -123,7 +123,7 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-msi-token-handoff.ps1 -Architecture ${{ matrix.target }} -WithCiGuest
-      - name: Verify per-user MSI localization and cross-language upgrades
+      - name: Verify relocatable MSI authoring and cross-language upgrades
         if: ${{ !cancelled() && steps.packaging-tools.conclusion == 'success' }}
         shell: pwsh
         timeout-minutes: 8
@@ -132,6 +132,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet build src/Sharpite.Cli -c Release -o artifacts/msi-localization-cli
+          ./eng/test-windows-msi-authoring.ps1 -Cli artifacts/msi-localization-cli/Sharpite.Cli.dll `
+            -AppHost artifacts/demo-install/Sharpite.Demo.exe -Architecture ${{ matrix.target }} -WorkDirectory artifacts
           ./eng/test-windows-msi-localization-lifecycle.ps1 -Cli artifacts/msi-localization-cli/Sharpite.Cli.dll `
             -AppHost artifacts/demo-install/Sharpite.Demo.exe -Architecture ${{ matrix.target }} `
             -WorkDirectory artifacts -WithCiGuest

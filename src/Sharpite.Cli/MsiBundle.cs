@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 
 namespace Sharpite.Cli;
@@ -18,14 +19,23 @@ internal sealed class MsiBundle(ProcessRunner processes)
     private const string NewProduct = "NOT Installed AND NOT (REMOVE~=\"ALL\")";
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, string? acceptWixEula,
-        CancellationToken token)
+        CancellationToken token, string? authoringOutput = null)
     {
         if (acceptWixEula is not (null or "wix7"))
             throw new ArgumentException("The supported WiX EULA identifier is wix7.");
-        using var files = WindowsInstallerFiles.Stage(input, manifestPath, token);
-        var wix = processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.");
+        if (authoringOutput is not null && (output is not null || acceptWixEula is not null))
+            throw new ArgumentException("Use --emit-authoring without --output or --accept-wix-eula.");
+        using var files = WindowsInstallerFiles.Stage(input, manifestPath, token, authoringOutput);
+        var wix = files.AuthoringDestination is null
+            ? processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.")
+            : null;
         if (files.Manifest.UpgradeCode is not { } upgradeCode || upgradeCode == Guid.Empty)
             throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
+        if (wix is null)
+        {
+            ExportAuthoring(files, upgradeCode, token);
+            return 0;
+        }
 
         var majorVersion = await ReadWixMajorVersionAsync(wix, token);
         var culture = files.Manifest.Msi?.Culture ?? "en-US";
@@ -49,6 +59,31 @@ internal sealed class MsiBundle(ProcessRunner processes)
             return 0;
         }
         finally { File.Delete(pending); }
+    }
+
+    private static void ExportAuthoring(WindowsInstallerFiles files, Guid upgradeCode, CancellationToken token)
+    {
+        const string authoring = "package.wxs";
+        const string instructions = "build.json";
+        var stage = files.StagingDirectory;
+        CreateAuthoring(files, upgradeCode, token).Save(Path.Combine(stage, authoring));
+        var inventory = Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(stage, path).Replace('\\', '/'))
+            .Append(instructions).Order(StringComparer.Ordinal).ToArray();
+        File.WriteAllText(Path.Combine(stage, instructions), JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            architecture = files.Target,
+            wixMinimumMajorVersion = 5,
+            workingDirectory = ".",
+            executable = "wix",
+            arguments = new[] { "build", authoring, "-arch", files.Target, "-bindpath", ".", "-intermediatefolder", "obj",
+                "-pdbtype", "none", "-o", "package.msi" },
+            files = inventory,
+        }, new JsonSerializerOptions { WriteIndented = true }));
+        token.ThrowIfCancellationRequested();
+        files.PublishAuthoring();
+        Console.WriteLine(files.AuthoringDestination);
     }
 
     private async Task<int> ReadWixMajorVersionAsync(string wix, CancellationToken token)
@@ -110,7 +145,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
                     "This version of [ProductName] is already installed in a different language.", "{productName}", "[ProductName]")));
         if (files.IconPath is { } icon)
         {
-            package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", icon)),
+            package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", files.AuthoringSource(icon))),
                 Element("Property", new XAttribute("Id", "ARPPRODUCTICON"), new XAttribute("Value", ProductIcon)));
         }
         var execute = Element("InstallExecuteSequence");
@@ -120,13 +155,13 @@ internal sealed class MsiBundle(ProcessRunner processes)
             // token. The immediate sequence may see a different user's registration.
             var scope = perUser ? "user" : "machine";
             var floor = files.WebView2MinimumVersion ?? "0.0.0.1";
-            AddWebView2Installer(package, execute, files.StageWebView2MsiLauncher(), perUser,
+            AddWebView2Installer(package, execute, files, files.StageWebView2MsiLauncher(), perUser,
                 NewProduct, $"{scope} {floor}", "WebView2EvergreenLauncher");
         }
         else if (files.WebView2MinimumVersion is { } minimum)
             AddWebView2Minimum(package, execute, files, minimum, perUser);
         else if (files.WebView2InstallerPath is { } webView2Installer)
-            AddWebView2Prerequisite(package, execute, webView2Installer, perUser);
+            AddWebView2Prerequisite(package, execute, files, webView2Installer, perUser);
         if (execute.HasElements) package.Add(execute);
         var install = Element("Directory", new XAttribute("Id", InstallFolder), Attribute("Name", manifest.Id));
         package.Add(Element("StandardDirectory", new XAttribute("Id", "ProgramMenuFolder")), Element("StandardDirectory",
@@ -144,7 +179,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
             var identity = relative.Replace('\\', '/').ToUpperInvariant();
             var id = isExecutable ? ExecutableFile : "File_" + IdPart(identity);
             var file = Element("File", new XAttribute("Id", id), Attribute("Name", Path.GetFileName(relative)),
-                Attribute("Source", Path.Combine(files.PayloadDirectory, relative)), new XAttribute("KeyPath", perUser ? "no" : "yes"));
+                Attribute("Source", files.AuthoringSource(Path.Combine(files.PayloadDirectory, relative))),
+                new XAttribute("KeyPath", perUser ? "no" : "yes"));
             var component = Component("Payload_" + IdPart(identity), StableGuid(upgradeCode, componentScope + "file/" + identity), feature);
             component.Add(file);
             if (perUser) component.Add(RegistryValue(registryRoot, markerKey, id, "1", keyPath: true, type: "integer"));
@@ -172,7 +208,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
         return new XDocument(Element("Wix", package));
     }
 
-    private static void AddWebView2Prerequisite(XElement package, XElement execute, string installer, bool perUser)
+    private static void AddWebView2Prerequisite(XElement package, XElement execute, WindowsInstallerFiles files,
+        string installer, bool perUser)
     {
         const string machineVersion = "SHARPITE_WEBVIEW2_MACHINE_VERSION";
         const string userVersion = "SHARPITE_WEBVIEW2_USER_VERSION";
@@ -183,7 +220,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
             package.Add(Search(userVersion, "HKCU"));
             condition += $" AND {Missing(userVersion)}";
         }
-        AddWebView2Installer(package, execute, installer, perUser, condition);
+        AddWebView2Installer(package, execute, files, installer, perUser, condition);
 
         static string Missing(string property) => $"(NOT {property} OR {property} = \"0.0.0.0\")";
 
@@ -203,7 +240,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
         const string setData = "SetVerifyWebView2MinimumData";
         var scope = perUser ? "user" : "machine";
         var needsRuntime = $"{NewProduct} AND NOT (SharpiteWebView2Ready = \"1\")";
-        package.Add(Element("Binary", new XAttribute("Id", helper), Attribute("SourceFile", files.StageWebView2MsiHelper())),
+        package.Add(Element("Binary", new XAttribute("Id", helper),
+                Attribute("SourceFile", files.AuthoringSource(files.StageWebView2MsiHelper()))),
             Element("Property", new XAttribute("Id", "SharpiteWebView2Minimum"), Attribute("Value", minimum)),
             Element("Property", new XAttribute("Id", "SharpiteWebView2Scope"), new XAttribute("Value", scope)),
             Element("CustomAction", new XAttribute("Id", check), new XAttribute("BinaryRef", helper),
@@ -224,7 +262,7 @@ internal sealed class MsiBundle(ProcessRunner processes)
             return;
         }
 
-        AddWebView2Installer(package, execute, installer, perUser, needsRuntime);
+        AddWebView2Installer(package, execute, files, installer, perUser, needsRuntime);
         package.Add(Element("SetProperty", new XAttribute("Id", verify), new XAttribute("Action", setData),
                 Attribute("Value", $"{scope}|{minimum}"), new XAttribute("After", InstallEvergreen),
                 new XAttribute("Sequence", "execute"), new XAttribute("Condition", needsRuntime)),
@@ -235,10 +273,11 @@ internal sealed class MsiBundle(ProcessRunner processes)
             new XAttribute("Condition", needsRuntime)));
     }
 
-    private static void AddWebView2Installer(XElement package, XElement execute, string installer, bool perUser,
-        string condition, string command = "/silent /install", string binary = "WebView2RuntimeInstaller")
+    private static void AddWebView2Installer(XElement package, XElement execute, WindowsInstallerFiles files,
+        string installer, bool perUser, string condition, string command = "/silent /install",
+        string binary = "WebView2RuntimeInstaller")
     {
-        package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", installer)),
+        package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", files.AuthoringSource(installer))),
             Element("CustomAction", new XAttribute("Id", InstallEvergreen), new XAttribute("BinaryRef", binary),
                 new XAttribute("ExeCommand", command), new XAttribute("Execute", "deferred"),
                 new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")));

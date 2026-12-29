@@ -29,7 +29,7 @@ internal sealed record WindowsWebView2Installer(string Mode = "skip", string? In
 /// <summary>Validates and stages input shared by the Windows installer builders.</summary>
 internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, string source, DirectoryInfo staging,
     string payload, string target, IReadOnlyList<string> relativeFiles, string? icon, string? webView2Installer,
-    string? webView2MinimumVersion) : IDisposable
+    string? webView2MinimumVersion, string? authoringDestination = null) : IDisposable
 {
     internal const string WebView2RuntimeKey = @"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
@@ -41,6 +41,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
     };
 
     internal WindowsInstallManifest Manifest { get; } = manifest;
+    internal string? AuthoringDestination { get; } = authoringDestination;
     internal string StagingDirectory => staging.FullName;
     internal string PayloadDirectory { get; } = payload;
     internal string Target { get; } = target;
@@ -53,7 +54,10 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         WebView2InstallerPath is not null || WebView2MinimumVersion is not null;
     internal string ShortcutName => IsWindowsLeaf(Manifest.Name) ? Manifest.Name : Manifest.Id;
 
-    internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token)
+    private bool ownsStaging = true;
+
+    internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token,
+        string? authoringOutput = null)
     {
         var application = JsonSerializer.Deserialize<WindowsInstallManifest>(
             File.ReadAllText(manifestPath), BundleFiles.ManifestJson) ??
@@ -63,7 +67,10 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         var minimum = NormalizeWebView2MinimumVersion(application.WebView2?.MinimumVersion);
         var publish = BundleFiles.ResolveDirectory(Path.GetFullPath(input));
         if (!Directory.Exists(publish)) throw new DirectoryNotFoundException($"Published app directory '{publish}' was not found.");
-        var staging = Directory.CreateTempSubdirectory("sharpite-windows-installer-");
+        var destination = authoringOutput is null ? null : ResolveAuthoringDestination(publish, authoringOutput);
+        var staging = destination is null
+            ? Directory.CreateTempSubdirectory("sharpite-windows-installer-")
+            : Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-authoring-{Guid.NewGuid():N}"));
         try
         {
             var manifestDirectory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
@@ -90,13 +97,45 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
                 stagedIcon = Path.Combine(staging.FullName, "product.ico");
                 CopyFile(path, stagedIcon);
             }
-            return new(application, publish, staging, payload, target, files, stagedIcon, prerequisite, minimum);
+            return new(application, publish, staging, payload, target, files, stagedIcon, prerequisite, minimum, destination);
         }
         catch
         {
             staging.Delete(recursive: true);
             throw;
         }
+    }
+
+    private static string ResolveAuthoringDestination(string source, string requested)
+    {
+        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested));
+        if (Path.Exists(path)) throw new IOException($"Authoring destination already exists at '{path}'.");
+        var parent = BundleFiles.ResolveDirectory(Path.GetDirectoryName(path) ??
+            throw new ArgumentException("Choose a new directory for the authoring export."));
+        var destination = Path.Combine(parent, Path.GetFileName(path));
+        BundleFiles.RequireOutside(source, destination);
+        if (Path.Exists(destination)) throw new IOException($"Authoring destination already exists at '{destination}'.");
+        Directory.CreateDirectory(parent);
+        return destination;
+    }
+
+    internal string AuthoringSource(string path)
+    {
+        if (AuthoringDestination is null) return path;
+        var relative = Path.GetRelativePath(StagingDirectory, path);
+        if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+            Path.IsPathRooted(relative))
+            throw new InvalidDataException("A WiX source file is outside the staged authoring directory.");
+        return relative;
+    }
+
+    internal void PublishAuthoring()
+    {
+        var destination = AuthoringDestination ?? throw new InvalidOperationException("No authoring export was requested.");
+        BundleFiles.RequireOutside(source, destination);
+        BundleFiles.RequireOutside(StagingDirectory, destination);
+        Directory.Move(StagingDirectory, destination);
+        ownsStaging = false;
     }
 
     private static string? NormalizeWebView2MinimumVersion(string? value)
@@ -326,5 +365,8 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             throw new ArgumentException($"Use 1 to 120 display characters in installer {field}.");
     }
 
-    public void Dispose() => staging.Delete(recursive: true);
+    public void Dispose()
+    {
+        if (ownsStaging) staging.Delete(recursive: true);
+    }
 }

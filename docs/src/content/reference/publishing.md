@@ -138,6 +138,23 @@ Each message is optional and otherwise uses its default English text. Keep custo
 
 Keep the MSI upgrade code stable between languages in the same architecture and scope. A newer release can replace an older release in another language. Setup blocks installing another language of the same version alongside the existing product. The default `en-US` package keeps its existing product identity. [WiX package language](https://docs.firegiant.com/wix/schema/wxs/package/#language) · [Windows Installer ProductCode](https://learn.microsoft.com/en-us/windows/win32/msi/productcode) · [WiX upgrade language behavior](https://docs.firegiant.com/wix/schema/wxs/majorupgrade/#ignorelanguage).
 
+### Export WiX authoring for a custom MSI
+
+Export the generated package authoring and its staged inputs to a new directory outside the published app:
+
+```powershell
+sharpite bundle msi --input .\publish --manifest .\installer.json --emit-authoring .\installer-source
+```
+
+The export contains `package.wxs`, the app payload and any staged installer resources. `build.json` lists the exported files and the WiX command for the detected architecture. The exported paths are relative, so you can move the directory and build from its new location. For an x64 export:
+
+```powershell
+Set-Location .\installer-source
+wix build package.wxs -arch x64 -bindpath . -intermediatefolder obj -pdbtype none -o package.msi
+```
+
+You can edit your own copy of the authoring or supply additional WiX source files and localization files to the compiler. To include a component group from a fragment, add its `ComponentGroupRef` to the intended feature. Preserve package identity and scope across releases, then verify install, upgrade and removal for the changed package. Use `--output` with the regular bundle command to compile the generated MSI directly. [WiX build command](https://docs.firegiant.com/wix/tools/wixexe/) · [WiX component group references](https://docs.firegiant.com/wix/schema/wxs/componentgroupref/).
+
 ### Let users select the NSIS installation scope
 
 Set `nsis.installMode` to `both` to offer a scope choice in interactive setup. The current-user path needs a non-elevated process. The all-users path requests administrator approval if needed. An already-elevated process refuses current-user setup. The NSIS-only values `currentUser` and `perMachine` select a fixed scope directly, and omitting `installMode` uses the manifest's `scope`.
