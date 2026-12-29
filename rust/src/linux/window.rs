@@ -44,6 +44,7 @@ pub unsafe extern "C" fn sp_run() {
 }
 
 unsafe extern "C" fn quit_cb(_: gpointer) -> gboolean {
+    super::about::shutdown();
     clear_hotkeys();
     clear_portal_hotkeys();
     super::launcher::shutdown();

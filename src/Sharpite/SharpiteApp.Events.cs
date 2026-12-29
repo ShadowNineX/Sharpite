@@ -13,17 +13,31 @@ public sealed partial class SharpiteApp
             if (id == 0 && builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) == TrayStatus.Active;
             else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
-        }, role => InvokeWindowsApplicationRole(id, role), metadata => InvokeConfiguredAbout(id, metadata));
+        }, role => InvokeApplicationRole(id, role), metadata => InvokeConfiguredAbout(id, metadata));
     }
 
     internal void InvokeConfiguredAbout(int sourceId, AboutMetadata metadata)
     {
         if (sourceId != 0 && !windows.ContainsKey(sourceId)) return;
         if (OperatingSystem.IsMacOS()) Native.ShowMacAbout(metadata);
-        else InvokeWindowsApplicationRole(sourceId, ApplicationMenuRole.About, metadata);
+        else InvokeApplicationRole(sourceId, ApplicationMenuRole.About, metadata);
     }
 
-    internal void InvokeWindowsApplicationRole(int sourceId, ApplicationMenuRole role, AboutMetadata? metadata = null)
+    internal void InvokeApplicationRole(int sourceId, ApplicationMenuRole role, AboutMetadata? metadata = null)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            InvokeWindowsApplicationRole(sourceId, role, metadata);
+            return;
+        }
+        if (role != ApplicationMenuRole.About || !Native.GtkAboutAvailable) return;
+        if (sourceId != 0 && !windows.ContainsKey(sourceId)) return;
+        var ownerId = sourceId == 0 && TryGetWindow("main", out var main) ? main.Id : sourceId;
+        if (!Native.ShowGtkAbout(ownerId, allowOwnerless: sourceId == 0, Info, metadata))
+            throw new InvalidOperationException("The desktop operation failed.");
+    }
+
+    private void InvokeWindowsApplicationRole(int sourceId, ApplicationMenuRole role, AboutMetadata? metadata)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
         Window? owner;

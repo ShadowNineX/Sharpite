@@ -980,11 +980,15 @@ builder.MainWindow(window => window.Menu(menu => menu.Submenu("Notes", appMenu =
     .Quit())));
 ```
 
-These roles also work in native context and tray menus configured in C#. Linux displays them as disabled entries to preserve menu layout. Use the existing `Quit()` command when users need to shut down the app.
+These roles also work in native context and tray menus configured in C#. Use the existing `Quit()` command when users need to shut down the app.
 
 ### Use standard Windows menu actions
 
 On Windows 10 and later, add `ApplicationMenuRole.About` and `ApplicationMenuRole.Hide` to a trusted C# window, context, or tray menu. About shows the app name and version in a native Task Dialog. A custom app manifest without Common Controls v6 uses an informational message box. Hide hides the invoking window while keeping it open. In a tray menu, Hide targets the main window when it is open, and About can open when no main window is present. Hide Others and Show All appear as disabled entries on Windows.
+
+### Use About in a GTK menu
+
+The GTK 3 adapter supports `ApplicationMenuRole.About` in trusted C# window, context, and tray menus. It opens the native About dialog with the app name and version. A window or context menu uses its invoking window as the parent. A tray menu uses the visible main window when one is available and can open the dialog on its own when the app is resident. Other application roles and adapters without About support display disabled entries. [GTK About dialog](https://docs.gtk.org/gtk3/class.AboutDialog.html).
 
 ### Customize an About item
 
@@ -1002,7 +1006,7 @@ builder.MainWindow(window => window.Menu(menu => menu.Submenu("Help", help => he
     }, "About Notes"))));
 ```
 
-Windows and macOS show the optional name, version and copyright. Windows also displays the short version, authors, comments, license and website as plain text. The AppKit About panel uses the short version, credits and optional RGBA icon. Linux displays this item as disabled.
+Windows, macOS, and GTK 3 show the optional name, version, and copyright. Windows also displays the short version, authors, comments, license, and website as plain text. The AppKit About panel uses the short version, credits, and optional RGBA icon. GTK 3 displays the short version and optional RGBA icon, and displays comments, authors, license, and credits together as plain text. On GTK, the configured HTTP or HTTPS website opens in the default browser when the user explicitly activates its link. The remaining fields display as text. [GTK About link activation](https://docs.gtk.org/gtk3/signal.AboutDialog.activate-link.html).
 
 ### Choose which window state to restore
 

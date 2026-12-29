@@ -232,7 +232,9 @@ The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed a
 
 ## Configured About metadata
 
-The [configured About fixture](../../eng/test-windows-application-roles.ps1) passed on Windows x64 and x86 under WOW64 via the real window-menu command and the context selection completion boundary. It verified the overridden title, native owner and Task Dialog dismissal. Twenty focused managed cases passed. The [AppKit options probe](../../rust/src/macos/services/about.rs) and configured-menu dispatch checks compiled for Intel and Apple Silicon. Live AppKit presentation, actual context popup and tray input and Linux metadata support remain open.
+The [configured About fixture](../../eng/test-windows-application-roles.ps1) passed on Windows x64 and x86 under WOW64 via the real window-menu command and the context selection completion boundary. It verified the overridden title, native owner and Task Dialog dismissal. Twenty focused managed cases passed. The [AppKit options probe](../../rust/src/macos/services/about.rs) and configured-menu dispatch checks compiled for Intel and Apple Silicon. Live AppKit presentation and actual context popup and tray input remain open.
+
+The native [GTK 3 About fixture](../../rust/src/linux/about.rs) passed on Linux x64 under private Xvfb and Weston. It checked literal metadata, the exact configured website before activation, copied RGBA icon pixels, owner destruction, the ownerless tray fallback and resident shutdown. No browser launched. Six managed cases also passed with the built GTK adapter. Shell menu selection and native Linux ARM64 remain open.
 
 ## Windows x86 log destinations
 

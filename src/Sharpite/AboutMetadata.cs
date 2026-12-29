@@ -13,31 +13,31 @@ public sealed record AboutMetadata
     /// <summary>The application version. When omitted, the platform's default version is used.</summary>
     public string? Version { get; init; }
 
-    /// <summary>The short version. On Windows it follows the full version in parentheses.</summary>
+    /// <summary>The short version. On Windows and GTK it follows the full version in parentheses.</summary>
     public string? ShortVersion { get; init; }
 
-    /// <summary>The authors shown on Windows.</summary>
+    /// <summary>The authors shown on Windows and GTK.</summary>
     public IReadOnlyList<string>? Authors { get; init; }
 
-    /// <summary>Plain-text application comments shown on Windows.</summary>
+    /// <summary>Plain-text application comments shown on Windows and GTK.</summary>
     public string? Comments { get; init; }
 
-    /// <summary>Copyright information shown on Windows and macOS.</summary>
+    /// <summary>Copyright information shown on Windows, macOS and GTK.</summary>
     public string? Copyright { get; init; }
 
-    /// <summary>License information shown on Windows.</summary>
+    /// <summary>License information shown on Windows and GTK.</summary>
     public string? License { get; init; }
 
-    /// <summary>An absolute HTTP or HTTPS website address, displayed as plain text on Windows.</summary>
+    /// <summary>An absolute HTTP or HTTPS website address. Windows displays plain text and GTK opens the link on explicit activation.</summary>
     public Uri? Website { get; init; }
 
-    /// <summary>Optional text accompanying the website on Windows.</summary>
+    /// <summary>Optional text accompanying the website on Windows and GTK.</summary>
     public string? WebsiteLabel { get; init; }
 
-    /// <summary>Plain-text credits shown in the macOS About panel.</summary>
+    /// <summary>Plain-text credits shown in the macOS and GTK About dialogs.</summary>
     public string? Credits { get; init; }
 
-    /// <summary>A custom macOS About icon, up to 1024 pixels per side.</summary>
+    /// <summary>A custom macOS or GTK About icon, up to 1024 pixels per side.</summary>
     public DesktopImage? Icon { get; init; }
 
     internal AboutMetadata Snapshot()

@@ -24,9 +24,10 @@ public sealed class AboutMetadataTests
         AboutMetadata? selected = null;
         for (int index = 0; index < 3; index++)
             menu.Click(index, null!, windowsRole: _ => roles++, configuredAbout: item => selected = item);
-        Assert.Equal(Native.Windows ? 1 : 0, roles);
+        Assert.Equal(Native.Windows || Native.GtkAboutAvailable ? 1 : 0, roles);
         Assert.Equal(1, ordinaryCalls);
-        Assert.Equal(Native.Windows || OperatingSystem.IsMacOS() ? "Private name" : null, selected?.Name);
+        Assert.Equal(Native.Windows || OperatingSystem.IsMacOS() || Native.GtkAboutAvailable ? "Private name" : null,
+            selected?.Name);
     }
 
     /// <summary>Menu items own their metadata and do not render markup or embed metadata into the menu string.</summary>
@@ -68,6 +69,33 @@ public sealed class AboutMetadataTests
         var menu = MenuBuilder.FromJson(request.RootElement, item => selected = item);
         menu.Click(0, null!, configuredAbout: _ => throw new InvalidOperationException("Frontend configured About."));
         Assert.Equal("about", selected);
+    }
+
+    /// <summary>GTK enables only About and formats automatic-link fields as literal text.</summary>
+    [Fact]
+    public void GtkAboutEnablesOnlyAboutAndFormatsPlainDetails()
+    {
+        var metadata = new AboutMetadata
+        {
+            Name = "GTK <project> & fixtures",
+            ShortVersion = "<preview>",
+            Authors = ["Ada <ada@fixture.invalid>"],
+            Comments = "Hello <a> & GTK",
+            License = "https://inert.fixture.invalid/license",
+            Website = new Uri("https://about.fixture.invalid/?x=a&y=b"),
+            Credits = "One\nTwo",
+        };
+        var menu = new MenuBuilder().ApplicationRole(ApplicationMenuRole.About).About(metadata, "About project")
+            .ApplicationRole(ApplicationMenuRole.Hide);
+        Assert.Equal("0\t16\t0\t\tAbout\n0\t16\t0\t\tAbout project\n0\t16\t0\t\tHide", menu.SerializeLabels(false));
+        Assert.Equal("0\t0\t0\t\tAbout\n0\t0\t0\t\tAbout project\n0\t16\t0\t\tHide",
+            menu.SerializeLabels(false, gtkAboutAvailable: true));
+
+        var info = new AppInfo("Fixture", "1.0", "linux", "x64", "11");
+        Assert.Equal(("Fixture", "1.0", (string?)null), Native.GtkAboutText(info, null));
+        Assert.Equal(("GTK <project> & fixtures", "1.0 (<preview>)",
+            "Hello <a> & GTK\n\nAuthors: Ada <ada@fixture.invalid>\n\n" +
+            "License: https://inert.fixture.invalid/license\n\nOne\nTwo"), Native.GtkAboutText(info, metadata));
     }
 
     /// <summary>Windows displays its own plain-text fields and uses app identity for default metadata.</summary>

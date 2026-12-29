@@ -2,6 +2,7 @@ use crate::{abi::*, gtk::*};
 use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
 
+mod about;
 mod assets;
 mod app_icon;
 mod clipboard;

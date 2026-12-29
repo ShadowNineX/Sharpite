@@ -36,7 +36,7 @@ internal readonly record struct Accelerator(int Modifiers, string Key)
 /// <summary>Standard commands handled by the desktop application or window.</summary>
 public enum ApplicationMenuRole
 {
-    /// <summary>Displays the native About dialog on Windows or macOS.</summary>
+    /// <summary>Displays the native About dialog on Windows, macOS or supported Linux adapters.</summary>
     About = 1,
 
     /// <summary>Hides this application on macOS, or the invoking window on Windows.</summary>
@@ -60,10 +60,10 @@ public sealed partial class MenuBuilder
     private readonly List<Entry> entries = [];
 
     internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14), OperatingSystem.IsMacOS(),
-        Native.Windows);
+        Native.Windows, entries.Exists(item => item.Role == ApplicationMenuRole.About) && Native.GtkAboutAvailable);
 
     internal string SerializeLabels(bool nativeSectionHeaders, bool nativeApplicationRoles = false,
-        bool windowsApplicationRoles = false) =>
+        bool windowsApplicationRoles = false, bool gtkAboutAvailable = false) =>
         entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
         ? string.Join('\n', entries.Select(e => e.Label))
         : string.Join('\n', entries.Select(e =>
@@ -73,7 +73,8 @@ public sealed partial class MenuBuilder
             if (e.Role is { } role)
             {
                 if (nativeApplicationRoles) flags |= e.About is null ? (int)role << NativeApplicationRoleShift : NativeConfiguredAbout;
-                else if (windowsApplicationRoles && HasWindowsApplicationRole(role)) flags &= ~16;
+                else if ((windowsApplicationRoles && HasWindowsApplicationRole(role)) ||
+                    (gtkAboutAvailable && role == ApplicationMenuRole.About)) flags &= ~16;
             }
             return FormattableString.Invariant($"{e.Depth}\t{flags}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}");
         }));
@@ -152,7 +153,7 @@ public sealed partial class MenuBuilder
     /// <param name="label">Optional display text. A null value selects the standard label.</param>
     /// <returns>This menu.</returns>
     /// <remarks>Windows supports About and Hide. From a Windows tray menu, Hide targets the open main window.
-    /// Linux and older macOS adapters display a disabled entry.</remarks>
+    /// GTK 3 supports About. Unsupported adapter roles display disabled entries.</remarks>
     public MenuBuilder ApplicationRole(ApplicationMenuRole role, string? label = null)
     {
         var standardLabel = role switch
@@ -171,7 +172,7 @@ public sealed partial class MenuBuilder
     /// <param name="metadata">The trusted desktop About details.</param>
     /// <param name="label">Optional menu label. A null value selects About.</param>
     /// <returns>This menu.</returns>
-    /// <remarks>Windows and macOS display a native dialog. Linux displays a disabled entry.</remarks>
+    /// <remarks>Windows, macOS and GTK 3 display a native dialog. Unsupported adapters display a disabled entry.</remarks>
     public MenuBuilder About(AboutMetadata metadata, string? label = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
@@ -210,10 +211,11 @@ public sealed partial class MenuBuilder
         var item = entries[index];
         if (item.About is { } metadata)
         {
-            if (Native.Windows || OperatingSystem.IsMacOS()) configuredAbout?.Invoke(metadata);
+            if (Native.Windows || OperatingSystem.IsMacOS() || Native.GtkAboutAvailable) configuredAbout?.Invoke(metadata);
             return;
         }
-        if (item.Role is { } role && Native.Windows && HasWindowsApplicationRole(role))
+        if (item.Role is { } role && ((Native.Windows && HasWindowsApplicationRole(role)) ||
+            (role == ApplicationMenuRole.About && Native.GtkAboutAvailable)))
         {
             windowsRole?.Invoke(role);
             return;
@@ -305,7 +307,7 @@ public sealed partial class Window
         var selected = contextMenu;
         contextMenu = null;
         if (selected is not null)
-            app.Post(() => selected.Click(index, app, windowsRole: role => app.InvokeWindowsApplicationRole(Id, role),
+            app.Post(() => selected.Click(index, app, windowsRole: role => app.InvokeApplicationRole(Id, role),
                 configuredAbout: metadata => app.InvokeConfiguredAbout(Id, metadata)));
     }
 }
