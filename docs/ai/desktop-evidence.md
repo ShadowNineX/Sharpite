@@ -514,11 +514,15 @@ All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTes
 
 The [localization fixture](../../eng/test-windows-msi-localization.ps1) passed read-only inspection after WiX 5.0.2 built 18 MSI variants across x86, x64 and ARM64. It verified the package language, Unicode messages, stable default product and component codes, distinct locale-specific product codes, and the upgrade rows for newer, older and same-version language changes. The x86 and x64 cases also checked the translated WebView2 minimum-version error with a matching native helper. The native ARM64 helper was outside that check. Live installation and cross-language upgrades remain open.
 
+The [localization lifecycle fixture](../../eng/test-windows-msi-localization-lifecycle.ps1) built and inspected nine MSI packages across x86, x64 and ARM64 without installing them. It is wired to check same-version locale rejection, an actual cross-language upgrade, survival of persisted data and exact uninstall in the hosted Windows installer workflow.
+
 ## MSI installer-time WebView2 download
 
 The [native Type 2 launcher](../../rust/windows/msi/src/launcher.rs) passed all 11 standard DLL and launcher tests and five opt-in no-install cases on Windows x64 and x86 under WOW64. The opt-in cases included acceptance of an unelevated interactive identity with its exact loaded user hive, protected staging ownership and cleanup, and signed-file verification and tamper rejection. Each real release executable rejected an invalid scope before staging or network access.
 
 The [read-only MSI fixture](../../eng/test-windows-msi-prerequisite-tables.ps1) passed four online cases each for x86 and x64 with the exact native launcher embedded. ARM64 passed the same WiX action-table checks with a labeled PE substitute. It checked the fixed scope, default and configured versions, deferred action flags and sequence, and exact embedded bytes. No MSI or Microsoft installer ran in this qualification. Actual MSI token handoff, LocalSystem production staging, native ARM64 launcher and full Evergreen provisioning remain open.
+
+The [Windows ARM64 build at `1d16415`](https://github.com/ShadowNineX/Sharpite/actions/runs/52417453380/job/162144572699) built the native launcher and inspected the six legacy action-table cases. That workflow invocation omitted the optional launcher path, so it did not inspect the online cases. The workflow now supplies the launcher explicitly for every Windows architecture.
 
 The [inert token fixture](../../eng/test-windows-msi-token-handoff.ps1) built and passed read-only inspection for both scopes on x86 and x64. Its hosted Windows test checks the actual child identity and forces rollback before file installation. Local execution was refused and live hosted results remain open.
 
