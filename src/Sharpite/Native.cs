@@ -16,6 +16,19 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
             delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void>, void> assets,
         delegate* unmanaged[Cdecl]<int, byte*, nint, delegate* unmanaged[Cdecl]<nint, byte*, int, int>, int> uploads);
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)]
+    internal static partial int sp_mac_init_with_activation_policy(delegate* unmanaged[Cdecl]<int, int, byte*, byte*, int> events,
+        delegate* unmanaged[Cdecl]<int, byte*, byte*, byte*, byte*, nint,
+            delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void>, void> assets,
+        delegate* unmanaged[Cdecl]<int, byte*, nint, delegate* unmanaged[Cdecl]<nint, byte*, int, int>, int> uploads,
+        int policy);
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)] internal static partial int sp_mac_get_activation_policy();
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)] internal static partial int sp_mac_set_activation_policy(int policy);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void sp_asset_middleware(delegate* unmanaged[Cdecl]<int, int, byte*, byte*, byte*, byte*, int, void> request,
         delegate* unmanaged[Cdecl]<int, int, void> cancel, int middleware, string names);

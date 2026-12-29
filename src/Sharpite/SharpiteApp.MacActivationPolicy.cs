@@ -1,6 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-
 namespace Sharpite;
 
 /// <summary>Describes how macOS presents and activates a desktop application.</summary>
@@ -82,21 +79,4 @@ public sealed partial class SharpiteApp
             }
         });
     }
-}
-
-internal static unsafe partial class Native
-{
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    [LibraryImport(Library)]
-    internal static partial int sp_mac_init_with_activation_policy(delegate* unmanaged[Cdecl]<int, int, byte*, byte*, int> events,
-        delegate* unmanaged[Cdecl]<int, byte*, byte*, byte*, byte*, nint,
-            delegate* unmanaged[Cdecl]<nint, int, byte*, byte*, byte*, int, NativeAssetStream*, void>, void> assets,
-        delegate* unmanaged[Cdecl]<int, byte*, nint, delegate* unmanaged[Cdecl]<nint, byte*, int, int>, int> uploads,
-        int policy);
-
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    [LibraryImport(Library)] internal static partial int sp_mac_get_activation_policy();
-
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    [LibraryImport(Library)] internal static partial int sp_mac_set_activation_policy(int policy);
 }
