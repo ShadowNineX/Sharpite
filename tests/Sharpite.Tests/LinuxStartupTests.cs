@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -115,25 +117,147 @@ public sealed class LinuxStartupTests
         Assert.False(File.Exists(fixture.Entry));
     }
 
-    /// <summary>Arguments the systemd XDG generator mishandles never change the startup entry.</summary>
-    [Theory]
-    [InlineData("C:\\Some Path\\File")]
-    [InlineData("$HOME")]
-    [InlineData("literal`tick")]
+    /// <summary>Literal arguments use an owned private launcher which is retired on successful replacement.</summary>
+    [Fact]
     [SupportedOSPlatform("linux")]
-    public void RejectsNonportableArgumentsWithoutChangingStartup(string argument)
+    public void ReconcilesLiteralArgumentsThroughAnOwnedLauncher()
     {
         if (!OperatingSystem.IsLinux()) return;
         using var fixture = new Fixture();
-        Assert.Throws<ArgumentException>(() => fixture.Set(1, argument));
-        Assert.False(Directory.Exists(fixture.Autostart));
+        string[] literals = [@"C:\Some Path\File", "$HOME", "literal`tick", "apostrophe's", "", "newline\nvalue\n"];
+        Assert.True(fixture.Set(1, literals));
+        var launcher = Assert.Single(Directory.GetFiles(fixture.Autostart, "*.sh"));
+        var entry = File.ReadAllText(fixture.Entry);
+        Assert.Contains("Exec=\"/bin/sh\" " + LinuxStartup.QuoteExec(launcher) + "\n", entry, StringComparison.Ordinal);
+        Assert.DoesNotContain("$HOME", entry, StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(launcher));
+        Assert.Contains("'$HOME' 'literal`tick' 'apostrophe'\\''s' '' 'newline\nvalue\n'", File.ReadAllText(launcher),
+            StringComparison.Ordinal);
+        Assert.True(fixture.Set(-1));
+        Assert.True(fixture.Set(1, literals));
+        Assert.Equal(entry, File.ReadAllText(fixture.Entry));
+        Assert.True(fixture.Set(1, "--original"));
+        Assert.False(File.Exists(launcher));
+    }
 
+    /// <summary>A failed replacement leaves its valid predecessor and foreign launcher files untouched.</summary>
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public void PreservesForeignLaunchersAndExistingEntries()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        Assert.True(fixture.Set(1, "$HOME"));
+        var launcher = Assert.Single(Directory.GetFiles(fixture.Autostart, "*.sh"));
         Assert.True(fixture.Set(1, "--original"));
         var original = File.ReadAllText(fixture.Entry);
-        Assert.Throws<ArgumentException>(() => fixture.Set(1, argument));
+        File.WriteAllText(launcher, "foreign contents");
+        Assert.Throws<InvalidOperationException>(() => fixture.Set(1, "$HOME"));
         Assert.Equal(original, File.ReadAllText(fixture.Entry));
-        Assert.True(fixture.Set(-1, argument));
-        Assert.False(fixture.Set(0, argument));
+        Assert.Equal("foreign contents", File.ReadAllText(launcher));
+        Assert.True(fixture.Set(-1));
+
+        Assert.True(fixture.Set(1, "$NOT_HOME"));
+        var replacement = Assert.Single(Directory.GetFiles(fixture.Autostart, "*.sh"), path => path != launcher);
+        File.Delete(replacement);
+        File.CreateSymbolicLink(replacement, launcher);
+        Assert.False(fixture.Set(-1));
+        Assert.False(fixture.Set(0));
+        Assert.False(File.Exists(fixture.Entry));
+        Assert.Equal(launcher, File.ResolveLinkTarget(replacement, false)?.FullName);
+        Assert.Equal("foreign contents", File.ReadAllText(launcher));
+    }
+
+    /// <summary>Launcher fallback rejects a writable or symbolic-link ancestor without changing direct registrations.</summary>
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public void RequiresTrustedAncestryForLauncherFallback()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        using var alias = new Fixture();
+        Assert.True(fixture.Set(1, "--original"));
+        var original = File.ReadAllText(fixture.Entry);
+        var originalMode = File.GetUnixFileMode(fixture.Root);
+        try
+        {
+            File.SetUnixFileMode(fixture.Root, originalMode | UnixFileMode.GroupWrite);
+            Assert.Throws<InvalidOperationException>(() => fixture.Set(1, "$HOME"));
+            Assert.True(fixture.Set(-1));
+            Assert.Equal(original, File.ReadAllText(fixture.Entry));
+        }
+        finally
+        {
+            File.SetUnixFileMode(fixture.Root, originalMode);
+        }
+
+        var link = Path.Combine(alias.Root, "alias");
+        Directory.CreateSymbolicLink(link, fixture.Root);
+        Assert.Throws<InvalidOperationException>(() =>
+            LinuxStartup.Set(Path.Combine(link, "autostart"), "org.sharpite.tests.startup", "Startup Test", Fixture.Executable, 1, ["$HOME"]));
+        Assert.Equal(original, File.ReadAllText(fixture.Entry));
+        Assert.Empty(Directory.GetFiles(fixture.Autostart, "*.sh"));
+
+        Assert.True(fixture.Set(1, "$HOME"));
+        try
+        {
+            File.SetUnixFileMode(fixture.Root, originalMode | UnixFileMode.GroupWrite);
+            Assert.False(fixture.Set(-1));
+            Assert.False(fixture.Set(0));
+            Assert.False(File.Exists(fixture.Entry));
+        }
+        finally
+        {
+            File.SetUnixFileMode(fixture.Root, originalMode);
+        }
+    }
+
+    /// <summary>Qualifies the literal launcher with GIO and the systemd XDG generator in private XDG roots.</summary>
+    [Fact]
+    [SupportedOSPlatform("linux")]
+    public async Task DesktopLoadersPreserveLiteralArguments()
+    {
+        if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("SHARPITE_VERIFY_XDG_STARTUP_LOADERS") != "1")
+            return;
+
+        using var fixture = new Fixture("sharpite startup \"quoted\" root-");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var python = File.ResolveLinkTarget("/usr/bin/python3", true)?.FullName ?? "/usr/bin/python3";
+        string capture = Path.Combine(fixture.Root, "received.json");
+        string[] literals = [@"C:\Some Path\File", "$HOME", "`printf replaced`", "apostrophe's", "", "newline\nvalue\n"];
+        const string receiver = "import json,os,sys; p=sys.argv[1]; open(p+'.new','w').write(json.dumps(sys.argv[2:])); os.replace(p+'.new',p)";
+        Assert.True(fixture.SetTarget(python, ["-c", receiver, capture, .. literals]));
+
+        string generator = "/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator";
+        string generated = Directory.CreateDirectory(Path.Combine(fixture.Root, "generated")).FullName;
+        string defaults = Directory.CreateDirectory(Path.Combine(fixture.Root, "empty-config")).FullName;
+
+        await Run("/usr/bin/gio", "launch", fixture.Entry);
+        while (!File.Exists(capture)) await Task.Delay(20, timeout.Token);
+        Assert.Equal(literals, JsonSerializer.Deserialize<string[]>(File.ReadAllText(capture)));
+        File.Delete(capture);
+
+        await Run(generator, generated, generated, generated);
+        var unit = Assert.Single(Directory.GetFiles(generated, "*.service"));
+        var execStart = Assert.Single(File.ReadLines(unit), line => line.StartsWith("ExecStart=:", StringComparison.Ordinal));
+        var launcher = Assert.Single(Directory.GetFiles(fixture.Autostart, "*.sh"));
+        // The generator emits only the fixed interpreter and path. Run that generated
+        // command directly in the disposable fixture, without contacting a user manager.
+        const string runUnit = "import shlex,subprocess,sys; argv=shlex.split(sys.argv[1]); assert argv==['/bin/sh',sys.argv[2]],argv; subprocess.run(argv,check=True)";
+        await Run(python, "-c", runUnit, execStart["ExecStart=:".Length..], launcher);
+        Assert.Equal(literals, JsonSerializer.Deserialize<string[]>(File.ReadAllText(capture)));
+
+        async Task Run(string executable, params string[] arguments)
+        {
+            var start = new ProcessStartInfo(executable) { WorkingDirectory = fixture.Root };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+            start.Environment["XDG_CONFIG_HOME"] = fixture.Root;
+            start.Environment["XDG_CONFIG_DIRS"] = defaults;
+            start.Environment["XDG_CURRENT_DESKTOP"] = "SharpiteFixture";
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the desktop loader.");
+            await process.WaitForExitAsync(timeout.Token);
+            Assert.Equal(0, process.ExitCode);
+        }
     }
 
     /// <summary>Entries with edited argument text resist both replacement and removal.</summary>
@@ -153,16 +277,18 @@ public sealed class LinuxStartupTests
     }
 
     [SupportedOSPlatform("linux")]
-    private sealed class Fixture : IDisposable
+    private sealed class Fixture(string prefix = "sharpite-startup-test-") : IDisposable
     {
-        private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("sharpite-startup-test-");
+        private readonly DirectoryInfo root = Directory.CreateTempSubdirectory(prefix);
         private const string AppId = "org.sharpite.tests.startup";
         internal static string Executable => Path.Combine(AppContext.BaseDirectory, "Sharpite.Tests");
+        internal string Root => root.FullName;
         internal string Autostart => Path.Combine(root.FullName, "autostart");
         internal string Entry => Path.Combine(Autostart, $"Sharpite-{SharpiteApp.StorageKey(AppId)}.desktop");
 
         internal bool Set(int mode) => LinuxStartup.Set(Autostart, AppId, "Startup Test", Executable, mode);
         internal bool Set(int mode, params string[] arguments) => LinuxStartup.Set(Autostart, AppId, "Startup Test", Executable, mode, arguments);
+        internal bool SetTarget(string executable, string[] arguments) => LinuxStartup.Set(Autostart, AppId, "Startup Test", executable, 1, arguments);
         public void Dispose() => root.Delete(true);
     }
 }
