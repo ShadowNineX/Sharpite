@@ -5,7 +5,7 @@ namespace Sharpite.Cli;
 
 /// <summary>Project settings and app arguments supplied by the SharpiteRun target.</summary>
 internal sealed record DevelopmentOptions(string Project, string Mode, string Generated, string Entry,
-    string Configuration, string Framework, string Runtime, string Frontend, string[] Arguments)
+    string Configuration, string Framework, string Runtime, string Frontend, string[] Arguments, bool WatchDirectories)
 {
     internal string Root => Path.GetDirectoryName(Project)!;
     internal string FrontendName => Path.GetRelativePath(Root, Frontend);
@@ -28,7 +28,10 @@ internal sealed class DevelopmentSession(ProcessRunner processes)
                 server = await WaitForViteAsync(vite, nonce, token);
             }
 
-            using var watcher = new SourceWatcher(options.Root);
+            var extraDirectories = options.WatchDirectories
+                ? File.ReadAllLines(Path.Combine(options.Generated, "dev-watch-directories.txt"))
+                : [];
+            using var watcher = new SourceWatcher(options.Root, extraDirectories);
             Console.WriteLine($"Sharpite dev · {options.Mode} · {Path.GetFileNameWithoutExtension(options.Project)}");
             Console.WriteLine(server is null ? $"Watching {options.FrontendName}/ for page reloads." : $"Vite HMR at {server}");
             Console.WriteLine("C#, Razor and project edits refresh bindings and restart the app. Press Ctrl+C to stop.");

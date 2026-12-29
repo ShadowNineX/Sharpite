@@ -38,3 +38,15 @@ Use `build` with `dotnet build` or `dotnet publish`, selecting the target RID wi
 `sharpite dev` delegates to `dotnet run`. The initial Debug build runs before the development session starts, including before its Vite server starts. When C#, Razor or project files change, the session rebuilds with the same configuration, target framework and RID, and sets `SharpiteDevBuild=true`. Environment variables are inherited by that rebuild. Arbitrary MSBuild properties passed only on the initial command line are **not** forwarded to watched rebuilds: put persistent choices in the project or parent environment. A Vite server that is already running remains running during a watched rebuild, so a hook must not start a second long-running server. `SharpiteDevBuild` identifies those rebuilds and bindings-only CLI calls; it does not identify the initial development build.
 
 There is no distinct built-in before-development-session command that runs only for `sharpite dev`. A Debug-conditioned target also runs for ordinary Debug builds. Use an explicit profile as above when that distinction matters. `dotnet run --no-build` skips the initial build and therefore its hook. The installed-package smoke `eng/test-installed-build-hooks.ps1` exercises the target, a failing command and a real watched restart; platform-specific commands and Vite integrations still need their own tests.
+
+## Watch shared build inputs
+
+Add `SharpiteDevWatchDirectory` items to restart a supervised Debug session when inputs in another directory change. This is useful for linked sources, shared templates and build input files in a sibling project.
+
+```xml
+<ItemGroup>
+  <SharpiteDevWatchDirectory Include="../Shared Inputs" />
+</ItemGroup>
+```
+
+Use existing directories with absolute paths or paths relative to the project. Each watch includes subdirectories. Sharpite ignores `bin`, `obj`, `node_modules`, `dist`, `.git` and `artifacts` below the project and watched directories, even if an item points into one of those directories within the project. Use the physical path when an ancestor is a directory link, such as `/private/tmp` for paths under `/tmp` on macOS. Changes trigger the same binding refresh, build and restart used for normal source edits. Declare your build inputs separately through MSBuild items such as `Compile` or `EmbeddedResource`. The watcher covers supervised `sharpite dev` and `dotnet run` desktop sessions in Debug.

@@ -247,9 +247,17 @@
       <!-- Keep the SDK's Windows apphost as the session child so the shell sees the project's name and icon. -->
       <_SpEntry>$(TargetPath)</_SpEntry>
       <_SpEntry Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(UseAppHost)' == 'true' and '$(RunCommand)' == '$(TargetDir)$(AssemblyName).exe'">$(RunCommand)</_SpEntry>
+      <_SpSessionDirectory>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))</_SpSessionDirectory>
+      <_SpSessionCommand>session</_SpSessionCommand>
+      <_SpSessionCommand Condition="'@(SharpiteDevWatchDirectory)' != ''">session-watch</_SpSessionCommand>
       <RunCommand>dotnet</RunCommand>
-      <RunArguments>&quot;$(_SpRunner)&quot; session &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'sharpite'))&quot; &quot;$(_SpEntry)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(SharpiteFrontendDirectory)'))&quot;</RunArguments>
+      <RunArguments>&quot;$(_SpRunner)&quot; $(_SpSessionCommand) &quot;$(MSBuildProjectFullPath)&quot; &quot;$(SharpiteFrontend)&quot; &quot;$(_SpSessionDirectory)&quot; &quot;$(_SpEntry)&quot; &quot;$(Configuration)&quot; &quot;$(TargetFramework)&quot; &quot;rid=$(RuntimeIdentifier)&quot; &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(SharpiteFrontendDirectory)'))&quot;</RunArguments>
       <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     </PropertyGroup>
+    <Error Condition="'$(_SpSessionCommand)' == 'session-watch' and $([System.Text.RegularExpressions.Regex]::IsMatch('%(SharpiteDevWatchDirectory.FullPath)', '[\x00-\x1f\x7f]'))"
+           Text="SharpiteDevWatchDirectory paths cannot contain control characters." />
+    <MakeDir Condition="'$(_SpSessionCommand)' == 'session-watch'" Directories="$(_SpSessionDirectory)" />
+    <WriteLinesToFile Condition="'$(_SpSessionCommand)' == 'session-watch'" File="$(_SpSessionDirectory)/dev-watch-directories.txt"
+                      Lines="@(SharpiteDevWatchDirectory->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 </Project>

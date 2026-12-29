@@ -2,6 +2,10 @@
 
 These runs support the [capability matrix](feature-parity.md). Each revision identifies the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Supervised development input directories
+
+The [development watcher](../../src/Sharpite.Cli/SourceWatcher.cs) ran through the actual Sharpite CLI and MSBuild targets on Windows x64. A supervised fixture rebuilt and restarted once after an atomic edit to an embedded JSON input in a sibling path containing spaces. Duplicate and overlapping inputs coalesced. Explicit and external generated directories, an unrelated sibling, and a junction into that sibling did not restart the session. App arguments arrived unchanged. The [installed starter fixture](../../eng/test-installed-build-hooks.ps1) now tests the shared input with generated bindings and the real desktop page. Its hosted Windows, Linux and macOS results remain pending.
+
 ## Windows local unit checkpoints
 
 | Revision | Windows changes | Local checks |

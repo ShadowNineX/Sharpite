@@ -14,6 +14,7 @@ $root = (Resolve-Path "$PSScriptRoot/..").Path
 $source = (Resolve-Path -LiteralPath $Project).Path
 $parent = Split-Path $source -Parent
 $scratch = Join-Path $parent ('BuildHookProbe-' + [Guid]::NewGuid().ToString('N'))
+$watchFixture = "${scratch}-watch"
 $env:NUGET_PACKAGES = "${scratch}-cache"
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 $definition = Get-ChildItem -LiteralPath $source -Filter '*.csproj' -File | Select-Object -First 1
@@ -28,6 +29,13 @@ if (@($projectXml.Project.ItemGroup.PackageReference | Where-Object { $_.Include
 }
 Set-Content "$scratch/Directory.Build.targets" @'
 <Project>
+  <ItemGroup Condition="'$(SHARPITE_WATCH_FIXTURE_ROOT)' != ''">
+    <SharpiteDevWatchDirectory Include="../$(SHARPITE_WATCH_FIXTURE_NAME)/Shared Inputs" />
+    <SharpiteDevWatchDirectory Include="$(SHARPITE_WATCH_FIXTURE_ROOT)/Shared Inputs/Nested" />
+    <SharpiteDevWatchDirectory Include="$(SHARPITE_WATCH_FIXTURE_ROOT)/Shared Inputs" />
+    <SharpiteDevWatchDirectory Include="obj" />
+    <EmbeddedResource Include="$(SHARPITE_WATCH_FIXTURE_ROOT)/Shared Inputs/Nested/value.json" LogicalName="watch-value.json" />
+  </ItemGroup>
   <PropertyGroup>
     <HookFlag Condition="'$(HookFlag)' == ''">$(SHARPITE_HOOK_FLAG)</HookFlag>
     <HookTrace Condition="'$(SHARPITE_HOOK_TRACE)' != ''">$(SHARPITE_HOOK_TRACE)</HookTrace>
@@ -46,19 +54,46 @@ Set-Content "$scratch/Directory.Build.targets" @'
 Set-Content "$scratch/backend/Program.cs" @'
 using Sharpite;
 using var app = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.hooks." + Guid.NewGuid().ToString("N"), "Hook probe").Build();
-app.WindowReady += window =>
+app.WindowReady += async window =>
 {
     if (window.Name != "main") return;
-    var marker = Path.Combine("obj", "hooks", "watched");
-    if (!File.Exists(marker))
+    if (args is not ["--watch-file", "@literal", "one argument", "--", "--last"])
     {
-        File.WriteAllText(marker, "started");
+        Console.Error.WriteLine("Received different application arguments.");
+        app.Exit(2);
+        return;
+    }
+    var steps = Path.Combine("obj", "hooks", "watched");
+    var step = File.Exists(steps) ? File.ReadAllText(steps) : "initial";
+    var external = Environment.GetEnvironmentVariable("SHARPITE_WATCH_FIXTURE_ROOT")!;
+    using var resource = typeof(Program).Assembly.GetManifestResourceStream("watch-value.json")!;
+    using var reader = new StreamReader(resource);
+    var value = reader.ReadToEnd().Trim();
+    if (step == "initial" && value == "1")
+    {
+        File.WriteAllText(steps, "project");
         File.WriteAllText(Path.Combine("backend", "HookWatchChange.cs"), "// Trigger an ordinary watched C# rebuild.\n");
+    }
+    else if (step == "project" && value == "1")
+    {
+        File.WriteAllText(steps, "external");
+        File.WriteAllText(Path.Combine("obj", "hooks", "ignored.json"), "2");
+        File.WriteAllText(Path.Combine(external, "Shared Inputs", "obj", "ignored.json"), "2");
+        File.WriteAllText(Path.Combine(external, "Unwatched", "unrelated.json"), "2");
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var saved = Path.Combine(external, "Shared Inputs", "obj", "save.json");
+        File.WriteAllText(saved, "2");
+        File.Move(saved, Path.Combine(external, "Shared Inputs", "Nested", "value.json"), overwrite: true);
+    }
+    else if (step == "external" && value == "2")
+    {
+        Console.WriteLine("PASS: installed dev hook restarted after an external watched resource changed; application arguments preserved");
+        app.Quit();
     }
     else
     {
-        Console.WriteLine("PASS: installed dev hook and watched restart");
-        app.Quit();
+        Console.Error.WriteLine($"Unexpected watched restart at {step} with resource value {value}.");
+        app.Exit(3);
     }
 };
 app.Run();
@@ -137,9 +172,25 @@ try {
     $env:SHARPITE_HOOK_FAIL = $null
 }
 . "$root/eng/smoke.ps1"
-Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '-c', 'Debug', '-r', $runtime, '--no-restore', '-p:HookFlag=initial-only')
+$shared = Join-Path $watchFixture 'Shared Inputs'
+$nested = Join-Path $shared Nested
+$generated = Join-Path $shared obj
+$unwatched = Join-Path $watchFixture Unwatched
+New-Item -ItemType Directory -Path $nested, $generated, $unwatched | Out-Null
+Set-Content -LiteralPath (Join-Path $nested 'value.json') -Value '1'
+if ($IsWindows) { New-Item -ItemType Junction -Path (Join-Path $shared 'Linked') -Target $unwatched | Out-Null }
+else { New-Item -ItemType SymbolicLink -Path (Join-Path $shared 'Linked') -Target $unwatched | Out-Null }
+$env:SHARPITE_WATCH_FIXTURE_ROOT = $watchFixture
+$env:SHARPITE_WATCH_FIXTURE_NAME = Split-Path $watchFixture -Leaf
+try {
+    Invoke-SharpiteSmoke dotnet @('run', '--project', $consumer, '-c', 'Debug', '-r', $runtime, '--no-restore',
+        '-p:HookFlag=initial-only', '--', '--watch-file', '@literal', 'one argument', '--', '--last')
+} finally {
+    $env:SHARPITE_WATCH_FIXTURE_ROOT = $null
+    $env:SHARPITE_WATCH_FIXTURE_NAME = $null
+}
 $lines = @(Get-Content -LiteralPath $trace)
-if (!($lines -cmatch "^profile=dev\|config=Debug\|rid=$runtime\|watch=true\|flag=inherited$")) {
-    throw "The watched rebuild did not preserve the inherited profile and RID: $($lines -join '; ')"
+if (@($lines -cmatch "^profile=dev\|config=Debug\|rid=$runtime\|watch=true\|flag=inherited$").Count -ne 2) {
+    throw "Expected two watched rebuilds preserving the inherited profile and RID: $($lines -join '; ')"
 }
 Write-Host "PASS: installed build hooks, failure propagation and watched property behavior ($scratch)"

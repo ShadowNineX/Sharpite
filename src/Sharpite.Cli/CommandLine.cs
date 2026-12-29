@@ -19,7 +19,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
             """)
         {
             Dev(args), Bindings(), Doctor(), Bundle(), Icons(), UpdateCommands.Create(), CheckPortCommand.Create(),
-            InstallerInspection.Create(), ShellCompletion.Create(), Assets(), Session()
+            InstallerInspection.Create(), ShellCompletion.Create(), Assets(), Session("session"), Session("session-watch", watchDirectories: true)
         };
 
         if (args is [ShellCompletion.Request, var prefix, .. var previous] && prefix.StartsWith('x'))
@@ -210,11 +210,11 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         return command;
     }
 
-    private Command Session()
+    private Command Session(string name, bool watchDirectories = false)
     {
         // MSBuild already separated SDK options from app arguments. Never parse app flags as CLI options.
         var options = new Argument<string[]>("options") { CaptureRemainingTokens = true };
-        var command = new Command("session") { Hidden = true, Arguments = { options } };
+        var command = new Command(name) { Hidden = true, Arguments = { options } };
         command.SetAction((result, token) =>
         {
             if (result.GetRequiredValue(options) is not
@@ -224,7 +224,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
                 Console.Error.WriteLine("Sharpite: invalid arguments for the development session.");
                 return Task.FromResult(2);
             }
-            return development.RunAsync(new(project, mode, generated, entry, config, framework, rid[4..], frontend, pass), token);
+            return development.RunAsync(new(project, mode, generated, entry, config, framework, rid[4..], frontend, pass, watchDirectories), token);
         });
         return command;
     }
