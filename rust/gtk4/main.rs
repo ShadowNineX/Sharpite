@@ -20,6 +20,9 @@ mod gtk {
 }
 
 #[cfg(target_os = "linux")]
+mod event_loop;
+
+#[cfg(target_os = "linux")]
 mod probe;
 
 #[cfg(target_os = "linux")]

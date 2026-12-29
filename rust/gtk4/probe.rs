@@ -1,6 +1,7 @@
 //! Standalone GTK 4 and WebKitGTK 6 smoke probe.
 use crate::{
     abi::sp_asset_stream,
+    event_loop::{Dispatcher, EventLoop},
     gtk::*,
     webkit_asset_response::response,
     webview::{Context, Session, View},
@@ -10,9 +11,13 @@ use std::{
     cell::Cell,
     ffi::{c_void, CStr},
     os::unix::ffi::OsStrExt,
-    ptr::{null, null_mut},
+    ptr::null,
     rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, ThreadId},
 };
 
 const PAGE: &CStr = c"sharpite://localhost/index.html";
@@ -87,11 +92,13 @@ unsafe extern "C" fn close_html(data: *mut c_void) {
 
 struct Probe {
     view: *mut WebKitWebView,
-    main_loop: *mut GMainLoop,
+    main_loop: Rc<EventLoop>,
     served: Cell<bool>,
     rejected: Cell<bool>,
     completed: Cell<bool>,
     timed_out: Cell<bool>,
+    queued_at_quit: Cell<bool>,
+    ran_at_quit: Arc<AtomicBool>,
 }
 
 unsafe extern "C" fn asset(request: *mut WebKitURISchemeRequest, data: gpointer) {
@@ -172,14 +179,21 @@ unsafe extern "C" fn message(
         g_free(reply.cast());
     }
     if !probe.completed.get() {
-        g_main_loop_quit(probe.main_loop);
+        probe.main_loop.quit();
     }
 }
 
 unsafe extern "C" fn check_stream_closed(data: gpointer) -> gboolean {
     let probe = &*data.cast::<Probe>();
     if probe.completed.get() && STREAM.closes.load(Ordering::Acquire) > 0 {
-        g_main_loop_quit(probe.main_loop);
+        let pending = Arc::clone(&probe.ran_at_quit);
+        probe.queued_at_quit.set(
+            probe
+                .main_loop
+                .dispatcher()
+                .post(move || pending.store(true, Ordering::Release)),
+        );
+        probe.main_loop.quit();
     }
     1
 }
@@ -187,12 +201,52 @@ unsafe extern "C" fn check_stream_closed(data: gpointer) -> gboolean {
 unsafe extern "C" fn expire(data: gpointer) -> gboolean {
     let probe = &*data.cast::<Probe>();
     probe.timed_out.set(true);
-    g_main_loop_quit(probe.main_loop);
+    probe.main_loop.quit();
     0
 }
 
 unsafe extern "C" fn destroy_probe(data: gpointer) {
     drop(Box::from_raw(data.cast::<Probe>()));
+}
+
+type DispatchOrder = Arc<Mutex<Vec<(&'static str, ThreadId)>>>;
+
+fn queue_dispatch_probe(dispatcher: &Dispatcher) -> Result<DispatchOrder, &'static str> {
+    let order = DispatchOrder::default();
+    let worker_order = Arc::clone(&order);
+    let worker = dispatcher.clone();
+    let queued = thread::spawn(move || {
+        let nested = worker.clone();
+        worker.post(move || {
+            worker_order
+                .lock()
+                .unwrap()
+                .push(("worker", thread::current().id()));
+            nested.post(move || {
+                worker_order
+                    .lock()
+                    .unwrap()
+                    .push(("nested", thread::current().id()))
+            });
+        })
+    })
+    .join()
+    .map_err(|_| "the GTK 4 dispatch probe's worker panicked")?;
+    let ui_order = Arc::clone(&order);
+    if !queued
+        || !dispatcher.post(move || {
+            ui_order
+                .lock()
+                .unwrap()
+                .push(("ui", thread::current().id()))
+        })
+    {
+        return Err("GTK 4 rejected a callback before starting its loop");
+    }
+    if !order.lock().unwrap().is_empty() {
+        return Err("GTK 4 executed a queued callback inline");
+    }
+    Ok(order)
 }
 
 unsafe fn profiles() -> Result<(Context, View), &'static str> {
@@ -280,14 +334,19 @@ unsafe fn smoke() -> Result<(), &'static str> {
         }
     })?;
     let manager = webkit_web_view_get_user_content_manager(view);
-    let main_loop = g_main_loop_new(null_mut(), 0);
+    let main_loop = Rc::new(EventLoop::new()?);
+    let dispatcher = main_loop.dispatcher();
+    let dispatch_order = queue_dispatch_probe(&dispatcher)?;
+    let ui = thread::current().id();
     let data = Box::into_raw(Box::new(Probe {
         view,
-        main_loop,
+        main_loop: Rc::clone(&main_loop),
         served: Cell::new(false),
         rejected: Cell::new(false),
         completed: Cell::new(false),
         timed_out: Cell::new(false),
+        queued_at_quit: Cell::new(false),
+        ran_at_quit: Arc::new(AtomicBool::new(false)),
     }))
     .cast();
     let handler = g_signal_connect_data(
@@ -312,7 +371,6 @@ unsafe fn smoke() -> Result<(), &'static str> {
             g_signal_handler_disconnect(manager.cast(), handler);
         }
         destroy_probe(data);
-        g_main_loop_unref(main_loop);
         return Err("could not register WebKit's script message handler");
     }
     webkit_security_manager_register_uri_scheme_as_secure(
@@ -334,7 +392,7 @@ unsafe fn smoke() -> Result<(), &'static str> {
     let stream_timer = g_timeout_add(20, Some(check_stream_closed), data);
     window.present();
     webkit_web_view_load_uri(view, PAGE.as_ptr());
-    g_main_loop_run(main_loop);
+    main_loop.run();
 
     let probe = &*data.cast::<Probe>();
     let completed = probe.completed.get();
@@ -344,13 +402,23 @@ unsafe fn smoke() -> Result<(), &'static str> {
     }
     g_source_remove(stream_timer);
     g_signal_handler_disconnect(manager.cast(), handler);
-    g_main_loop_unref(main_loop);
     if timed_out {
         return Err("timed out waiting for the local asset, stream close and script message");
     }
     if !completed {
         return Err("unexpected script message, URI or asset scope");
     }
+    if dispatch_order.lock().unwrap().as_slice() != [("worker", ui), ("ui", ui), ("nested", ui)] {
+        return Err("GTK 4 did not execute posted and nested callbacks in order on the UI thread");
+    }
+    if !probe.queued_at_quit.get()
+        || probe.ran_at_quit.load(Ordering::Acquire)
+        || Arc::strong_count(&probe.ran_at_quit) != 1
+        || dispatcher.post(|| {})
+    {
+        return Err("GTK 4 did not cancel pending callbacks and reject new work at quit");
+    }
+    println!("PASS: GTK 4 queued worker, UI and nested callbacks on the GTK thread and canceled pending work at quit");
     if STREAM.bytes.load(Ordering::Acquire) != HTML.len()
         || STREAM.reads.load(Ordering::Acquire) < 2
         || STREAM.closes.load(Ordering::Acquire) != 1

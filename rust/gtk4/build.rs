@@ -17,11 +17,12 @@ fn main() {
         .allowlist_function("jsc_value_(is_string|to_string)")
         .allowlist_function("g_(object_(new|ref|ref_sink|unref)|type_(name_from_instance|class_peek_parent|register_static_simple)|signal_(connect_data|handler_disconnect))")
         .allowlist_function("g_(error_(new_literal|free)|quark_from_static_string|free|strcmp0|main_loop_(new|run|quit|unref)|source_remove|timeout_add(_seconds)?)")
+        .allowlist_function("g_idle_add_full")
         .allowlist_function("g_(input_stream_get_type|cancellable_(set_error_if_cancelled|connect|disconnect)|io_error_quark|set_error_literal)")
         .allowlist_function("g_(memdup2|memory_input_stream_new_from_data|str_has_prefix|strchug|strchomp|strsplit|strfreev)")
         .allowlist_function("soup_(message_headers_(new|append)|status_get_phrase)")
         .allowlist_type("G(InputStreamClass|IOErrorEnum)")
-        .allowlist_var("G_IO_ERROR_FAILED|SOUP_MESSAGE_HEADERS_RESPONSE")
+        .allowlist_var("G_IO_ERROR_FAILED|G_PRIORITY_DEFAULT_IDLE|SOUP_MESSAGE_HEADERS_RESPONSE")
         .prepend_enum_name(false)
         .generate_comments(false)
         .layout_tests(false);
