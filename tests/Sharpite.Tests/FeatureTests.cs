@@ -179,6 +179,7 @@ public sealed class FeatureTests
                 .AllowCommand("tool", ShellAccess.Execute | ShellAccess.Spawn | ShellAccess.Write | ShellAccess.Kill)
                 .AllowDatabase("library", DatabaseAccess.Select | DatabaseAccess.Execute)
                 .AllowOpenerPath(Path.GetTempPath(), OpenerAccess.Open | OpenerAccess.Reveal, includeDescendants: true)
+                .AllowOpenerUrl("https://support.example.invalid/")
                 .AllowFileRoot("work", FileRootAccess.ReadWrite | FileRootAccess.Delete | FileRootAccess.Watch)
                 .AllowFileAssets()
                 .PersistPickedFileSelections()
