@@ -24,15 +24,15 @@ var key = Guid.ParseExact(args[1], "N").ToString("N");
 var prefix = "org.sharpite.probe.windowstate." + key;
 var builder = SharpiteApp.CreateBuilder(args).Identity(prefix, "Window state probe")
     .UseBackend(args.Contains("--chromium") ? WebViewBackend.Chromium : WebViewBackend.System)
-    .CaptureFrontendErrors().MainWindow(w => w.Profile("window-state").Size(460, 315)
+    .CaptureFrontendErrors().MainWindow(w => w.Navigate("/?fixture=main").Profile("window-state").Size(460, 315)
         .PersistState(WindowStateParts.All)
         .AllowWindowDecorations()
         .AllowDesktop(DesktopAccess.Window | DesktopAccess.WindowState | DesktopAccess.Displays))
-    .Window("secondary", w => w.Size(430, 310).PersistState(WindowStateParts.Size | WindowStateParts.Visible)
+    .Window("secondary", w => w.Navigate("/?fixture=secondary").Size(430, 310).PersistState(WindowStateParts.Size | WindowStateParts.Visible)
         .AllowDesktop(DesktopAccess.Window))
-    .Window("manual", w => w.Size(390, 300).ConfigureStatePersistence(WindowStateParts.Size | WindowStateParts.Visible,
+    .Window("manual", w => w.Navigate("/?fixture=manual").Size(390, 300).ConfigureStatePersistence(WindowStateParts.Size | WindowStateParts.Visible,
         restoreOnStartup: false, saveOnClose: false).AllowDesktop(DesktopAccess.Window));
-if (phase == "seed") builder.Window("unconfigured", w => w.Size(410, 290)
+if (phase == "seed") builder.Window("unconfigured", w => w.Navigate("/?fixture=unconfigured").Size(410, 290)
     .AllowDesktop(DesktopAccess.Window | DesktopAccess.WindowState));
 using var app = builder.Build();
 Environment.ExitCode = 1;
@@ -53,6 +53,11 @@ Probe.SummaryFile = Path.Combine(AppContext.BaseDirectory, key + ".normal");
 Probe.PlacementDirectory = Path.Combine(app.Paths.LocalAppData!, "Sharpite",
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prefix)))[..32]);
 app.Error += error => smoke.Fail($"Window state {phase}, {error.WindowName ?? "host"} {error.Source}: {error.Message}");
+app.DocumentTitleChanged += (window, title) =>
+{
+    if (title == $"Window state fixture {window.Name}")
+        Console.WriteLine($"Window state {phase}, {window.Name}: startup document title observed");
+};
 app.WindowReady += window => Probe.ObserveStartup(window.Name, "native ready");
 Console.WriteLine($"Window state probe starting {phase}");
 Probe.CheckStartup();
@@ -183,7 +188,9 @@ public static class Probe
 }
 '@
 Set-Content "$probe/frontend/index.html" @'
-<!DOCTYPE html><html><head><title>Window state probe</title></head><body>Window state probe<script type="module">
+<!DOCTYPE html><html><head><title>Window state probe</title><script>
+document.title = 'Window state fixture ' + new URLSearchParams(location.search).get('fixture');
+</script></head><body>Window state probe<script type="module">
 import {desktop, getPhase, isPortable, recordNormal, readNormal, readSavedMain, readSavedSecondary, readSavedManual, hideSecondary,
   isSecondaryRestored, restoreManual, reportDenied, reportUnconfigured, frontendStarted, waitForStartup,
   finish, checkpoint} from './sharpite/bindings.js';
@@ -205,9 +212,11 @@ async function reach(predicate, label) {
   throw new Error(`${label}: ${JSON.stringify(actual)}`);
 }
 async function run() {
-  const name = (await win.getState()).name;
-  const phase = await getPhase();
+  const name = new URLSearchParams(location.search).get('fixture');
+  if (!name) throw new Error('Missing fixture window in the startup URL.');
   await frontendStarted(name);
+  if ((await win.getState()).name !== name) throw new Error('Fixture page does not match its window.');
+  const phase = await getPhase();
   if (name === 'secondary' && phase === 'seed') {
     if (!await forbidden(state.restore()) || !await forbidden(win.setDecorations(false)))
       throw new Error('A window with only the window read/control grant obtained restore or decoration access.');
