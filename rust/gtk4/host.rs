@@ -146,7 +146,8 @@ fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
 unsafe extern "C" fn cursor_changed(view: *mut GtkWidget, _: *mut GParamSpec, data: gpointer) {
     if let Some(window) = find_window(data as isize as i32) {
         if window.view.as_ptr().cast::<GtkWidget>() == view && window.accepts_controls() {
-            window.cursor.refresh(view);
+            // SAFETY: The UI registry's Rc keeps the matching signal-emitting view alive.
+            unsafe { window.cursor.refresh(view) };
         }
     }
 }
@@ -157,10 +158,8 @@ pub unsafe extern "C" fn sp_window_set_cursor_icon(id: i32, name: *const c_char)
         return 0;
     };
     let name = (!name.is_null()).then(|| CStr::from_ptr(name));
-    window
-        .cursor
-        .set_icon(window.view.as_ptr().cast(), name)
-        .into()
+    // SAFETY: The UI registry lookup returns an Rc that keeps the view alive for this call.
+    unsafe { window.cursor.set_icon(window.view.as_ptr().cast(), name) }.into()
 }
 
 #[no_mangle]
@@ -168,10 +167,13 @@ pub extern "C" fn sp_window_set_cursor_visible(id: i32, visible: i32) -> i32 {
     let Some(window) = find_window(id).filter(|window| window.accepts_controls()) else {
         return 0;
     };
-    window
-        .cursor
-        .set_visible(window.view.as_ptr().cast(), visible)
-        .into()
+    // SAFETY: The UI registry lookup returns an Rc that keeps the view alive for this call.
+    unsafe {
+        window
+            .cursor
+            .set_visible(window.view.as_ptr().cast(), visible)
+    }
+    .into()
 }
 
 pub(super) fn has_ui_host() -> bool {

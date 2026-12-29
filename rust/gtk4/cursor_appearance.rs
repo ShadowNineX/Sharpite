@@ -24,7 +24,7 @@ impl Cursor {
         (!override_cursor.is_null()).then(|| Rc::new(Self(override_cursor)))
     }
 
-    fn current(view: *mut GtkWidget) -> Option<Rc<Self>> {
+    unsafe fn current(view: *mut GtkWidget) -> Option<Rc<Self>> {
         let cursor = unsafe { gtk_widget_get_cursor(view) };
         (!cursor.is_null()).then(|| {
             unsafe { g_object_ref(cursor.cast()) };
@@ -49,7 +49,9 @@ fn pointer(cursor: Option<&Rc<Cursor>>) -> *mut GdkCursor {
 pub(super) struct Appearance(RefCell<State>);
 
 impl Appearance {
-    pub fn set_icon(&self, view: *mut GtkWidget, name: Option<&CStr>) -> bool {
+    /// # Safety
+    /// The caller must keep this appearance's widget alive on the GTK thread for the call.
+    pub unsafe fn set_icon(&self, view: *mut GtkWidget, name: Option<&CStr>) -> bool {
         let icon = match name {
             Some(name) if supported(name) => {
                 let Some(cursor) = Cursor::new(name) else {
@@ -61,11 +63,13 @@ impl Appearance {
             None => None,
         };
         self.0.borrow_mut().icon = icon;
-        self.refresh(view);
+        unsafe { self.refresh(view) };
         true
     }
 
-    pub fn set_visible(&self, view: *mut GtkWidget, visible: i32) -> bool {
+    /// # Safety
+    /// The caller must keep this appearance's widget alive on the GTK thread for the call.
+    pub unsafe fn set_visible(&self, view: *mut GtkWidget, visible: i32) -> bool {
         let hidden = match visible {
             1 => None,
             0 => {
@@ -80,11 +84,13 @@ impl Appearance {
             _ => return false,
         };
         self.0.borrow_mut().hidden = hidden;
-        self.refresh(view);
+        unsafe { self.refresh(view) };
         true
     }
 
-    pub fn refresh(&self, view: *mut GtkWidget) {
+    /// # Safety
+    /// The caller must keep this appearance's widget alive on the GTK thread for the call.
+    pub unsafe fn refresh(&self, view: *mut GtkWidget) {
         let current = unsafe { gtk_widget_get_cursor(view) };
         let target = {
             let mut state = self.0.borrow_mut();
@@ -92,7 +98,7 @@ impl Appearance {
             if desired.is_some()
                 && (state.installed.is_none() || current != pointer(state.installed.as_ref()))
             {
-                state.base = Cursor::current(view);
+                state.base = unsafe { Cursor::current(view) };
             }
             if desired.is_none() && state.installed.is_none() {
                 return;
