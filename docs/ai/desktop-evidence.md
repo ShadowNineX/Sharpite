@@ -190,7 +190,7 @@ The [geometry tests](../../tests/Sharpite.Tests/DisplayAtTests.cs) passed on Win
 
 ## Framework version metadata
 
-The [framework version test](../../tests/Sharpite.Tests/FrameworkVersionTests.cs) distinguished the Sharpite release version, configured application version, and .NET runtime version. The default Windows x64 build and a separate `SharpiteReleaseVersion=0.1.6-rc.3` build passed, with the prerelease suffix preserved and the source revision omitted. The [live version fixture](../../eng/test-desktop-paths.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. The granted page received the host's version, and the ungranted peer was denied.
+The [framework version test](../../tests/Sharpite.Tests/FrameworkVersionTests.cs) distinguished the Sharpite release version, configured application version, and .NET runtime version. The default Windows x64 build and a separate `SharpiteReleaseVersion=0.1.6-rc.3` build passed, with the prerelease suffix preserved and the source revision omitted. The [live version fixture](../../eng/test-desktop-paths.ps1) passed on Windows x64 WebView2 and self-contained x86 under WOW64. The granted page received the host's version, and the ungranted peer was denied. The same [fixture at `ebb2122`](https://github.com/ShadowNineX/Sharpite/blob/ebb2122/eng/test-desktop-paths.ps1) passed these checks on Linux x64 WebKitGTK over private X11 and Weston Wayland.
 
 ## Lexical path utilities
 
@@ -212,11 +212,15 @@ The expanded PNG and ICO tests passed 26 cases on Windows x64. The [PNG fixtures
 
 The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs) passed all eight cases on Windows x64, including unselectable headings, preserved callback indexes, and rejection of conflicting context item fields. The [generated client fixture](../../tests/Generator/DesktopClient.mts) forwarded a nested heading through the WebView2, WebKit and Chromium transport shims. The AppKit probe compiled with locked dependencies for Intel and Apple Silicon. It checks AppKit heading identity, absent action and shortcut, nesting, and the following command tag. Live AppKit presentation and native keyboard navigation remain open.
 
+## Windows capture affinity
+
+The [capture-affinity-only fixture](../../eng/test-windows-window-policies.ps1) passed on Windows 11 build 26300.10253 on x64 and x86 under WOW64. The main window's native affinity changed from `0x00` to `0x11` and back, the peer stayed at `0x00`, and the peer's ungranted reads and writes were denied. Native ARM64 already passed the [window policy smoke](#windows-local-unit-checkpoints). Actual capture output remains open.
+
 ## Standard application menu roles
 
 The [managed role tests](../../tests/Sharpite.Tests/ApplicationMenuRoleTests.cs) and heading regression tests passed all 14 cases on Windows x64. The [AppKit probe](../../rust/src/macos/services/menu.rs) compiled for Intel and Apple Silicon, including role identity, default shortcuts, unknown-role fallback and command indexes in application, context and tray menus. Live AppKit presentation and action dispatch remain open.
 
-The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. The self-contained Windows x86 fixture under WOW64 and the default x64 fixture also passed with dedicated private WebView2 profiles. The x86 process and native adapter architectures were checked explicitly. Native ARM64 and live context and tray activation remain open.
+The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. The self-contained Windows x86 fixture under WOW64 and the default x64 fixture also passed with private WebView2 profiles. The x86 process and native adapter architectures were checked explicitly. Context selection dispatch passed on both architectures by delivering the selection at the popup completion boundary and checking that it was consumed before the native action. Actual context menu display and selection, tray activation and native ARM64 remain open.
 
 ## Windows x86 log destinations
 
