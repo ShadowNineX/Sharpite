@@ -74,9 +74,10 @@ internal static class MacBundleMappedFile
         var retained = false;
         try
         {
+            // fgetattrlist takes an int descriptor. Keep the handle alive until the call returns.
             handle?.DangerousAddRef(ref retained);
             status = handle is null ? GetType(path, attributes, out result, ResultSize, NoFollow)
-                : GetType(handle.DangerousGetHandle().ToInt32(), attributes, out result, ResultSize, 0);
+                : GetType(handle.DangerousGetHandle().ToInt32(), attributes, out result, ResultSize, 0); // sonda-ignore: cs/dangerous-get-handle
             error = Marshal.GetLastPInvokeError();
         }
         finally

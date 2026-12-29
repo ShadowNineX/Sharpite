@@ -110,9 +110,10 @@ internal sealed class LinuxPackageAssets(string packageKind, string rootKind, st
         var retained = false;
         try
         {
+            // statx takes an int descriptor. Keep the handle alive until the call returns.
             handle?.DangerousAddRef(ref retained);
             result = handle is null ? Stat(AtCurrentDirectory, path, NoFollow, TypeAndMode, out status)
-                : Stat(handle.DangerousGetHandle().ToInt32(), "", ByHandle, TypeAndMode, out status);
+                : Stat(handle.DangerousGetHandle().ToInt32(), "", ByHandle, TypeAndMode, out status); // sonda-ignore: cs/dangerous-get-handle
             error = Marshal.GetLastPInvokeError();
         }
         finally
