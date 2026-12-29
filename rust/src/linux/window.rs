@@ -143,6 +143,46 @@ mod workspace_tests {
         0
     }
 
+    #[test]
+    #[ignore = "requires an isolated X11 desktop"]
+    fn x11_tray_tooltip_preserves_the_native_icon_and_menu() {
+        assert_eq!(
+            std::env::var("SHARPITE_TEST_PRIVATE_DISPLAY").as_deref(),
+            Ok("1")
+        );
+        unsafe {
+            assert_eq!(sp_chromium_mode(), 1);
+            assert_eq!(sp_init(Some(event), Some(asset), Some(upload)), 1);
+            assert_ne!(
+                g_type_check_instance_is_a(
+                    gdk_display_get_default().cast(),
+                    gdk_x11_display_get_type()
+                ),
+                0
+            );
+            assert_eq!(sp_tray_tooltip(c"Unused".as_ptr()), 0);
+            assert_ne!(
+                sp_tray(c"Initial".as_ptr(), c"".as_ptr(), c"Close".as_ptr()),
+                SP_TRAY_UNAVAILABLE
+            );
+            let (icon, menu) = (TRAY, TRAY_MENU);
+            assert_eq!(sp_tray_tooltip(c"Updated tray text".as_ptr()), 1);
+            assert!(TRAY == icon && TRAY_MENU == menu);
+            let text = gtk_status_icon_get_tooltip_text(icon);
+            assert!(!text.is_null());
+            assert_eq!(CStr::from_ptr(text), c"Updated tray text");
+            g_free(text.cast());
+            assert_eq!(sp_tray_tooltip(c"".as_ptr()), 1);
+            assert!(gtk_status_icon_get_tooltip_text(icon).is_null());
+            sp_quit();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !TRAY.is_null() && Instant::now() < deadline {
+                g_main_context_iteration(null_mut(), 0);
+            }
+            assert!(TRAY.is_null());
+        }
+    }
+
     unsafe fn cardinal(display: *mut Display, xid: Window, name: &CStr) -> Option<u32> {
         let field = XInternAtom(display, name.as_ptr(), 0);
         let cardinal = XInternAtom(display, c"CARDINAL".as_ptr(), 0);
@@ -2347,6 +2387,36 @@ unsafe extern "C" fn tray_activated(icon: *mut GtkStatusIcon, _: gpointer) {
         }
     };
     emit(0, SP_TRAY_ACTIVATED, source.as_ptr(), c"".as_ptr());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_tray_tooltip(tooltip: *const c_char) -> i32 {
+    if QUITTING != 0 || tooltip.is_null() || matches!(EVENTS, None) {
+        return 0;
+    }
+    let tooltip = std::ffi::CStr::from_ptr(tooltip);
+    if tooltip.to_str().is_err() {
+        return 0;
+    }
+    if g_type_check_instance_is_a(
+        gdk_display_get_default().cast(),
+        gdk_wayland_display_get_type(),
+    ) != 0
+    {
+        return status_notifier::set_tooltip(tooltip) as i32;
+    }
+    if TRAY.is_null() {
+        return 0;
+    }
+    gtk_status_icon_set_tooltip_text(
+        TRAY,
+        if tooltip.is_empty() {
+            null()
+        } else {
+            tooltip.as_ptr()
+        },
+    );
+    1
 }
 
 #[no_mangle]

@@ -144,6 +144,7 @@ impl Icon {
 struct Tray {
     watch: u32,
     registration: Option<Registration>,
+    title: CString,
     tooltip: CString,
     icon: Option<Icon>,
     menu: Menu,
@@ -589,7 +590,7 @@ unsafe extern "C" fn item_property(
                     },
                 )
             }
-            b"Title" => g_variant_new_string(tray.tooltip.as_ptr()),
+            b"Title" => g_variant_new_string(tray.title.as_ptr()),
             b"Status" => g_variant_new_string(c"Active".as_ptr()),
             b"WindowId" => g_variant_new_int32(0),
             b"IconThemePath" => g_variant_new_string(c"".as_ptr()),
@@ -752,6 +753,21 @@ pub(super) unsafe fn set_activation(enabled: bool) {
     });
 }
 
+pub(super) unsafe fn set_tooltip(tooltip: &CStr) -> bool {
+    TRAY.with_borrow_mut(|state| {
+        let Some(tray) = state.as_mut() else {
+            return false;
+        };
+        if tray.tooltip.as_c_str() != tooltip {
+            tray.tooltip = tooltip.to_owned();
+            if let Some(connection) = &tray.registration {
+                emit_signal(connection.bus, ITEM_PATH, ITEM, c"NewToolTip", null_mut());
+            }
+        }
+        true
+    })
+}
+
 pub(super) unsafe fn update(
     tooltip: &CStr,
     icon: &CStr,
@@ -772,6 +788,11 @@ pub(super) unsafe fn update(
         if let Some(tray) = state.as_mut() {
             let tooltip_changed = tray.tooltip.as_c_str() != tooltip;
             let icon_changed = tray.icon != icon;
+            // Full installation still accepts a new display title. A menu-only
+            // update carries the current tooltip and preserves the title.
+            if tooltip_changed {
+                tray.title = tooltip.to_owned();
+            }
             tray.tooltip = tooltip.to_owned();
             tray.icon = icon;
             tray.menu = menu;
@@ -818,6 +839,7 @@ pub(super) unsafe fn update(
         *state = Some(Tray {
             watch,
             registration: None,
+            title: tooltip.to_owned(),
             tooltip: tooltip.to_owned(),
             icon,
             menu,

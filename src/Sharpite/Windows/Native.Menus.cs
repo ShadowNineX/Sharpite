@@ -11,6 +11,10 @@ internal static partial class Native
     [LibraryImport(Library, EntryPoint = "sp_tray_activation")]
     private static partial int SetNativeTrayActivation(int enabled);
 
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library, EntryPoint = "sp_tray_tooltip", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int SetNativeTrayTooltip(string tooltip);
+
     internal static void EnableTrayActivation()
     {
         if (Windows) WindowsHost.EnableTrayActivation();
@@ -37,6 +41,13 @@ internal static partial class Native
 
     internal static TrayStatus sp_tray(string tooltip, string iconPath, string labels) => (TrayStatus)(Windows
         ? WindowsHost.SetTray(tooltip, iconPath, labels) : sp_tray_native(tooltip, iconPath, labels));
+
+    internal static bool? TrySetTrayTooltip(string tooltip)
+    {
+        if (Windows) return WindowsHost.SetTrayTooltip(tooltip);
+        try { return SetNativeTrayTooltip(tooltip) != 0; }
+        catch (EntryPointNotFoundException) { return null; }
+    }
 
     internal static int sp_menu(int id, string labels) => Windows
         ? WindowsHost.SetMenu(id, labels) : sp_menu_native(id, labels);

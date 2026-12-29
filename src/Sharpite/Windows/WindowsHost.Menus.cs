@@ -32,6 +32,8 @@ internal static partial class WindowsHost
         return 1;
     }
 
+    internal static bool SetTrayTooltip(string tooltip) => !quitting && tray?.SetTooltip(tooltip) == true;
+
     internal static int SetMenu(int id, string items)
     {
         if (Find(id) is not { } frame) return 0;

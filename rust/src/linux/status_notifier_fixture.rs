@@ -41,6 +41,7 @@ const WATCHER_XML: &CStr = c"<node><interface name='org.kde.StatusNotifierWatche
     <method name='RegisterStatusNotifierItem'><arg type='s'/></method>
     <signal name='StatusNotifierHostRegistered'/><signal name='StatusNotifierHostUnregistered'/>
 </interface></node>";
+const UPDATED_TOOLTIP: &CStr = c"Updated tray tooltip <sample> & sync";
 
 #[derive(Default)]
 struct Watcher {
@@ -48,6 +49,7 @@ struct Watcher {
     item_owner: RefCell<Option<CString>>,
     registrations: Cell<usize>,
     updates: Cell<usize>,
+    tooltip_updates: Cell<usize>,
     reject_registration: Cell<bool>,
 }
 
@@ -113,11 +115,12 @@ unsafe extern "C" fn updated(
     _: *mut GVariant,
     data: gpointer,
 ) {
-    let watcher = &*data.cast::<Watcher>();
-    watcher.updates.set(watcher.updates.get() + 1);
+    let updates = &*data.cast::<Cell<usize>>();
+    updates.set(updates.get() + 1);
 }
 
 enum Request {
+    Tooltip,
     Replace,
     DisableActivation,
     AssertPendingWithHost,
@@ -376,6 +379,47 @@ unsafe fn fixture(requests: mpsc::Sender<Request>, ack: mpsc::Receiver<()>) {
     first.wait(|| times(SP_TRAY_READY, "") == 1);
 
     let (version, root) = first.layout();
+    let tooltip_subscription = g_dbus_connection_signal_subscribe(
+        first.bus,
+        first.destination().as_ptr(),
+        ITEM.as_ptr(),
+        c"NewToolTip".as_ptr(),
+        ITEM_PATH.as_ptr(),
+        null(),
+        G_DBUS_SIGNAL_FLAGS_NONE,
+        Some(updated),
+        (&first.watcher.tooltip_updates as *const Cell<usize>)
+            .cast_mut()
+            .cast(),
+        None,
+    );
+    requests.send(Request::Tooltip).unwrap();
+    ack.recv_timeout(Duration::from_secs(8)).unwrap();
+    first.wait(|| first.watcher.tooltip_updates.get() == 1);
+    g_dbus_connection_signal_unsubscribe(first.bus, tooltip_subscription);
+    let updated_tooltip = first.property(ITEM_PATH, ITEM, c"ToolTip");
+    assert_eq!(
+        CStr::from_ptr(g_variant_get_string(
+            Variant::child(updated_tooltip.0, 2).0,
+            null_mut()
+        )),
+        UPDATED_TOOLTIP
+    );
+    assert_eq!(
+        CStr::from_ptr(g_variant_get_string(
+            first.property(ITEM_PATH, ITEM, c"Title").0,
+            null_mut()
+        )),
+        c"Tray fixture"
+    );
+    assert_ne!(
+        g_variant_equal(
+            pixmaps.0.cast(),
+            first.property(ITEM_PATH, ITEM, c"IconPixmap").0.cast(),
+        ),
+        0
+    );
+    assert_eq!(first.layout().0, version);
     let checkbox = child(&root, 0);
     let disabled = child(&root, 1);
     let submenu = child(&root, 2);
@@ -421,7 +465,9 @@ unsafe fn fixture(requests: mpsc::Sender<Request>, ack: mpsc::Receiver<()>) {
         null(),
         G_DBUS_SIGNAL_FLAGS_NONE,
         Some(updated),
-        (&*first.watcher as *const Watcher).cast_mut().cast(),
+        (&first.watcher.updates as *const Cell<usize>)
+            .cast_mut()
+            .cast(),
         None,
     );
     requests.send(Request::Replace).unwrap();
@@ -543,8 +589,9 @@ fn wayland_status_notifier_tracks_hosts_and_dispatches_current_menu() {
         APP_ICON = gdk_pixbuf_new(GDK_COLORSPACE_RGB, 1, 8, 1, 1);
         gdk_pixbuf_fill(APP_ICON, 0x123456ff);
         assert_eq!(sp_tray_activation(1), 1);
-        let install = |menu: &CStr| sp_tray(c"Tray fixture".as_ptr(), c"".as_ptr(), menu.as_ptr());
-        assert_eq!(install(c"0\t12\t0\t\tSync\n0\t16\t0\t\tDisabled\n0\t2\t0\t\tGroup\n1\t0\t0\t\tCommand_Name\n0\t1\t0\t\t-"), SP_TRAY_PENDING);
+        let install =
+            |tooltip: &CStr, menu: &CStr| sp_tray(tooltip.as_ptr(), c"".as_ptr(), menu.as_ptr());
+        assert_eq!(install(c"Tray fixture", c"0\t12\t0\t\tSync\n0\t16\t0\t\tDisabled\n0\t2\t0\t\tGroup\n1\t0\t0\t\tCommand_Name\n0\t1\t0\t\t-"), SP_TRAY_PENDING);
         let (send, receive) = mpsc::channel();
         let (ack, completed) = mpsc::channel();
         let host = std::thread::spawn(move || fixture(send, completed));
@@ -553,8 +600,12 @@ fn wayland_status_notifier_tracks_hosts_and_dispatches_current_menu() {
             while g_main_context_iteration(null_mut(), 0) != 0 {}
             if let Ok(request) = receive.try_recv() {
                 match request {
+                    Request::Tooltip => assert_eq!(sp_tray_tooltip(UPDATED_TOOLTIP.as_ptr()), 1),
                     Request::Replace => {
-                        assert_eq!(install(c"0\t4\t0\t\tSync\n0\t0\t0\t\tQuit"), SP_TRAY_ACTIVE)
+                        assert_eq!(
+                            install(UPDATED_TOOLTIP, c"0\t4\t0\t\tSync\n0\t0\t0\t\tQuit"),
+                            SP_TRAY_ACTIVE
+                        )
                     }
                     Request::DisableActivation => assert_eq!(sp_tray_activation(0), 1),
                     Request::AssertPendingWithHost => {

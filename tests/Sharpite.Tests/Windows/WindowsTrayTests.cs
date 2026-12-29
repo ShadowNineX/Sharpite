@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.WindowsAndMessaging;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -10,6 +12,35 @@ namespace Sharpite.Tests;
 /// <summary>Checks temporary Windows tray registration and recovery.</summary>
 public sealed class WindowsTrayTests
 {
+    /// <summary>Packs a tooltip-only update for the existing icon and preserves UTF-16 boundaries.</summary>
+    [Fact]
+    public void TooltipUpdatePreservesIconIdentityAndUsesTooltipFlags()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) return;
+        var original = new NOTIFYICONDATAW
+        {
+            hWnd = (HWND)(nint)81,
+            uID = 29,
+            hIcon = (HICON)(nint)190,
+            uCallbackMessage = 0x8002,
+            uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_ICON | NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE,
+        };
+        new string('b', 127).AsSpan().CopyTo(original.szTip.AsSpan());
+        var prefix = new string('a', 126);
+        var update = WindowsTray.TooltipUpdate(original, prefix + "🦊");
+        Assert.Equal(original.hWnd, update.hWnd);
+        Assert.Equal(original.uID, update.uID);
+        Assert.Equal(original.hIcon, update.hIcon);
+        Assert.Equal(original.uCallbackMessage, update.uCallbackMessage);
+        Assert.Equal(NOTIFY_ICON_DATA_FLAGS.NIF_TIP | NOTIFY_ICON_DATA_FLAGS.NIF_SHOWTIP, update.uFlags);
+        Assert.Equal(prefix + "\0\0", update.szTip.AsSpan().ToString());
+        Assert.Equal('b', original.szTip.AsSpan()[0]);
+        var cleared = WindowsTray.TooltipUpdate(update, "");
+        Assert.Equal(new string('\0', 128), cleared.szTip.AsSpan().ToString());
+        using var unregistered = new WindowsTray(0, 0);
+        Assert.False(unregistered.SetTooltip("Unavailable"));
+    }
+
     /// <summary>Routes only the shell's pointer activation to an opt-in left-click menu.</summary>
     [Theory]
     [InlineData(true, 0x0400u, 0x007bu)]

@@ -65,6 +65,22 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
         return false;
     }
 
+    internal bool SetTooltip(string tooltip)
+    {
+        if (disposed || !registered || temporary) return false;
+        var update = TooltipUpdate(data, tooltip);
+        if (!PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_MODIFY, in update)) return false;
+        update.szTip.AsSpan().CopyTo(data.szTip.AsSpan());
+        return true;
+    }
+
+    internal static NOTIFYICONDATAW TooltipUpdate(NOTIFYICONDATAW current, string tooltip)
+    {
+        current.uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_TIP | NOTIFY_ICON_DATA_FLAGS.NIF_SHOWTIP;
+        CopyText(tooltip, current.szTip.AsSpan());
+        return current;
+    }
+
     internal void Expire()
     {
         if (temporary) Remove();

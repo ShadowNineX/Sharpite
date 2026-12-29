@@ -373,6 +373,24 @@ unsafe fn show_tray_menu(item: &AnyObject) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn sp_tray_tooltip(tooltip: *const c_char) -> i32 {
+    if super::super::is_quitting() || tooltip.is_null() {
+        return 0;
+    }
+    let Some(item) = TRAY.with_borrow(|slot| Retained::retain(*slot)) else {
+        return 0;
+    };
+    let button: *mut AnyObject = msg_send![&*item, button];
+    if button.is_null() {
+        return 0;
+    }
+    let tooltip = text(tooltip);
+    let tooltip = (!tooltip.is_empty()).then(|| NSString::from_str(&tooltip));
+    let _: () = msg_send![button, setToolTip: tooltip.as_deref()];
+    1
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sp_tray(
     tooltip: *const c_char,
     icon: *const c_char,
@@ -650,6 +668,20 @@ pub(in crate::macos) unsafe fn tray_activation_probe() {
     assert!(menu.is_null(), "opt-in assigned a default AppKit menu");
     let button: *mut AnyObject = msg_send![&*item, button];
     let button = Retained::retain(button).expect("native status button");
+    let original_menu = TRAY_ACTIVATION
+        .with_borrow(|activation| activation.menu.clone())
+        .unwrap();
+    assert_eq!(sp_tray_tooltip(c"Updated tray text".as_ptr()), 1);
+    let updated_tooltip: *mut NSString = msg_send![&*button, toolTip];
+    assert!(!updated_tooltip.is_null());
+    assert_eq!((*updated_tooltip).to_string(), "Updated tray text");
+    assert_eq!(
+        TRAY_ACTIVATION.with_borrow(|activation| activation.menu.as_ref().map(Retained::as_ptr)),
+        Some(Retained::as_ptr(&original_menu))
+    );
+    assert_eq!(sp_tray_tooltip(c"".as_ptr()), 1);
+    let cleared_tooltip: *mut NSString = msg_send![&*button, toolTip];
+    assert!(cleared_tooltip.is_null());
     let action: Option<objc2::runtime::Sel> = msg_send![&*button, action];
     let target: *mut AnyObject = msg_send![&*button, target];
     assert_eq!(action, Some(sel!(activateTray:)));

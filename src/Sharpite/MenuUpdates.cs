@@ -32,6 +32,24 @@ public sealed partial class Window
 
 public sealed partial class SharpiteApp
 {
+    /// <summary>Changes the configured tray icon's tooltip.</summary>
+    /// <param name="tooltip">The new text. A null value clears the tooltip.</param>
+    /// <returns>A task completed after the native tray accepts the tooltip.</returns>
+    public Task SetTrayTooltipAsync(string? tooltip)
+    {
+        var text = DesktopInput.Text(tooltip ?? "");
+        return DispatchAsync(() =>
+        {
+            var tray = builder.Tray ?? throw new InvalidOperationException("No tray is configured.");
+            switch (Native.TrySetTrayTooltip(text))
+            {
+                case null: throw new PlatformNotSupportedException("The native desktop adapter does not support changing the tray tooltip.");
+                case false: throw new InvalidOperationException("Could not update the tray tooltip.");
+                default: tray.Tip = text; break;
+            }
+        });
+    }
+
     /// <summary>Replaces the configured tray menu.</summary>
     /// <param name="configure">Builds the new menu.</param>
     /// <returns>A task completed after the menu is installed.</returns>
