@@ -1,0 +1,30 @@
+# Private GTK4 qualification
+
+The GTK4 probe library is separate from the desktop runtime package. Build it
+with the GTK4 and WebKitGTK 6 development libraries and the repository's Rust
+toolchain.
+
+## Clipboard
+
+Run from the repository root on Linux with Python 3, D-Bus, Xvfb, Openbox,
+`xprop`, Weston, GTK3, libX11 and libXtst available. The launcher checks its
+prerequisites and gives each selected mode its own session.
+
+```sh
+host=$(rustc -vV | sed -n 's/^host: //p')
+build="$PWD/artifacts/rust-native"
+cargo build --locked --release --manifest-path rust/gtk4/Cargo.toml \
+  --target "$host" --target-dir "$build"
+bash rust/gtk4/clipboard-fixture.sh "$build/$host/release/libsharpite_gtk4_lifecycle.so"
+```
+
+An optional second argument selects `x11`, `wayland` or `seatless`. The default
+runs all three. X11 uses Openbox on a fresh authenticated Xvfb. The seated
+Wayland probe runs Weston on its own Xvfb to obtain genuine seat serials.
+The seatless probe uses headless Weston. The fixture verifies the Xvfb process
+and cookie before sending input, and removes its private session on exit.
+
+The cross-process checks cover Unicode transfer in both directions, HTML with
+a plain-text fallback, empty strings, clear, and a timed-out clipboard read.
+Sensitive writes report unavailable and preserve the previous selection because
+the GTK4 clipboard API cannot reliably provide KDE's sensitive marker.
