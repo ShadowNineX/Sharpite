@@ -1,0 +1,76 @@
+name: Qualify signed Windows MSIX packages
+on:
+  push:
+    branches: [codex/sharpite-parity]
+    paths:
+      - .github/workflows/qualify-windows-msix.yml
+      - eng/test-msix.ps1
+      - eng/test-windows-msix-lifecycle.ps1
+      - samples/Sharpite.Demo/packaging/windows/AppxManifest.xml
+      - src/Sharpite.Cli/MsixBundle.cs
+      - src/Sharpite/Activation.cs
+      - src/Sharpite/Windows/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-msix:
+    name: Signed MSIX on win-${{ matrix.target }}
+    if: github.repository == 'ShadowNineX/Sharpite'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            host: x64
+            target: x64
+          - os: windows-2025
+            host: x64
+            target: x86
+          - os: windows-11-vs2026-arm
+            host: arm64
+            target: arm64
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.1xx
+          architecture: ${{ matrix.host }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the architecture-matched desktop runtime
+        shell: pwsh
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SHARPITE_CI_RUNNER -cne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+            throw 'The signed MSIX lifecycle requires a disposable GitHub-hosted desktop.'
+          }
+          if ($env:TARGET -eq 'x86') { rustup target add i686-pc-windows-msvc }
+          if ($env:TARGET -eq 'arm64') { rustup target add aarch64-pc-windows-msvc }
+          bun install --cwd web --frozen-lockfile
+          bun run --cwd web build
+          ./rust/build.ps1 -Architecture $env:TARGET
+          dotnet build src/Sharpite.Cli -c Release -m:1 -p:UseSharedCompilation=false
+      - name: Sign, install, upgrade, and remove the private fixture
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+          TARGET: ${{ matrix.target }}
+        run: >-
+          ./eng/test-windows-msix-lifecycle.ps1 -WithCiGuest -RuntimeIdentifier "win-$env:TARGET"
+          -CliDll src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
