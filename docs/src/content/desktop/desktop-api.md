@@ -302,6 +302,12 @@ The available work-area anchors are `topLeft`, `topCenter`, `topRight`, `leftCen
 
 The call returns `false` if the window is minimized, maximized or fullscreen, if the tray icon's bounds are unavailable, or if the desktop cannot place windows by coordinates. For example, native Wayland leaves absolute placement to the compositor, and X11 needs a tray host that embeds the icon to provide its bounds. A `true` result reports that the desktop accepted the request. Use the window state event to observe the resulting position.
 
+## Observe Windows window moves
+
+Subscribe to `window.WindowsMoved` in the C# host to receive the top-level window's outer-frame coordinates in physical pixels. The UI-thread event reports committed programmatic and interactive moves. During window setup, call `options.DebounceWindowsMoves()` to deliver the last position after 50 milliseconds of quiet, or supply a delay from 1 to 65,535 milliseconds. Omit the option or pass zero for immediate delivery. Moving a window across the primary display's left or top edge can produce negative coordinates.
+
+The debounce applies to `WindowsMoved`. Other state subscribers, including local pages with the window grant, still receive the existing coalesced window-state updates.
+
 ## macOS notch notification windows
 
 Configure a window with `window.MacNotch(new MacNotchOptions { Width = 660, Height = 92, Animated = true })` to create a macOS notification panel attached to the camera housing. It starts hidden; call `Show()` and `Hide()` to reuse its webview, and `Close()` to destroy it. Width and height describe the web content in points. The panel owns its frame, position and resize policy. `AnimationDuration` defaults to 420 milliseconds; hiding takes two thirds of that time.

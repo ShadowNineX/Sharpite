@@ -132,6 +132,7 @@ try {
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }
             Invoke-DesktopCheck 'windows-cooperative-owner' { pwsh -NoProfile -File ./eng/test-windows-cooperative-owner.ps1 }
             Invoke-DesktopCheck 'windows-native-child' { pwsh -NoProfile -File ./eng/test-windows-native-child.ps1 }
+            Invoke-DesktopCheck 'windows-move-events' { pwsh -NoProfile -File ./eng/test-windows-move-events.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
             Invoke-DesktopCheck 'windows-picker-filters' { pwsh -NoProfile -File ./eng/test-windows-picker-filters.ps1 }
             Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }

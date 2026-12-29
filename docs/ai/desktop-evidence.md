@@ -143,6 +143,10 @@ The [cooperative owner fixture](../../eng/test-windows-cooperative-owner.ps1) pa
 
 The [hosted caption fixture](../../eng/test-windows-caption-icon.ps1) compiled on Windows x64 with local execution restricted to build-only. The hosted probe compares actual caption pixels and both window icon handles while changing and restoring icons, and checks system-menu access, theme, geometry and a regular peer window. It reports separately when the native capture cannot show the ordinary reference icon. Hosted rendering, visible taskbar and Alt-Tab behavior and the public workflow remain open. [Wails 3.2.0 option](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L381-L383) · [Win32 extended styles](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles).
 
+## Windows native move notifications
+
+Fifty-four focused managed tests passed on Windows x64, covering the timing boundary, obsolete callbacks, independent windows, option validation and close retirement. The [native fixture](../../eng/test-windows-move-events.ps1) built for x64, x86 and ARM64. On a disposable hosted desktop it moves the owned windows programmatically and checks the final outer-frame coordinates, early delivery of existing state changes, the immediate peer and suppression after close. Live hosted results and interactive moves remain open. [Wails 3.2.0 move debounce](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_windows.go#L654-L659) · [Win32 WM_MOVE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-move).
+
 ## Linux launcher indicators
 
 The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge.

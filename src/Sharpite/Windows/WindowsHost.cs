@@ -109,6 +109,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             }
             if (cooperativeOwner is { } capturedOwner &&
                 (!capturedOwner.Matches(frame.Handle) || !ReferenceEquals(Find(id), frame))) return 0;
+            ObserveWindowPosition(frame);
             created = true;
             pendingDismissals.Remove(id);
             return 1;
@@ -124,6 +125,12 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         if (ownerId < 0 || ownerId == id || Find(id) is not { } frame) return false;
         if (ownerId == 0) return frame.DetachOwner();
         return Find(ownerId) is { } owner && !owner.Handle.IsNull && frame.HasOwner(owner.Handle);
+    }
+
+    private static void ObserveWindowPosition(WindowsFrame frame)
+    {
+        if (!frame.IsNativeChild && PInvoke.GetWindowRect(frame.Handle, out var bounds))
+            SharpiteApp.WindowsPositionChanged(frame.Id, new(bounds.left, bounds.top));
     }
 
     internal static void RetireOwnedFrame(int id)
@@ -260,6 +267,9 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             case PInvoke.WM_TIMER when (nuint)wp == FocusDismissalTimer:
                 DismissIfFocusLeft(frame);
                 return (LRESULT)0;
+            case PInvoke.WM_MOVING:
+                if (!frame.IsNativeChild) SharpiteApp.WindowsPositionChanged(id, null);
+                break;
             case PInvoke.WM_MOVE:
             case PInvoke.WM_SIZE:
                 WindowsCursorConfinement.Refresh(frame);
@@ -267,6 +277,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (!Chromium && Parent(id, out int width, out int height) != 0)
                     Native.sp_webview_bounds(id, msg == PInvoke.WM_MOVE ? 1 : 0, width, height);
                 if (msg == PInvoke.WM_SIZE) return (LRESULT)0;
+                ObserveWindowPosition(frame);
                 break;
             case PInvoke.WM_SHOWWINDOW:
                 if ((nuint)wp == 0)
