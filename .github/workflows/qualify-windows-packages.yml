@@ -7,6 +7,7 @@ on:
       - eng/*windows*.ps1
       - tests/Fixtures/UpdateHelperProbe/**
       - tests/Sharpite.Tests/Windows/WindowsMachineMsi*Tests.cs
+      - tests/Sharpite.Tests/Windows/WindowsMachineBrokerPipeTests.cs
       - src/Sharpite.Windows.UpdateBroker/**
       - rust/**
       - src/Sharpite.Cli/**
@@ -157,3 +158,10 @@ jobs:
           $target = '${{ matrix.target }}'
           dotnet restore src/Sharpite.Windows.UpdateBroker -r "win-$target"
           ./eng/test-windows-machine-broker-artifact.ps1 -Architecture $target
+      - name: Verify the local machine broker pipe rendezvous without sending data
+        if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-windows-machine-msi-stage.ps1 -Architecture ${{ matrix.target }} -WithCiGuest -PipeOnly

@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch] $WithCiGuest,
+    [switch] $PipeOnly,
     [ValidateSet('x86','x64','arm64')] [Parameter(Mandatory)] [string] $Architecture
 )
 
@@ -19,13 +20,15 @@ $expectedHost = if ($Architecture -eq 'x86') { 'x64' } else { $Architecture }
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ine $expectedHost) {
     throw "The $Architecture stage qualification requires a $expectedHost Windows guest."
 }
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-try {
-    if ($identity.IsSystem -or ![Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
-        [Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Use an already elevated Windows runner identity with an unelevated linked token.'
-    }
-} finally { $identity.Dispose() }
+if (!$PipeOnly) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        if ($identity.IsSystem -or ![Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Use an already elevated Windows runner identity with an unelevated linked token.'
+        }
+    } finally { $identity.Dispose() }
+}
 
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/..").ProviderPath
 $temporaryRoot = Get-Item -LiteralPath $env:RUNNER_TEMP
@@ -47,8 +50,13 @@ try {
     $project = Join-Path $root 'tests/Sharpite.Tests/Sharpite.Tests.csproj'
     dotnet publish $project -c Release -r "win-$Architecture" --self-contained true -o $output `
         --artifacts-path (Join-Path $fixture 'build') -m:1 -p:UseSharedCompilation=false -v:minimal
-    & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineMsiStageHostedTests' -explicit only -failSkips
-    Write-Output "PASS: $Architecture protected machine MSI staging, linked-token isolation, and exact cleanup on hosted Windows"
+    if ($PipeOnly) {
+        & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineBrokerPipeTests' -explicit only -failSkips
+        Write-Output "PASS: $Architecture local broker pipe reports both kernel peers and rejects incorrect peers without exchanging bytes"
+    } else {
+        & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineMsiStageHostedTests' -explicit only -failSkips
+        Write-Output "PASS: $Architecture protected machine MSI staging, linked-token isolation, and exact cleanup on hosted Windows"
+    }
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
 }
