@@ -21,11 +21,12 @@ fn main() {
         .allowlist_function("g_(input_stream_get_type|cancellable_(set_error_if_cancelled|connect|disconnect)|io_error_quark|set_error_literal)")
         .allowlist_function("g_(memdup2|memory_input_stream_new_from_data|str_has_prefix|strchug|strchomp|strsplit|strfreev)")
         .allowlist_function("soup_(message_headers_(new|append)|status_get_phrase)")
-        .allowlist_type("G(InputStreamClass|IOErrorEnum)")
-        .allowlist_var("G_IO_ERROR_FAILED|G_PRIORITY_DEFAULT_IDLE|SOUP_MESSAGE_HEADERS_RESPONSE")
+        .allowlist_type("G(InputStreamClass|IOErrorEnum)|WebKitLoadEvent")
+        .allowlist_var("G_IO_ERROR_FAILED|G_PRIORITY_DEFAULT_IDLE|SOUP_MESSAGE_HEADERS_RESPONSE|WEBKIT_LOAD_(COMMITTED|FINISHED)")
         .prepend_enum_name(false)
         .generate_comments(false)
         .layout_tests(false);
+    let mut probe_libraries = std::collections::HashSet::new();
     for package in [
         "gtk4",
         "webkitgtk-6.0",
@@ -37,6 +38,13 @@ fn main() {
     ] {
         let library = pkg_config::probe_library(package)
             .unwrap_or_else(|error| panic!("Expected development files for {package}: {error}"));
+        // Cargo attaches pkg-config's rustc-link-lib directives to the library
+        // target. The independent probe binary also compiles the GTK bindings.
+        for name in library.libs {
+            if probe_libraries.insert(name.clone()) {
+                println!("cargo:rustc-link-arg-bin=sharpite-gtk4-probe=-l{name}");
+            }
+        }
         for path in library.include_paths {
             bindings = bindings.clang_arg(format!("-I{}", path.display()));
         }

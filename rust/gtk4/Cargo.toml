@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lib]
+name = "sharpite_gtk4_lifecycle"
+path = "lifecycle.rs"
+crate-type = ["cdylib"]
+
 [[bin]]
 name = "sharpite-gtk4-probe"
 path = "main.rs"

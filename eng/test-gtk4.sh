@@ -9,9 +9,11 @@ target_dir=${CARGO_TARGET_DIR:-"$root/artifacts/rust-native"}
 host=$(rustc -vV | sed -n 's/^host: //p')
 cargo build --manifest-path "$root/rust/gtk4/Cargo.toml" --locked --release --target "$host" --target-dir "$target_dir"
 cp "$target_dir/$host/release/sharpite-gtk4-probe" "$out/probe"
+cc -std=c11 -Wall -Wextra -Werror "$root/rust/gtk4/lifecycle_probe.c" -pthread -ldl -o "$out/lifecycle-probe"
+library="$target_dir/$host/release/libsharpite_gtk4_lifecycle.so"
 
-# Ubuntu restricts new user namespaces. Give only this disposable test
-# executable permission to start WebKit's own sandbox.
+# Ubuntu restricts new user namespaces. Give only these disposable test
+# executables permission to start WebKit's own sandbox.
 restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
     [ -r "$restriction" ] && [ "$(cat "$restriction")" = 1 ]; then
@@ -23,9 +25,10 @@ if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-host
         *[!a-zA-Z0-9._/-]*) echo 'Unsupported characters in the probe path.' >&2; exit 1 ;;
     esac
     policy=$(mktemp "$RUNNER_TEMP/sharpite-gtk4.XXXXXXXX")
-    printf 'abi <abi/4.0>,\ninclude <tunables/global>\n"%s/probe" flags=(unconfined) {\n  userns,\n}\n' "$out" >"$policy"
+    printf 'abi <abi/4.0>,\ninclude <tunables/global>\n"%s/probe" flags=(unconfined) {\n  userns,\n}\n"%s/lifecycle-probe" flags=(unconfined) {\n  userns,\n}\n' "$out" "$out" >"$policy"
     sudo apparmor_parser -a "$policy"
     trap 'sudo apparmor_parser -R "$policy"' EXIT
 fi
 
 timeout -k 5s 45s "$out/probe"
+timeout -k 5s 45s "$out/lifecycle-probe" "$library"

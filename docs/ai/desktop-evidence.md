@@ -288,6 +288,8 @@ The [GTK 4 window primitive](../../rust/gtk4/window.rs) attaches a WebKit view t
 
 The [GTK 4 dispatcher](../../rust/gtk4/event_loop.rs) passed on Linux x64 over X11 and Wayland. Posts from the UI thread and a worker queued before run, ran on the GTK UI thread in FIFO order, and accepted a nested post. Quit rejected later posts and released an abandoned callback without running it. The locked release build and the existing profile, window and asset checks passed in both sessions.
 
+The [private GTK 4 lifecycle library](../../rust/gtk4/host.rs) and [dynamic-load harness](../../rust/gtk4/lifecycle_probe.c) passed on Linux x64 with GTK 4.22.4 and WebKitGTK 2.52.6 over X11 and Weston Wayland. The actual exports handled initialization, deferred worker wake, WebKit commit and ready events, close veto, reentrant close and exactly-once retirement during quit. The harness rejected unsupported view options and recreated the host on the same UI thread. The library accepts a blank document for this check. Managed runtime selection, application assets and production packages remain open.
+
 ## Installed packages at c60c63b
 
 The installed packages passed both hostname permission cases and compared platform, OS architecture, version, locale, newline and executable extension with the running .NET host. Each native target passed the custom store codec restart and window grant checks, and exercised build hooks through Debug, Release, deliberate failure and a watched development restart. The Windows x64 job also ran both OS information cases through a self-contained x86 app under WOW64. [Installed test entry point](../../eng/test-packages.ps1) · [Store codec probe](../../eng/test-installed-store.ps1) · [Build hook probe](../../eng/test-installed-build-hooks.ps1).
