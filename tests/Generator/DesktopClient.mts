@@ -95,6 +95,7 @@ const examples = {
     setSimpleFullscreen: [[true], true], setFullscreenOnMonitor: [[-1920, 0], false],
     toggleFullscreen: noArgs, setBackdrop: [['mica'], null], setTitleBarTheme: [['system'], null],
     setMacTitleBarStyle: [['visible', { hideTitle: true, extendContent: true }], true],
+    getMacEffectiveTheme: [[], 'dark'],
     onChanged: ['window.changed', state],
   },
   webView: {
@@ -127,7 +128,12 @@ const examples = {
     onEntry: ['log.entry', { timestamp: '2026-12-19T00:00:00Z', level: 'info', category: 'Sharpite.Frontend',
       eventId: 0, eventName: 'Frontend', message: 'loaded', fields: { Window: 'main' } }],
   },
-  opener: { openPath: [['/example/report.txt'], true], reveal: [[['/example/report.txt', '/example/notes.txt']], true] },
+  opener: {
+    openPath: [['/example/report.txt'], true], openUrl: [['https://example.invalid/report'], true],
+    openPathWith: [['/example/report.txt', 'editor'], true],
+    openUrlWith: [['https://example.invalid/report', 'browser'], false],
+    reveal: [[['/example/report.txt', '/example/notes.txt']], true],
+  },
   notifications: {
     show: [['Saved', 'File saved'], null], send: [['Printed', 'One page'], 'bannerMayBeHidden'],
     getPermission: [[], 'allowed'], requestPermission: [[], 'denied'],
