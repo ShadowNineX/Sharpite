@@ -13,6 +13,8 @@ mod gtk;
 #[cfg(target_os = "linux")]
 mod host;
 #[cfg(target_os = "linux")]
+mod ipc;
+#[cfg(target_os = "linux")]
 #[path = "../src/webkit_asset_response.rs"]
 mod webkit_asset_response;
 #[cfg(target_os = "linux")]

@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WAKE = 1, READY = 3, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
+enum { WAKE = 1, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 
 struct asset_stream;
 typedef int32_t (*event_fn)(int32_t, int32_t, const char *, const char *);
@@ -32,6 +32,7 @@ static int32_t (*create_window)(int32_t, const char *, int32_t, int32_t, const c
                                 const char *, int32_t, int32_t, const char *, int32_t);
 static void (*show_window)(int32_t);
 static void (*close_window)(int32_t);
+static void (*send_message)(int32_t, const char *);
 static void (*wake)(void);
 static void (*run)(void);
 static void (*quit)(void);
@@ -282,7 +283,7 @@ static void local_assets(int32_t id, const char *uri, const char *method, const 
     } else if (id == 20 && strcmp(uri, "sharpite://localhost/peer-done") == 0) {
         assert(peer_done++ == 0);
         reply_text(reply, token, 200, text, NULL, "done");
-        quit();
+        if (local_ready == 2) quit();
     } else {
         fprintf(stderr, "Unexpected GTK4 asset for window %d: %s\n", id, uri);
         abort();
@@ -295,7 +296,7 @@ static int32_t local_events(int32_t id, int32_t kind, const char *value, const c
     if (kind == COMMITTED || kind == READY) {
         assert(id == 10 || id == 20);
         assert(value && strcmp(value, id == 10 ? primary_uri : peer_uri) == 0);
-        if (kind == READY) local_ready++;
+        if (kind == READY && ++local_ready == 2 && peer_done) quit();
     } else if (kind == CLOSED) {
         assert((id == 10 || id == 20) && value == NULL);
         local_closed++;
@@ -327,6 +328,120 @@ static void test_local_assets(void)
     puts("PASS: GTK4 synchronous asset replies ignored stale tokens and closed accepted, rejected and duplicate streams once");
 }
 
+static const char ipc_first_uri[] = "sharpite://localhost/ipc/first?document=one";
+static const char ipc_second_uri[] = "sharpite://localhost/ipc/second?document=two";
+#define FIRST_ENVELOPE "{\"kind\":\"event\",\n\t\"data\":\"quote=\\\" slash=\\\\ café\"}"
+#define SECOND_ENVELOPE "{\"kind\":\"event\",\"data\":\"next document\"}"
+static int32_t ipc_first, ipc_second, ipc_reused, ipc_closed, ipc_blank_closed, ipc_closing;
+
+static void ipc_assets(int32_t id, const char *uri, const char *method, const char *range,
+                       const char *origin, void *token, asset_reply_fn reply)
+{
+    assert(id == 11 && method == NULL && range == NULL && origin == NULL);
+    if (strcmp(uri, ipc_first_uri) == 0 || strcmp(uri, ipc_second_uri) == 0) {
+        reply_text(reply, token, 200, "text/html", NULL,
+                   "<!doctype html><meta charset=utf-8><title>GTK4 IPC</title><script src=/ipc.js></script>");
+    } else if (strcmp(uri, "sharpite://localhost/ipc.js") == 0) {
+        reply_text(reply, token, 200, "text/javascript", NULL,
+            "Object.defineProperty(globalThis,'__sharpiteReceive',{value:(envelope)=>{"
+            "const raw=webkit.messageHandlers.sharpite;"
+            "if(location.pathname==='/ipc/first'){"
+            "raw.postMessage('unscoped');raw.postMessage('wrong\\nwrong token');"
+            "raw.postMessage({unexpected:true});"
+            "sessionStorage.setItem('closed-document',globalThis.__sharpiteGtk4Document);"
+            "__sharpitePost('first:'+envelope);"
+            "location.assign('/ipc/second?document=two');"
+            "}else{"
+            "raw.postMessage(sessionStorage.getItem('closed-document')+'\\nstale');"
+            "raw.postMessage(globalThis.__sharpiteGtk4Document+'\\ntruncated\\u0000payload');"
+            "__sharpitePost('second:'+envelope);"
+            "}"
+            "}});");
+    } else {
+        fprintf(stderr, "Unexpected GTK4 IPC asset: %s\n", uri);
+        abort();
+    }
+}
+
+static void *send_from_worker(void *arg)
+{
+    (void)arg;
+    assert(!pthread_equal(ui_thread, pthread_self()));
+    send_message(11, "worker must not send");
+    return NULL;
+}
+
+static int32_t ipc_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()));
+    if (kind == MESSAGE) {
+        assert(id == 11 && source && value);
+        if (strcmp(source, ipc_first_uri) == 0) {
+            assert(ipc_first++ == 0 && strcmp(value, "first:" FIRST_ENVELOPE) == 0);
+        } else {
+            assert(strcmp(source, ipc_second_uri) == 0);
+            assert(ipc_first == 1 && ipc_second++ == 0 && strcmp(value, "second:" SECOND_ENVELOPE) == 0);
+            close_window(11);
+            send_message(11, "closing must not send");
+        }
+        return 0;
+    }
+
+    assert(source == NULL);
+    if (kind == COMMITTED) {
+        send_message(id, "uncommitted bridge must not send");
+    } else if (kind == READY) {
+        assert(value);
+        if (id == 22 || ipc_closed != 0) {
+            assert(strcmp(value, "about:blank") == 0);
+            send_message(id, "blank view must not send");
+            if (id == 11) {
+                ipc_reused++;
+                quit();
+            }
+        } else {
+            assert(id == 11);
+            worker(send_from_worker);
+            if (strcmp(value, ipc_first_uri) == 0) {
+                send_message(id, FIRST_ENVELOPE);
+            } else {
+                assert(strcmp(value, ipc_second_uri) == 0);
+                send_message(id, SECOND_ENVELOPE);
+            }
+        }
+    } else if (kind == CLOSING) {
+        assert(id == 11 && ipc_first == 1 && ipc_second == 1 && ipc_closing++ == 0);
+    } else if (kind == CLOSED) {
+        if (id == 11 && ipc_closed++ == 0) {
+            send_message(id, "closed view must not send");
+            assert(create_blank(id) == 1);
+            show_window(id);
+        } else if (id == 22) {
+            ipc_blank_closed++;
+        } else {
+            assert(id == 11 && ipc_closed == 2);
+        }
+    } else {
+        abort();
+    }
+    return 0;
+}
+
+static void test_local_ipc(void)
+{
+    assert(init(ipc_events, ipc_assets, uploads) == 1);
+    send_message(11, "missing view must not send");
+    assert(create_window(11, "GTK4 local IPC", 320, 180, ipc_first_uri,
+                         "", 0, 0, "", 0) == 1);
+    assert(create_blank(22) == 1);
+    show_window(22);
+    show_window(11);
+    run();
+    assert(ipc_first == 1 && ipc_second == 1 && ipc_reused == 1);
+    assert(ipc_closed == 2 && ipc_blank_closed == 1 && ipc_closing == 1);
+    puts("PASS: GTK4 sp_send and SP_MESSAGE preserved envelopes and rejected stale, unscoped, worker and closed-view messages");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -339,6 +454,7 @@ int main(int argc, char **argv)
     create_window = symbol(library, "sp_create_window");
     show_window = symbol(library, "sp_show");
     close_window = symbol(library, "sp_close");
+    send_message = symbol(library, "sp_send");
     wake = symbol(library, "sp_wake");
     run = symbol(library, "sp_run");
     quit = symbol(library, "sp_quit");
@@ -370,6 +486,7 @@ int main(int argc, char **argv)
     run();
     puts("PASS: dynamically loaded GTK4 lifecycle ABI delivered worker wake, WebKit load, close veto, and shutdown on the UI thread");
     test_local_assets();
+    test_local_ipc();
     assert(dlclose(library) == 0);
     return 0;
 }

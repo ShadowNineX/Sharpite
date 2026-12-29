@@ -1,12 +1,13 @@
 //! Private native ABI slice for the GTK 4 loop and local app assets.
 use crate::{
     abi::{
-        sp_asset_fn, sp_event_fn, sp_upload_fn, SP_CLOSED, SP_CLOSING, SP_COMMITTED, SP_READY,
-        SP_WAKE,
+        sp_asset_fn, sp_event_fn, sp_upload_fn, SP_CLOSED, SP_CLOSING, SP_COMMITTED, SP_MESSAGE,
+        SP_READY, SP_WAKE,
     },
     assets,
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
+    ipc::Channel,
     webview::{Context, Session, View},
     window::Window,
 };
@@ -21,6 +22,7 @@ use std::{
 };
 
 struct NativeWindow {
+    ipc: Option<Channel>,
     window: Window,
     view: View,
     load_handler: std::ffi::c_ulong,
@@ -75,8 +77,12 @@ static CONTROL: Mutex<Option<Control>> = Mutex::new(None);
 static GTK_THREAD: OnceLock<ThreadId> = OnceLock::new();
 
 fn emit(id: i32, kind: i32, value: *const c_char) -> i32 {
+    emit_with_source(id, kind, value, null())
+}
+
+fn emit_with_source(id: i32, kind: i32, value: *const c_char, source: *const c_char) -> i32 {
     let callback = HOST.with_borrow(|host| host.as_ref().and_then(|host| host.event));
-    callback.map_or(0, |callback| unsafe { callback(id, kind, value, null()) })
+    callback.map_or(0, |callback| unsafe { callback(id, kind, value, source) })
 }
 
 fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
@@ -238,6 +244,14 @@ pub unsafe extern "C" fn sp_create_window(
         let Ok(view) = View::new(&host.context, &host.profile) else {
             return 0;
         };
+        let ipc = if url == c"about:blank" {
+            None
+        } else {
+            let Some(channel) = Channel::new(view.as_ptr(), id) else {
+                return 0;
+            };
+            Some(channel)
+        };
         let Ok(window) = Window::new(&view, CStr::from_ptr(title), width, height) else {
             return 0;
         };
@@ -284,6 +298,7 @@ pub unsafe extern "C" fn sp_create_window(
         host.windows.insert(
             id,
             Rc::new(NativeWindow {
+                ipc,
                 window,
                 view,
                 load_handler,
@@ -324,6 +339,23 @@ pub extern "C" fn sp_close(id: i32) {
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn sp_send(id: i32, message: *const c_char) {
+    let Some(window) = find_window(id) else {
+        return;
+    };
+    if window.closing.get() || message.is_null() {
+        return;
+    }
+    if let Some(ipc) = &window.ipc {
+        let view = window.view.as_ptr();
+        let uri = webkit_web_view_get_uri(view);
+        if !uri.is_null() {
+            ipc.send(view, CStr::from_ptr(uri), CStr::from_ptr(message));
+        }
+    }
+}
+
 fn close_requested(id: i32) -> bool {
     let Some(window) = find_window(id) else {
         return true;
@@ -336,6 +368,9 @@ fn close_requested(id: i32) -> bool {
     } else if let Some(dispatch) =
         HOST.with_borrow(|host| Some(host.as_ref()?.event_loop.dispatcher()))
     {
+        if let Some(ipc) = &window.ipc {
+            ipc.retire();
+        }
         // Finish after GTK's close-request emission has returned. This also
         // releases the view before the host receives the closed notification.
         dispatch.post(move || finish_close(id));
@@ -364,15 +399,65 @@ unsafe extern "C" fn load_changed(
     if window.view.as_ptr() != view || window.closing.get() {
         return;
     }
+    if stage == WEBKIT_LOAD_STARTED {
+        if let Some(ipc) = &window.ipc {
+            ipc.retire();
+        }
+        return;
+    }
     let uri = webkit_web_view_get_uri(view);
     if uri.is_null() || !window.permits_navigation(CStr::from_ptr(uri)) {
         return;
     }
-    match stage {
-        WEBKIT_LOAD_COMMITTED => emit(id, SP_COMMITTED, uri),
-        WEBKIT_LOAD_FINISHED => emit(id, SP_READY, uri),
-        _ => 0,
+    if stage == WEBKIT_LOAD_COMMITTED {
+        if let Some(ipc) = &window.ipc {
+            ipc.commit(CStr::from_ptr(uri));
+        }
+        emit(id, SP_COMMITTED, uri);
+    } else if stage == WEBKIT_LOAD_FINISHED {
+        if let Some(ipc) = &window.ipc {
+            ipc.install(view, id, CStr::from_ptr(uri));
+        } else {
+            emit(id, SP_READY, uri);
+        }
+    }
+}
+
+pub(super) unsafe fn bridge_installed(id: i32, view: *mut WebKitWebView, token: &CStr) {
+    let Some(window) = find_window(id) else {
+        return;
     };
+    if window.view.as_ptr() != view || window.closing.get() {
+        return;
+    }
+    let uri = webkit_web_view_get_uri(view);
+    if let Some(ipc) = &window.ipc {
+        if !uri.is_null() && ipc.installed(CStr::from_ptr(uri), token) {
+            emit(id, SP_READY, uri);
+        }
+    }
+}
+
+pub(super) unsafe fn script_message(
+    id: i32,
+    manager: *mut WebKitUserContentManager,
+    value: *mut JSCValue,
+) {
+    let Some(window) = find_window(id) else {
+        return;
+    };
+    if window.closing.get() {
+        return;
+    }
+    if let Some(ipc) = &window.ipc {
+        let uri = webkit_web_view_get_uri(window.view.as_ptr());
+        if !uri.is_null() {
+            let source = CStr::from_ptr(uri);
+            if let Some(payload) = ipc.receive(manager, source, value) {
+                emit_with_source(id, SP_MESSAGE, payload.as_ptr(), source.as_ptr());
+            }
+        }
+    }
 }
 
 unsafe extern "C" fn navigation_policy(
