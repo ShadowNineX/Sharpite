@@ -130,6 +130,14 @@ impl Channel {
         self.document.take();
     }
 
+    pub(super) fn document_token(&self, uri: &CStr) -> Option<CString> {
+        let state = self.document.borrow();
+        let document = state
+            .as_ref()
+            .filter(|document| document.uri.as_c_str() == uri)?;
+        Some(document.token.clone())
+    }
+
     pub(super) unsafe fn commit(&self, uri: &CStr) {
         self.retire();
         let uuid = g_uuid_string_random();

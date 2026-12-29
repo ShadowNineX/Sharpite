@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
+enum { PERMISSION = 28 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
 enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13, NAVIGATE = 17 };
 enum { OWNER = 12 };
@@ -2130,6 +2131,271 @@ static void test_named_profiles(void *library, const char *mode)
         : "PASS: GTK4 fresh process reopened the two exact SQLite cookie stores independently and preserved same-key sharing");
 }
 
+enum mock_case { CAPTURE, DEFAULT_DECISION, COMBINED_DENY, NO_OVERRIDE, REENTER_FRAGMENT, REENTER_RELOAD, REENTER_CLOSE, MOCK_CASES };
+static const char mock_title[] = "GTK4 mock media permission";
+static const char mock_frame_uri[] = "sharpite://localhost/media/child.html";
+static const char remote_media_uri[] = "https://profile-fixture.invalid/frame";
+static const char mock_script_uri[] = "sharpite://localhost/media/probe.js";
+static const char mock_script[] =
+    "Object.defineProperty(globalThis,'__sharpiteReceive',{value:(command)=>{"
+    "const expectDenied=async(options)=>{"
+    "try{const stream=await navigator.mediaDevices.getUserMedia(options);"
+    "stream.getTracks().forEach(t=>t.stop());throw Error('capture unexpectedly allowed');}"
+    "catch(e){if(e.name!=='NotAllowedError')throw e;}};"
+    "const blockedFrame=async()=>{"
+    "let settled=false;const blocked=new Promise((resolve,reject)=>{"
+    "const alarm=setTimeout(()=>reject(Error('missing frame CSP violation')),2000);"
+    "addEventListener('securitypolicyviolation',e=>{"
+    "if(e.effectiveDirective==='frame-src'&&!settled){settled=true;clearTimeout(alarm);resolve();}});});"
+    "const frame=document.createElement('iframe');frame.allow='camera; microphone';"
+    "frame.src='/media/child.html';document.body.append(frame);await blocked;frame.remove();};"
+    "(async()=>{"
+    "if(!navigator.mediaDevices)throw Error('WebKit media devices unavailable');"
+    "if(command==='capture'){await blockedFrame();"
+    "const stream=await navigator.mediaDevices.getUserMedia({video:true});"
+    "const video=stream.getVideoTracks().some(t=>t.readyState==='live');"
+    "stream.getTracks().forEach(t=>t.stop());if(!video)throw Error('no live mock video');"
+    "await expectDenied({audio:true});__sharpitePost('camera+deny+frame');"
+    "}else if(command==='combined'){await expectDenied({audio:true,video:true});__sharpitePost('combined-deny');"
+    "}else if(command==='deny'||command==='fragment'||command==='reloaded'){"
+    "await expectDenied({video:true});"
+    "if(command==='fragment')webkit.messageHandlers.mockPermissionProof.postMessage(command);else __sharpitePost(command);"
+    "}else if(command==='interrupt'){"
+    "await expectDenied({video:true});__sharpitePost('interrupted-denied');"
+    "}else throw Error('unexpected command');"
+    "})().catch(error=>__sharpitePost('failure:'+error));}});";
+
+static void *(*mock_settings)(void *);
+static void (*set_mock_devices)(void *, int32_t);
+static int32_t (*get_mock_devices)(void *);
+static int32_t (*camera_capture_state)(void *);
+static unsigned long (*mock_connect)(void *, const char *, void (*)(void *, void *, void *),
+                                     void *, void (*)(void *, void *), int32_t);
+static void *(*mock_content_manager)(void *);
+static int32_t (*mock_handler_register)(void *, const char *, const char *);
+static char *(*mock_value_string)(void *);
+static char const *(*mock_view_uri)(void *);
+static void (*mock_free)(void *);
+static int32_t mock_current, mock_events, mock_commits, mock_requests, mock_enabled, mock_finished;
+static int32_t mock_closed, mock_interrupted, unauthorized_capture, child_assets;
+static char mock_uri[128], mock_fragment[150];
+
+static void mock_capture_changed(void *view, void *property, void *context)
+{
+    (void)property;
+    (void)context;
+    if (mock_current >= REENTER_FRAGMENT && camera_capture_state(view) != 0) unauthorized_capture++;
+}
+
+static void *mock_view(void)
+{
+    void *window = owner_window(mock_title);
+    assert(window);
+    void *view = gtk_child(window);
+    assert(view);
+    gtk_unref(window);
+    return view;
+}
+
+static void mock_fragment_proof(void *manager, void *result, void *unused)
+{
+    (void)manager;
+    (void)unused;
+    assert(pthread_equal(ui_thread, pthread_self()) && mock_current == REENTER_FRAGMENT);
+    char *value = mock_value_string(result);
+    assert(value && strcmp(value, "fragment") == 0);
+    mock_free(value);
+    assert(strcmp(mock_view_uri(mock_view()), mock_fragment) == 0);
+    mock_finished++;
+    close_window(120 + mock_current);
+}
+
+static void mock_assets(int32_t id, const char *uri, const char *method, const char *range,
+                        const char *origin, void *token, asset_reply_fn reply)
+{
+    assert(id == 120 + mock_current && !method && !range && !origin);
+    // Refuse to deliver any page or script unless this WebKit view uses mock devices.
+    assert(get_mock_devices(mock_settings(mock_view())));
+    if (strcmp(uri, mock_uri) == 0 || (mock_current == REENTER_FRAGMENT && strcmp(uri, mock_fragment) == 0)) {
+        reply_text(reply, token, 200, "text/html", NULL,
+            "<!doctype html><meta charset=utf-8><title>GTK4 mock media permission</title><script src=/media/probe.js></script>");
+    } else if (strcmp(uri, mock_script_uri) == 0) {
+        reply_text(reply, token, 200, "text/javascript", NULL, mock_script);
+    } else {
+        if (strcmp(uri, mock_frame_uri) == 0) child_assets++;
+        fprintf(stderr, "Unexpected mock permission asset %s\n", uri);
+        abort();
+    }
+}
+
+static void start_mock_case(void)
+{
+    char profile[48];
+    int32_t id = 120 + mock_current;
+    int length = snprintf(profile, sizeof(profile), "MockPolicy%d", id);
+    assert(length > 0 && (size_t)length < sizeof(profile));
+    length = snprintf(mock_uri, sizeof(mock_uri), "sharpite://localhost/media/index.html?case=%d", id);
+    assert(length > 0 && (size_t)length < sizeof(mock_uri));
+    length = snprintf(mock_fragment, sizeof(mock_fragment), "%s#reentered", mock_uri);
+    assert(length > 0 && (size_t)length < sizeof(mock_fragment));
+    mock_events = mock_commits = mock_requests = mock_enabled = mock_finished = 0;
+    assert(create_window(id, mock_title, 360, 240, mock_uri, "", 0, 0, profile, 0) == 1);
+    assert(mock_enabled == 1);
+    void *view = mock_view();
+    void *settings = mock_settings(view);
+    assert(settings && !get_mock_devices(settings));
+    set_mock_devices(settings, 1);
+    assert(get_mock_devices(settings));
+    assert(mock_connect(view, "notify::camera-capture-state", mock_capture_changed, NULL, NULL, 0));
+    if (mock_current == REENTER_FRAGMENT) {
+        void *manager = mock_content_manager(view);
+        assert(manager && mock_handler_register(manager, "mockPermissionProof", NULL));
+        assert(mock_connect(manager, "script-message-received::mockPermissionProof", mock_fragment_proof, NULL, NULL, 0));
+    }
+    show_window(id);
+}
+
+static int32_t mock_permission(int32_t id, const char *value, const char *source)
+{
+    assert(id == 120 + mock_current && value && source);
+    if (strcmp(value, "enabled") == 0) {
+        assert(!*source && ++mock_enabled == 1);
+        return mock_current != NO_OVERRIDE;
+    }
+    assert(strcmp(source, mock_uri) == 0 && mock_commits > 0);
+    mock_requests++;
+    switch (mock_current) {
+    case CAPTURE:
+        if (mock_requests == 1) {
+            assert(strcmp(value, "camera") == 0);
+            return 1;
+        }
+        assert(mock_requests == 2 && strcmp(value, "microphone") == 0);
+        return 2;
+    case DEFAULT_DECISION:
+        assert(mock_requests == 1 && strcmp(value, "camera") == 0);
+        return 0;
+    case COMBINED_DENY:
+        assert(mock_requests == 1 && strcmp(value, "camera+microphone") == 0);
+        return 2;
+    case REENTER_FRAGMENT:
+        assert(mock_requests == 1 && strcmp(value, "camera") == 0);
+        assert(control(id, NAVIGATE, 0, 0, mock_fragment) == 1);
+        return 1;
+    case REENTER_RELOAD:
+        assert(strcmp(value, "camera") == 0 && mock_requests <= 2);
+        if (mock_requests == 1) {
+            reload_window(id);
+            return 1;
+        }
+        return 2;
+    case REENTER_CLOSE:
+        assert(mock_requests == 1 && strcmp(value, "camera") == 0);
+        close_window(id);
+        return 1;
+    default:
+        abort();
+    }
+}
+
+static int32_t mock_media_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()));
+    if (kind == PERMISSION) return mock_permission(id, value, source);
+    if (kind == MESSAGE) {
+        assert(id == 120 + mock_current && source && value);
+        if (mock_current == REENTER_RELOAD && strcmp(value, "interrupted-denied") == 0) {
+            assert(mock_events == 1 && mock_requests == 1 && strcmp(source, mock_uri) == 0);
+            assert(++mock_interrupted == 1);
+            return 0;
+        }
+        if (strncmp(value, "failure:", 8) == 0) fprintf(stderr, "Mock media failure in case %d: %s\n", mock_current, value);
+        static const char *expected[] = { "camera+deny+frame", "deny", "combined-deny", "deny", "fragment", "reloaded" };
+        assert(mock_current < REENTER_CLOSE && strcmp(value, expected[mock_current]) == 0);
+        assert(strcmp(source, mock_current == REENTER_FRAGMENT ? mock_fragment : mock_uri) == 0);
+        mock_finished++;
+        close_window(id);
+        return 0;
+    }
+    assert(!source);
+    switch (kind) {
+    case WAKE:
+        assert(id == 0 && mock_current < MOCK_CASES);
+        start_mock_case();
+        break;
+    case NAVIGATING:
+        assert(id == 120 + mock_current && value);
+        assert(strcmp(value, mock_uri) == 0 || (mock_current == REENTER_FRAGMENT && strcmp(value, mock_fragment) == 0));
+        break;
+    case COMMITTED:
+        assert(id == 120 + mock_current && value);
+        mock_commits++;
+        break;
+    case READY:
+        assert(id == 120 + mock_current && value);
+        assert(control(id, NAVIGATE, 0, 0, remote_media_uri) == 0);
+        mock_events++;
+        if (mock_current == CAPTURE) send_message(id, "capture");
+        else if (mock_current == COMBINED_DENY) send_message(id, "combined");
+        else if (mock_current == REENTER_FRAGMENT) {
+            if (mock_events == 1) send_message(id, "fragment");
+        } else if (mock_current == REENTER_RELOAD) send_message(id, mock_events == 1 ? "interrupt" : "reloaded");
+        else if (mock_current == REENTER_CLOSE) send_message(id, "interrupt");
+        else send_message(id, "deny");
+        break;
+    case CLOSING:
+        assert(id == 120 + mock_current && !value);
+        break;
+    case CLOSED: {
+        static const int requests[] = {2, 1, 1, 0, 1, 2, 1};
+        assert(id == 120 + mock_current && !value && mock_requests == requests[mock_current]);
+        assert(mock_finished == (mock_current == REENTER_CLOSE ? 0 : 1));
+        if (mock_current == REENTER_RELOAD) assert(mock_commits == 2 && mock_events == 2);
+        assert(!unauthorized_capture);
+        mock_closed++;
+        if (++mock_current == MOCK_CASES) quit();
+        else wake();
+        break;
+    }
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void test_mock_media_permissions(void *library)
+{
+    check_profile_fixture_root();
+    const char *mock = getenv("SHARPITE_GTK4_TEST_MOCK_MEDIA");
+    assert(mock && strcmp(mock, "1") == 0);
+    int32_t (*permission_version)(void) = symbol(library, "sp_webview_permission_version");
+    assert(permission_version() == 1);
+    gtk_toplevels = symbol(library, "gtk_window_get_toplevels");
+    gtk_list_count = symbol(library, "g_list_model_get_n_items");
+    gtk_list_item = symbol(library, "g_list_model_get_item");
+    gtk_title = symbol(library, "gtk_window_get_title");
+    gtk_unref = symbol(library, "g_object_unref");
+    gtk_child = symbol(library, "gtk_window_get_child");
+    mock_settings = symbol(library, "webkit_web_view_get_settings");
+    set_mock_devices = symbol(library, "webkit_settings_set_enable_mock_capture_devices");
+    get_mock_devices = symbol(library, "webkit_settings_get_enable_mock_capture_devices");
+    camera_capture_state = symbol(library, "webkit_web_view_get_camera_capture_state");
+    mock_connect = symbol(library, "g_signal_connect_data");
+    mock_content_manager = symbol(library, "webkit_web_view_get_user_content_manager");
+    mock_handler_register = symbol(library, "webkit_user_content_manager_register_script_message_handler");
+    mock_value_string = symbol(library, "jsc_value_to_string");
+    mock_view_uri = symbol(library, "webkit_web_view_get_uri");
+    mock_free = symbol(library, "g_free");
+    assert(init(mock_media_events, mock_assets, uploads) == 1);
+    assert(create_window(999, mock_title, 360, 240, remote_media_uri, "", 0, 0, "MockRemote", 0) == 0);
+    wake();
+    run();
+    assert(mock_closed == MOCK_CASES && !child_assets && !unauthorized_capture);
+    puts("PASS: GTK4 mock camera allow, microphone deny, combined deny and WebKit default denial used scoped profile and document callbacks");
+    puts("PASS: GTK4 trusted local media policy rejected remote windows/navigation and blocked the child page from loading");
+    puts("PASS: GTK4 reentrant fragment navigation, same-URI reload and accepted close did not authorize stale mock capture");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 3 || argc == 4);
@@ -2155,8 +2421,12 @@ int main(int argc, char **argv)
     ui_thread = pthread_self();
 
     if (argc == 3) {
-        assert(strcmp(argv[2], "--profile-write") == 0 || strcmp(argv[2], "--profile-read") == 0);
-        test_named_profiles(library, argv[2]);
+        if (strcmp(argv[2], "--mock-media") == 0) {
+            test_mock_media_permissions(library);
+        } else {
+            assert(strcmp(argv[2], "--profile-write") == 0 || strcmp(argv[2], "--profile-read") == 0);
+            test_named_profiles(library, argv[2]);
+        }
         assert(dlclose(library) == 0);
         return 0;
     }

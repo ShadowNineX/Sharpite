@@ -2,8 +2,8 @@
 use crate::{
     abi::{
         sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_BACK, SP_CLOSED, SP_CLOSING,
-        SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_OWNER, SP_READY,
-        SP_RESIZABLE, SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
+        SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_OWNER, SP_PERMISSION,
+        SP_READY, SP_RESIZABLE, SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
     },
     app_icon::{self, Texture},
     assets,
@@ -11,6 +11,7 @@ use crate::{
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
     ipc::Channel,
+    permission,
     webview::{valid_profile_key, Context, HistoryDirection, Session, View},
     window::Window,
 };
@@ -26,6 +27,7 @@ use std::{
 
 struct NativeWindow {
     ipc: Option<Channel>,
+    media_policy: Option<permission::Connection>,
     window: Window,
     view: View,
     load_handler: std::ffi::c_ulong,
@@ -92,8 +94,15 @@ impl NativeWindow {
         if self.is_closing() || !self.has_history(direction) {
             return false;
         }
+        self.invalidate_media_request();
         self.view.go(direction);
         true
+    }
+
+    fn invalidate_media_request(&self) {
+        if let Some(policy) = &self.media_policy {
+            policy.invalidate();
+        }
     }
 }
 
@@ -142,6 +151,53 @@ fn emit_with_source(id: i32, kind: i32, value: *const c_char, source: *const c_c
 
 fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
     HOST.with_borrow(|host| host.as_ref()?.windows.get(&id).cloned())
+}
+
+fn shutting_down() -> bool {
+    CONTROL
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_none_or(|control| control.quitting)
+}
+
+/// # Safety
+/// The request must belong to a live WebKit view on this GTK thread.
+pub(super) unsafe fn media_permission(id: i32, view: *mut WebKitWebView, kind: &CStr) -> i32 {
+    let Some(window) = find_window(id) else {
+        return 2;
+    };
+    let Some(policy) = &window.media_policy else {
+        return 2;
+    };
+    let Some(channel) = &window.ipc else { return 2 };
+    if window.view.as_ptr() != view || window.is_closing() || shutting_down() {
+        return 2;
+    }
+    let uri = webkit_web_view_get_uri(view);
+    if uri.is_null() || !window.permits_navigation(CStr::from_ptr(uri)) {
+        return 2;
+    }
+    // WebKit exposes the media flags but no requesting frame. This channel
+    // exists only for our packaged pages, whose asset CSP disallows frames.
+    let source = CStr::from_ptr(uri).to_owned();
+    let Some(document) = channel.document_token(&source) else {
+        return 2;
+    };
+    let revision = policy.revision();
+    let decision = emit_with_source(id, SP_PERMISSION, kind.as_ptr(), source.as_ptr());
+
+    let current = webkit_web_view_get_uri(view);
+    if shutting_down()
+        || window.is_closing()
+        || !find_window(id).is_some_and(|active| Rc::ptr_eq(&active, &window))
+        || current.is_null()
+        || CStr::from_ptr(current) != source.as_c_str()
+        || channel.document_token(&source).as_ref() != Some(&document)
+    {
+        return 2;
+    }
+    policy.resolve(revision, decision)
 }
 
 pub(super) struct DialogParent(Weak<NativeWindow>);
@@ -491,6 +547,14 @@ pub unsafe extern "C" fn sp_create_window(
     {
         return 0;
     }
+    // Managed overrides supply a named profile scoped to their origin and
+    // policy. Never negotiate grants on the shared default or a blank view.
+    let media_policy = !profile.is_empty()
+        && url != c"about:blank"
+        && emit_with_source(id, SP_PERMISSION, c"enabled".as_ptr(), c"".as_ptr()) == 1;
+    if media_policy && shutting_down() {
+        return 0;
+    }
     let result = HOST.with_borrow_mut(|host| {
         let Some(host) = host.as_mut() else { return 0 };
         if host.windows.contains_key(&id) {
@@ -511,6 +575,14 @@ pub unsafe extern "C" fn sp_create_window(
         };
         let Ok(view) = View::new(&host.context, session) else {
             return 0;
+        };
+        let media_policy = if media_policy {
+            let Some(connection) = permission::Connection::new(view.as_ptr(), id) else {
+                return 0;
+            };
+            Some(connection)
+        } else {
+            None
         };
         let ipc = if url == c"about:blank" {
             None
@@ -583,6 +655,7 @@ pub unsafe extern "C" fn sp_create_window(
             id,
             Rc::new(NativeWindow {
                 ipc,
+                media_policy,
                 window,
                 view,
                 load_handler,
@@ -703,6 +776,7 @@ pub unsafe extern "C" fn sp_control(
             if !window.permits_navigation(uri) {
                 return 0;
             }
+            window.invalidate_media_request();
             webkit_web_view_load_uri(window.view.as_ptr(), uri.as_ptr());
             true
         }
@@ -737,6 +811,7 @@ pub unsafe extern "C" fn sp_reload(id: i32) {
     let view = window.view.as_ptr();
     let uri = webkit_web_view_get_uri(view);
     if !uri.is_null() && window.permits_navigation(CStr::from_ptr(uri)) {
+        window.invalidate_media_request();
         webkit_web_view_reload(view);
     }
 }
@@ -908,6 +983,7 @@ unsafe extern "C" fn navigation_policy(
                 && emit(data as isize as i32, SP_NAVIGATING, uri) == 0
                 && !window.is_closing()
             {
+                window.invalidate_media_request();
                 return 0;
             }
         }
