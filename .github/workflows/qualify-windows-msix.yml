@@ -63,6 +63,7 @@ jobs:
           if ($env:TARGET -eq 'arm64') { rustup target add aarch64-pc-windows-msvc }
           bun install --cwd web --frozen-lockfile
           bun run --cwd web build
+          dotnet restore samples/Sharpite.Demo -r "win-$env:TARGET" -p:SelfContained=true
           ./rust/build.ps1 -Architecture $env:TARGET
           dotnet build src/Sharpite.Cli -c Release -m:1 -p:UseSharedCompilation=false
       - name: Sign, install, upgrade, and remove the private fixture
