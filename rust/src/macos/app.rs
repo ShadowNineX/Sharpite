@@ -10,8 +10,8 @@ use objc2::{
     runtime::{AnyObject, Bool},
 };
 use objc2_app_kit::{
-    NSApplicationDidBecomeActiveNotification, NSApplicationWillResignActiveNotification, NSEventMask,
-    NSEventModifierFlags, NSEventType,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
+    NSApplicationWillResignActiveNotification, NSEventMask, NSEventModifierFlags, NSEventType,
 };
 use objc2_foundation::{NSPoint, NSString};
 use std::ffi::c_void;
@@ -185,6 +185,26 @@ pub unsafe extern "C" fn sp_init(
     asset: sp_asset_fn,
     upload: sp_upload_fn,
 ) -> i32 {
+    initialize(callback, asset, upload, None)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_mac_init_with_activation_policy(
+    callback: sp_event_fn,
+    asset: sp_asset_fn,
+    upload: sp_upload_fn,
+    policy: i32,
+) -> i32 {
+    let Some(policy) = activation_policy::from_raw(policy) else { return -1 };
+    initialize(callback, asset, upload, Some(policy))
+}
+
+unsafe fn initialize(
+    callback: sp_event_fn,
+    asset: sp_asset_fn,
+    upload: sp_upload_fn,
+    policy: Option<NSApplicationActivationPolicy>,
+) -> i32 {
     let Some(event) = callback else { return 0 };
     if asset.is_none()
         || upload.is_none()
@@ -192,6 +212,12 @@ pub unsafe extern "C" fn sp_init(
         || objc2::MainThreadMarker::new().is_none()
     {
         return 0;
+    }
+    if let Some(policy) = policy {
+        let mtm = objc2::MainThreadMarker::new().expect("main AppKit thread");
+        if !activation_policy::apply(&NSApplication::sharedApplication(mtm), policy) {
+            return -1;
+        }
     }
     EVENTS.store(event as *mut (), Ordering::Release);
     QUITTING.store(false, Ordering::Release);
@@ -211,7 +237,9 @@ pub unsafe extern "C" fn sp_init(
         let _: () = msg_send![local_center, addObserver: handler, selector: selector,
             name: name, object: app];
     }
-    let _: Bool = msg_send![app,setActivationPolicy:0isize];
+    if policy.is_none() {
+        let _: Bool = msg_send![app,setActivationPolicy:0isize];
+    }
     let manager: Obj = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
     let _: () = msg_send![manager,setEventHandler:handler,andSelector:sel!(openURL:reply:),forEventClass:GET_URL,andEventID:GET_URL];
     let _: () = msg_send![app, finishLaunching];
@@ -246,7 +274,9 @@ pub unsafe extern "C" fn sp_init(
 #[no_mangle]
 pub unsafe extern "C" fn sp_run() {
     let app = application();
-    let _: () = msg_send![app,activateIgnoringOtherApps:Bool::YES];
+    if activation_policy::permits_windows() {
+        let _: () = msg_send![app,activateIgnoringOtherApps:Bool::YES];
+    }
     let _: () = msg_send![app, run];
 }
 

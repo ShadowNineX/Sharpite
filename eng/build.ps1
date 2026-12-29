@@ -59,6 +59,8 @@ try {
             Invoke-DesktopCheck 'macos-transient-hide' { sh rust/test.sh macos-transient-hide }
             Invoke-DesktopCheck 'macos-cursor-grab-lifecycle' { sh rust/test.sh macos-cursor-grab-lifecycle }
             Invoke-DesktopCheck 'macos-about-metadata' { sh rust/test.sh macos-about-metadata }
+            Invoke-DesktopCheck 'macos-activation-policy' { sh rust/test.sh macos-activation-policy }
+            Invoke-DesktopCheck 'macos-activation-policy-prohibited' { sh rust/test.sh macos-activation-policy-prohibited }
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
             Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
             Invoke-DesktopCheck 'macos-title-bar' { pwsh -NoProfile -File ./eng/test-macos-title-bar.ps1 }

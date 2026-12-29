@@ -43,8 +43,12 @@ public sealed partial class SharpiteApp
         return Create(options);
     }
 
-    private Window Create(WindowOptions options) =>
-        Create(options, static window => window.CreateShell(), Native.sp_menu, Native.sp_close);
+    private Window Create(WindowOptions options)
+    {
+        if (macActivationProhibited)
+            throw new InvalidOperationException("Switch to Regular or Accessory before opening a window with the Prohibited macOS activation policy.");
+        return Create(options, static window => window.CreateShell(), Native.sp_menu, Native.sp_close);
+    }
 
     internal Window Create(WindowOptions options, Func<Window, Action?> createShell, Func<int, string, int> attachMenu, Action<int> close)
     {

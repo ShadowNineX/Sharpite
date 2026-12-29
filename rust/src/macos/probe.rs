@@ -373,6 +373,19 @@ unsafe fn initialize() {
 }
 
 pub(super) unsafe fn run_scoped(scope: &str) {
+    let startup_policy = match scope {
+        "macos-activation-policy" => Some(1),
+        "macos-activation-policy-prohibited" => Some(2),
+        _ => None,
+    };
+    if let Some(policy) = startup_policy {
+        assert_eq!(
+            super::app::sp_mac_init_with_activation_policy(Some(event), Some(asset), Some(upload), policy),
+            1
+        );
+        super::activation_policy::probe(super::activation_policy::from_raw(policy).unwrap());
+        return;
+    }
     initialize();
     match scope {
         "macos-input" => super::input_enabled::probe(),

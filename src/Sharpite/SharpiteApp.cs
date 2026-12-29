@@ -181,6 +181,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             throw new InvalidOperationException("Only one desktop host may run per process.");
         try
         {
+            var macActivationPolicy = builder.StartupMacActivationPolicy;
+            if (macActivationPolicy.HasValue) CheckMacActivationPlatform();
             var fixedWebView2Runtime = builder.FixedWebView2Runtime;
             if (fixedWebView2Runtime is not null)
             {
@@ -192,8 +194,9 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             assets = AssetStore.Load(InterceptAssets);
             StartLocalhost();
             var browser = Backend == WebViewBackend.Chromium ? ChromiumHost.Prepare() : null;
-            if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime, webView2SingleSignOn) == 0)
+            if (NativeCallbacks.Initialize(browser is not null, fixedWebView2Runtime, webView2SingleSignOn, macActivationPolicy) == 0)
                 throw new InvalidOperationException("Could not start the native desktop host. Check the display and webview prerequisites.");
+            macActivationProhibited = macActivationPolicy == MacActivationPolicy.Prohibited;
             usesHotkeyPortal = Native.UseHotkeyPortal(Info.Id);
             SupportsBinaryUploads = browser is not null || Native.sp_supports_upload() == 1;
             if (browser is null) NativeCallbacks.InitializeAssetMiddleware(InterceptAssets, ResourceSchemeNames);
@@ -205,7 +208,8 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (!usesHotkeyPortal)
                 foreach (var shortcut in builder.Shortcuts)
                     RegisterShortcut(shortcut.Key, shortcut.Value.Pressed, null, shortcut.Value.Released);
-            foreach (var options in builder.Definitions.Values) Create(options);
+            if (!macActivationProhibited)
+                foreach (var options in builder.Definitions.Values) Create(options);
             InstallAppActions();
             if (builder.Tray is { } tray)
             {
@@ -216,7 +220,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (TryGetWindow("main", out var main)) main.RestoreDeferredPlacementVisibility();
             if (Assets.DevelopmentRoot is { } path && Assets.DevServer is null) Watch(path);
             using var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(ForceQuit);
-            if (builder.Definitions.Count == 0) AcknowledgeUpdate();
+            if (builder.Definitions.Count == 0 || macActivationProhibited) AcknowledgeUpdate();
             if (Updater is { } updater && builder.UpdateCheckInterval is { } interval)
                 Retire(CheckForUpdatesPeriodicallyAsync(updater, interval, stopped.Token));
             if (usesHotkeyPortal && builder.Shortcuts.Count > 0) Retire(RegisterStartupPortalShortcutsAsync());

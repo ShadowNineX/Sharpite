@@ -7,6 +7,7 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+mod activation_policy;
 mod app;
 mod app_icon;
 mod assets;

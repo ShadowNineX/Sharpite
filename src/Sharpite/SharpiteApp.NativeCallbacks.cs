@@ -33,8 +33,22 @@ public sealed partial class SharpiteApp
     // The native ABI needs unmanaged function pointers. Callbacks copy data before returning.
     private static unsafe class NativeCallbacks // sonda-ignore: cs/unsafe-code
     {
-        internal static int Initialize(bool chromium, string? fixedWebView2Runtime, bool singleSignOn)
+        internal static int Initialize(bool chromium, string? fixedWebView2Runtime, bool singleSignOn,
+            MacActivationPolicy? macActivationPolicy)
         {
+            if (macActivationPolicy is MacActivationPolicy.Accessory or MacActivationPolicy.Prohibited)
+            {
+                try
+                {
+                    int result = Native.sp_mac_init_with_activation_policy(&OnEvent, &OnAsset, &OnUpload,
+                        (int)macActivationPolicy.Value);
+                    return result >= 0 ? result : throw new InvalidOperationException($"AppKit rejected the startup activation policy '{macActivationPolicy}'.");
+                }
+                catch (EntryPointNotFoundException ex)
+                {
+                    throw new PlatformNotSupportedException("The native adapter does not support macOS startup activation policy.", ex);
+                }
+            }
             if (!OperatingSystem.IsWindows()) return Native.sp_init(&OnEvent, &OnAsset, &OnUpload);
             if (!Native.Windows) throw new PlatformNotSupportedException("Windows 10 version 1607 or later is required.");
             if (!chromium && Native.sp_init(&OnEvent, &OnAsset, &OnUpload) == 0) return 0;

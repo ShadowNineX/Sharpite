@@ -133,7 +133,7 @@ public sealed partial class SharpiteApp
 
     internal void RestoreMainWindow()
     {
-        if (!quitting) EnsureMainWindow(Create).Show();
+        if (!quitting && !macActivationProhibited) EnsureMainWindow(Create).Show();
     }
 
     internal Window EnsureMainWindow(Func<WindowOptions, Window> create) =>

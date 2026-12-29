@@ -215,6 +215,7 @@ unsafe fn create_window(
 ) -> i32 {
     if !is_initialized()
         || is_quitting()
+        || !activation_policy::permits_windows()
         || id <= 0
         || entry(id).is_some()
         || url.is_null()
