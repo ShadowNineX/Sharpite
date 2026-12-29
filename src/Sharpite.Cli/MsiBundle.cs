@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
@@ -27,7 +28,8 @@ internal sealed class MsiBundle(ProcessRunner processes)
             throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
 
         var majorVersion = await ReadWixMajorVersionAsync(wix, token);
-        var destination = files.ResolveDestination(output, ".msi");
+        var culture = files.Manifest.Msi?.Culture ?? "en-US";
+        var destination = files.ResolveDestination(output, ".msi", culture == "en-US" ? "" : "-" + culture);
         var authoring = Path.Combine(files.StagingDirectory, "package.wxs");
         CreateAuthoring(files, upgradeCode, token).Save(authoring);
         var pending = Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.msi");
@@ -65,6 +67,9 @@ internal sealed class MsiBundle(ProcessRunner processes)
     private static XDocument CreateAuthoring(WindowsInstallerFiles files, Guid upgradeCode, CancellationToken token)
     {
         var manifest = files.Manifest;
+        var culture = manifest.Msi?.Culture ?? "en-US";
+        var language = culture == "en-US" ? "1033" : CultureInfo.GetCultureInfo(culture).LCID.ToString(CultureInfo.InvariantCulture);
+        var messages = manifest.Msi?.Messages;
         var perUser = manifest.Scope == "currentUser";
         var registryRoot = perUser ? "HKCU" : "HKLM";
         var markerKey = $@"Software\Sharpite\Installer\{upgradeCode:N}";
@@ -73,20 +78,36 @@ internal sealed class MsiBundle(ProcessRunner processes)
         // Keep existing 64-bit identities unchanged, while giving x86 its own identities.
         var componentScope = files.Target == "x86" ? scopeKey + "x86/" : scopeKey;
         // A rebuild of the same version is maintenance rather than a second product at the same install location.
-        var productCode = StableGuid(upgradeCode, componentScope + "product/" + manifest.Version);
+        // Windows Installer requires a distinct ProductCode per language. Keep the existing en-US identity.
+        var productIdentity = componentScope + "product/" + manifest.Version;
+        var productCode = StableGuid(upgradeCode, culture == "en-US" ? productIdentity : productIdentity + "/" + culture);
         var package = Element("Package", Attribute("Name", manifest.Name), Attribute("Manufacturer", manifest.Publisher),
             Attribute("Version", manifest.Version), Attribute("ProductCode", productCode.ToString("B")),
             Attribute("UpgradeCode", upgradeCode.ToString("B")), new XAttribute("Scope", perUser ? "perUser" : "perMachine"),
+            new XAttribute("Language", language), manifest.Msi is not null ? new XAttribute("Codepage", "65001") : null,
             new XAttribute("InstallerVersion", "500"),
             Element("MajorUpgrade", new XAttribute("Schedule", "afterInstallInitialize"),
-                new XAttribute("DowngradeErrorMessage", "A newer version of [ProductName] is already installed.")),
+                new XAttribute("IgnoreLanguage", "yes"),
+                Message("DowngradeErrorMessage", messages?.Downgrade,
+                    "A newer version of [ProductName] is already installed.", "{productName}", "[ProductName]")),
             Element("Launch", new XAttribute("Condition", perUser ? "Installed OR NOT ALLUSERS" : "Installed OR ALLUSERS = 1"),
-                new XAttribute("Message", perUser ? "This package installs only for the current user."
+                Message("Message", perUser ? messages?.CurrentUserOnly : messages?.AllUsersOnly,
+                    perUser ? "This package installs only for the current user."
                     : "This package installs only for all users.")),
             Element("MediaTemplate", new XAttribute("EmbedCab", "yes")),
             Element("Property", new XAttribute("Id", "ARPNOMODIFY"), new XAttribute("Value", "1")),
             Element("SetProperty", new XAttribute("Id", "ARPINSTALLLOCATION"), new XAttribute("Value", "[INSTALLFOLDER]"),
                 new XAttribute("After", "CostFinalize"), new XAttribute("Sequence", "execute")));
+        const string otherLanguage = "SHARPITESAMEVERSIONOTHERLANGUAGE";
+        package.Add(
+            Element("Upgrade", new XAttribute("Id", upgradeCode.ToString("B")),
+                Element("UpgradeVersion", new XAttribute("Minimum", manifest.Version), new XAttribute("Maximum", manifest.Version),
+                    new XAttribute("IncludeMinimum", "yes"), new XAttribute("IncludeMaximum", "yes"),
+                    new XAttribute("Language", language), new XAttribute("ExcludeLanguages", "yes"),
+                    new XAttribute("OnlyDetect", "yes"), new XAttribute("Property", otherLanguage))),
+            Element("Launch", new XAttribute("Condition", $"Installed OR NOT {otherLanguage}"),
+                Message("Message", messages?.SameVersionOtherLanguage,
+                    "This version of [ProductName] is already installed in a different language.", "{productName}", "[ProductName]")));
         if (files.IconPath is { } icon)
         {
             package.Add(Element("Icon", new XAttribute("Id", ProductIcon), Attribute("SourceFile", icon)),
@@ -194,8 +215,10 @@ internal sealed class MsiBundle(ProcessRunner processes)
         {
             // LaunchConditions also runs in the UI sequence, where the private check result is unavailable.
             const string require = "RequireWebView2Minimum";
-            package.Add(Element("CustomAction", new XAttribute("Id", require), Attribute("Error",
-                $"Install or update the Microsoft Edge WebView2 Evergreen Runtime to {minimum} or later, then retry.")));
+            package.Add(Element("CustomAction", new XAttribute("Id", require), Message("Error",
+                files.Manifest.Msi?.Messages?.WebView2Required,
+                $"Install or update the Microsoft Edge WebView2 Evergreen Runtime to {minimum} or later, then retry.",
+                "{minimumVersion}", minimum)));
             execute.Add(Element("Custom", new XAttribute("Action", require), new XAttribute("After", "LaunchConditions"),
                 new XAttribute("Condition", needsRuntime)));
             return;
@@ -324,6 +347,16 @@ internal sealed class MsiBundle(ProcessRunner processes)
 
     private static XAttribute Attribute(string name, string value) =>
         new(name, value.Replace("$", "$$", StringComparison.Ordinal).Replace("!(", "!!(", StringComparison.Ordinal));
+
+    private static XAttribute Message(string name, string? translation, string fallback, string? placeholder = null,
+        string? substitution = null)
+    {
+        if (translation is null) return Attribute(name, fallback);
+        var text = MsiLiteral(translation);
+        if (placeholder is not null) text = text.Replace(placeholder, substitution, StringComparison.Ordinal);
+        if (text.Length > 255) throw new ArgumentException("An MSI message exceeds 255 characters after escaping.");
+        return Attribute(name, text);
+    }
 
     private static string MsiLiteral(string value)
     {

@@ -1,14 +1,21 @@
+using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml;
 
 namespace Sharpite.Cli;
 
 internal sealed record WindowsInstallManifest(string Id, string Name, string Publisher, string Version,
     string Executable, Guid? UpgradeCode = null, string Scope = "currentUser", string? Icon = null,
     string[]? Schemes = null, FileAssociation[]? FileAssociations = null, WindowsWebView2Installer? WebView2 = null,
-    WindowsNsisOptions? Nsis = null);
+    WindowsNsisOptions? Nsis = null, WindowsMsiOptions? Msi = null);
+
+internal sealed record WindowsMsiOptions(string Culture = "en-US", WindowsMsiMessages? Messages = null);
+
+internal sealed record WindowsMsiMessages(string? Downgrade = null, string? CurrentUserOnly = null,
+    string? AllUsersOnly = null, string? WebView2Required = null, string? SameVersionOtherLanguage = null);
 
 internal sealed record WindowsNsisOptions(string? HeaderImage = null, string? SidebarImage = null, string? LicenseFile = null,
     string[]? Languages = null, bool DisplayLanguageSelector = false, string? StartMenuFolder = null,
@@ -52,6 +59,7 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             File.ReadAllText(manifestPath), BundleFiles.ManifestJson) ??
             throw new InvalidDataException("Expected a Windows installer manifest object.");
         Validate(application);
+        application = NormalizeMsiOptions(application);
         var minimum = NormalizeWebView2MinimumVersion(application.WebView2?.MinimumVersion);
         var publish = BundleFiles.ResolveDirectory(Path.GetFullPath(input));
         if (!Directory.Exists(publish)) throw new DirectoryNotFoundException($"Published app directory '{publish}' was not found.");
@@ -100,6 +108,39 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
             version.Revision > ushort.MaxValue)
             throw new ArgumentException("Set webView2.minimumVersion to a positive four-part version with components from 0 to 65535.");
         return version.ToString(4);
+    }
+
+    private static WindowsInstallManifest NormalizeMsiOptions(WindowsInstallManifest manifest)
+    {
+        if (manifest.Msi is not { } settings) return manifest;
+        if (string.IsNullOrWhiteSpace(settings.Culture) || settings.Culture.Length > 85 ||
+            settings.Culture.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
+            throw new ArgumentException("Set msi.culture to a specific Windows installer culture such as en-US.");
+
+        CultureInfo culture;
+        try { culture = CultureInfo.GetCultureInfo(settings.Culture); }
+        catch (CultureNotFoundException ex) { throw new ArgumentException("Unknown msi.culture.", ex); }
+        if (culture.IsNeutralCulture || culture.LCID is <= 127 or 4096 or > short.MaxValue ||
+            !culture.Name.Equals(settings.Culture, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Set msi.culture to a specific Windows culture with a numeric installer language ID.");
+        if (settings.Messages is { } messages)
+        {
+            ValidateMsiMessage(messages.Downgrade, "downgrade");
+            ValidateMsiMessage(messages.CurrentUserOnly, "currentUserOnly");
+            ValidateMsiMessage(messages.AllUsersOnly, "allUsersOnly");
+            ValidateMsiMessage(messages.WebView2Required, "webView2Required");
+            ValidateMsiMessage(messages.SameVersionOtherLanguage, "sameVersionOtherLanguage");
+        }
+        return manifest with { Msi = settings with { Culture = culture.Name } };
+    }
+
+    private static void ValidateMsiMessage(string? text, string field)
+    {
+        if (text is null) return;
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 255 || text.Any(char.IsControl))
+            throw new ArgumentException($"Use 1 to 255 display characters in msi.messages.{field}.");
+        try { XmlConvert.VerifyXmlChars(text); }
+        catch (XmlException ex) { throw new ArgumentException($"Invalid text in msi.messages.{field}.", ex); }
     }
 
     internal string StageWebView2MsiHelper() =>

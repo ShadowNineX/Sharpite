@@ -115,6 +115,29 @@ Use the published apphost filename for `executable`. The bundler reads the archi
 
 In the default `currentUser` scope, NSIS installs to `%LOCALAPPDATA%\Programs\<id>` and MSI installs to `%LOCALAPPDATA%\<id>`. Select `perMachine` to install for all users under `%ProgramFiles%\<id>` with elevation. Both formats create a Start menu entry and show `name`, `publisher` and `version` in Windows' installed apps list.
 
+### Localize an MSI package
+
+Set `msi.culture` to a specific Windows culture such as `fr-FR` or `ja-JP`. Build a separate MSI for each culture. If you omit the output path, Sharpite adds the culture to the filename for packages outside the default `en-US` locale. The package uses the selected installer language and the localized options enable a UTF-8 MSI string table.
+
+```json
+{
+  "msi": {
+    "culture": "fr-FR",
+    "messages": {
+      "downgrade": "Une version plus récente de {productName} est déjà installée.",
+      "currentUserOnly": "Ce paquet s’installe uniquement pour l’utilisateur actuel.",
+      "allUsersOnly": "Ce paquet s’installe uniquement pour tous les utilisateurs.",
+      "webView2Required": "Installez Microsoft Edge WebView2 Evergreen {minimumVersion} ou une version ultérieure.",
+      "sameVersionOtherLanguage": "Cette version de {productName} est déjà installée dans une autre langue."
+    }
+  }
+}
+```
+
+Each message is optional and otherwise uses its default English text. Keep custom messages to a single line of up to 255 characters. Use `{productName}` in the downgrade or same-version message and `{minimumVersion}` in the WebView2 requirement. The custom messages apply to Sharpite's installer conditions.
+
+Keep the MSI upgrade code stable between languages in the same architecture and scope. A newer release can replace an older release in another language. Setup blocks installing another language of the same version alongside the existing product. The default `en-US` package keeps its existing product identity. [WiX package language](https://docs.firegiant.com/wix/schema/wxs/package/#language) · [Windows Installer ProductCode](https://learn.microsoft.com/en-us/windows/win32/msi/productcode) · [WiX upgrade language behavior](https://docs.firegiant.com/wix/schema/wxs/majorupgrade/#ignorelanguage).
+
 ### Let users select the NSIS installation scope
 
 Set `nsis.installMode` to `both` to offer a scope choice in interactive setup. The current-user path needs a non-elevated process. The all-users path requests administrator approval if needed. An already-elevated process refuses current-user setup. The NSIS-only values `currentUser` and `perMachine` select a fixed scope directly, and omitting `installMode` uses the manifest's `scope`.
