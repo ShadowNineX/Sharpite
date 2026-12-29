@@ -7,6 +7,7 @@
 | `dotnet new sharpite` | Install the project templates with `dotnet new install Sharpite.Templates`. |
 | `bun sharpite dev` or `bun run dev` | Run `bun install` in a Vite-based starter's `frontend/` folder. |
 | `sharpite dev` | [Install the global command](#use-the-global-command) to run it from any project subfolder. |
+| `sharpite tool checkport` | [Check a development endpoint](#check-a-development-port) with one TCP connection. |
 | `sharpite completions <shell>` | Generate command completions for your shell. |
 | `sharpite bundle deb` | Run on Linux with `dpkg-deb`, a published app and a [Debian manifest](publishing.md#package-for-debian-and-ubuntu). |
 | `sharpite bundle rpm` | Run on Linux with `rpmbuild`, a published app and an [RPM manifest](publishing.md#package-for-fedora-with-rpm). |
@@ -75,6 +76,17 @@ dotnet publish src/Sharpite.Cli -c Release -r win-x86 --self-contained true -p:U
 ```
 
 The .NET 11.0.101 tool installer does not create x86 shims. Use the published executable path for commands such as `completions powershell` when you need the CLI itself to run under WOW64.
+
+## Check a development port
+
+Use `sharpite tool checkport` in a build hook or shell script to see whether a development service accepts TCP connections.
+
+```sh
+sharpite tool checkport --port 5173
+sharpite tool checkport --url http://127.0.0.1:5173/
+```
+
+`--host` defaults to `localhost`. A URL supplies its own host and port, with defaults of 80 for HTTP and 443 for HTTPS. The command checks TCP reachability within a one-second deadline, including IPv4 or IPv6 fallback when a host resolves to both. Exit status `0` means the port accepted the connection, `1` means the check failed, and `2` means the endpoint or arguments were invalid. A successful connection produces no output. [Wails 3.2.0 checkport](https://github.com/wailsapp/wails/blob/v3.2.0/v3/internal/commands/tool_checkport.go)
 
 ## Enable shell completions
 
