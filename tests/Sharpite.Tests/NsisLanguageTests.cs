@@ -328,7 +328,27 @@ public sealed class NsisLanguageTests : IDisposable
             """));
     }
 
-    private string Generate(string options, string scope = "currentUser", string? minimumVersion = null, bool embedRuntime = false)
+    /// <summary>Renders online acquisition with a final runtime check and required scope checks.</summary>
+    [Theory]
+    [InlineData("currentUser", null)]
+    [InlineData("perMachine", "159.0.4402.72")]
+    [InlineData("both", null)]
+    public void RendersOnlineBootstrapperPrerequisite(string mode, string? minimumVersion)
+    {
+        string script = Generate($$"""{"installMode":"{{mode}}"}""", minimumVersion: minimumVersion, downloadRuntime: true);
+        Assert.Contains("Call EnsureWebView2Runtime", script);
+        Assert.Contains("File \"/oname=sharpite-evergreen.dll\" \"sharpite-evergreen.dll\"", script);
+        Assert.Contains("""LoadLibraryExW(w "$R0\sharpite-evergreen.dll", p 0, i 0x800)""", script);
+        Assert.Contains("""GetProcAddress(p r0, m "SharpiteInstallWebView2Online")""", script);
+        Assert.Contains("""'::$1(w "$R0") i.r3'""", script);
+        Assert.Contains("Call HasWebView2Runtime\n    StrCmp $1 1 evergreen_done evergreen_failed", script);
+        Assert.DoesNotContain("webview2-evergreen.exe", script);
+        if (mode == "both")
+            Assert.Contains("\"AllUsers\"\n        StrCmp $R2 1 0 evergreen_failed", script);
+    }
+
+    private string Generate(string options, string scope = "currentUser", string? minimumVersion = null,
+        bool embedRuntime = false, bool downloadRuntime = false)
     {
         var manifest = JsonSerializer.Deserialize<WindowsInstallManifest>($$"""
             {
@@ -336,6 +356,8 @@ public sealed class NsisLanguageTests : IDisposable
                 "version": "1.0.0", "executable": "app.exe", "scope": "{{scope}}", "nsis": {{options}}
             }
             """, BundleFiles.ManifestJson)!;
+        if (downloadRuntime)
+            manifest = manifest with { WebView2 = new("downloadBootstrapper", MinimumVersion: minimumVersion) };
         using var files = new WindowsInstallerFiles(manifest, scratch.FullName,
             scratch.CreateSubdirectory("package"), scratch.FullName, "x64", ["app.exe"], null,
             embedRuntime ? "fixture-evergreen.exe" : null, minimumVersion);

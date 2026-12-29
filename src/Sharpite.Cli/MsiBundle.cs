@@ -21,8 +21,10 @@ internal sealed class MsiBundle(ProcessRunner processes)
     {
         if (acceptWixEula is not (null or "wix7"))
             throw new ArgumentException("The supported WiX EULA identifier is wix7.");
-        var wix = processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.");
         using var files = WindowsInstallerFiles.Stage(input, manifestPath, token);
+        if (files.DownloadsWebView2Bootstrapper)
+            throw new ArgumentException("webView2.mode 'downloadBootstrapper' is available for NSIS setup packages. For MSI, use embeddedBootstrapper or offlineInstaller.");
+        var wix = processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.");
         if (files.Manifest.UpgradeCode is not { } upgradeCode || upgradeCode == Guid.Empty)
             throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
 

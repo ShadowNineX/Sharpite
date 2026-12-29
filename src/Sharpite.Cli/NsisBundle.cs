@@ -11,6 +11,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
     private const string CompiledInstaller = "sharpite-package.exe";
     private const string Uninstaller = "uninstall.exe";
     private const string WebView2Installer = "webview2-evergreen.exe";
+    private const string WebView2DownloadHelper = "sharpite-evergreen.dll";
     private const string HeaderImage = "installer-header.bmp";
     private const string UninstallerHeaderImage = "uninstaller-header.bmp";
     private const string SidebarImage = "installer-sidebar.bmp";
@@ -82,6 +83,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         if (files.IconPath is { } icon) File.Copy(icon, Path.Combine(working, "product.ico"));
         if (files.WebView2InstallerPath is { } runtime)
             File.Copy(runtime, Path.Combine(working, WebView2Installer));
+        if (files.DownloadsWebView2Bootstrapper)
+            File.Move(files.StageWebView2NsisHelper(WebView2DownloadHelper), Path.Combine(working, WebView2DownloadHelper));
         File.WriteAllText(Path.Combine(working, "setup.nsi"),
             Generate(files, token, Path.GetDirectoryName(Path.GetFullPath(manifestPath))), new UTF8Encoding(true));
 
@@ -564,9 +567,9 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         nsi.AppendLine("FunctionEnd");
         AppendPathCheck(nsi, "", text);
         AppendPathCheck(nsi, "un.", text);
-        if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
+        if (files.ChecksWebView2Runtime)
             AppendWebView2Prerequisite(nsi, machine, mixed, x86, files.WebView2InstallerPath is not null,
-                files.WebView2MinimumVersion, text);
+                files.DownloadsWebView2Bootstrapper, files.WebView2MinimumVersion, text);
         AppendInstall(nsi, files, paths, folders, shortcut, startMenu, startMenuFolder, appPath, identity, mixed, machine, x86, token, text);
         AppendUninstall(nsi, files, paths, folders, shortcut, startMenu, mixed, machine, x86, token, text);
         return nsi.ToString();
@@ -772,7 +775,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         """);
 
     private static void AppendWebView2Prerequisite(StringBuilder nsi, bool machine, bool mixed, bool x86, bool embed,
-        string? minimumVersion, InstallerMessages text)
+        bool download, string? minimumVersion, InstallerMessages text)
     {
         nsi.AppendLine($$"""
 
@@ -851,7 +854,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
                     Return
                 ${EndIf}
             """);
-        if (!embed)
+        if (!embed && !download)
         {
             nsi.AppendLine($$"""
                     MessageBox MB_OK|MB_ICONSTOP {{text.Get("webView2Required")}} /SD IDOK
@@ -862,7 +865,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             return;
         }
         string installationStatus = minimumVersion is null ? "webView2Installing" : "webView2InstallingOrUpdating";
-        if (mixed)
+        if (mixed && !download)
             nsi.AppendLine("    ${If} $InstallMode == \"AllUsers\"");
         nsi.AppendLine($$"""
 
@@ -875,7 +878,9 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
                 StrCmp $3 4 0 evergreen_failed
                 StrCpy $R2 $2
             """);
-        if (machine || mixed)
+        if (mixed && download)
+            nsi.AppendLine("    ${If} $InstallMode == \"AllUsers\"\n        StrCmp $R2 1 0 evergreen_failed\n    ${EndIf}");
+        if (machine || (mixed && !download))
             nsi.AppendLine("    StrCmp $R2 1 0 evergreen_failed");
         else
             nsi.AppendLine("    StrCmp $R2 0 evergreen_current_user\n    StrCmp $R2 1 0 evergreen_failed");
@@ -941,20 +946,43 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
                 StrCmp $2 1 0 evergreen_failed
                 StrCpy $R0 $R1
             """);
-        if (mixed)
+        if (mixed && !download)
             nsi.AppendLine("    ${Else}\n        Goto evergreen_current_user\n    ${EndIf}");
         if (!machine || mixed)
             nsi.AppendLine("    Goto evergreen_extract\n    evergreen_current_user:\n    StrCpy $R2 0\n    InitPluginsDir\n    StrCpy $R0 $PLUGINSDIR\n    StrCmp $R0 \"\" evergreen_failed\n    evergreen_extract:");
+        string prerequisiteFile = download ? WebView2DownloadHelper : WebView2Installer;
         nsi.AppendLine($$"""
                 ClearErrors
                 SetOutPath "$R0"
                 IfErrors evergreen_cleanup_failed
-                File "/oname={{WebView2Installer}}" "{{WebView2Installer}}"
+                File "/oname={{prerequisiteFile}}" "{{prerequisiteFile}}"
                 IfErrors evergreen_cleanup_failed
                 DetailPrint {{text.Get(installationStatus)}}
-                ClearErrors
-                ExecWait '"$R0\{{WebView2Installer}}" /silent /install' $R3
-                IfErrors evergreen_cleanup_failed
+            """);
+        if (download)
+        {
+            nsi.AppendLine($$"""
+                    ; Load the private helper by absolute path with only System32 dependency search.
+                    System::Call 'kernel32::LoadLibraryExW(w "$R0\{{WebView2DownloadHelper}}", p 0, i 0x800) p.r0'
+                    StrCmp $0 0 evergreen_cleanup_failed
+                    System::Call 'kernel32::GetProcAddress(p r0, m "SharpiteInstallWebView2Online") p.r1'
+                    StrCpy $3 1603
+                    ${If} $1 != 0
+                        System::Call '::$1(w "$R0") i.r3'
+                    ${EndIf}
+                    StrCpy $R3 $3
+                    System::Call 'kernel32::FreeLibrary(p r0)'
+                """);
+        }
+        else
+        {
+            nsi.AppendLine($$"""
+                    ClearErrors
+                    ExecWait '"$R0\{{WebView2Installer}}" /silent /install' $R3
+                    IfErrors evergreen_cleanup_failed
+                """);
+        }
+        nsi.AppendLine($$"""
                 Call RemoveWebView2Staging
                 ${If} $R3 != 0
                     DetailPrint {{text.Get("webView2ExitCode")}}
@@ -973,7 +1001,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
 
             Function RemoveWebView2Staging
                 SetOutPath "$SYSDIR"
-                Delete "$R0\{{WebView2Installer}}"
+                Delete "$R0\{{prerequisiteFile}}"
                 ${If} $R2 == 1
                     RMDir "$R0"
                 ${EndIf}
@@ -1119,7 +1147,7 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             uninstaller_checked:
             """);
         AppendProtocolPreflight(nsi, app);
-        if (files.WebView2InstallerPath is not null || files.WebView2MinimumVersion is not null)
+        if (files.ChecksWebView2Runtime)
             nsi.AppendLine("    Call EnsureWebView2Runtime");
         if (files.Manifest.Nsis?.InstallerHooks is not null)
         {

@@ -41,6 +41,9 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
     internal string? IconPath { get; } = icon;
     internal string? WebView2InstallerPath { get; } = webView2Installer;
     internal string? WebView2MinimumVersion { get; } = webView2MinimumVersion;
+    internal bool DownloadsWebView2Bootstrapper => Manifest.WebView2?.Mode == "downloadBootstrapper";
+    internal bool ChecksWebView2Runtime => DownloadsWebView2Bootstrapper ||
+        WebView2InstallerPath is not null || WebView2MinimumVersion is not null;
     internal string ShortcutName => IsWindowsLeaf(Manifest.Name) ? Manifest.Name : Manifest.Id;
 
     internal static WindowsInstallerFiles Stage(string input, string manifestPath, CancellationToken token)
@@ -99,16 +102,22 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         return version.ToString(4);
     }
 
-    internal string StageWebView2MsiHelper()
+    internal string StageWebView2MsiHelper() =>
+        StageWebView2Helper(Target, "sharpite_msi_webview2.dll", "MSI WebView2 version checker");
+
+    internal string StageWebView2NsisHelper(string fileName) =>
+        StageWebView2Helper("x86", fileName, "NSIS WebView2 bootstrapper helper");
+
+    private string StageWebView2Helper(string target, string fileName, string description)
     {
-        using var resource = typeof(WindowsInstallerFiles).Assembly.GetManifestResourceStream($"Sharpite.MsiWebView2.{Target}") ??
-            throw new InvalidOperationException($"This Sharpite CLI build is missing the MSI WebView2 version checker for win-{Target}. " +
+        using var resource = typeof(WindowsInstallerFiles).Assembly.GetManifestResourceStream($"Sharpite.MsiWebView2.{target}") ??
+            throw new InvalidOperationException($"This Sharpite CLI build is missing the {description} for win-{target}. " +
                 "Use the packaged CLI or build the matching Windows native artifacts before building the CLI from source.");
-        var helper = Path.Combine(StagingDirectory, "sharpite_msi_webview2.dll");
+        var helper = Path.Combine(StagingDirectory, fileName);
         using (var file = new FileStream(helper, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             resource.CopyTo(file);
-        if (ReadTarget(helper, isLibrary: true) != Target)
-            throw new InvalidDataException("The MSI WebView2 version checker does not match the application architecture.");
+        if (ReadTarget(helper, isLibrary: true) != target)
+            throw new InvalidDataException($"The {description} does not match its required win-{target} architecture.");
         return helper;
     }
 
@@ -116,8 +125,14 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         string manifestDirectory, CancellationToken token)
     {
         if (settings is null or { Mode: "skip", Installer: null, Sha256: null }) return null;
+        if (settings.Mode == "downloadBootstrapper")
+        {
+            if (settings.Installer is not null || settings.Sha256 is not null)
+                throw new ArgumentException("Omit installer and sha256 in webView2 downloadBootstrapper mode.");
+            return null;
+        }
         if (settings.Mode is not ("embeddedBootstrapper" or "offlineInstaller"))
-            throw new ArgumentException("Choose webView2.mode 'skip', 'embeddedBootstrapper' or 'offlineInstaller'. " +
+            throw new ArgumentException("Choose webView2.mode 'skip', 'downloadBootstrapper', 'embeddedBootstrapper' or 'offlineInstaller'. " +
                 "Omit installer and sha256 in skip mode.");
         if (string.IsNullOrWhiteSpace(settings.Installer) || settings.Sha256 is not { Length: 64 } digest ||
             !digest.All(char.IsAsciiHexDigit))

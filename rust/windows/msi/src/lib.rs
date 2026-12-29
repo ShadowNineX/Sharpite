@@ -1,9 +1,11 @@
-//! MSI custom actions for the installed WebView2 Runtime minimum version.
-use std::ptr;
+//! Windows installer helpers for the Evergreen WebView2 Runtime.
+mod evergreen;
+
+use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, process::Command, ptr};
 use windows_sys::{
     w,
     Win32::{
-        Foundation::{ERROR_INSTALL_FAILURE, ERROR_SUCCESS},
+        Foundation::{ERROR_INSTALL_FAILURE, ERROR_INVALID_PARAMETER, ERROR_SUCCESS},
         System::{
             ApplicationInstallationAndServicing::{
                 MsiCloseHandle, MsiCreateRecord, MsiGetPropertyW, MsiProcessMessage,
@@ -16,6 +18,43 @@ use windows_sys::{
         },
     },
 };
+
+/// Installs the verified Microsoft bootstrapper from a directory owned by the setup process.
+///
+/// # Safety
+/// `directory` must point to a readable, NUL-terminated UTF-16 string. The directory
+/// and its ancestors must be protected against modification by less privileged users.
+#[no_mangle]
+pub unsafe extern "system" fn SharpiteInstallWebView2Online(
+    directory: windows_sys::core::PCWSTR,
+) -> u32 {
+    if directory.is_null() {
+        return ERROR_INVALID_PARAMETER;
+    }
+    // Stock Unicode NSIS passes a string of at most 1,023 UTF-16 code units.
+    let mut length = 0;
+    while length < 1_024 && unsafe { *directory.add(length) } != 0 {
+        length += 1;
+    }
+    if length == 0 || length == 1_024 {
+        return ERROR_INVALID_PARAMETER;
+    }
+    let directory = PathBuf::from(OsString::from_wide(unsafe {
+        std::slice::from_raw_parts(directory, length)
+    }));
+    let Ok(verified) = evergreen::stage_bootstrapper(&directory) else {
+        return ERROR_INSTALL_FAILURE;
+    };
+    let result = Command::new(verified.path())
+        .args(["/silent", "/install"])
+        .current_dir(&directory)
+        .status();
+    drop(verified);
+    result
+        .ok()
+        .and_then(|status| status.code())
+        .map_or(ERROR_INSTALL_FAILURE, |code| code as u32)
+}
 
 type Version = [u16; 4];
 const USER: &[u16] = &[b'u' as u16, b's' as u16, b'e' as u16, b'r' as u16];
