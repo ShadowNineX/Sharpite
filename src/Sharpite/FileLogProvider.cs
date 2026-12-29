@@ -37,7 +37,7 @@ internal sealed class FileLogProvider : DesktopLogProvider
                 try { bytes = Format(entry, options); }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    Console.Error.WriteLine("Sharpite could not format a local log record.");
+                    Console.Error.WriteLine("Sharpite could not process a local log record.");
                     continue;
                 }
                 if (bytes is null) continue;
@@ -84,17 +84,26 @@ internal sealed class FileLogProvider : DesktopLogProvider
     private static byte[]? Format(DesktopLogEntry entry, FileLogOptions options)
     {
         if (options.TimeZone == FileLogTimeZone.Local) entry = entry with { Timestamp = entry.Timestamp.ToLocalTime() };
+        FileLogRecord? record = null;
+        if (options.Filter is { } filter)
+        {
+            record = Snapshot(entry);
+            if (!filter(record)) return null;
+        }
         if (options.Format == FileLogFormat.JsonLines)
             return JsonSerializer.SerializeToUtf8Bytes(entry, DesktopJson.Default.DesktopLogEntry);
         var text = options.TextFormatter is { } formatter
-            ? formatter(new(entry.Timestamp, entry.Level, entry.Category, entry.EventId, entry.EventName, entry.Message,
-                new ReadOnlyDictionary<string, string?>(entry.Fields.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))))
+            ? formatter(record ?? Snapshot(entry))
             : $"{entry.Timestamp.ToString("O", CultureInfo.InvariantCulture)} [{entry.Level}] {entry.Category}: {entry.Message}";
         if (text is null) throw new InvalidOperationException("Formatter returned null.");
         if (text.Length >= options.MaxBytes) return null;
         text = text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
         return Encoding.UTF8.GetBytes(text);
     }
+
+    private static FileLogRecord Snapshot(DesktopLogEntry entry) =>
+        new(entry.Timestamp, entry.Level, entry.Category, entry.EventId, entry.EventName, entry.Message,
+            new ReadOnlyDictionary<string, string?>(entry.Fields.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)));
 
     private static void Rotate(string path, int archives)
     {

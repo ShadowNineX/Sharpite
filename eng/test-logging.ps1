@@ -11,9 +11,6 @@ if ($RuntimeIdentifier -and (!$IsWindows -or $Chromium -or
     [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64')) {
     throw 'The win-x86 logging fixture requires Windows WebView2 under WOW64.'
 }
-if ($NativeAdapterDirectory -and !$RuntimeIdentifier) {
-    throw 'A staged native adapter override requires -RuntimeIdentifier win-x86.'
-}
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root ('artifacts/logging-' + [Guid]::NewGuid().ToString('N'))
@@ -36,6 +33,7 @@ if (expectX86 && (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArch
 var id = Guid.NewGuid().ToString("N");
 var file = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".jsonl");
 var textFile = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".txt");
+var selectedFile = Path.Combine(AppContext.BaseDirectory, "log-selected-" + id + ".jsonl");
 const string previousSession = "Previous session\n";
 File.WriteAllText(textFile, previousSession);
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.logging." + id, "Logging probe")
@@ -46,6 +44,11 @@ var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.loggi
         OpenStrategy = FileLogOpenStrategy.Rotate,
         Rotation = FileLogRotation.KeepAll,
         TextFormatter = entry => $"{entry.Level}|{entry.Category}|{entry.Message}"
+    })
+    .AddConfiguredLogFile(selectedFile, new FileLogOptions
+    {
+        Filter = entry => entry.Category == "Sharpite.Frontend" &&
+            entry.Fields.TryGetValue("project", out var value) && value == "sample"
     })
     .CaptureFrontendErrors().MainWindow(w => w.Profile("logging").AllowDesktop(DesktopAccess.LogRead | DesktopAccess.LogWrite));
 builder.Logging.SetMinimumLevel(LogLevel.Trace);
@@ -75,6 +78,10 @@ if (entries.Any(entry => Text(entry).StartsWith("Filtered", StringComparison.Ord
     !entries.Any(entry => Text(entry) == "Frontend loaded {literal}" && entry.GetProperty("fields").GetProperty("project").GetString() == "sample"))
     throw new InvalidOperationException("The persisted logs did not contain the expected records.");
 Console.WriteLine("OK: the local JSON Lines file contains frontend and host entries after shutdown");
+var selected = File.ReadLines(selectedFile).Select(line => JsonSerializer.Deserialize<JsonElement>(line, ProbeJson.Default.JsonElement)).Single();
+if (Text(selected) != "Frontend loaded {literal}")
+    throw new InvalidOperationException("The selected destination did not apply its own filter.");
+Console.WriteLine("PASS: file destination filter accepted only the matching frontend record");
 var archives = Directory.EnumerateFiles(AppContext.BaseDirectory, Path.GetFileName(textFile) + ".*")
     .Where(path => path != textFile && path != textFile + ".lock").ToArray();
 var lines = File.ReadAllLines(textFile);
@@ -142,14 +149,15 @@ try {
 '@
 
 $buildOptions = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
+if ($NativeAdapterDirectory) {
+    $native = (Resolve-Path -LiteralPath $NativeAdapterDirectory).Path
+    $buildOptions += "-p:_SpNative=$native"
+}
 $project = "$probe/LoggingProbe.csproj"
 $environment = @{}
+if ($IsWindows -and !$Chromium) { $environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $probe 'browser-profile' }
 $options = @(if ($Chromium) { '--chromium' })
 if ($RuntimeIdentifier) {
-    if ($NativeAdapterDirectory) {
-        $native = (Resolve-Path -LiteralPath $NativeAdapterDirectory).Path
-        $buildOptions += "-p:_SpNative=$native"
-    }
     $build = Join-Path $probe 'build'
     $runner = Join-Path $build 'bin/Sharpite.Cli/release/Sharpite.Cli.dll'
     $generator = Join-Path $build 'bin/Sharpite.Generator/release/Sharpite.Generator.dll'
@@ -157,7 +165,6 @@ if ($RuntimeIdentifier) {
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output `
         --artifacts-path $build -m:1 -p:UseSharedCompilation=false -v:q "-p:_SpRunner=$runner" "-p:_SpGenerator=$generator" @buildOptions
     $options += "--expect-rid=$RuntimeIdentifier"
-    $environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $probe 'browser-profile'
 } else {
     dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
     $output = "$probe/bin/Release/net11.0"

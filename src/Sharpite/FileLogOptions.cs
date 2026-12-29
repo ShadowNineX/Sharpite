@@ -41,7 +41,7 @@ public enum FileLogOpenStrategy
     Rotate
 }
 
-/// <summary>A snapshot passed to a trusted local file formatter.</summary>
+/// <summary>A snapshot passed to a trusted local file filter or formatter.</summary>
 /// <param name="Timestamp">The timestamp in the destination's selected time zone.</param>
 /// <param name="Level">The log level.</param>
 /// <param name="Category">The logger category.</param>
@@ -69,6 +69,8 @@ public sealed record FileLogOptions
     public FileLogRotation Rotation { get; init; } = FileLogRotation.Numbered;
     /// <summary>How to open the existing log on the first write; defaults to append.</summary>
     public FileLogOpenStrategy OpenStrategy { get; init; } = FileLogOpenStrategy.Append;
+    /// <summary>Optional trusted filter evaluated before a record is formatted or written to this destination.</summary>
+    public Func<FileLogRecord, bool>? Filter { get; init; }
     /// <summary>Optional trusted formatter for text records. Newlines are escaped.</summary>
     public Func<FileLogRecord, string>? TextFormatter { get; init; }
 

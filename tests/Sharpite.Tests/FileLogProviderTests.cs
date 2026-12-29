@@ -6,6 +6,51 @@ namespace Sharpite.Tests;
 /// <summary>Checks independently configured local log destinations.</summary>
 public sealed class FileLogProviderTests
 {
+    /// <summary>Filters one destination before opening or rotating files and keeps the writer alive after filter failures.</summary>
+    [Fact]
+    public void FilterIsIndependentAndRunsBeforeOpeningOrRotating()
+    {
+        var directory = Directory.CreateTempSubdirectory("sharpite-file-log-").FullName;
+        try
+        {
+            var file = Path.Combine(directory, "selected.log");
+            var all = Path.Combine(directory, "all.log");
+            File.WriteAllText(file, "previous\n");
+            var options = new FileLogOptions
+            {
+                Format = FileLogFormat.Text,
+                OpenStrategy = FileLogOpenStrategy.Rotate,
+                Filter = entry => entry.Message == "bad filter" ? throw new InvalidOperationException("private") :
+                    entry.Category == "included" && entry.Fields.ContainsKey("Project"),
+                TextFormatter = entry => entry.Message
+            };
+            using (var provider = new FileLogProvider(file, options))
+            {
+                var logger = provider.CreateLogger("included");
+                logger.LogWarning("no field");
+                logger.LogWarning("bad filter");
+            }
+            Assert.Equal("previous\n", File.ReadAllText(file));
+            Assert.False(File.Exists(file + ".lock"));
+            Assert.False(File.Exists(file + ".1"));
+
+            using (var selected = new FileLogProvider(file, options))
+            using (var unfiltered = new FileLogProvider(all, options with { Filter = null }))
+            {
+                foreach (var provider in new[] { selected, unfiltered })
+                {
+                    provider.CreateLogger("excluded").LogWarning("Exclude {Project}", "first");
+                    provider.CreateLogger("included").LogWarning("bad filter");
+                    provider.CreateLogger("included").LogWarning("Keep {Project}", "second");
+                }
+            }
+            Assert.Equal("previous\n", File.ReadAllText(file + ".1"));
+            Assert.Equal(["Keep second"], File.ReadAllLines(file));
+            Assert.Equal(["Exclude first", "bad filter", "Keep second"], File.ReadAllLines(all));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     /// <summary>Custom text formatting uses local timestamps and isolates formatter failures.</summary>
     [Fact]
     public void TextFormatterIsScopedAndFailuresDoNotStopTheWriter()
