@@ -280,6 +280,8 @@ The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust pro
 
 The [GTK 4 webview module](../../rust/gtk4/webview.rs) now owns the WebKit contexts, views and default, ephemeral or persistent network sessions. The probe checks context and session identity, shared persistent sessions, and data and cache paths. At `6152b84`, the [standalone probe](https://github.com/ShadowNineX/Sharpite/blob/6152b84/rust/gtk4/probe.rs) passed on Ubuntu x64 with GTK 4.22.4 and WebKitGTK 2.52.6 (API 6.0) over private X11 and Weston Wayland. It checked the default, ephemeral and shared persistent sessions, including exact data and cache paths. The asset stream, single close, CSP, scope, status and header checks passed with the WebKit sandbox enabled. The newer profile checks still need ARM64 results.
 
+The [GTK 4 window primitive](../../rust/gtk4/window.rs) attaches a WebKit view to a top-level window and holds the native references on the UI thread. Linux x64 passed the live close-request probe on X11 and Wayland. The first request kept the window visible. The second closed it and disposal released the callback and unparented its view. The runtime adapter and package integration remain open.
+
 ## Installed packages at c60c63b
 
 The installed packages passed both hostname permission cases and compared platform, OS architecture, version, locale, newline and executable extension with the running .NET host. Each native target passed the custom store codec restart and window grant checks, and exercised build hooks through Debug, Release, deliberate failure and a watched development restart. The Windows x64 job also ran both OS information cases through a self-contained x86 app under WOW64. [Installed test entry point](../../eng/test-packages.ps1) · [Store codec probe](../../eng/test-installed-store.ps1) · [Build hook probe](../../eng/test-installed-build-hooks.ps1).
@@ -489,6 +491,12 @@ The [GTK fixture](../../rust/src/linux/message_dialog_fixture.rs) passed on Ubun
 ## NSIS installer-time WebView2 download
 
 All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. MakeNSIS 3.13 compiled the online mode with x86, x64 and ARM64 payloads in fixed current-user, fixed per-machine and selectable scopes. A standalone x86 probe under WOW64 resolved and invoked the real installer-helper export with an empty input, returning Win32 error 87 before network access. The [native helper tests](../../rust/windows/msi/src/evergreen.rs) passed nine cases, including real Microsoft HTTPS acquisition and Authenticode verification without execution. The CLI rejected online mode for MSI and rejected file and hash fields in NSIS online mode. Full NSIS installation, upgrade and minimum-version recovery with the online prerequisite remain open.
+
+## MSI installer-time WebView2 download
+
+The [native Type 2 launcher](../../rust/windows/msi/src/launcher.rs) passed all 11 standard DLL and launcher tests and five opt-in no-install cases on Windows x64 and x86 under WOW64. The opt-in cases included acceptance of an unelevated interactive identity with its exact loaded user hive, protected staging ownership and cleanup, and signed-file verification and tamper rejection. Each real release executable rejected an invalid scope before staging or network access.
+
+The [read-only MSI fixture](../../eng/test-windows-msi-prerequisite-tables.ps1) passed four online cases each for x86 and x64 with the exact native launcher embedded. ARM64 passed the same WiX action-table checks with a labeled PE substitute. It checked the fixed scope, default and configured versions, deferred action flags and sequence, and exact embedded bytes. No MSI or Microsoft installer ran in this qualification. Actual MSI token handoff, LocalSystem production staging, native ARM64 launcher and full Evergreen provisioning remain open.
 
 ## MSI current-user Evergreen detection
 
