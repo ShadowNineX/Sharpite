@@ -978,7 +978,11 @@ builder.MainWindow(window => window.Menu(menu => menu.Submenu("Notes", appMenu =
     .Quit())));
 ```
 
-These roles also work in native context and tray menus configured in C#. Windows and Linux display the labels as disabled items. Use the existing `Quit()` command when users need to shut down the app.
+These roles also work in native context and tray menus configured in C#. Linux displays them as disabled entries to preserve menu layout. Use the existing `Quit()` command when users need to shut down the app.
+
+### Use standard Windows menu actions
+
+On Windows 10 and later, add `ApplicationMenuRole.About` and `ApplicationMenuRole.Hide` to a trusted C# window, context, or tray menu. About shows the app name and version in a native Task Dialog. A custom app manifest without Common Controls v6 uses an informational message box. Hide hides the invoking window while keeping it open. In a tray menu, Hide targets the main window when it is open, and About can open when no main window is present. Hide Others and Show All appear as disabled entries on Windows.
 
 ### Choose which window state to restore
 

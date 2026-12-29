@@ -13,7 +13,23 @@ public sealed partial class SharpiteApp
             if (id == 0 && builder.Tray is { } tray)
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, menu.Labels) == TrayStatus.Active;
             else if (windows.ContainsKey(id)) Native.sp_menu(id, menu.Labels);
-        });
+        }, role => InvokeWindowsApplicationRole(id, role));
+    }
+
+    internal void InvokeWindowsApplicationRole(int sourceId, ApplicationMenuRole role)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393)) return;
+        Window? owner;
+        if (sourceId == 0) TryGetWindow("main", out owner);
+        else if (!windows.TryGetValue(sourceId, out owner)) return;
+
+        if (role == ApplicationMenuRole.Hide)
+            owner?.Hide();
+        else if (role == ApplicationMenuRole.About)
+        {
+            nint hwnd = owner is not null ? Native.sp_win32_window(owner.Id) : 0;
+            if (hwnd != 0 || sourceId == 0) WindowsDialogs.ShowAbout(hwnd, Info);
+        }
     }
 
     internal int HandleEvent(int id, int kind, string value, string source)

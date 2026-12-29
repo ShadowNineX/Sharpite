@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Xunit;
 
 namespace Sharpite.Tests;
@@ -48,5 +49,41 @@ public sealed class ApplicationMenuRoleTests
         Assert.Throws<ArgumentOutOfRangeException>(() => menu.ApplicationRole((ApplicationMenuRole)0));
         Assert.Throws<ArgumentException>(() => menu.ApplicationRole(ApplicationMenuRole.About, " "));
         Assert.Throws<ArgumentException>(() => menu.ApplicationRole(ApplicationMenuRole.About, "Invalid\tTitle"));
+    }
+
+    /// <summary>Windows roles reuse ordinary menu commands while the remaining roles stay disabled.</summary>
+    [Theory]
+    [InlineData(ApplicationMenuRole.About, 0)]
+    [InlineData(ApplicationMenuRole.Hide, 0)]
+    [InlineData(ApplicationMenuRole.HideOthers, 16)]
+    [InlineData(ApplicationMenuRole.ShowAll, 16)]
+    public void WindowsRolesUseExistingFlagsAndCommandRouting(ApplicationMenuRole role, int flags)
+    {
+        int clicks = 0;
+        var menu = new MenuBuilder().Submenu("App", items => items
+            .ApplicationRole(role, "Role")
+            .Item("Open", () => clicks++));
+        var wire = menu.SerializeLabels(nativeSectionHeaders: false, windowsApplicationRoles: true);
+        Assert.Equal($"0\t2\t0\t\tApp\n1\t{flags}\t0\t\tRole\n1\t0\t0\t\tOpen",
+            wire);
+
+        ApplicationMenuRole? invoked = null;
+        menu.Click(1, null!, windowsRole: selected => invoked = selected);
+        menu.Click(2, null!, windowsRole: _ => throw new InvalidOperationException("Command used the role route."));
+        Assert.Equal(flags == 0 && Native.Windows ? role : (ApplicationMenuRole?)null, invoked);
+        Assert.Equal(1, clicks);
+    }
+
+    /// <summary>A frontend item supplying a role property can only dispatch its ordinary page command.</summary>
+    [Fact]
+    public void FrontendContextItemsCannotInvokeApplicationRoles()
+    {
+        using var request = JsonDocument.Parse("""[{"label":"About","id":"about","applicationRole":"About"}]""");
+        string? selected = null;
+        var menu = MenuBuilder.FromJson(request.RootElement, item => selected = item);
+        Assert.Equal("About", menu.SerializeLabels(nativeSectionHeaders: true, nativeApplicationRoles: true));
+        Assert.Equal("About", menu.SerializeLabels(nativeSectionHeaders: false, windowsApplicationRoles: true));
+        menu.Click(0, null!, windowsRole: _ => throw new InvalidOperationException("Frontend item invoked a native role."));
+        Assert.Equal("about", selected);
     }
 }

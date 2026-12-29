@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.UI.Controls;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.Shell.Common;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -30,6 +31,30 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
             MESSAGEBOX_RESULT.IDCANCEL when confirm => false,
             _ => throw new InvalidOperationException("The desktop operation failed.")
         };
+    }
+
+    internal static void ShowAbout(nint owner, AppInfo info)
+    {
+        var title = $"About {info.Name}";
+        var version = $"Version {info.Version}";
+        try
+        {
+            fixed (char* caption = title, name = info.Name, content = version)
+            {
+                // TD_INFORMATION_ICON is the MAKEINTRESOURCE value for the standard information glyph.
+                var icon = new PCWSTR((char*)65533);
+                PInvoke.TaskDialog((HWND)owner, default, caption, name, content,
+                    TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_OK_BUTTON, icon, null).ThrowOnFailure();
+                return;
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Custom manifests may load common controls v5, which does not export TaskDialog.
+        }
+        if (PInvoke.MessageBox((HWND)owner, $"{info.Name}\n{version}", title,
+            MessageStyle(false, DialogMessageKind.Info)) != MESSAGEBOX_RESULT.IDOK)
+            throw new InvalidOperationException("The desktop operation failed.");
     }
 
     internal static MESSAGEBOX_STYLE MessageStyle(bool confirm, DialogMessageKind? severity)

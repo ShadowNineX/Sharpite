@@ -141,6 +141,7 @@ LoadImage
 MINMAXINFO
 MONITORINFOEXW
 MessageBox
+TaskDialog
 MonitorFromWindow
 MonitorFromPoint
 MonitorFromRect

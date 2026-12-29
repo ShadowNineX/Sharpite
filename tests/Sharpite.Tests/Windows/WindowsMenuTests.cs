@@ -7,6 +7,38 @@ namespace Sharpite.Tests;
 /// <summary>Checks native menu construction without displaying a menu.</summary>
 public sealed class WindowsMenuTests
 {
+    /// <summary>Window and popup menus give supported roles ordinary native command IDs.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public unsafe void CreatesWindowsApplicationRoles(bool windowMenu)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) return;
+        var labels = new MenuBuilder()
+            .ApplicationRole(ApplicationMenuRole.About)
+            .ApplicationRole(ApplicationMenuRole.Hide)
+            .ApplicationRole(ApplicationMenuRole.HideOthers)
+            .ApplicationRole(ApplicationMenuRole.ShowAll).Labels;
+        var (menu, accelerators) = WindowsMenu.Create(labels, windowMenu);
+        Assert.NotEqual(0, menu);
+        try
+        {
+            Assert.Equal(0, accelerators);
+            for (uint index = 0; index < 4; index++)
+            {
+                MENUITEMINFOW info = new()
+                {
+                    cbSize = (uint)sizeof(MENUITEMINFOW),
+                    fMask = MENU_ITEM_MASK.MIIM_ID | MENU_ITEM_MASK.MIIM_STATE
+                };
+                Assert.True(PInvoke.GetMenuItemInfo((HMENU)menu, index, true, &info));
+                Assert.Equal(1000u + index, info.wID);
+                Assert.Equal(index >= 2, ((uint)info.fState & 3) != 0);
+            }
+        }
+        finally { WindowsMenu.Destroy(menu, accelerators); }
+    }
+
     /// <summary>Nested commands retain their indices and toggle metadata.</summary>
     [Fact]
     public unsafe void CreatesNestedItemsAndPreservesUncheckedToggle()

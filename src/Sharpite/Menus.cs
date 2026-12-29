@@ -33,13 +33,13 @@ internal readonly record struct Accelerator(int Modifiers, string Key)
     }
 }
 
-/// <summary>Standard commands handled by the macOS application.</summary>
+/// <summary>Standard commands handled by the desktop application or window.</summary>
 public enum ApplicationMenuRole
 {
-    /// <summary>Displays the native About panel.</summary>
+    /// <summary>Displays the native About dialog on Windows or macOS.</summary>
     About = 1,
 
-    /// <summary>Hides this application.</summary>
+    /// <summary>Hides this application on macOS, or the invoking window on Windows.</summary>
     Hide = 2,
 
     /// <summary>Hides other applications.</summary>
@@ -58,16 +58,22 @@ public sealed partial class MenuBuilder
         ApplicationMenuRole? Role = null);
     private readonly List<Entry> entries = [];
 
-    internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14), OperatingSystem.IsMacOS());
+    internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14), OperatingSystem.IsMacOS(),
+        Native.Windows);
 
-    internal string SerializeLabels(bool nativeSectionHeaders, bool nativeApplicationRoles = false) =>
+    internal string SerializeLabels(bool nativeSectionHeaders, bool nativeApplicationRoles = false,
+        bool windowsApplicationRoles = false) =>
         entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
         ? string.Join('\n', entries.Select(e => e.Label))
         : string.Join('\n', entries.Select(e =>
         {
             var flags = e.Flags;
             if (e.IsSectionHeader && nativeSectionHeaders) flags |= NativeSectionHeader;
-            if (e.Role is { } role && nativeApplicationRoles) flags |= (int)role << NativeApplicationRoleShift;
+            if (e.Role is { } role)
+            {
+                if (nativeApplicationRoles) flags |= (int)role << NativeApplicationRoleShift;
+                else if (windowsApplicationRoles && HasWindowsApplicationRole(role)) flags &= ~16;
+            }
             return FormattableString.Invariant($"{e.Depth}\t{flags}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}");
         }));
 
@@ -140,11 +146,12 @@ public sealed partial class MenuBuilder
         return this;
     }
 
-    /// <summary>Adds a standard macOS application command.</summary>
+    /// <summary>Adds a standard application command.</summary>
     /// <param name="role">The native command to invoke.</param>
     /// <param name="label">Optional display text. A null value selects the standard label.</param>
     /// <returns>This menu.</returns>
-    /// <remarks>Windows, Linux and older native adapters display a disabled entry for this command.</remarks>
+    /// <remarks>Windows supports About and Hide. From a Windows tray menu, Hide targets the open main window.
+    /// Linux and older macOS adapters display a disabled entry.</remarks>
     public MenuBuilder ApplicationRole(ApplicationMenuRole role, string? label = null)
     {
         var standardLabel = role switch
@@ -180,10 +187,19 @@ public sealed partial class MenuBuilder
         return this;
     }
 
-    internal void Click(int index, SharpiteApp app, Action? refresh = null)
+    private static bool HasWindowsApplicationRole(ApplicationMenuRole role) =>
+        role is ApplicationMenuRole.About or ApplicationMenuRole.Hide;
+
+    internal void Click(int index, SharpiteApp app, Action? refresh = null,
+        Action<ApplicationMenuRole>? windowsRole = null)
     {
         if ((uint)index >= entries.Count) return;
         var item = entries[index];
+        if (item.Role is { } role && Native.Windows && HasWindowsApplicationRole(role))
+        {
+            windowsRole?.Invoke(role);
+            return;
+        }
         if ((item.Flags & 16) != 0) return;
         if (item.Toggle is { } toggle)
         {
@@ -270,6 +286,7 @@ public sealed partial class Window
     {
         var selected = contextMenu;
         contextMenu = null;
-        if (selected is not null) app.Post(() => selected.Click(index, app));
+        if (selected is not null)
+            app.Post(() => selected.Click(index, app, windowsRole: role => app.InvokeWindowsApplicationRole(Id, role)));
     }
 }

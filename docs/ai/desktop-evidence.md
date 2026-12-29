@@ -216,6 +216,8 @@ The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs
 
 The [managed role tests](../../tests/Sharpite.Tests/ApplicationMenuRoleTests.cs) and heading regression tests passed all 14 cases on Windows x64. The [AppKit probe](../../rust/src/macos/services/menu.rs) compiled for Intel and Apple Silicon, including role identity, default shortcuts, unknown-role fallback and command indexes in application, context and tray menus. Live AppKit presentation and action dispatch remain open.
 
+The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. Windows x86, native ARM64 and live context and tray activation remain open.
+
 ## Windows x86 log destinations
 
 The [logging fixture](../../eng/test-logging.ps1) passed in a self-contained Windows x86 WebView2 apphost under WOW64 using a compatible x86 adapter. It verified frontend filtering, structured metadata, live delivery, listener detach, JSON Lines persistence, and configured text rotation preserving the previous session and both host and frontend records. The test used a private browser profile and did not require elevation.

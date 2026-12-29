@@ -1,0 +1,114 @@
+#Requires -Version 7.3
+param([switch] $BuildOnly, [switch] $WithLocalProfile)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if (!$IsWindows -or (!$BuildOnly -and !$WithLocalProfile -and
+    ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
+    throw 'This Windows probe requires -BuildOnly, -WithLocalProfile or a disposable hosted desktop.'
+}
+if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the probe profile.' }
+
+. "$PSScriptRoot/smoke.ps1"
+$root = Split-Path $PSScriptRoot -Parent
+$probe = Join-Path $root "artifacts/application-roles-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
+$project = "$probe/ApplicationRolesProbe.csproj"
+Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
+using Sharpite;
+using Sharpite.Samples;
+
+var key = Guid.NewGuid().ToString("N");
+var appName = "Sharpite roles " + key;
+var ownerTitle = "Roles owner " + key;
+var peerTitle = "Roles peer " + key;
+using var app = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.roles." + key, appName)
+    .MainWindow(window => window.Title(ownerTitle))
+    .Window("peer", window => window.Title(peerTitle).Menu(menu => menu.Submenu("Application", items => items
+        .ApplicationRole(ApplicationMenuRole.About).ApplicationRole(ApplicationMenuRole.Hide))))
+    .Build();
+Environment.ExitCode = 1;
+using var smoke = new SmokeTest(TimeProvider.System, 35, error =>
+{
+    if (error is null)
+    {
+        Console.WriteLine("PASS: Windows menu About TaskDialog and invoking-window Hide");
+        Environment.ExitCode = 0;
+    }
+    else Console.Error.WriteLine(error);
+    app.Quit();
+});
+var ready = new HashSet<string>();
+app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
+app.WindowReady += async window =>
+{
+    ready.Add(window.Name);
+    if (ready.Count != 2 || !smoke.Begin("the Windows application role checks")) return;
+    try { await Task.Run(() => Probe.Check(ownerTitle, peerTitle, appName, smoke)); smoke.Pass(); }
+    catch (Exception error) { smoke.Fail(error.ToString()); }
+};
+app.Run();
+
+internal static partial class Probe
+{
+    private const uint Command = 0x0111, TaskDialogClick = 0x0466, GetOwner = 4;
+    private const nuint About = 1001, Hide = 1002, Ok = 1;
+
+    internal static async Task Check(string ownerTitle, string peerTitle, string appName, SmokeTest smoke)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        nint main = FindWindowW("SharpiteWindow", ownerTitle), invoking = FindWindowW("SharpiteWindow", peerTitle);
+        if (!IsOurWindow(main) || !IsOurWindow(invoking) || !Visible(main) || !Visible(invoking))
+            throw new InvalidOperationException("The fixture's two visible windows were not found.");
+
+        smoke.WaitingFor("the About dialog owned by the invoking window");
+        Send(invoking, Command, About);
+        nint dialog;
+        do
+        {
+            await Task.Delay(20, deadline.Token);
+            dialog = FindWindowW("#32770", "About " + appName);
+        }
+        while (!IsOurWindow(dialog) || GetWindow(dialog, GetOwner) != invoking || !Visible(dialog));
+        // Only a task dialog responds to TDM_CLICK_BUTTON. Post to our owned HWND, without sending desktop input.
+        Send(dialog, TaskDialogClick, Ok);
+        while (IsOurWindow(dialog)) await Task.Delay(20, deadline.Token);
+
+        smoke.WaitingFor("the invoking window to hide");
+        Send(invoking, Command, Hide);
+        while (Visible(invoking)) await Task.Delay(20, deadline.Token);
+        if (!IsOurWindow(invoking) || !IsOurWindow(main) || !Visible(main))
+            throw new InvalidOperationException("Hide closed the invoking window or affected its peer.");
+    }
+
+    private static void Send(nint window, uint message, nuint value)
+    {
+        if (!IsOurWindow(window) || PostMessageW(window, message, value, 0) == 0)
+            throw new InvalidOperationException("Could not post a command to the fixture window.");
+    }
+
+    private static bool IsOurWindow(nint window) => window != 0 &&
+        GetWindowThreadProcessId(window, out uint process) != 0 && process == (uint)Environment.ProcessId;
+
+    private static bool Visible(nint window) => IsWindowVisible(window) != 0;
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint FindWindowW(string className, string title);
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint window, out uint process);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint window, uint command);
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindowVisible(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial int PostMessageW(nint window, uint message, nuint value, nint unused);
+}
+'@
+Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Windows application roles probe</title>'
+
+dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -p:NuGetAudit=false -v:q
+$program = "$probe/bin/Release/net11.0/ApplicationRolesProbe.exe"
+if ($BuildOnly) { $program; return }
+Invoke-SharpiteSmoke $program @() -TimeoutSeconds 65
