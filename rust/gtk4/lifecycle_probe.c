@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,14 @@ typedef void (*asset_fn)(int32_t, const char *, const char *, const char *, cons
                          void *, asset_reply_fn);
 typedef int32_t (*body_fn)(void *, void *, int32_t);
 typedef int32_t (*upload_fn)(int32_t, const char *, void *, body_fn);
+
+struct asset_stream {
+    void *context;
+    int64_t length;
+    int32_t (*read)(void *, int64_t, void *, int32_t);
+    void (*close)(void *);
+    void (*cancel)(void *);
+};
 
 static int32_t (*init)(event_fn, asset_fn, upload_fn);
 static int32_t (*create_window)(int32_t, const char *, int32_t, int32_t, const char *,
@@ -148,6 +157,176 @@ static void *symbol(void *library, const char *name)
     return address;
 }
 
+static const char primary_uri[] = "sharpite://localhost/launch%20page.html?start=a%2Bb%26c";
+static const char peer_uri[] = "sharpite://localhost/peer.html?scope=second";
+static const char asset_stream_body[] = "window-bound synthetic bytes";
+static atomic_int stream_reads, stream_closes;
+static atomic_int duplicate_closes, rejected_closes;
+static asset_reply_fn stale_reply;
+static void *stale_token;
+static int32_t primary_done, peer_done, local_closed, local_ready, denied_peer;
+
+static int32_t read_local(void *context, int64_t offset, void *target, int32_t length)
+{
+    assert(context == &stream_reads && offset >= 0);
+    int64_t remaining = (int64_t)(sizeof(asset_stream_body) - 1) - offset;
+    if (remaining <= 0) return 0;
+    if (length > remaining) length = (int32_t)remaining;
+    if (length > 3) length = 3;
+    memcpy(target, asset_stream_body + offset, (size_t)length);
+    atomic_fetch_add(&stream_reads, 1);
+    return length;
+}
+
+static void close_local(void *context)
+{
+    assert(context == &stream_reads);
+    atomic_fetch_add(&stream_closes, 1);
+}
+
+static int32_t reject_read(void *context, int64_t offset, void *target, int32_t length)
+{
+    (void)context; (void)offset; (void)target; (void)length;
+    abort();
+}
+
+static void close_rejected(void *context)
+{
+    assert(context == &duplicate_closes || context == &rejected_closes);
+    atomic_fetch_add((atomic_int *)context, 1);
+}
+
+static void reply_text(asset_reply_fn reply, void *token, int32_t status, const char *type,
+                       const char *headers, const char *text)
+{
+    reply(token, status, type, headers, text, (int32_t)strlen(text), NULL);
+}
+
+static void local_assets(int32_t id, const char *uri, const char *method, const char *range,
+                         const char *origin, void *token, asset_reply_fn reply)
+{
+    static const char *html = "text/html";
+    static const char *js = "text/javascript";
+    static const char *text = "text/plain";
+    assert(pthread_equal(ui_thread, pthread_self()));
+    assert(method == NULL && range == NULL && origin == NULL && (id == 10 || id == 20));
+    if (id == 10 && strcmp(uri, primary_uri) == 0) {
+        reply_text(reply, token, 202, html, NULL,
+                   "<!doctype html><meta charset=utf-8><title>GTK4 assets</title>"
+                   "<script>window.unscopedInlineScript=true</script><script src=/primary.js></script>");
+    } else if (id == 20 && strcmp(uri, peer_uri) == 0) {
+        reply_text(reply, token, 200, html, NULL,
+                   "<!doctype html><meta charset=utf-8><title>GTK4 peer</title><script src=/peer.js></script>");
+    } else if (id == 10 && strcmp(uri, "sharpite://localhost/primary.js") == 0) {
+        reply_text(reply, token, 200, js, NULL,
+            "(async()=>{"
+            "if(window.unscopedInlineScript) throw Error('202 HTML did not enforce CSP');"
+            "const bare=await fetch('/bare-success');"
+            "if(bare.status!==202||bare.headers.get('cache-control')!=='no-store'"
+            "||!bare.headers.get('content-security-policy')?.includes(\"frame-ancestors 'none'\")"
+            "||await bare.text()!=='<p>bare response</p>') throw Error('202 response policy');"
+            "const result=await fetch('/asset%20name?key=a%2Bb%26c');"
+            "if(result.status!==202||result.headers.get('x-sharpite-asset')!=='fixture'"
+            "||result.headers.get('content-type')!=='text/plain'"
+            "||await result.text()!=='window-bound synthetic bytes') throw Error('stream or headers');"
+            "if(await fetch('/rejected-stream').then(()=>true,()=>false)) throw Error('rejected stream');"
+            "const access=await fetch('/protected.txt');"
+            "if(access.status!==200||await access.text()!=='owner only') throw Error('owner grant');"
+            "for(const path of ['/%5Fsharpite/binary/fixture','/encoded%2F..%2Fhidden']) {"
+            "if(await fetch(path).then(()=>true,()=>false)) throw Error('unsupported asset path');}"
+            "setTimeout(()=>fetch('/primary-done'),50);"
+            "location.href='about:blank';"
+            "})().catch(error=>fetch('/failure?error='+encodeURIComponent(error.message)));");
+    } else if (id == 20 && strcmp(uri, "sharpite://localhost/peer.js") == 0) {
+        reply_text(reply, token, 200, js, NULL,
+            "(async()=>{"
+            "const access=await fetch('/protected.txt');"
+            "if(access.status!==403||await access.text()!=='peer denied') throw Error('peer grant');"
+            "await fetch('/peer-done');"
+            "})().catch(error=>fetch('/failure?error='+encodeURIComponent(error.message)));");
+    } else if (id == 10 && strcmp(uri, "sharpite://localhost/bare-success") == 0) {
+        reply_text(reply, token, 202, html, NULL, "<p>bare response</p>");
+    } else if (id == 10 && strcmp(uri, "sharpite://localhost/asset%20name?key=a%2Bb%26c") == 0) {
+        const struct asset_stream stream = {
+            &stream_reads, sizeof(asset_stream_body) - 1, read_local, close_local, NULL
+        };
+        const struct asset_stream duplicate = {
+            &duplicate_closes, 8, reject_read, close_rejected, NULL
+        };
+        stale_reply = reply;
+        stale_token = token;
+        reply(token, 202, text, "X-Sharpite-Asset: fixture\r\n", NULL, 0, &stream);
+        reply(token, 200, text, NULL, NULL, 0, &stream);
+        reply(token, 200, text, NULL, NULL, 0, &duplicate);
+        reply(token, 200, text, NULL, NULL, 0, &duplicate);
+    } else if (id == 10 && strcmp(uri, "sharpite://localhost/rejected-stream") == 0) {
+        const struct asset_stream rejected = {
+            &rejected_closes, 8, reject_read, close_rejected, NULL
+        };
+        reply(token, 404, text, NULL, NULL, -1, &rejected);
+        reply(token, 200, text, NULL, NULL, 0, &rejected);
+    } else if (strcmp(uri, "sharpite://localhost/protected.txt") == 0) {
+        if (id == 10) {
+            assert(stale_reply != NULL && stale_token != token);
+            reply_text(stale_reply, stale_token, 200, text, NULL, "stale reply");
+            reply_text(reply, token, 200, text, NULL, "owner only");
+        } else {
+            assert(primary_done == 1 && denied_peer == 0);
+            denied_peer++;
+            reply_text(reply, token, 403, text, "X-Sharpite-Asset: denied\r\n", "peer denied");
+        }
+    } else if (id == 10 && strcmp(uri, "sharpite://localhost/primary-done") == 0) {
+        assert(primary_done++ == 0);
+        reply_text(reply, token, 200, text, NULL, "done");
+        show_window(20);
+    } else if (id == 20 && strcmp(uri, "sharpite://localhost/peer-done") == 0) {
+        assert(peer_done++ == 0);
+        reply_text(reply, token, 200, text, NULL, "done");
+        quit();
+    } else {
+        fprintf(stderr, "Unexpected GTK4 asset for window %d: %s\n", id, uri);
+        abort();
+    }
+}
+
+static int32_t local_events(int32_t id, int32_t kind, const char *value, const char *status)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && status == NULL);
+    if (kind == COMMITTED || kind == READY) {
+        assert(id == 10 || id == 20);
+        assert(value && strcmp(value, id == 10 ? primary_uri : peer_uri) == 0);
+        if (kind == READY) local_ready++;
+    } else if (kind == CLOSED) {
+        assert((id == 10 || id == 20) && value == NULL);
+        local_closed++;
+    } else {
+        abort();
+    }
+    return 0;
+}
+
+static void test_local_assets(void)
+{
+    assert(init(local_events, local_assets, uploads) == 1);
+    assert(create_window(10, "GTK4 local assets", 320, 180, "sharpite://other/path",
+                         "", 0, 0, "", 0) == 0);
+    assert(create_window(10, "GTK4 local assets", 320, 180, primary_uri,
+                         "", 0, 0, "unsupported-profile", 0) == 0);
+    assert(create_window(10, "GTK4 local assets", 320, 180, primary_uri,
+                         "", 0, 0, "", 0) == 1);
+    assert(create_window(20, "GTK4 local peer", 320, 180, peer_uri,
+                         "", 0, 0, "", 0) == 1);
+    show_window(10);
+    run();
+    assert(primary_done == 1 && peer_done == 1 && denied_peer == 1);
+    assert(local_ready == 2 && local_closed == 2);
+    assert(atomic_load(&stream_reads) > 1 && atomic_load(&stream_closes) == 1);
+    assert(atomic_load(&duplicate_closes) == 1 && atomic_load(&rejected_closes) == 1);
+    puts("PASS: GTK4 local assets preserved URI queries, streamed status and headers, and enforced window and navigation scope");
+    puts("PASS: GTK4 applied no-store and CSP to 202 HTML without app-supplied headers");
+    puts("PASS: GTK4 synchronous asset replies ignored stale tokens and closed accepted, rejected and duplicate streams once");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -189,7 +368,8 @@ int main(int argc, char **argv)
     assert(init(events, assets, uploads) == 1);
     quit();
     run();
-    assert(dlclose(library) == 0);
     puts("PASS: dynamically loaded GTK4 lifecycle ABI delivered worker wake, WebKit load, close veto, and shutdown on the UI thread");
+    test_local_assets();
+    assert(dlclose(library) == 0);
     return 0;
 }

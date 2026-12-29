@@ -1,10 +1,10 @@
-//! First native ABI slice for a GTK4 host. Only blank local test views are
-//! accepted until document policy and callbacks are wired into the adapter.
+//! Private native ABI slice for the GTK 4 loop and local app assets.
 use crate::{
     abi::{
         sp_asset_fn, sp_event_fn, sp_upload_fn, SP_CLOSED, SP_CLOSING, SP_COMMITTED, SP_READY,
         SP_WAKE,
     },
+    assets,
     event_loop::{Dispatcher, EventLoop},
     gtk::*,
     webview::{Context, Session, View},
@@ -13,7 +13,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
-    ffi::{c_char, CStr, OsStr},
+    ffi::{c_char, CStr, CString, OsStr},
     ptr::null,
     rc::Rc,
     sync::{Mutex, OnceLock},
@@ -24,6 +24,8 @@ struct NativeWindow {
     window: Window,
     view: View,
     load_handler: std::ffi::c_ulong,
+    policy_handler: std::ffi::c_ulong,
+    start_uri: CString,
     started: Cell<bool>,
     closing: Cell<bool>,
 }
@@ -32,12 +34,28 @@ impl Drop for NativeWindow {
     fn drop(&mut self) {
         unsafe {
             g_signal_handler_disconnect(self.view.as_ptr().cast(), self.load_handler);
+            g_signal_handler_disconnect(self.view.as_ptr().cast(), self.policy_handler);
+        }
+    }
+}
+
+impl NativeWindow {
+    fn is_local(&self) -> bool {
+        self.start_uri.as_c_str() != c"about:blank"
+    }
+
+    fn permits_navigation(&self, uri: &CStr) -> bool {
+        if self.is_local() {
+            assets::allowed(uri)
+        } else {
+            uri == c"about:blank"
         }
     }
 }
 
 struct Host {
     event: sp_event_fn,
+    asset: sp_asset_fn,
     windows: BTreeMap<i32, Rc<NativeWindow>>,
     context: Context,
     profile: Session,
@@ -65,10 +83,27 @@ fn find_window(id: i32) -> Option<Rc<NativeWindow>> {
     HOST.with_borrow(|host| host.as_ref()?.windows.get(&id).cloned())
 }
 
+pub(super) fn asset_owner(view: *mut WebKitWebView) -> Option<(i32, sp_asset_fn)> {
+    HOST.with_borrow(|host| {
+        let host = host.as_ref()?;
+        host.windows.iter().find_map(|(&id, window)| {
+            if window.view.as_ptr() == view
+                && window.is_local()
+                && window.started.get()
+                && !window.closing.get()
+            {
+                Some((id, host.asset))
+            } else {
+                None
+            }
+        })
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn sp_init(
     events: sp_event_fn,
-    assets: sp_asset_fn,
+    asset: sp_asset_fn,
     uploads: sp_upload_fn,
 ) -> i32 {
     let mut control = CONTROL.lock().unwrap();
@@ -76,7 +111,7 @@ pub unsafe extern "C" fn sp_init(
     if control.is_some()
         || GTK_THREAD.get().is_some_and(|owner| *owner != thread)
         || events.is_none()
-        || assets.is_none()
+        || asset.is_none()
         || uploads.is_none()
         || gtk_init_check() == 0
     {
@@ -88,6 +123,7 @@ pub unsafe extern "C" fn sp_init(
     else {
         return 0;
     };
+    assets::register(context.as_ptr());
     if std::env::var_os("SHARPITE_TRACE").as_deref() == Some(OsStr::new("1")) {
         let display = gdk_display_get_default();
         if !display.is_null() {
@@ -100,6 +136,7 @@ pub unsafe extern "C" fn sp_init(
     let dispatch = event_loop.dispatcher();
     HOST.set(Some(Host {
         event: events,
+        asset,
         windows: BTreeMap::new(),
         context,
         profile,
@@ -181,13 +218,16 @@ pub unsafe extern "C" fn sp_create_window(
         || width <= 0
         || height <= 0
         || url.is_null()
-        || CStr::from_ptr(url) != c"about:blank"
         || (!init_js.is_null() && *init_js != 0)
         || (!profile.is_null() && *profile != 0)
         || transparent != 0
         || borderless != 0
         || title_bar_theme != 0
     {
+        return 0;
+    }
+    let url = CStr::from_ptr(url);
+    if url != c"about:blank" && !assets::allowed(url) {
         return 0;
     }
     HOST.with_borrow_mut(|host| {
@@ -221,12 +261,34 @@ pub unsafe extern "C" fn sp_create_window(
         if load_handler == 0 {
             return 0;
         }
+        let policy_handler = g_signal_connect_data(
+            view.as_ptr().cast(),
+            c"decide-policy".as_ptr(),
+            Some(std::mem::transmute::<
+                unsafe extern "C" fn(
+                    *mut WebKitWebView,
+                    *mut WebKitPolicyDecision,
+                    WebKitPolicyDecisionType,
+                    gpointer,
+                ) -> gboolean,
+                unsafe extern "C" fn(),
+            >(navigation_policy)),
+            id as isize as gpointer,
+            None,
+            0,
+        );
+        if policy_handler == 0 {
+            g_signal_handler_disconnect(view.as_ptr().cast(), load_handler);
+            return 0;
+        }
         host.windows.insert(
             id,
             Rc::new(NativeWindow {
                 window,
                 view,
                 load_handler,
+                policy_handler,
+                start_uri: url.to_owned(),
                 started: Cell::new(false),
                 closing: Cell::new(false),
             }),
@@ -241,7 +303,9 @@ pub extern "C" fn sp_show(id: i32) {
         if !window.closing.get() {
             window.window.present();
             if !window.started.replace(true) {
-                unsafe { webkit_web_view_load_uri(window.view.as_ptr(), c"about:blank".as_ptr()) };
+                unsafe {
+                    webkit_web_view_load_uri(window.view.as_ptr(), window.start_uri.as_ptr())
+                };
             }
         }
     }
@@ -301,7 +365,7 @@ unsafe extern "C" fn load_changed(
         return;
     }
     let uri = webkit_web_view_get_uri(view);
-    if uri.is_null() || CStr::from_ptr(uri) != c"about:blank" {
+    if uri.is_null() || !window.permits_navigation(CStr::from_ptr(uri)) {
         return;
     }
     match stage {
@@ -309,4 +373,30 @@ unsafe extern "C" fn load_changed(
         WEBKIT_LOAD_FINISHED => emit(id, SP_READY, uri),
         _ => 0,
     };
+}
+
+unsafe extern "C" fn navigation_policy(
+    view: *mut WebKitWebView,
+    decision: *mut WebKitPolicyDecision,
+    kind: WebKitPolicyDecisionType,
+    data: gpointer,
+) -> gboolean {
+    if kind == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION {
+        let action = webkit_navigation_policy_decision_get_navigation_action(decision.cast());
+        let request = webkit_navigation_action_get_request(action);
+        let uri = webkit_uri_request_get_uri(request);
+        if let Some(window) = find_window(data as isize as i32) {
+            if window.view.as_ptr() == view
+                && !window.closing.get()
+                && !uri.is_null()
+                && window.permits_navigation(CStr::from_ptr(uri))
+            {
+                return 0;
+            }
+        }
+    } else if kind != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION {
+        return 0;
+    }
+    webkit_policy_decision_ignore(decision);
+    1
 }

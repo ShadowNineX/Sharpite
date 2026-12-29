@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 #[path = "../src/abi.rs"]
 mod abi;
+#[cfg(target_os = "linux")]
+mod assets;
 
 #[cfg(target_os = "linux")]
 mod event_loop;
@@ -10,6 +12,9 @@ mod event_loop;
 mod gtk;
 #[cfg(target_os = "linux")]
 mod host;
+#[cfg(target_os = "linux")]
+#[path = "../src/webkit_asset_response.rs"]
+mod webkit_asset_response;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 mod webview;
