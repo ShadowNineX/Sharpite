@@ -60,6 +60,7 @@ try {
             Invoke-DesktopCheck 'macos-native-desktop' { sh rust/test.sh desktop }
             Invoke-DesktopCheck 'macos-window-tabbing' { pwsh -NoProfile -File ./eng/test-macos-window-tabbing.ps1 }
             Invoke-DesktopCheck 'macos-title-bar' { pwsh -NoProfile -File ./eng/test-macos-title-bar.ps1 }
+            Invoke-DesktopCheck 'macos-first-mouse' { pwsh -NoProfile -File ./eng/test-macos-first-mouse.ps1 }
             if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted') {
                 Invoke-DesktopCheck 'macos-cursor-position' { sh rust/test.sh macos-cursor-position }
             }
