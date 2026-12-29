@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
 using Windows.Win32.Storage.FileSystem;
 
@@ -28,32 +29,77 @@ internal sealed partial class WindowsMachineMsiUpdate : IDisposable
     private const int CabinetContinuationFlags = 3;
     private readonly FileStream lease;
 
-    private WindowsMachineMsiUpdate(string path, FileStream lease)
+    private WindowsMachineMsiUpdate(string path, FileStream lease, FileIdentity identity)
     {
         Path = path;
         this.lease = lease;
+        Identity = identity;
     }
 
     internal string Path { get; }
+    internal FileIdentity Identity { get; }
+
+    internal readonly record struct FileIdentity(ulong VolumeSerial, ulong IndexLow, ulong IndexHigh)
+    {
+        internal static FileIdentity Read(SafeFileHandle file)
+        {
+            const int fileIdInfo = 18;
+            if (!GetFileInformationByHandleEx(file, fileIdInfo, out var information, (uint)Marshal.SizeOf<NativeFileIdInfo>()))
+                throw new IOException("Could not read the protected MSI file identity.");
+            return new(information.VolumeSerial, information.IndexLow, information.IndexHigh);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeFileIdInfo
+    {
+        internal ulong VolumeSerial;
+        internal ulong IndexLow;
+        internal ulong IndexHigh;
+    }
 
     internal static WindowsMachineMsiUpdate OpenVerified(WindowsMachineUpdatePolicy policy, string protectedPackagePath,
-        ReadOnlySpan<byte> signedEnvelope)
+        ReadOnlySpan<byte> signedEnvelope) => OpenVerified(VerifiedRequest.Authenticate(policy, signedEnvelope), protectedPackagePath);
+
+    internal sealed class VerifiedRequest
+    {
+        private VerifiedRequest(UpdateManifest release, Guid family, string platform)
+        {
+            Size = release.Size;
+            Version = release.Version;
+            Digest = release.Sha256;
+            Family = family;
+            Platform = platform;
+        }
+
+        internal long Size { get; }
+        internal string Version { get; }
+        internal string Digest { get; }
+        internal Guid Family { get; }
+        internal string Platform { get; }
+
+        internal static VerifiedRequest Authenticate(WindowsMachineUpdatePolicy policy, ReadOnlySpan<byte> signedEnvelope)
+        {
+            if (policy.PackageKind != WindowsInstallerKind.Msi || !Guid.TryParseExact(policy.PackageFamily, "D", out var family) ||
+                family == Guid.Empty)
+                throw new InvalidDataException("The machine update policy must pin an MSI UpgradeCode.");
+            var release = policy.VerifyRelease(signedEnvelope);
+            if (!IsProductVersion(release.Version))
+                throw new InvalidDataException("An MSI update needs a three-part numeric release version within Windows Installer limits.");
+            var platform = policy.Target switch
+            {
+                "win-x86-machine-msi" => "Intel",
+                "win-x64-machine-msi" => "x64",
+                "win-arm64-machine-msi" => "Arm64",
+                _ => throw new InvalidDataException("The machine update policy does not pin a supported MSI platform.")
+            };
+            return new(release, family, platform);
+        }
+    }
+
+    internal static WindowsMachineMsiUpdate OpenVerified(VerifiedRequest request, string protectedPackagePath)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
-        if (policy.PackageKind != WindowsInstallerKind.Msi || !Guid.TryParseExact(policy.PackageFamily, "D", out var family) ||
-            family == Guid.Empty)
-            throw new InvalidDataException("The machine update policy must pin an MSI UpgradeCode.");
-        var release = policy.VerifyRelease(signedEnvelope);
-        if (!IsProductVersion(release.Version))
-            throw new InvalidDataException("An MSI update needs a three-part numeric release version within Windows Installer limits.");
-        var platform = policy.Target switch
-        {
-            "win-x86-machine-msi" => "Intel",
-            "win-x64-machine-msi" => "x64",
-            "win-arm64-machine-msi" => "Arm64",
-            _ => throw new InvalidDataException("The machine update policy does not pin a supported MSI platform.")
-        };
-
         RequireLocalPackagePath(protectedPackagePath);
         var handle = PInvoke.CreateFile(protectedPackagePath, (uint)FILE_ACCESS_RIGHTS.FILE_GENERIC_READ,
             FILE_SHARE_MODE.FILE_SHARE_READ, null, FILE_CREATION_DISPOSITION.OPEN_EXISTING,
@@ -65,11 +111,11 @@ internal sealed partial class WindowsMachineMsiUpdate : IDisposable
             var file = new FileStream(handle, FileAccess.Read);
             try
             {
-                if (file.Length != release.Size || !CryptographicOperations.FixedTimeEquals(
-                        SHA256.HashData(file), Convert.FromHexString(release.Sha256)))
+                if (file.Length != request.Size || !CryptographicOperations.FixedTimeEquals(
+                        SHA256.HashData(file), Convert.FromHexString(request.Digest)))
                     throw new InvalidDataException("The staged MSI does not match the signed release.");
-                VerifyDatabase(protectedPackagePath, family, platform, release.Version);
-                return new WindowsMachineMsiUpdate(protectedPackagePath, file);
+                VerifyDatabase(protectedPackagePath, request.Family, request.Platform, request.Version);
+                return new WindowsMachineMsiUpdate(protectedPackagePath, file, FileIdentity.Read(file.SafeFileHandle));
             }
             catch
             {
@@ -86,10 +132,11 @@ internal sealed partial class WindowsMachineMsiUpdate : IDisposable
 
     private static void RequireLocalPackagePath(string path)
     {
-        if (path.Length < 7 || !char.IsAsciiLetter(path[0]) || !path.AsSpan(1).StartsWith(":\\", StringComparison.Ordinal) ||
-            path.AsSpan(2).Contains(':') || !path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(path, System.IO.Path.GetFullPath(path), StringComparison.Ordinal) ||
-            new DriveInfo(path[..3]).DriveType != DriveType.Fixed)
+        var fixedDrive = path.Length >= 7 && char.IsAsciiLetter(path[0]) && path.AsSpan(1).StartsWith(":\\", StringComparison.Ordinal) &&
+            !path.AsSpan(2).Contains(':') && string.Equals(path, System.IO.Path.GetFullPath(path), StringComparison.Ordinal) &&
+            new DriveInfo(path[..3]).DriveType == DriveType.Fixed;
+        if (!path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ||
+            (!fixedDrive && !WindowsProtectedBrokerLease.IsCanonicalVolumePath(path)))
             throw new InvalidDataException("Expected a canonical staged MSI path on a local drive.");
     }
 
@@ -248,6 +295,12 @@ internal sealed partial class WindowsMachineMsiUpdate : IDisposable
     }
 
     public void Dispose() => lease.Dispose();
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass,
+        out NativeFileIdInfo information, uint size);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [LibraryImport("msi.dll", EntryPoint = "MsiOpenDatabaseW", StringMarshalling = StringMarshalling.Utf16)]

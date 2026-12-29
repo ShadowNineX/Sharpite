@@ -138,7 +138,7 @@ public sealed class WindowsMachineMsiUpdateTests
             @"C:\Program Files\" + AppId, architecture);
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("sharpite-msi-inspection-");
         internal string Path => System.IO.Path.Combine(directory.FullName, "package.msi");

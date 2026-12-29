@@ -22,10 +22,10 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     private const int MutationRights = 0x500d0156;
     // On the volume root, adding sibling files or directories does not alter our existing locked child.
     private const int VolumeRootAddRights = 0x6;
-    private readonly List<SafeFileHandle> parents;
+    private readonly DirectoryLease parents;
     private readonly FileStream broker;
 
-    private WindowsProtectedBrokerLease(List<SafeFileHandle> parents, FileStream broker, string resolvedPath,
+    private WindowsProtectedBrokerLease(DirectoryLease parents, FileStream broker, string resolvedPath,
         uint volumeSerial, ulong fileIndex)
     {
         this.parents = parents;
@@ -44,10 +44,7 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     internal static WindowsProtectedBrokerLease OpenForInstalledBroker(string appId, ReadOnlySpan<byte> pinnedSha256)
     {
         if (!UpdateManifest.ValidId(appId)) throw Unprotected();
-        var wow64 = RuntimeInformation.ProcessArchitecture == Architecture.X86 && Environment.Is64BitOperatingSystem;
-        var programFiles = Environment.GetFolderPath(wow64
-            ? Environment.SpecialFolder.ProgramFilesX86
-            : Environment.SpecialFolder.ProgramFiles);
+        var programFiles = ProgramFiles();
         var path = Path.Combine(programFiles, appId, WindowsMachineUpdatePolicy.BrokerExecutable);
         WindowsMachineUpdatePolicy.GetInstallDirectory(path, programFiles);
         return OpenProtectedFile(path, pinnedSha256);
@@ -56,35 +53,13 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     internal static WindowsProtectedBrokerLease OpenProtectedFile(string path, ReadOnlySpan<byte> pinnedSha256)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
-        if (pinnedSha256.Length != 32 || path.Length < 4 || !char.IsAsciiLetter(path[0]) ||
-            !path.AsSpan(1).StartsWith(":\\", StringComparison.Ordinal) || path.AsSpan(2).Contains(':') ||
-            !string.Equals(path, Path.GetFullPath(path), StringComparison.Ordinal))
+        if (pinnedSha256.Length != 32 || !IsCanonicalDrivePath(path) || Path.GetDirectoryName(path) is not { Length: > 3 } directory)
             throw Unprotected();
-        var components = path[3..].Split('\\');
-        if (components.Length < 2 || components.Any(component => component.Length == 0)) throw Unprotected();
 
-        var parents = new List<SafeFileHandle>(components.Length);
+        var parents = OpenDirectoryChain(directory);
         try
         {
-            var volume = OpenDirectory(path[..3], volumeRoot: true);
-            parents.Add(volume);
-            var resolved = ReadFinalPath(volume);
-            if (!resolved.StartsWith(VolumePrefix, StringComparison.OrdinalIgnoreCase) ||
-                resolved.Length != VolumePrefix.Length + 38 ||
-                !Guid.TryParseExact(resolved.AsSpan(VolumePrefix.Length, 36), "D", out _) ||
-                !resolved.EndsWith("}\\", StringComparison.Ordinal) ||
-                !GetVolumeInformationByHandle(volume, 0, 0, out _, out _, out var fileSystemFlags, 0, 0) ||
-                (fileSystemFlags & PersistentAcls) == 0)
-                throw Unprotected();
-            foreach (var component in components[..^1])
-            {
-                resolved = Path.Combine(resolved, component);
-                var directory = OpenDirectory(resolved, volumeRoot: false);
-                parents.Add(directory);
-                RequireSameResolvedPath(directory, resolved);
-            }
-
-            var filePath = Path.Combine(resolved, components[^1]);
+            var filePath = Path.Combine(parents.ResolvedPath, Path.GetFileName(path));
             var file = OpenFile(filePath);
             try
             {
@@ -104,9 +79,96 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
         }
         catch
         {
+            parents.Dispose();
+            throw;
+        }
+    }
+
+    internal static DirectoryLease OpenApprovedProgramFiles()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
+        return OpenDirectoryChain(ProgramFiles());
+    }
+
+    private static string ProgramFiles()
+    {
+        var wow64 = RuntimeInformation.ProcessArchitecture == Architecture.X86 && Environment.Is64BitOperatingSystem;
+        return Environment.GetFolderPath(wow64 ? Environment.SpecialFolder.ProgramFilesX86 : Environment.SpecialFolder.ProgramFiles);
+    }
+
+    [SupportedOSPlatform("windows10.0")]
+    private static DirectoryLease OpenDirectoryChain(string path)
+    {
+        if (!IsCanonicalDrivePath(path)) throw Unprotected();
+        var components = path[3..].Split('\\');
+        var parents = new List<SafeFileHandle>(components.Length + 1);
+        try
+        {
+            var volume = OpenDirectory(path[..3], volumeRoot: true);
+            parents.Add(volume);
+            var resolved = ReadFinalPath(volume);
+            if (!IsVolumeRoot(resolved) ||
+                !GetVolumeInformationByHandle(volume, 0, 0, out _, out _, out var fileSystemFlags, 0, 0) ||
+                (fileSystemFlags & PersistentAcls) == 0)
+                throw Unprotected();
+            foreach (var component in components)
+            {
+                resolved = Path.Combine(resolved, component);
+                var directory = OpenDirectory(resolved, volumeRoot: false);
+                parents.Add(directory);
+                RequireSameResolvedPath(directory, resolved);
+            }
+            return new(resolved, parents);
+        }
+        catch
+        {
             CloseParents(parents);
             throw;
         }
+    }
+
+    private static bool IsCanonicalDrivePath(string path) => path.Length >= 4 && char.IsAsciiLetter(path[0]) &&
+        path.AsSpan(1).StartsWith(":\\", StringComparison.Ordinal) && path[3..].Split('\\').All(ValidComponent) &&
+        string.Equals(path, Path.GetFullPath(path), StringComparison.Ordinal);
+
+    private static bool ValidComponent(string name) => name is { Length: > 0 and <= 255 } && name[^1] is not ('.' or ' ') &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+
+    private static bool IsVolumeRoot(ReadOnlySpan<char> root) => root.Length == VolumePrefix.Length + 38 &&
+        root.StartsWith(VolumePrefix, StringComparison.OrdinalIgnoreCase) &&
+        Guid.TryParseExact(root.Slice(VolumePrefix.Length, 36), "D", out _) && root.EndsWith("}\\", StringComparison.Ordinal);
+
+    internal static bool IsCanonicalVolumePath(string path)
+    {
+        int volumeLength = VolumePrefix.Length + 38;
+        return path.Length > volumeLength && IsVolumeRoot(path.AsSpan(0, volumeLength)) &&
+            path[volumeLength..].Split('\\').All(ValidComponent);
+    }
+
+    internal sealed class DirectoryLease(string resolvedPath, List<SafeFileHandle> handles) : IDisposable
+    {
+        internal string ResolvedPath { get; } = resolvedPath;
+
+        [SupportedOSPlatform("windows10.0")]
+        internal SafeFileHandle OpenPrivateChild(string name, Action<RawSecurityDescriptor> requirePrivate)
+        {
+            if (!ValidComponent(name) || handles[^1].IsClosed) throw Unprotected();
+            var path = Path.Combine(ResolvedPath, name);
+            var directory = OpenDirectory(path, volumeRoot: false);
+            try
+            {
+                RequireSameResolvedPath(directory, path);
+                requirePrivate(ReadDescriptor(directory));
+                return directory;
+            }
+            catch
+            {
+                directory.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose() => CloseParents(handles);
     }
 
     [SupportedOSPlatform("windows10.0")]
@@ -156,7 +218,7 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
         if (!string.Equals(ReadFinalPath(file), expected, StringComparison.OrdinalIgnoreCase)) throw Unprotected();
     }
 
-    private static unsafe string ReadFinalPath(SafeFileHandle file) // sonda-ignore: cs/unsafe-code -- Win32 writes synchronously to a pinned, bounded path buffer.
+    internal static unsafe string ReadFinalPath(SafeFileHandle file) // sonda-ignore: cs/unsafe-code -- Win32 writes synchronously to a pinned, bounded path buffer.
     {
         Span<char> buffer = stackalloc char[512];
         fixed (char* output = buffer)
@@ -167,7 +229,7 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
         }
     }
 
-    private static RawSecurityDescriptor ReadDescriptor(SafeFileHandle file)
+    internal static RawSecurityDescriptor ReadDescriptor(SafeFileHandle file)
     {
         var result = GetSecurityInfo(file, FileObject, OwnerAndDacl, 0, 0, 0, 0, out var descriptor);
         try
@@ -211,7 +273,7 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     public void Dispose()
     {
         broker.Dispose();
-        CloseParents(parents);
+        parents.Dispose();
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
