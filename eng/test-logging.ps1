@@ -1,19 +1,37 @@
 #Requires -Version 7.3
-param([switch] $Chromium)
+param(
+    [switch] $Chromium,
+    [ValidateSet('win-x86')] [string] $RuntimeIdentifier,
+    [string] $NativeAdapterDirectory
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($RuntimeIdentifier -and (!$IsWindows -or $Chromium -or
+    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64')) {
+    throw 'The win-x86 logging fixture requires Windows WebView2 under WOW64.'
+}
+if ($NativeAdapterDirectory -and !$RuntimeIdentifier) {
+    throw 'A staged native adapter override requires -RuntimeIdentifier win-x86.'
+}
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root ('artifacts/logging-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" "$probe/LoggingProbe.csproj"
 Set-Content "$probe/Program.cs" @'
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharpite;
 using Sharpite.Samples;
+
+bool expectX86 = args.Contains("--expect-rid=win-x86", StringComparer.Ordinal);
+if (expectX86 && (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X86 ||
+    RuntimeInformation.OSArchitecture != Architecture.X64 || RuntimeInformation.RuntimeIdentifier != "win-x86"))
+    throw new PlatformNotSupportedException($"Expected win-x86 under WOW64, got {RuntimeInformation.RuntimeIdentifier} " +
+        $"({RuntimeInformation.ProcessArchitecture} process on {RuntimeInformation.OSArchitecture} Windows).");
 
 var id = Guid.NewGuid().ToString("N");
 var file = Path.Combine(AppContext.BaseDirectory, "log-probe-" + id + ".jsonl");
@@ -67,6 +85,7 @@ if (archives.Length != 1 || File.ReadAllText(archives[0]) != previousSession ||
     throw new InvalidOperationException("The rotating text destination did not preserve the previous session and format the current logs.");
 Console.WriteLine("PASS: file logging rotated the previous session and persisted formatted host and frontend records");
 Console.WriteLine("PASS: frontend logging, filtering, structured metadata, live delivery, detach and local persistence");
+if (expectX86) Console.WriteLine("PASS: win-x86 WebView2 logging fixture ran under WOW64");
 Environment.ExitCode = 0;
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(JsonElement))]
@@ -123,7 +142,25 @@ try {
 '@
 
 $buildOptions = @(if ($Chromium) { '-p:SharpiteBundleChromium=true' })
-dotnet build "$probe/LoggingProbe.csproj" -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
-$suffix = if ($IsWindows) { '.exe' } else { '' }
+$project = "$probe/LoggingProbe.csproj"
+$environment = @{}
 $options = @(if ($Chromium) { '--chromium' })
-Invoke-SharpiteSmoke "$probe/bin/Release/net11.0/LoggingProbe$suffix" $options
+if ($RuntimeIdentifier) {
+    if ($NativeAdapterDirectory) {
+        $native = (Resolve-Path -LiteralPath $NativeAdapterDirectory).Path
+        $buildOptions += "-p:_SpNative=$native"
+    }
+    $build = Join-Path $probe 'build'
+    $runner = Join-Path $build 'bin/Sharpite.Cli/release/Sharpite.Cli.dll'
+    $generator = Join-Path $build 'bin/Sharpite.Generator/release/Sharpite.Generator.dll'
+    $output = "$probe/published"
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output `
+        --artifacts-path $build -m:1 -p:UseSharedCompilation=false -v:q "-p:_SpRunner=$runner" "-p:_SpGenerator=$generator" @buildOptions
+    $options += "--expect-rid=$RuntimeIdentifier"
+    $environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $probe 'browser-profile'
+} else {
+    dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q @buildOptions
+    $output = "$probe/bin/Release/net11.0"
+}
+$suffix = if ($IsWindows) { '.exe' } else { '' }
+Invoke-SharpiteSmoke "$output/LoggingProbe$suffix" $options -Environment $environment

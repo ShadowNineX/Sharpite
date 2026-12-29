@@ -23,6 +23,7 @@ try {
     ./eng/test-cursor-position.ps1 -RuntimeIdentifier win-x86
     ./eng/test-desktop-paths.ps1 -RuntimeIdentifier win-x86
     ./eng/test-desktop-images.ps1 -RuntimeIdentifier win-x86
+    ./eng/test-logging.ps1 -RuntimeIdentifier win-x86
     ./eng/test-desktop-app-arguments.ps1 -Desktop -RuntimeIdentifier win-x86
     ./eng/test-desktop-app-arguments.ps1 -Desktop -Declarative -RuntimeIdentifier win-x86
     ./eng/test-static-webview.ps1 -RuntimeIdentifier win-x86
