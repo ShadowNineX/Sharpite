@@ -138,6 +138,7 @@ try {
             Invoke-DesktopCheck 'windows-move-events' { pwsh -NoProfile -File ./eng/test-windows-move-events.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-snap-maximize-policy' { pwsh -NoProfile -File ./eng/test-snap.ps1 -VerifyPolicy -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
+            Invoke-DesktopCheck 'windows-dialog-buttons' { pwsh -NoProfile -File ./eng/test-windows-message-buttons.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-picker-filters' { pwsh -NoProfile -File ./eng/test-windows-picker-filters.ps1 }
             Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }
             Invoke-DesktopCheck 'windows-caption-icon-proof' { pwsh -NoProfile -File ./eng/test-windows-caption-icon.ps1 }

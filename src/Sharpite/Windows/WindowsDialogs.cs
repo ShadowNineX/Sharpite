@@ -89,6 +89,92 @@ internal static unsafe class WindowsDialogs // sonda-ignore: cs/unsafe-code
         return buttons | icon;
     }
 
+    internal const int FirstCustomMessageButton = 100;
+
+    internal static DialogMessageResult ShowButtonMessage(nint owner, DialogMessageRequest request)
+    {
+        if (owner == 0 || !PInvoke.IsWindow((HWND)owner))
+            throw new InvalidOperationException("The message dialog owner is unavailable.");
+        if (request.Captions is { } labels && (labels.Length is < 1 or > 3 || labels.Length != request.Roles.Length))
+            throw new InvalidOperationException("The custom message captions do not match the button set.");
+        // These are the MAKEINTRESOURCE values for the standard TaskDialog icons.
+        int icon = request.Severity switch
+        {
+            DialogMessageKind.Info => 65533,
+            DialogMessageKind.Warning => 65535,
+            DialogMessageKind.Error => 65534,
+            _ => throw new ArgumentOutOfRangeException(nameof(request)),
+        };
+        TASKDIALOG_COMMON_BUTTON_FLAGS common = 0;
+        if (request.Captions is null)
+        {
+            foreach (var role in request.Roles)
+            {
+                common |= role switch
+                {
+                    DialogMessageResult.Ok => TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_OK_BUTTON,
+                    DialogMessageResult.Yes => TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_YES_BUTTON,
+                    DialogMessageResult.No => TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_NO_BUTTON,
+                    DialogMessageResult.Cancel => TASKDIALOG_COMMON_BUTTON_FLAGS.TDCBF_CANCEL_BUTTON,
+                    _ => throw new InvalidOperationException("Unknown message button role."),
+                };
+            }
+        }
+
+        // Windows treats ampersands in button text as mnemonic markers.
+        var captions = request.Captions?.Select(caption => caption.Replace("&", "&&", StringComparison.Ordinal)).ToArray();
+        fixed (char* title = request.Title, message = request.Message, first = captions?.ElementAtOrDefault(0),
+            second = captions?.ElementAtOrDefault(1), third = captions?.ElementAtOrDefault(2))
+        {
+            TASKDIALOG_BUTTON* buttons = stackalloc TASKDIALOG_BUTTON[3];
+            if (captions is not null)
+            {
+                buttons[0] = new() { nButtonID = FirstCustomMessageButton, pszButtonText = first };
+                buttons[1] = new() { nButtonID = FirstCustomMessageButton + 1, pszButtonText = second };
+                buttons[2] = new() { nButtonID = FirstCustomMessageButton + 2, pszButtonText = third };
+            }
+            TASKDIALOGCONFIG config = new()
+            {
+                cbSize = (uint)sizeof(TASKDIALOGCONFIG),
+                hwndParent = (HWND)owner,
+                dwFlags = TASKDIALOG_FLAGS.TDF_ALLOW_DIALOG_CANCELLATION | TASKDIALOG_FLAGS.TDF_POSITION_RELATIVE_TO_WINDOW,
+                dwCommonButtons = common,
+                pszWindowTitle = title,
+                pszContent = message,
+                cButtons = (uint)(captions?.Length ?? 0),
+                pButtons = captions is null ? null : buttons,
+            };
+            config.Anonymous1.pszMainIcon = new PCWSTR((char*)icon);
+            int choice;
+            try { PInvoke.TaskDialogIndirect(&config, &choice, null, null).ThrowOnFailure(); }
+            catch (EntryPointNotFoundException ex)
+            {
+                throw new PlatformNotSupportedException("Windows message buttons require Common Controls version 6.", ex);
+            }
+            return ReadMessageButton(request, choice);
+        }
+    }
+
+    internal static DialogMessageResult ReadMessageButton(DialogMessageRequest request, int choice)
+    {
+        if (choice == (int)MESSAGEBOX_RESULT.IDCANCEL) return DialogMessageResult.Cancel;
+        if (request.Captions is not null && choice >= FirstCustomMessageButton &&
+            choice < FirstCustomMessageButton + request.Roles.Length)
+            return request.Roles[choice - FirstCustomMessageButton];
+        if (request.Captions is null)
+        {
+            var role = (MESSAGEBOX_RESULT)choice switch
+            {
+                MESSAGEBOX_RESULT.IDOK => DialogMessageResult.Ok,
+                MESSAGEBOX_RESULT.IDYES => DialogMessageResult.Yes,
+                MESSAGEBOX_RESULT.IDNO => DialogMessageResult.No,
+                _ => DialogMessageResult.Cancel,
+            };
+            if (role != DialogMessageResult.Cancel && request.Roles.Contains(role)) return role;
+        }
+        throw new InvalidOperationException("The message dialog returned an unknown button.");
+    }
+
     internal static string[] Show(int id, DialogKind kind, string title, string text, string? directory, string? extensions,
         (string Name, string Extensions)[]? groups)
     {

@@ -436,6 +436,27 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 
 Pass `'info'`, `'warning'`, or `'error'` as the third argument to `desktop.dialogs.alert` or `desktop.dialogs.confirm`. The page needs the `Dialogs` grant. In C#, use `await window.AlertAsync(title, message, DialogMessageKind.Warning)` or pass the same enum to `ConfirmAsync`. Windows selects the native dialog icon, GTK selects the message type and AppKit selects the alert style. Leave severity unset to use the platform's default.
 
+### Choose Windows message dialog buttons and captions
+
+On Windows, call `window.ShowMessageAsync` from trusted C# to show an owned native task dialog with logical button results. Choose OK, OK and Cancel, Yes and No, or Yes, No and Cancel. Windows supplies its native captions by default. To use custom captions, give every role in the selected set a nonempty label on one line.
+
+```csharp
+var result = await window.ShowMessageAsync("Save changes?", "This report has unsaved edits.",
+    new DialogMessageOptions
+    {
+        Buttons = DialogMessageButtons.YesNoCancel,
+        Severity = DialogMessageKind.Warning,
+        ButtonCaptions = new Dictionary<DialogMessageResult, string>
+        {
+            [DialogMessageResult.Yes] = "Save",
+            [DialogMessageResult.No] = "Discard edits",
+            [DialogMessageResult.Cancel] = "Keep editing",
+        },
+    });
+```
+
+In this example, **Save** returns `DialogMessageResult.Yes`. The captions can change without changing the result roles. Dismissing the dialog returns `Cancel`. The standard Sharpite Windows app manifest enables the required Common Controls version 6. [Microsoft task dialogs](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-taskdialogindirect).
+
 ### Copy HTML and sensitive text
 
 Grant `AllowClipboardHtml()` to copy formatted content from a local page. Pass an HTML fragment and a plain-text fallback. If you omit the fallback, plain-text paste uses the HTML source. Windows, Linux and macOS support both formats. Each representation is limited to 4 MiB of UTF-8 text.

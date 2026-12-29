@@ -134,6 +134,7 @@ ITaskbarList3
 IntersectRect
 IsChild
 IsIconic
+IsWindow
 IsWindowEnabled
 IsWindowVisible
 IsZoomed
@@ -146,6 +147,7 @@ MINMAXINFO
 MONITORINFOEXW
 MessageBox
 TaskDialog
+TaskDialogIndirect
 MonitorFromWindow
 MonitorFromPoint
 MonitorFromRect
