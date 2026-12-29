@@ -192,3 +192,20 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-opener-url.ps1 -RuntimeIdentifier win-${{ matrix.target }}
+      - name: Verify named URL and file handlers on the disposable desktop
+        if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = pwsh -NoLogo -NoProfile -File ./eng/test-windows-opener-named.ps1 -RuntimeIdentifier 'win-${{ matrix.target }}'
+          $code = $LASTEXITCODE
+          $result | Write-Host
+          $result | Where-Object { $_ -match '^(PASS: selected Windows|UNAVAILABLE:)' } >> $env:GITHUB_STEP_SUMMARY
+          if ($code -eq 77) {
+            'At least one named Shell association was unavailable. The logs show the result for each target kind.' >> $env:GITHUB_STEP_SUMMARY
+          } elseif ($code -ne 0) {
+            exit $code
+          }

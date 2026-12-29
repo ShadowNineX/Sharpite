@@ -657,6 +657,8 @@ The [Linux named Opener fixture](../../eng/test-opener-linux.sh) passed from the
 
 The [hosted macOS named fixture](../../eng/test-macos-opener-url.ps1) uses separate app bundles for the default and selected receivers. The build-only checks passed for Intel and Apple Silicon, including both final bundle identifiers, document type, protocol metadata and matching Mach-O architecture. Live AppKit completion, delivery to the selected bundle and preservation of the observed defaults remain pending.
 
+The [hosted Windows named fixture](../../eng/test-windows-opener-named.ps1) built for x86, x64 and ARM64. It inventories the selected registered executable for a private URI scheme and the existing `.txt` type before invoking either route. Exact target delivery, absence of decoy dispatch, the original `.txt` default and cleanup are checked separately. Live qualification remains pending for all three architectures. [Windows application registration](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration).
+
 ## Linux local webview navigation
 
 The [navigation fixture at b9811ed](https://github.com/ShadowNineX/Sharpite/blob/b9811ed/eng/test-webview-navigation.ps1) passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. Both sessions verified zoom limits, native back and forward history, pending call cancellation on reload, committed-origin event delivery, revocation of a grant and denial to an ungranted peer. The fixture used local pages.
