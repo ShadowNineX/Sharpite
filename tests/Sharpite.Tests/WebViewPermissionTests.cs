@@ -238,4 +238,43 @@ public sealed class WebViewPermissionTests
         options.DisableWebView2BrowserAcceleratorKeys(false);
         Assert.Throws<PlatformNotSupportedException>(() => window.CreateShell());
     }
+
+    /// <summary>Swipe navigation is per window, while explicit password policies get distinct profiles.</summary>
+    [Fact]
+    public async Task WebView2InteractionSettingsKeepPasswordPoliciesIsolated()
+    {
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("test").Profile("shared");
+        string Profile() => new Window(app, 1, options, null, null).ProfileKey;
+        var standard = Profile();
+        options.AllowWebView2SwipeNavigation(false);
+        Assert.Equal(WebView2StartOptions.DisableSwipeNavigation, options.WebView2Options);
+        Assert.Equal(standard, Profile());
+        options.AllowWebView2SwipeNavigation().EnableWebView2PasswordAutosave(false);
+        Assert.Equal(WebView2StartOptions.EnableSwipeNavigation | WebView2StartOptions.DisablePasswordAutosave, options.WebView2Options);
+        var noPasswords = Profile();
+        Assert.NotEqual(standard, noPasswords);
+        options.EnableWebView2PasswordAutosave();
+        var savePasswords = Profile();
+        Assert.NotEqual(standard, savePasswords);
+        Assert.NotEqual(noPasswords, savePasswords);
+        options.EnableWebView2PasswordAutosave(null).AllowWebView2SwipeNavigation(null);
+        Assert.Equal(WebView2StartOptions.None, options.WebView2Options);
+        Assert.Equal(standard, Profile());
+    }
+
+    /// <summary>Explicit startup settings require Windows WebView2, even after the caller resets its options.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitInteractionSettingsRequireWindowsWebView2(bool swipe)
+    {
+        await using var app = SharpiteApp.CreateBuilder().UseBackend(WebViewBackend.Chromium).Build();
+        var options = new WindowOptions("test");
+        if (swipe) options.AllowWebView2SwipeNavigation();
+        else options.EnableWebView2PasswordAutosave(false);
+        var window = new Window(app, 1, options, null, null);
+        options.AllowWebView2SwipeNavigation(null).EnableWebView2PasswordAutosave(null);
+        Assert.Throws<PlatformNotSupportedException>(() => window.CreateShell());
+    }
 }

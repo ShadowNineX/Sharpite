@@ -17,6 +17,10 @@ internal enum WebView2StartOptions
     DisableZoomControls = 64,
     DisableBrowserAcceleratorKeys = 128,
     UniquePrivateProfile = 256,
+    DisableSwipeNavigation = 512,
+    EnableSwipeNavigation = 1024,
+    DisablePasswordAutosave = 2048,
+    EnablePasswordAutosave = 4096,
 }
 
 internal static partial class Native

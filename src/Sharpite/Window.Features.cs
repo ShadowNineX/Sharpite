@@ -190,6 +190,37 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Sets touch-based history navigation in the Windows system webview.</summary>
+    /// <param name="enabled">Whether to allow navigation gestures. Null keeps the WebView2 default.</param>
+    /// <returns>This configuration.</returns>
+    public WindowOptions AllowWebView2SwipeNavigation(bool? enabled = true)
+    {
+        WebView2Options &= ~(WebView2StartOptions.DisableSwipeNavigation | WebView2StartOptions.EnableSwipeNavigation);
+        WebView2Options |= enabled switch
+        {
+            true => WebView2StartOptions.EnableSwipeNavigation,
+            false => WebView2StartOptions.DisableSwipeNavigation,
+            null => WebView2StartOptions.None,
+        };
+        return this;
+    }
+
+    /// <summary>Sets whether the Windows system webview prompts to save new passwords.</summary>
+    /// <param name="enabled">Whether to enable password saving. Null keeps the WebView2 profile default.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>An explicit setting uses its own browsing profile. Existing saved passwords are unaffected.</remarks>
+    public WindowOptions EnableWebView2PasswordAutosave(bool? enabled = true)
+    {
+        WebView2Options &= ~(WebView2StartOptions.DisablePasswordAutosave | WebView2StartOptions.EnablePasswordAutosave);
+        WebView2Options |= enabled switch
+        {
+            true => WebView2StartOptions.EnablePasswordAutosave,
+            false => WebView2StartOptions.DisablePasswordAutosave,
+            null => WebView2StartOptions.None,
+        };
+        return this;
+    }
+
     /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 
@@ -248,8 +279,17 @@ public sealed partial class Window
         : AutofillProfileKey;
 
     private string AutofillProfileKey => (webView2Options & WebView2StartOptions.DisableGeneralAutofill) != 0
-        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-no-autofill\0" + BaseProfileKey)
-        : BaseProfileKey;
+        ? SharpiteApp.StorageKey(app.Info.Id + "\0webview2-no-autofill\0" + PasswordAutosaveProfileKey)
+        : PasswordAutosaveProfileKey;
+
+    private string PasswordAutosaveProfileKey => webView2Options switch
+    {
+        var options when (options & WebView2StartOptions.EnablePasswordAutosave) != 0 =>
+            SharpiteApp.StorageKey(app.Info.Id + "\0webview2-save-passwords\0" + BaseProfileKey),
+        var options when (options & WebView2StartOptions.DisablePasswordAutosave) != 0 =>
+            SharpiteApp.StorageKey(app.Info.Id + "\0webview2-no-passwords\0" + BaseProfileKey),
+        _ => BaseProfileKey,
+    };
 
     private string BaseProfileKey => webPermissions != default && !OperatingSystem.IsMacOS()
         ? SharpiteApp.StorageKey(app.Info.Id + "\0web-permissions\0" + webPermissions.Fingerprint +

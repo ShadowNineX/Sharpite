@@ -60,6 +60,8 @@ struct Window {
     download_policy: Option<downloads::Policy>,
     disable_zoom_controls: bool,
     disable_browser_accelerator_keys: bool,
+    swipe_navigation: Option<bool>,
+    password_autosave: Option<bool>,
     drops: Cell<bool>,
     browser_file_drop: RefCell<Option<Rc<file_drop::Callback>>>,
     bounds: Cell<RECT>,
@@ -377,6 +379,12 @@ const ATTACH_DISABLE_DOWNLOADS: i32 = 1 << 5;
 const ATTACH_DISABLE_ZOOM_CONTROLS: i32 = 1 << 6;
 const ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS: i32 = 1 << 7;
 const ATTACH_UNIQUE_PRIVATE_PROFILE: i32 = 1 << 8;
+const ATTACH_DISABLE_SWIPE_NAVIGATION: i32 = 1 << 9;
+const ATTACH_ENABLE_SWIPE_NAVIGATION: i32 = 1 << 10;
+const ATTACH_DISABLE_PASSWORD_AUTOSAVE: i32 = 1 << 11;
+const ATTACH_ENABLE_PASSWORD_AUTOSAVE: i32 = 1 << 12;
+const ATTACH_SWIPE_NAVIGATION: i32 = ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_SWIPE_NAVIGATION;
+const ATTACH_PASSWORD_AUTOSAVE: i32 = ATTACH_DISABLE_PASSWORD_AUTOSAVE | ATTACH_ENABLE_PASSWORD_AUTOSAVE;
 const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_GENERAL_AUTOFILL
     | ATTACH_FLUENT_OVERLAY_SCROLLBARS
@@ -385,12 +393,16 @@ const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_DOWNLOADS
     | ATTACH_DISABLE_ZOOM_CONTROLS
     | ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS
-    | ATTACH_UNIQUE_PRIVATE_PROFILE;
+    | ATTACH_UNIQUE_PRIVATE_PROFILE
+    | ATTACH_SWIPE_NAVIGATION
+    | ATTACH_PASSWORD_AUTOSAVE;
 
 fn valid_attach_flags(flags: i32) -> bool {
     let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
     flags & !ATTACH_KNOWN_FLAGS == 0
         && flags & incompatible != incompatible
+        && flags & ATTACH_SWIPE_NAVIGATION != ATTACH_SWIPE_NAVIGATION
+        && flags & ATTACH_PASSWORD_AUTOSAVE != ATTACH_PASSWORD_AUTOSAVE
         && (flags & ATTACH_UNIQUE_PRIVATE_PROFILE == 0 || flags & ATTACH_IN_PRIVATE != 0)
 }
 
@@ -398,7 +410,8 @@ fn valid_attach_flags(flags: i32) -> bool {
 fn private_webview_options_exclude_primary_account_sso() {
     assert!(valid_attach_flags(0));
     assert!(valid_attach_flags(ATTACH_SSO));
-    assert!(valid_attach_flags(ATTACH_KNOWN_FLAGS & !ATTACH_SSO));
+    assert!(valid_attach_flags(ATTACH_KNOWN_FLAGS
+        & !(ATTACH_SSO | ATTACH_ENABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE)));
     assert!(!valid_attach_flags(ATTACH_SSO | ATTACH_IN_PRIVATE));
     assert!(valid_attach_flags(1 << 5));
     assert!(valid_attach_flags(ATTACH_SSO | ATTACH_DISABLE_DOWNLOADS));
@@ -410,7 +423,10 @@ fn private_webview_options_exclude_primary_account_sso() {
         ATTACH_IN_PRIVATE | ATTACH_UNIQUE_PRIVATE_PROFILE
     ));
     assert!(!valid_attach_flags(ATTACH_UNIQUE_PRIVATE_PROFILE));
-    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 9)));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 13)));
+    assert!(valid_attach_flags(ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE));
+    assert!(!valid_attach_flags(ATTACH_SWIPE_NAVIGATION));
+    assert!(!valid_attach_flags(ATTACH_PASSWORD_AUTOSAVE));
 }
 
 #[no_mangle]
@@ -675,6 +691,10 @@ unsafe fn attach(
         download_policy: downloads::take(id),
         disable_zoom_controls: flags & ATTACH_DISABLE_ZOOM_CONTROLS != 0,
         disable_browser_accelerator_keys: flags & ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS != 0,
+        swipe_navigation: (flags & ATTACH_SWIPE_NAVIGATION != 0)
+            .then_some(flags & ATTACH_ENABLE_SWIPE_NAVIGATION != 0),
+        password_autosave: (flags & ATTACH_PASSWORD_AUTOSAVE != 0)
+            .then_some(flags & ATTACH_ENABLE_PASSWORD_AUTOSAVE != 0),
         bounds: Cell::new(RECT {
             right: width,
             bottom: height,

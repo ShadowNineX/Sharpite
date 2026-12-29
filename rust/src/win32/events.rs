@@ -154,6 +154,38 @@ pub(super) unsafe fn install(
             return Err("WebView2 browser accelerator keys are still enabled");
         }
     }
+    if let Some(requested) = w.swipe_navigation {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings6>())
+            .map_err(|_| "WebView2 swipe navigation controls are unavailable")?;
+        settings
+            .SetIsSwipeNavigationEnabled(requested)
+            .map_err(|_| "WebView2 could not set swipe navigation")?;
+        let mut actual = BOOL::default();
+        settings
+            .IsSwipeNavigationEnabled(&mut actual)
+            .map_err(|_| "WebView2 could not verify swipe navigation")?;
+        if actual.as_bool() != requested {
+            return Err("WebView2 did not retain the requested swipe navigation setting");
+        }
+    }
+    if let Some(requested) = w.password_autosave {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings4>())
+            .map_err(|_| "WebView2 password saving controls are unavailable")?;
+        settings
+            .SetIsPasswordAutosaveEnabled(requested)
+            .map_err(|_| "WebView2 could not set password saving")?;
+        let mut actual = BOOL::default();
+        settings
+            .IsPasswordAutosaveEnabled(&mut actual)
+            .map_err(|_| "WebView2 could not verify password saving")?;
+        if actual.as_bool() != requested {
+            return Err("WebView2 did not retain the requested password saving setting");
+        }
+    }
     let mut handlers = Handlers::default();
     if w.disable_downloads || w.download_policy.is_some() {
         let web4 = web
