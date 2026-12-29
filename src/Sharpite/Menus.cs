@@ -33,20 +33,43 @@ internal readonly record struct Accelerator(int Modifiers, string Key)
     }
 }
 
+/// <summary>Standard commands handled by the macOS application.</summary>
+public enum ApplicationMenuRole
+{
+    /// <summary>Displays the native About panel.</summary>
+    About = 1,
+
+    /// <summary>Hides this application.</summary>
+    Hide = 2,
+
+    /// <summary>Hides other applications.</summary>
+    HideOthers = 3,
+
+    /// <summary>Shows hidden applications.</summary>
+    ShowAll = 4,
+}
+
 public sealed partial class MenuBuilder
 {
     private const int NativeSectionHeader = 32;
+    private const int NativeApplicationRoleShift = 6;
     private sealed record Entry(string Label, Action<SharpiteApp>? Click, int Flags = 0, int Depth = 0,
-        Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null, bool IsSectionHeader = false);
+        Accelerator? Shortcut = null, Action<bool>? Toggle = null, string? Id = null, bool IsSectionHeader = false,
+        ApplicationMenuRole? Role = null);
     private readonly List<Entry> entries = [];
 
-    internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14));
+    internal string Labels => SerializeLabels(OperatingSystem.IsMacOSVersionAtLeast(14), OperatingSystem.IsMacOS());
 
-    internal string SerializeLabels(bool nativeSectionHeaders) =>
+    internal string SerializeLabels(bool nativeSectionHeaders, bool nativeApplicationRoles = false) =>
         entries.All(e => e.Depth == 0 && e.Flags <= 1 && e.Shortcut is null)
         ? string.Join('\n', entries.Select(e => e.Label))
-        : string.Join('\n', entries.Select(e => FormattableString.Invariant(
-            $"{e.Depth}\t{e.Flags | (e.IsSectionHeader && nativeSectionHeaders ? NativeSectionHeader : 0)}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}")));
+        : string.Join('\n', entries.Select(e =>
+        {
+            var flags = e.Flags;
+            if (e.IsSectionHeader && nativeSectionHeaders) flags |= NativeSectionHeader;
+            if (e.Role is { } role && nativeApplicationRoles) flags |= (int)role << NativeApplicationRoleShift;
+            return FormattableString.Invariant($"{e.Depth}\t{flags}\t{e.Shortcut?.Modifiers ?? 0}\t{e.Shortcut?.Key}\t{e.Label}");
+        }));
 
     private void Add(Entry entry)
     {
@@ -80,6 +103,8 @@ public sealed partial class MenuBuilder
         var item = entries[index];
         if (item.IsSectionHeader && enabled == true)
             throw new InvalidOperationException("Menu section headings cannot be enabled.");
+        if (item.Role.HasValue && enabled.HasValue)
+            throw new InvalidOperationException("The native application owns this menu role's availability.");
         if (isChecked.HasValue && item.Toggle is null) throw new InvalidOperationException("The menu item is not a checkbox.");
         var flags = item.Flags;
         if (enabled.HasValue) flags = enabled.Value ? flags & ~16 : flags | 16;
@@ -112,6 +137,25 @@ public sealed partial class MenuBuilder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         Add(new(label, null, Flags: 16, IsSectionHeader: true));
+        return this;
+    }
+
+    /// <summary>Adds a standard macOS application command.</summary>
+    /// <param name="role">The native command to invoke.</param>
+    /// <param name="label">Optional display text. A null value selects the standard label.</param>
+    /// <returns>This menu.</returns>
+    /// <remarks>Windows, Linux and older native adapters display a disabled entry for this command.</remarks>
+    public MenuBuilder ApplicationRole(ApplicationMenuRole role, string? label = null)
+    {
+        var standardLabel = role switch
+        {
+            ApplicationMenuRole.About => "About",
+            ApplicationMenuRole.Hide => "Hide",
+            ApplicationMenuRole.HideOthers => "Hide Others",
+            ApplicationMenuRole.ShowAll => "Show All",
+            _ => throw new ArgumentOutOfRangeException(nameof(role)),
+        };
+        Add(new(label ?? standardLabel, null, Flags: 16, Role: role));
         return this;
     }
 

@@ -43,6 +43,23 @@ static WINDOW_KEY: u8 = 1;
 static KIND_KEY: u8 = 2;
 static TARGET_KEY: u8 = 3;
 const SECTION_HEADER: i64 = 32;
+const APPLICATION_ROLE_SHIFT: u32 = 6;
+
+fn application_role(flags: i64) -> Option<(objc2::runtime::Sel, &'static str, NSEventModifierFlags)> {
+    // The disabled bit keeps this entry inert with older native adapters.
+    if flags & ((1 << APPLICATION_ROLE_SHIFT) - 1) != 16 {
+        return None;
+    }
+    let command = NSEventModifierFlags::Command;
+    let none = NSEventModifierFlags::empty();
+    Some(match flags >> APPLICATION_ROLE_SHIFT {
+        1 => (sel!(orderFrontStandardAboutPanel:), "", none),
+        2 => (sel!(hide:), "h", command),
+        3 => (sel!(hideOtherApplications:), "h", command | NSEventModifierFlags::Option),
+        4 => (sel!(unhideAllApplications:), "", none),
+        _ => return None,
+    })
+}
 
 #[derive(Default)]
 struct TrayActivation {
@@ -135,6 +152,23 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
             continue;
         }
         let label = NSString::from_str(if structured { parts[4] } else { line });
+        if let Some((action, key, modifiers)) = application_role(flags) {
+            let app = super::super::app::application();
+            let supported: Bool = msg_send![app, respondsToSelector: action];
+            if supported.as_bool() {
+                let key = NSString::from_str(key);
+                let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+                let item: *mut AnyObject =
+                    msg_send![item, initWithTitle: &*label, action: action, keyEquivalent: &*key];
+                let _: () = msg_send![item, setTag: i as isize];
+                let _: () = msg_send![item, setTarget: app];
+                let _: () = msg_send![item, setEnabled: Bool::YES];
+                let _: () = msg_send![item, setKeyEquivalentModifierMask: modifiers];
+                let _: () = msg_send![levels[depth as usize], addItem: item];
+                let _: () = msg_send![item, release];
+                continue;
+            }
+        }
         let header = flags & SECTION_HEADER != 0;
         if header && objc2::available!(macos = 14.0) {
             let item: *mut AnyObject =
@@ -142,7 +176,8 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
             let _: () = msg_send![levels[depth as usize], addItem: item];
             continue;
         }
-        let mut key = if structured && !header {
+        let inert = header || flags >> APPLICATION_ROLE_SHIFT != 0;
+        let mut key = if structured && !inert {
             parts[3].to_lowercase()
         } else {
             String::new()
@@ -157,7 +192,7 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
         }
         let key = NSString::from_str(&key);
         let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
-        let action = if header || flags & 2 != 0 {
+        let action = if inert || flags & 2 != 0 {
             None
         } else {
             Some(sel!(click:))
@@ -165,10 +200,10 @@ unsafe fn build_menu(window: i32, input: *const c_char, kind: i32) -> *mut AnyOb
         let item: *mut AnyObject =
             msg_send![item, initWithTitle: &*label, action: action, keyEquivalent: &*key];
         let _: () = msg_send![item, setTag: i as isize];
-        if !header {
+        if !inert {
             let _: () = msg_send![item, setTarget: target];
         }
-        let _: () = msg_send![item, setEnabled: Bool::new(!header && flags & 16 == 0)];
+        let _: () = msg_send![item, setEnabled: Bool::new(!inert && flags & 16 == 0)];
         let _: () = msg_send![item, setState: if flags & 12 == 12 {1isize} else {0isize}];
         let mask: usize = ((mods as usize & 1) << 19)
             | ((mods as usize & 2) << 17)
@@ -473,6 +508,53 @@ pub(super) unsafe fn tray_button() -> *mut AnyObject {
 }
 
 #[cfg(feature = "native-probes")]
+unsafe fn application_roles_probe() {
+    let rows = c"0\t2\t0\t\tApplication\n1\t80\t0\t\tAbout\n1\t144\t0\t\tHide\n1\t208\t0\t\tHide Others\n1\t272\t0\t\tShow All\n1\t336\t0\t\tUnknown role\n1\t0\t0\t\tCustom";
+    let app = super::super::app::application();
+    let command = NSEventModifierFlags::Command;
+    let expected = [
+        (sel!(orderFrontStandardAboutPanel:), c"", NSEventModifierFlags::empty()),
+        (sel!(hide:), c"h", command),
+        (sel!(hideOtherApplications:), c"h", command | NSEventModifierFlags::Option),
+        (sel!(unhideAllApplications:), c"", NSEventModifierFlags::empty()),
+    ];
+    for (window, kind) in [(1, SP_MENU), (1, SP_CONTEXT), (0, SP_MENU)] {
+        let menu = Retained::from_raw(build_menu(window, rows.as_ptr(), kind)).expect("native menu");
+        let root: *mut AnyObject = msg_send![&*menu, itemAtIndex: 0isize];
+        let group: *mut AnyObject = msg_send![root, submenu];
+        let count: isize = msg_send![group, numberOfItems];
+        assert_eq!(count, 6);
+        for (index, (action, key, modifiers)) in expected.iter().enumerate() {
+            let item: *mut AnyObject = msg_send![group, itemAtIndex: index as isize];
+            let actual: Option<objc2::runtime::Sel> = msg_send![item, action];
+            let target: *mut AnyObject = msg_send![item, target];
+            let tag: isize = msg_send![item, tag];
+            let enabled: Bool = msg_send![item, isEnabled];
+            let shortcut: *mut AnyObject = msg_send![item, keyEquivalent];
+            let shortcut: *const c_char = msg_send![shortcut, UTF8String];
+            let mask: NSEventModifierFlags = msg_send![item, keyEquivalentModifierMask];
+            assert_eq!(actual, Some(*action));
+            assert_eq!(target, app);
+            assert_eq!(tag, index as isize + 1);
+            assert!(enabled.as_bool());
+            assert!(!shortcut.is_null());
+            assert_eq!(CStr::from_ptr(shortcut), *key);
+            assert_eq!(mask, *modifiers);
+        }
+        let unknown: *mut AnyObject = msg_send![group, itemAtIndex: 4isize];
+        let enabled: Bool = msg_send![unknown, isEnabled];
+        let action: Option<objc2::runtime::Sel> = msg_send![unknown, action];
+        assert!(!enabled.as_bool() && action.is_none());
+        let custom: *mut AnyObject = msg_send![group, itemAtIndex: 5isize];
+        let action: Option<objc2::runtime::Sel> = msg_send![custom, action];
+        let tag: isize = msg_send![custom, tag];
+        assert_eq!(action, Some(sel!(click:)));
+        assert_eq!(tag, 6);
+    }
+    println!("PASS: AppKit application menu roles, targets, shortcuts and stable command indexes");
+}
+
+#[cfg(feature = "native-probes")]
 unsafe fn section_header_probe() {
     let items = c"0\t2\t0\t\tTools\n1\t48\t0\t\tEditing\n1\t0\t8\tt\tRun";
     for kind in [SP_MENU, SP_CONTEXT] {
@@ -537,6 +619,7 @@ pub(in crate::macos) unsafe fn tray_activation_probe() {
         }
     }
 
+    application_roles_probe();
     section_header_probe();
     let _events = RestoreEvents(EVENTS.swap(capture as *mut (), Ordering::AcqRel));
     let tray = || TRAY.with_borrow(|item| Retained::retain(*item)).expect("native status item");

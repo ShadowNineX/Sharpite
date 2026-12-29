@@ -963,6 +963,23 @@ await desktop.menus.popup([
 ]);
 ```
 
+### Use standard macOS application menu actions
+
+In a trusted C# menu, use `MenuBuilder.ApplicationRole(role)` for the standard About panel, Hide, Hide Others, or Show All. These items use AppKit's application actions and keep the standard Command+H and Command+Option+H shortcuts for the two Hide commands. You can supply an app-specific label.
+
+```csharp
+builder.MainWindow(window => window.Menu(menu => menu.Submenu("Notes", appMenu => appMenu
+    .ApplicationRole(ApplicationMenuRole.About, "About Notes")
+    .Separator()
+    .ApplicationRole(ApplicationMenuRole.Hide, "Hide Notes")
+    .ApplicationRole(ApplicationMenuRole.HideOthers)
+    .ApplicationRole(ApplicationMenuRole.ShowAll)
+    .Separator()
+    .Quit())));
+```
+
+These roles also work in native context and tray menus configured in C#. Windows and Linux display the labels as disabled items. Use the existing `Quit()` command when users need to shut down the app.
+
 ### Choose which window state to restore
 
 `w.PersistState()` saves and restores normal size, position and maximized state. Pass `WindowStateParts` to select the state you want to carry across runs. For example, restore the user's window size and fullscreen choice while letting the desktop place the window on each launch.
