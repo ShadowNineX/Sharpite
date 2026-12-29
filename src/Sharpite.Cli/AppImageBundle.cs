@@ -18,7 +18,7 @@ internal sealed class AppImageBundle(ProcessRunner processes)
 
     private sealed record Manifest(string Package, string Version, string Name, string Executable, string Icon,
         string[]? Schemes = null, string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null,
-        string[]? Libraries = null, bool BundleMediaFramework = false);
+        string[]? Libraries = null, bool BundleMediaFramework = false, Dictionary<string, string?>? Files = null);
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string runtime, string? output,
         CancellationToken token)
@@ -61,6 +61,7 @@ internal sealed class AppImageBundle(ProcessRunner processes)
             // linuxdeploy can rewrite ELF binaries. Stage the original .NET publish after it has finished.
             LinuxPackageFiles.Stage(root, source, config, application, token, relocatable: true);
             CreateLauncher(root, manifest);
+            AppImageFiles.Stage(root, config, manifest.Files, token);
             LinuxPackageFiles.NormalizeDirectoryModes(root);
             var image = new ProcessStartInfo(imageTool, ["--runtime-file", runtimePath, root, pending]);
             image.Environment["ARCH"] = buildArch;

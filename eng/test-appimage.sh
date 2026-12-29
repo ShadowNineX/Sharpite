@@ -13,8 +13,17 @@ mkdir "$input"
 cp -a "$published/." "$input/"
 printf 'A bundled resource\n' > "$input/help.txt"
 "$@" icons "$repo/src/Sharpite.Build/sharpite.png" --output "$fixture/generated" --name sharpite-demo
-sed 's|../../../../src/Sharpite.Build/sharpite.png|generated/hicolor|' "$repo/samples/Sharpite.Demo/packaging/linux/appimage.json" > "$fixture/appimage.json"
+mkdir -p "$fixture/extra inputs/tree/sharpite-extras"
+printf 'An extra AppImage file\n' > "$fixture/extra inputs/Read me.txt"
+printf '#!/bin/sh\nexit 0\n' > "$fixture/extra inputs/tree/sharpite-extras/helper"
+chmod 700 "$fixture/extra inputs/tree/sharpite-extras/helper"
+write_manifest() {
+    sample="$repo/samples/Sharpite.Demo/packaging/linux/appimage.json"
+    sed -e 's|../../../../src/Sharpite.Build/sharpite.png|generated/hicolor|' -e '$d' "$sample"
+    printf '  ,"files": %s\n}\n' "$1"
+}
 manifest="$fixture/appimage.json"
+write_manifest '{"/usr/share/sharpite-extras/Read me.txt":"extra inputs/Read me.txt","usr/share":"extra inputs/tree"}' > "$manifest"
 "$@" bundle appimage --input "$input" --manifest "$manifest" --runtime "$runtime" --output "$image"
 test -x "$image"
 
@@ -40,6 +49,40 @@ done
 grep -Fx 'Exec=sharpite-demo %U' "$appdir/sharpite-demo.desktop"
 grep -Fx 'MimeType=application/vnd.sharpite.demo;x-scheme-handler/sharpite-demo;' "$appdir/sharpite-demo.desktop"
 grep -F '<glob pattern="*.spdoc"' "$appdir/usr/share/mime/packages/sharpite-demo.xml"
+cmp "$fixture/extra inputs/Read me.txt" "$appdir/usr/share/sharpite-extras/Read me.txt"
+cmp "$fixture/extra inputs/tree/sharpite-extras/helper" "$appdir/usr/share/sharpite-extras/helper"
+test "$(stat -c %a "$appdir/usr/share/sharpite-extras/helper")" = 744
+
+expect_files_rejection() {
+    name=$1
+    files=$2
+    diagnostic=$3
+    shift 3
+    rejected="$fixture/$name.AppImage"
+    write_manifest "$files" > "$fixture/rejected.json"
+    if timeout -k 5s 90s "$@" bundle appimage --input "$input" --manifest "$fixture/rejected.json" \
+        --runtime "$runtime" --output "$rejected" > "$fixture/$name.log" 2>&1; then
+        echo "Expected AppImage files rejection for $name." >&2
+        exit 1
+    fi
+    grep -Fq "$diagnostic" "$fixture/$name.log" || { cat "$fixture/$name.log" >&2; exit 1; }
+    test ! -e "$rejected"
+}
+
+mkdir "$fixture/extra inputs/unsafe tree" "$fixture/overlap"
+ln -s '../Read me.txt' "$fixture/extra inputs/unsafe tree/symlink"
+ln -s 'tree' "$fixture/extra inputs/linked directory"
+mkfifo "$fixture/extra inputs/fifo"
+expect_files_rejection traversal '{"../escape":"extra inputs/Read me.txt"}' 'Use an AppDir path' "$@"
+expect_files_rejection collision '{"/AppRun":"extra inputs/Read me.txt"}' 'conflicts with an existing entry' "$@"
+expect_files_rejection destination-link '{"/usr/bin/sharpite-demo/child":"extra inputs/Read me.txt"}' 'conflicts with an existing entry' "$@"
+expect_files_rejection source-link '{"/usr/share/unsafe":"extra inputs/unsafe tree"}' 'without links' "$@"
+expect_files_rejection parent-link '{"/usr/share/unsafe":"extra inputs/linked directory/sharpite-extras/helper"}' 'without links' "$@"
+expect_files_rejection fifo '{"/usr/share/unsafe":"extra inputs/fifo"}' 'Expected a regular AppImage files source' "$@"
+expect_files_rejection source-overlap '{"/usr/share/unsafe":"."}' 'Write the package outside the input directory' \
+    env TMPDIR="$fixture/overlap" "$@"
+echo "PASS: AppImage custom paths, exact bytes and modes, and unsafe path rejection at $fixture"
+if [ "${SHARPITE_APPIMAGE_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi
 
 document="$fixture/Open with spaces #1.spdoc"
 printf 'A Sharpite document\n' > "$document"
