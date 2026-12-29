@@ -203,6 +203,21 @@ public static class SharpiteMsiTokenClient
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 
+    public static bool HasSplitToken()
+    {
+        using var runner = WindowsIdentity.GetCurrent();
+        const int elevationType = 18;
+        if (!ReadTokenElevation(runner.AccessToken, elevationType, out var type, sizeof(int), out var size) ||
+            size != sizeof(int))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot read the hosted runner's token elevation type.");
+        switch (type)
+        {
+            case 1: return false; // TokenElevationTypeDefault: no linked token exists.
+            case 2: return true;  // TokenElevationTypeFull: RunFiltered validates the linked token.
+            default: throw new InvalidOperationException("The MSI token fixture requires an elevated runner.");
+        }
+    }
+
     public static int RunFiltered(string installer, string package, string log, string directory)
     {
         using var runner = WindowsIdentity.GetCurrent();
@@ -240,9 +255,16 @@ public static class SharpiteMsiTokenClient
 if ($BuildOnly) { return }
 
 $msiexec = Join-Path $env:SystemRoot 'System32/msiexec.exe'
+$hasSplitToken = [SharpiteMsiTokenClient]::HasSplitToken()
+if (!$hasSplitToken) {
+    $availability = 'UNAVAILABLE: the hosted runner has no linked unelevated token for the per-user MSI prerequisite check.'
+    Write-Output $availability
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $availability }
+}
 $installer = New-Object -ComObject WindowsInstaller.Installer
 try {
     foreach ($scope in 'user', 'machine') {
+        if ($scope -eq 'user' -and !$hasSplitToken) { continue }
         $case = $packages[$scope]
         $log = Join-Path $fixture "$scope.log"
         $exitCode = if ($scope -eq 'user') {
