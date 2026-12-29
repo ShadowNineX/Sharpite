@@ -7,7 +7,7 @@ use crate::{
 use std::{
     ffi::CStr,
     panic::{catch_unwind, AssertUnwindSafe},
-    ptr::{null, NonNull},
+    ptr::{null, null_mut, NonNull},
     rc::Rc,
 };
 
@@ -78,6 +78,24 @@ impl Window {
             gtk_window_set_title(self.0.as_ptr(), title.as_ptr());
             let actual = gtk_window_get_title(self.0.as_ptr());
             !actual.is_null() && CStr::from_ptr(actual) == title
+        }
+    }
+
+    pub(super) fn set_owner(&self, owner: Option<&Self>) -> bool {
+        let window = self.0.as_ptr();
+        let parent = owner.map_or(null_mut(), |owner| owner.0.as_ptr());
+        unsafe {
+            let mut ancestor = parent;
+            while !ancestor.is_null() {
+                if ancestor == window {
+                    return false;
+                }
+                ancestor = gtk_window_get_transient_for(ancestor);
+            }
+            if gtk_window_get_transient_for(window) != parent {
+                gtk_window_set_transient_for(window, parent);
+            }
+            gtk_window_get_transient_for(window) == parent
         }
     }
 

@@ -23,6 +23,10 @@ library for this process. The fixture ABI imports cover startup with default
 asset handling. The project includes Sharpite's standard startup icon and
 defines no tray or menu.
 
+Set `SHARPITE_GTK4_OWNER_PROBE=1` to exercise a nonmodal window created with
+`OwnedBy`. The test vetoes the first owner close, then verifies that accepting
+the owner's close detaches the companion before its own cancellable close.
+
 Set `SHARPITE_GTK4_ICON_PROBE=x11` in X11 to verify the stock icon, runtime
 changes and the oversized PNG fallback through `xprop` and the real
 `_NET_WM_ICON` property. The fixture uses `/usr/bin/xprop` by default. To use

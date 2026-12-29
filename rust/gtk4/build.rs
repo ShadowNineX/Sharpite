@@ -12,6 +12,7 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .allowlist_function("gtk_(init_check|widget_get_(parent|visible)|window_(new|set_title|set_default_size|set_child|present|close|destroy))")
         .allowlist_function("gtk_(widget_(set_visible|get_(width|height|display))|native_get_surface|window_(get_(title|resizable|default_size)|set_resizable|is_active|minimize|unminimize|maximize|unmaximize))")
+        .allowlist_function("gtk_window_(get|set)_transient_for")
         .allowlist_function("gdk_(display_get_default|toplevel_get_state)")
         .allowlist_function("gtk_check_version")
         .allowlist_function("gdk_(texture_(new_from_bytes|get_(width|height)|download)|memory_texture_new|toplevel_set_icon_list)")

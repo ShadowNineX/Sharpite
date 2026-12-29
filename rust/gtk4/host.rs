@@ -2,8 +2,8 @@
 use crate::{
     abi::{
         sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_BACK, SP_CLOSED, SP_CLOSING,
-        SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_READY, SP_RESIZABLE,
-        SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
+        SP_COMMITTED, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE, SP_NAVIGATING, SP_OWNER, SP_READY,
+        SP_RESIZABLE, SP_SIZE, SP_TITLE, SP_WAKE, SP_ZOOM,
     },
     app_icon::{self, Texture},
     assets,
@@ -532,6 +532,37 @@ pub extern "C" fn sp_window_action(id: i32, action: i32) {
             window.window.action(action);
         }
     }
+}
+
+#[no_mangle]
+pub extern "C" fn sp_extra(id: i32, kind: i32, owner_id: i32, _: *const c_char) -> i32 {
+    if kind != SP_OWNER || id == owner_id {
+        return 0;
+    }
+    let Some(window) = find_window(id).filter(|window| window.accepts_controls()) else {
+        return 0;
+    };
+    let owner = if owner_id == 0 {
+        // Managed owner teardown detaches the companion before requesting
+        // its normal, cancellable close.
+        None
+    } else {
+        let Some(owner) = find_window(owner_id).filter(|owner| !owner.is_closing()) else {
+            return 0;
+        };
+        if window.is_closing() {
+            return 0;
+        }
+        Some(owner)
+    };
+    if !window
+        .window
+        .set_owner(owner.as_ref().map(|owner| &owner.window))
+    {
+        return 0;
+    }
+    find_window(id).is_some_and(|active| Rc::ptr_eq(&active, &window) && active.accepts_controls())
+        as i32
 }
 
 #[no_mangle]

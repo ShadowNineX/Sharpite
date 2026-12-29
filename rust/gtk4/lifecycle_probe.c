@@ -13,6 +13,7 @@
 enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
 enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13, NAVIGATE = 17 };
+enum { OWNER = 12 };
 
 struct asset_stream;
 typedef int32_t (*event_fn)(int32_t, int32_t, const char *, const char *);
@@ -45,6 +46,7 @@ static void (*show_window)(int32_t);
 static void (*hide_window)(int32_t);
 static void (*window_action)(int32_t, int32_t);
 static int32_t (*control)(int32_t, int32_t, int32_t, int32_t, const char *);
+static int32_t (*extra)(int32_t, int32_t, int32_t, const char *);
 static int32_t (*inspect)(int32_t, struct window_info *);
 static void (*close_window)(int32_t);
 static void (*reload_window)(int32_t);
@@ -877,6 +879,127 @@ static void test_size_zoom_and_history(void)
     puts("PASS: GTK4 scoped navigate, back, forward and reload used native history and preserved the document after a navigation veto");
 }
 
+static void *(*gtk_toplevels)(void);
+static uint32_t (*gtk_list_count)(void *);
+static void *(*gtk_list_item)(void *, uint32_t);
+static const char *(*gtk_title)(void *);
+static void *(*gtk_transient_for)(void *);
+static int32_t (*gtk_window_modal)(void *);
+static int32_t (*gtk_window_destroy_with_parent)(void *);
+static void (*gtk_unref)(void *);
+
+static const char *owner_titles[] = { "GTK4 ownership root", "GTK4 ownership child", "GTK4 ownership leaf" };
+static int32_t owner_ready, owner_closed;
+
+static void *owner_window(const char *title)
+{
+    void *list = gtk_toplevels();
+    for (uint32_t i = 0; i < gtk_list_count(list); i++) {
+        void *window = gtk_list_item(list, i);
+        const char *native_title = gtk_title(window);
+        if (native_title && strcmp(native_title, title) == 0) return window;
+        gtk_unref(window);
+    }
+    return NULL;
+}
+
+static void expect_native_owner(int32_t id, int32_t parent_id)
+{
+    void *window = owner_window(owner_titles[id - 71]);
+    void *parent = parent_id ? owner_window(owner_titles[parent_id - 71]) : NULL;
+    assert(window && (!parent_id || parent));
+    assert(gtk_transient_for(window) == parent);
+    assert(!gtk_window_modal(window) && !gtk_window_destroy_with_parent(window));
+    if (parent) gtk_unref(parent);
+    gtk_unref(window);
+}
+
+static int32_t owner_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()));
+    assert(id >= 71 && id <= 73 && !source);
+    if (kind == NAVIGATING || kind == COMMITTED || kind == READY) {
+        assert(value && strcmp(value, "about:blank") == 0);
+    } else {
+        assert(!value);
+    }
+    switch (kind) {
+    case NAVIGATING:
+    case COMMITTED:
+        break;
+    case READY:
+        if (++owner_ready != 3) break;
+        expect_native_owner(72, 71);
+        expect_native_owner(73, 72);
+        assert(extra(73, OWNER, 0, "") == 1);
+        expect_native_owner(73, 0);
+        assert(extra(73, OWNER, 71, "") == 1);
+        assert(extra(72, OWNER, 73, "") == 1);
+        expect_native_owner(73, 71);
+        expect_native_owner(72, 73);
+        assert(extra(71, OWNER, 72, "") == 0);
+        expect_native_owner(71, 0);
+        close_window(71);
+        break;
+    case CLOSING:
+        if (id == 71) {
+            assert(extra(72, OWNER, 71, "") == 0);
+            expect_native_owner(72, 73);
+        }
+        break;
+    case CLOSED:
+        if (id == 71) {
+            assert(owner_closed++ == 0);
+            assert(!owner_window(owner_titles[0]));
+            assert(extra(72, OWNER, 71, "") == 0);
+            expect_native_owner(73, 0);
+            expect_native_owner(72, 73);
+            close_window(73);
+        } else if (id == 73) {
+            assert(owner_closed++ == 1);
+            expect_native_owner(72, 0);
+            struct window_info state;
+            assert(inspect(72, &state) == 1 && state.visible);
+            close_window(72);
+        } else {
+            assert(owner_closed++ == 2);
+            quit();
+        }
+        break;
+    default:
+        abort();
+    }
+    return 0;
+}
+
+static void test_owned_windows(void *library)
+{
+    gtk_toplevels = symbol(library, "gtk_window_get_toplevels");
+    gtk_list_count = symbol(library, "g_list_model_get_n_items");
+    gtk_list_item = symbol(library, "g_list_model_get_item");
+    gtk_title = symbol(library, "gtk_window_get_title");
+    gtk_transient_for = symbol(library, "gtk_window_get_transient_for");
+    gtk_window_modal = symbol(library, "gtk_window_get_modal");
+    gtk_window_destroy_with_parent = symbol(library, "gtk_window_get_destroy_with_parent");
+    gtk_unref = symbol(library, "g_object_unref");
+    assert(init(owner_events, assets, uploads) == 1);
+    for (int32_t id = 71; id <= 73; id++) {
+        assert(create_window(id, owner_titles[id - 71], 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    }
+    assert(extra(71, OWNER, 71, "") == 0);
+    assert(extra(71, OWNER, 99, "") == 0 && extra(99, OWNER, 71, "") == 0);
+    assert(extra(71, OWNER, -1, "") == 0 && extra(71, 999, 72, "") == 0);
+    assert(extra(72, OWNER, 71, "") == 1 && extra(72, OWNER, 71, "") == 1);
+    assert(extra(73, OWNER, 72, "") == 1 && extra(71, OWNER, 73, "") == 0);
+    expect_native_owner(71, 0);
+    expect_native_owner(72, 71);
+    expect_native_owner(73, 72);
+    for (int32_t id = 71; id <= 73; id++) show_window(id);
+    run();
+    assert(owner_ready == 3 && owner_closed == 3);
+    puts("PASS: GTK4 read back nonmodal transient parenting, rejected invalid owners and cycles, and detached surviving windows on owner close");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -891,6 +1014,7 @@ int main(int argc, char **argv)
     hide_window = symbol(library, "sp_hide");
     window_action = symbol(library, "sp_window_action");
     control = symbol(library, "sp_control");
+    extra = symbol(library, "sp_extra");
     inspect = symbol(library, "sp_inspect");
     close_window = symbol(library, "sp_close");
     reload_window = symbol(library, "sp_reload");
@@ -929,6 +1053,7 @@ int main(int argc, char **argv)
     test_local_ipc();
     test_window_controls();
     test_size_zoom_and_history();
+    test_owned_windows(library);
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;
