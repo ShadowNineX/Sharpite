@@ -135,6 +135,7 @@ try {
             Invoke-DesktopCheck 'windows-dialog-severity' { pwsh -NoProfile -File ./eng/test-windows-dialog-severity.ps1 }
             Invoke-DesktopCheck 'windows-picker-filters' { pwsh -NoProfile -File ./eng/test-windows-picker-filters.ps1 }
             Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }
+            Invoke-DesktopCheck 'windows-caption-icon-proof' { pwsh -NoProfile -File ./eng/test-windows-caption-icon.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }
         }

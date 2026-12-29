@@ -137,6 +137,10 @@ The child fixture now also checks one trusted primary click from the embedded do
 
 The [cooperative owner fixture](../../eng/test-windows-cooperative-owner.ps1) passed locally on Windows x64 and self-contained x86 under WOW64. It rejected the wrong process ID, verified `GW_OWNER` and top-level style for owners on another thread and in a fixture process, and observed one `Closed` without `Closing` when the owner lifetime ended. It checked retirement before and after WebView2 readiness. Native ARM64 remains open.
 
+## Windows native caption icon suppression
+
+The [hosted caption fixture](../../eng/test-windows-caption-icon.ps1) compiled on Windows x64 with local execution restricted to build-only. The hosted probe compares actual caption pixels and both window icon handles while changing and restoring icons, and checks system-menu access, theme, geometry and a regular peer window. It reports separately when the native capture cannot show the ordinary reference icon. Hosted rendering, visible taskbar and Alt-Tab behavior and the public workflow remain open. [Wails 3.2.0 option](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L381-L383) · [Win32 extended styles](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles).
+
 ## Linux launcher indicators
 
 The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge.
