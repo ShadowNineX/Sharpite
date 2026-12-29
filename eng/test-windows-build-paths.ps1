@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Run this test on Windows.' }
 $repo = [IO.Path]::GetFullPath("$PSScriptRoot/..")
-$scratch = Join-Path $repo "artifacts/windows-build-paths-$([guid]::NewGuid().ToString('N'))"
+$outputRoot = if ($env:CODEX_BUILD_OUT) { $env:CODEX_BUILD_OUT } else { Join-Path $repo 'artifacts' }
+$scratch = Join-Path $outputRoot "windows-build-paths-$([guid]::NewGuid().ToString('N'))"
 $rust = Join-Path $scratch 'rust'
 New-Item -ItemType Directory -Force $rust | Out-Null
 Copy-Item -LiteralPath "$repo/rust/build.ps1" -Destination $rust
@@ -30,7 +31,7 @@ try {
         $index = [Array]::IndexOf($args, '--target')
         $target = $args[$index + 1]
         foreach ($name in 'release', 'updater') { New-Item -ItemType Directory -Force "$($global:sharpiteBuildPathTest.Target)/$target/$name" | Out-Null }
-        foreach ($name in 'sharpite_native.dll', 'sharpite_msi_webview2.dll') {
+        foreach ($name in 'sharpite_native.dll', 'sharpite_msi_webview2.dll', 'sharpite_msi_evergreen.exe') {
             [IO.File]::WriteAllBytes("$($global:sharpiteBuildPathTest.Target)/$target/release/$name", [byte[]](1))
         }
         [IO.File]::WriteAllBytes("$($global:sharpiteBuildPathTest.Target)/$target/updater/sharpite_update.exe", [byte[]](1))
@@ -44,6 +45,7 @@ try {
         $relativeCache = $env:NUGET_PACKAGES
         & "$rust/build.ps1" -OutputDirectory './relative-output-override'
         if (!(Test-Path -LiteralPath "$scratch/relative-output-override/sharpite_native.dll")) { throw 'Relative output was misplaced.' }
+        if (!(Test-Path -LiteralPath "$scratch/relative-output-override/sharpite_msi_evergreen.exe")) { throw 'The MSI Evergreen launcher was misplaced.' }
         if ($env:NUGET_PACKAGES -cne $relativeCache) { throw 'NuGet override was not restored.' }
         $escaped = [Security.SecurityElement]::Escape($cache)
         [IO.File]::WriteAllText($config, "<configuration><config><add key=`"globalPackagesFolder`" value=`"$escaped`" /></config></configuration>")

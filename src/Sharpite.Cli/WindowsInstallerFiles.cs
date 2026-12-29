@@ -109,14 +109,21 @@ internal sealed class WindowsInstallerFiles(WindowsInstallManifest manifest, str
         StageWebView2Helper("x86", fileName, "NSIS WebView2 bootstrapper helper");
 
     private string StageWebView2Helper(string target, string fileName, string description)
+        => StageWebView2Resource("MsiWebView2", target, fileName, description, isLibrary: true);
+
+    internal string StageWebView2MsiLauncher() =>
+        StageWebView2Resource("MsiEvergreen", Target, "sharpite_msi_evergreen.exe",
+            "MSI Evergreen bootstrapper launcher", isLibrary: false);
+
+    private string StageWebView2Resource(string resource, string target, string fileName, string description, bool isLibrary)
     {
-        using var resource = typeof(WindowsInstallerFiles).Assembly.GetManifestResourceStream($"Sharpite.MsiWebView2.{target}") ??
+        using var source = typeof(WindowsInstallerFiles).Assembly.GetManifestResourceStream($"Sharpite.{resource}.{target}") ??
             throw new InvalidOperationException($"This Sharpite CLI build is missing the {description} for win-{target}. " +
                 "Use the packaged CLI or build the matching Windows native artifacts before building the CLI from source.");
         var helper = Path.Combine(StagingDirectory, fileName);
         using (var file = new FileStream(helper, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            resource.CopyTo(file);
-        if (ReadTarget(helper, isLibrary: true) != target)
+            source.CopyTo(file);
+        if (ReadTarget(helper, isLibrary) != target)
             throw new InvalidDataException($"The {description} does not match its required win-{target} architecture.");
         return helper;
     }

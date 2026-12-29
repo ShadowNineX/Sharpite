@@ -22,8 +22,6 @@ internal sealed class MsiBundle(ProcessRunner processes)
         if (acceptWixEula is not (null or "wix7"))
             throw new ArgumentException("The supported WiX EULA identifier is wix7.");
         using var files = WindowsInstallerFiles.Stage(input, manifestPath, token);
-        if (files.DownloadsWebView2Bootstrapper)
-            throw new ArgumentException("webView2.mode 'downloadBootstrapper' is available for NSIS setup packages. For MSI, use embeddedBootstrapper or offlineInstaller.");
         var wix = processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.");
         if (files.Manifest.UpgradeCode is not { } upgradeCode || upgradeCode == Guid.Empty)
             throw new ArgumentException("Set a nonempty upgradeCode in the Windows installer manifest and reuse it across MSI releases.");
@@ -95,7 +93,16 @@ internal sealed class MsiBundle(ProcessRunner processes)
                 Element("Property", new XAttribute("Id", "ARPPRODUCTICON"), new XAttribute("Value", ProductIcon)));
         }
         var execute = Element("InstallExecuteSequence");
-        if (files.WebView2MinimumVersion is { } minimum)
+        if (files.DownloadsWebView2Bootstrapper)
+        {
+            // The deferred launcher checks the runtime using its verified installation
+            // token. The immediate sequence may see a different user's registration.
+            var scope = perUser ? "user" : "machine";
+            var floor = files.WebView2MinimumVersion ?? "0.0.0.1";
+            AddWebView2Installer(package, execute, files.StageWebView2MsiLauncher(), perUser,
+                NewProduct, $"{scope} {floor}", "WebView2EvergreenLauncher");
+        }
+        else if (files.WebView2MinimumVersion is { } minimum)
             AddWebView2Minimum(package, execute, files, minimum, perUser);
         else if (files.WebView2InstallerPath is { } webView2Installer)
             AddWebView2Prerequisite(package, execute, webView2Installer, perUser);
@@ -205,12 +212,12 @@ internal sealed class MsiBundle(ProcessRunner processes)
             new XAttribute("Condition", needsRuntime)));
     }
 
-    private static void AddWebView2Installer(XElement package, XElement execute, string installer, bool perUser, string condition)
+    private static void AddWebView2Installer(XElement package, XElement execute, string installer, bool perUser,
+        string condition, string command = "/silent /install", string binary = "WebView2RuntimeInstaller")
     {
-        const string binary = "WebView2RuntimeInstaller";
         package.Add(Element("Binary", new XAttribute("Id", binary), Attribute("SourceFile", installer)),
             Element("CustomAction", new XAttribute("Id", InstallEvergreen), new XAttribute("BinaryRef", binary),
-                new XAttribute("ExeCommand", "/silent /install"), new XAttribute("Execute", "deferred"),
+                new XAttribute("ExeCommand", command), new XAttribute("Execute", "deferred"),
                 new XAttribute("Return", "check"), new XAttribute("Impersonate", perUser ? "yes" : "no")));
         // Keep removal within the app transaction and provision before the new app's files.
         execute.Add(Element("Custom", new XAttribute("Action", InstallEvergreen),

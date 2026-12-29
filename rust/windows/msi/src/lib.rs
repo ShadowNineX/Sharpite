@@ -1,7 +1,9 @@
 //! Windows installer helpers for the Evergreen WebView2 Runtime.
 mod evergreen;
+mod runtime;
 
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, process::Command, ptr};
+use runtime::{meets_registration, parse_version, Version};
+use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr};
 use windows_sys::{
     w,
     Win32::{
@@ -12,8 +14,8 @@ use windows_sys::{
                 MsiRecordSetStringW, MsiSetPropertyW, INSTALLMESSAGE_ERROR, MSIHANDLE,
             },
             Registry::{
-                RegCloseKey, RegGetValueW, RegOpenCurrentUser, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-                RRF_NOEXPAND, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RRF_ZEROONFAILURE,
+                RegCloseKey, RegOpenCurrentUser, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+                RRF_SUBKEY_WOW6432KEY,
             },
         },
     },
@@ -45,10 +47,7 @@ pub unsafe extern "system" fn SharpiteInstallWebView2Online(
     let Ok(verified) = evergreen::stage_bootstrapper(&directory) else {
         return ERROR_INSTALL_FAILURE;
     };
-    let result = Command::new(verified.path())
-        .args(["/silent", "/install"])
-        .current_dir(&directory)
-        .status();
+    let result = verified.install_silently();
     drop(verified);
     result
         .ok()
@@ -56,7 +55,6 @@ pub unsafe extern "system" fn SharpiteInstallWebView2Online(
         .map_or(ERROR_INSTALL_FAILURE, |code| code as u32)
 }
 
-type Version = [u16; 4];
 const USER: &[u16] = &[b'u' as u16, b's' as u16, b'e' as u16, b'r' as u16];
 const MACHINE: &[u16] = &[
     b'm' as u16,
@@ -68,64 +66,8 @@ const MACHINE: &[u16] = &[
     b'e' as u16,
 ];
 
-fn parse_version(text: &[u16]) -> Option<Version> {
-    let mut result = [0; 4];
-    let mut next = 0;
-    let mut positive = false;
-    for (index, component) in result.iter_mut().enumerate() {
-        let start = next;
-        let mut number = 0u32;
-        while let Some(&digit) = text.get(next) {
-            if !(b'0' as u16..=b'9' as u16).contains(&digit) {
-                break;
-            }
-            number = number * 10 + u32::from(digit - b'0' as u16);
-            if number > u16::MAX as u32 {
-                return None;
-            }
-            next += 1;
-        }
-        if next == start {
-            return None;
-        }
-        *component = number as u16;
-        positive |= number != 0;
-        if index == 3 {
-            return (positive && next == text.len()).then_some(result);
-        }
-        if text.get(next) != Some(&(b'.' as u16)) {
-            return None;
-        }
-        next += 1;
-    }
-    None
-}
-
-fn at_least(text: &[u16], minimum: &Version) -> bool {
-    parse_version(text).is_some_and(|installed| installed >= *minimum)
-}
-
 fn valid_scope(scope: &[u16]) -> bool {
     scope == USER || scope == MACHINE
-}
-
-unsafe fn meets_registration(root: HKEY, view: u32, minimum: &Version) -> bool {
-    let mut value = [0u16; 64];
-    let mut size = std::mem::size_of_val(&value) as u32;
-    let status = RegGetValueW(
-        root,
-        w!("Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
-        w!("pv"),
-        RRF_RT_REG_SZ | RRF_NOEXPAND | RRF_ZEROONFAILURE | view,
-        ptr::null_mut(),
-        value.as_mut_ptr().cast(),
-        &mut size,
-    );
-    if status != ERROR_SUCCESS {
-        return false;
-    }
-    let end = value.iter().position(|&ch| ch == 0).unwrap_or(value.len());
-    at_least(&value[..end], minimum)
 }
 
 struct CurrentUserKey(HKEY);
@@ -230,6 +172,7 @@ pub unsafe extern "system" fn VerifyWebView2Minimum(session: MSIHANDLE) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::at_least;
     use windows_sys::Win32::{
         Security::{ImpersonateSelf, RevertToSelf, SecurityImpersonation},
         System::Registry::{RegQueryInfoKeyW, HKEY_CURRENT_USER},

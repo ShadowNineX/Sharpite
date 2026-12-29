@@ -10,6 +10,9 @@
     <_SpMsiWebView2X86>$(MSBuildThisFileDirectory)../../artifacts/native/win-x86/sharpite_msi_webview2.dll</_SpMsiWebView2X86>
     <_SpMsiWebView2X64>$(MSBuildThisFileDirectory)../../artifacts/native/win-x64/sharpite_msi_webview2.dll</_SpMsiWebView2X64>
     <_SpMsiWebView2Arm64>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/sharpite_msi_webview2.dll</_SpMsiWebView2Arm64>
+    <_SpMsiEvergreenX86>$(MSBuildThisFileDirectory)../../artifacts/native/win-x86/sharpite_msi_evergreen.exe</_SpMsiEvergreenX86>
+    <_SpMsiEvergreenX64>$(MSBuildThisFileDirectory)../../artifacts/native/win-x64/sharpite_msi_evergreen.exe</_SpMsiEvergreenX64>
+    <_SpMsiEvergreenArm64>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/sharpite_msi_evergreen.exe</_SpMsiEvergreenArm64>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharpite.Tests" />
@@ -32,6 +35,9 @@
     <EmbeddedResource Include="$(_SpMsiWebView2X86)" LogicalName="Sharpite.MsiWebView2.x86" Condition="Exists('$(_SpMsiWebView2X86)')" />
     <EmbeddedResource Include="$(_SpMsiWebView2X64)" LogicalName="Sharpite.MsiWebView2.x64" Condition="Exists('$(_SpMsiWebView2X64)')" />
     <EmbeddedResource Include="$(_SpMsiWebView2Arm64)" LogicalName="Sharpite.MsiWebView2.arm64" Condition="Exists('$(_SpMsiWebView2Arm64)')" />
+    <EmbeddedResource Include="$(_SpMsiEvergreenX86)" LogicalName="Sharpite.MsiEvergreen.x86" Condition="Exists('$(_SpMsiEvergreenX86)')" />
+    <EmbeddedResource Include="$(_SpMsiEvergreenX64)" LogicalName="Sharpite.MsiEvergreen.x64" Condition="Exists('$(_SpMsiEvergreenX64)')" />
+    <EmbeddedResource Include="$(_SpMsiEvergreenArm64)" LogicalName="Sharpite.MsiEvergreen.arm64" Condition="Exists('$(_SpMsiEvergreenArm64)')" />
   </ItemGroup>
   <Target Name="ExcludeRendererNativeSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
@@ -44,5 +50,8 @@
     <Error Condition="!Exists('$(_SpMsiWebView2X86)')" Text="The win-x86 MSI WebView2 version checker has not been built." />
     <Error Condition="!Exists('$(_SpMsiWebView2X64)')" Text="The win-x64 MSI WebView2 version checker has not been built." />
     <Error Condition="!Exists('$(_SpMsiWebView2Arm64)')" Text="The win-arm64 MSI WebView2 version checker has not been built." />
+    <Error Condition="!Exists('$(_SpMsiEvergreenX86)')" Text="The win-x86 MSI Evergreen bootstrapper launcher has not been built." />
+    <Error Condition="!Exists('$(_SpMsiEvergreenX64)')" Text="The win-x64 MSI Evergreen bootstrapper launcher has not been built." />
+    <Error Condition="!Exists('$(_SpMsiEvergreenArm64)')" Text="The win-arm64 MSI Evergreen bootstrapper launcher has not been built." />
   </Target>
 </Project>

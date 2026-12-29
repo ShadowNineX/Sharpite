@@ -8,15 +8,23 @@ publish = false
 name = "sharpite_msi_webview2"
 crate-type = ["cdylib"]
 
+[[bin]]
+name = "sharpite_msi_evergreen"
+path = "src/launcher.rs"
+
 [dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
     "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_Com",
     "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
 ] }

@@ -1,4 +1,4 @@
-//! Acquisition and verification only. The caller owns the protected staging directory.
+//! Microsoft bootstrapper acquisition and guarded launch from a protected staging directory.
 use std::{
     ffi::c_void,
     fs::{self, File, OpenOptions},
@@ -10,6 +10,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
+    process::{Command, ExitStatus},
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -58,7 +59,19 @@ pub(crate) struct VerifiedBootstrapper {
 }
 
 impl VerifiedBootstrapper {
-    pub(crate) fn path(&self) -> &Path {
+    pub(crate) fn install_silently(&self) -> io::Result<ExitStatus> {
+        Command::new(&self.path)
+            .args(["/silent", "/install"])
+            .current_dir(
+                self.path
+                    .parent()
+                    .expect("verified staging path has a parent"),
+            )
+            .status()
+    }
+
+    #[cfg(test)]
+    fn path(&self) -> &Path {
         &self.path
     }
 }
@@ -122,7 +135,7 @@ fn stage_with(
     }
 }
 
-fn lock_staging_directory(directory: &Path) -> Result<Vec<File>, EvergreenError> {
+pub(crate) fn lock_staging_directory(directory: &Path) -> Result<Vec<File>, EvergreenError> {
     let mut components = directory.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(EvergreenError::UnsafeStage);
@@ -155,9 +168,16 @@ fn lock_staging_directory(directory: &Path) -> Result<Vec<File>, EvergreenError>
 }
 
 fn lock_directory(ancestor: &Path) -> Result<File, EvergreenError> {
+    lock_directory_with_access(ancestor, 0)
+}
+
+pub(crate) fn lock_directory_with_access(
+    ancestor: &Path,
+    access: u32,
+) -> Result<File, EvergreenError> {
     let lock = OpenOptions::new()
         // List access participates in file sharing. Metadata access alone does not.
-        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | access)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(ancestor)

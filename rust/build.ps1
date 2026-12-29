@@ -49,7 +49,7 @@ try {
     $release = Join-Path $build "$target/release"
     New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
     Copy-Item -LiteralPath "$build/$target/updater/sharpite_update.exe" -Destination $OutputDirectory -Force
-    foreach ($file in 'sharpite_native.dll', 'sharpite_msi_webview2.dll') {
+    foreach ($file in 'sharpite_native.dll', 'sharpite_msi_webview2.dll', 'sharpite_msi_evergreen.exe') {
         Copy-Item -LiteralPath (Join-Path $release $file) -Destination $OutputDirectory -Force
     }
     foreach ($file in 'LICENSE.txt', 'NOTICE.txt') {
