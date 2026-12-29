@@ -58,7 +58,7 @@ internal static class WindowsWebView
                 WebView2StartOptions.InPrivate | WebView2StartOptions.DisableDownloads | WebView2StartOptions.DisableZoomControls |
                 WebView2StartOptions.DisableBrowserAcceleratorKeys | WebView2StartOptions.DisableSwipeNavigation |
                 WebView2StartOptions.EnableSwipeNavigation | WebView2StartOptions.DisablePasswordAutosave |
-                WebView2StartOptions.EnablePasswordAutosave)) != 0)
+                WebView2StartOptions.EnablePasswordAutosave | WebView2StartOptions.NonClientRegions)) != 0)
                 return Native.sp_webview_attach_with_options(id, parent, url, initJs, transparent, borderless,
                     folder, width, height, runtime, environmentOptions);
             if ((options & WebView2StartOptions.DisableGeneralAutofill) != 0)

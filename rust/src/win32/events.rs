@@ -217,7 +217,22 @@ pub(super) unsafe fn install(
             .map_err(|_| "WebView2 transparent background unavailable")?;
     }
     let url = w.url.to_string_lossy();
-    if w.borderless
+    if let Some(requested) = w.non_client_regions {
+        let settings = web
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings9>())
+            .map_err(|_| "WebView2 native CSS drag regions are unavailable")?;
+        settings
+            .SetIsNonClientRegionSupportEnabled(requested)
+            .map_err(|_| "WebView2 could not set native CSS drag region support")?;
+        let mut actual = BOOL::default();
+        settings
+            .IsNonClientRegionSupportEnabled(&mut actual)
+            .map_err(|_| "WebView2 could not verify native CSS drag region support")?;
+        if actual.as_bool() != requested {
+            return Err("WebView2 did not retain the requested native CSS drag region setting");
+        }
+    } else if w.borderless
         && (url.starts_with("https://sharpite.localhost/") || url.starts_with("http://127.0.0.1:"))
     {
         let _ = web

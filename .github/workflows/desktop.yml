@@ -143,6 +143,10 @@ jobs:
         if: matrix.rid == 'win-x64'
         shell: pwsh
         run: ./eng/test-windows-move-events.ps1 -RuntimeIdentifier win-x86
+      - name: Verify WebView2 non-client region settings on x86
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: ./eng/test-windows-webview2-non-client.ps1 -RuntimeIdentifier win-x86
       - name: Check native Windows About and Hide application menu roles
         if: runner.os == 'Windows'
         shell: pwsh

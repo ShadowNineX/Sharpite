@@ -144,6 +144,12 @@ Call `DisableWebView2BrowserAcceleratorKeys()` on a window's options to disable 
 
 This setting requires the Windows system webview and a WebView2 runtime that supports `ICoreWebView2Settings3`. Sharpite applies and checks it before the first navigation; an unsupported runtime or adapter reports a startup error. See [Microsoft's accelerator-key documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings3?view=webview2-1.0.3719.77).
 
+## Configure native CSS drag regions in WebView2
+
+Use `options.UseWebView2NonClientRegions()` before opening a trusted local top-level Windows window to opt into WebView2's native `app-region: drag` support. Use `app-region: no-drag` for interactive content within a draggable area. Pass `false` to disable the native WebView2 setting, or omit the option to keep automatic selection for supported borderless windows.
+
+The explicit choice requires a WebView2 Runtime that exposes the non-client region setting. Sharpite reads it back before the first navigation. Embedded native child windows and external or display-only pages cannot opt in. Sharpite's existing drag and custom caption-button helpers use their existing behavior independently of this option. [Microsoft WebView2 non-client regions](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings9?view=webview2-1.0.2478.35).
+
 ## Allow pinch-to-zoom in a macOS webview
 
 Use `AllowMacMagnification()` on a window's options to enable WebKit's pinch-to-zoom before the first navigation. Pass `false` to disable magnification or `null` to keep WebKit's default. The setting is specific to the configured WKWebView. [Apple `allowsMagnification`](https://developer.apple.com/documentation/webkit/wkwebview/allowsmagnification).

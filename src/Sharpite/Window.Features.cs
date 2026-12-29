@@ -221,6 +221,23 @@ public sealed partial class WindowOptions
         return this;
     }
 
+    /// <summary>Sets native CSS drag-region support in the Windows system webview.</summary>
+    /// <param name="enabled">Enable <c>app-region</c> CSS, disable it, or use null for Sharpite's automatic behavior.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>An explicit choice requires a compatible WebView2 runtime. Enabling this setting requires a trusted local top-level window.
+    /// Sharpite's own caption controls and Snap Layout integration continue to work independently.</remarks>
+    public WindowOptions UseWebView2NonClientRegions(bool? enabled = true)
+    {
+        WebView2Options &= ~WebView2StartOptions.NonClientRegions;
+        WebView2Options |= enabled switch
+        {
+            true => WebView2StartOptions.EnableNonClientRegions,
+            false => WebView2StartOptions.DisableNonClientRegions,
+            null => WebView2StartOptions.None,
+        };
+        return this;
+    }
+
     /// <summary>Opt in to native file drop handling. Grant FileDrops separately to expose paths to a local page.</summary>
     public WindowOptions AcceptFileDrops(bool enabled = true) { Drops = enabled; return this; }
 

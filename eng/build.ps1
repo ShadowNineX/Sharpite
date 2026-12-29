@@ -127,6 +127,7 @@ try {
             Invoke-DesktopCheck 'webview2-print-preview' { pwsh -NoProfile -File ./eng/test-windows-webview-print.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }
+            Invoke-DesktopCheck 'webview2-non-client-regions' { pwsh -NoProfile -File ./eng/test-windows-webview2-non-client.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-interaction' { pwsh -NoProfile -File ./eng/test-windows-webview-interaction.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-background' { pwsh -NoProfile -File ./eng/test-windows-webview-background.ps1 }
             Invoke-DesktopCheck 'windows-native-owner' { pwsh -NoProfile -File ./eng/test-windows-native-owner.ps1 }

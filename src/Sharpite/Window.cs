@@ -117,6 +117,10 @@ public sealed partial class Window
             throw new PlatformNotSupportedException("Private browser sessions require the desktop system webview.");
         if (webView2Options != WebView2StartOptions.None && (!Native.Windows || app.Backend != WebViewBackend.System))
             throw new PlatformNotSupportedException("WebView2 window options require the Windows system webview.");
+        // Local window navigation stays within its app-owned origin, including after the webview is created.
+        if ((webView2Options & WebView2StartOptions.EnableNonClientRegions) != 0 &&
+            (Options.Remote is not null || Options.DisplayOnly || nativeChild is not null))
+            throw new InvalidOperationException("WebView2 native CSS drag regions require a trusted local top-level window.");
         if (webViewUserAgent is not null && app.Backend != WebViewBackend.System)
             throw new PlatformNotSupportedException("A per-window user agent requires a system webview.");
         if (nativeOwnerHandle != 0 && (!Native.Windows || app.Backend != WebViewBackend.System))

@@ -63,6 +63,7 @@ struct Window {
     disable_browser_accelerator_keys: bool,
     swipe_navigation: Option<bool>,
     password_autosave: Option<bool>,
+    non_client_regions: Option<bool>,
     drops: Cell<bool>,
     browser_file_drop: RefCell<Option<Rc<file_drop::Callback>>>,
     bounds: Cell<RECT>,
@@ -336,6 +337,17 @@ pub extern "C" fn sp_webview_browser_file_drop(id: i32, callback: Option<file_dr
     1
 }
 
+// Optional readback of the live Settings9 value on the owning STA.
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_non_client_regions(id: i32) -> i32 {
+    let Some(web) = window(id).and_then(|w| w.web()) else { return -1 };
+    let mut enabled = BOOL::default();
+    web.Settings()
+        .and_then(|s| s.cast::<ICoreWebView2Settings9>())
+        .and_then(|s| s.IsNonClientRegionSupportEnabled(&mut enabled))
+        .map_or(-1, |_| enabled.as_bool() as i32)
+}
+
 // Optional ABI 19 extension. The callback reports WebView2 completion, not submission.
 #[no_mangle]
 pub unsafe extern "C" fn sp_webview_clear_all(
@@ -385,8 +397,11 @@ const ATTACH_DISABLE_SWIPE_NAVIGATION: i32 = 1 << 9;
 const ATTACH_ENABLE_SWIPE_NAVIGATION: i32 = 1 << 10;
 const ATTACH_DISABLE_PASSWORD_AUTOSAVE: i32 = 1 << 11;
 const ATTACH_ENABLE_PASSWORD_AUTOSAVE: i32 = 1 << 12;
+const ATTACH_DISABLE_NON_CLIENT_REGIONS: i32 = 1 << 13;
+const ATTACH_ENABLE_NON_CLIENT_REGIONS: i32 = 1 << 14;
 const ATTACH_SWIPE_NAVIGATION: i32 = ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_SWIPE_NAVIGATION;
 const ATTACH_PASSWORD_AUTOSAVE: i32 = ATTACH_DISABLE_PASSWORD_AUTOSAVE | ATTACH_ENABLE_PASSWORD_AUTOSAVE;
+const ATTACH_NON_CLIENT_REGIONS: i32 = ATTACH_DISABLE_NON_CLIENT_REGIONS | ATTACH_ENABLE_NON_CLIENT_REGIONS;
 const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_GENERAL_AUTOFILL
     | ATTACH_FLUENT_OVERLAY_SCROLLBARS
@@ -397,7 +412,8 @@ const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_DISABLE_BROWSER_ACCELERATOR_KEYS
     | ATTACH_UNIQUE_PRIVATE_PROFILE
     | ATTACH_SWIPE_NAVIGATION
-    | ATTACH_PASSWORD_AUTOSAVE;
+    | ATTACH_PASSWORD_AUTOSAVE
+    | ATTACH_NON_CLIENT_REGIONS;
 
 fn valid_attach_flags(flags: i32) -> bool {
     let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
@@ -405,6 +421,7 @@ fn valid_attach_flags(flags: i32) -> bool {
         && flags & incompatible != incompatible
         && flags & ATTACH_SWIPE_NAVIGATION != ATTACH_SWIPE_NAVIGATION
         && flags & ATTACH_PASSWORD_AUTOSAVE != ATTACH_PASSWORD_AUTOSAVE
+        && flags & ATTACH_NON_CLIENT_REGIONS != ATTACH_NON_CLIENT_REGIONS
         && (flags & ATTACH_UNIQUE_PRIVATE_PROFILE == 0 || flags & ATTACH_IN_PRIVATE != 0)
 }
 
@@ -413,7 +430,7 @@ fn private_webview_options_exclude_primary_account_sso() {
     assert!(valid_attach_flags(0));
     assert!(valid_attach_flags(ATTACH_SSO));
     assert!(valid_attach_flags(ATTACH_KNOWN_FLAGS
-        & !(ATTACH_SSO | ATTACH_ENABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE)));
+        & !(ATTACH_SSO | ATTACH_ENABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE | ATTACH_ENABLE_NON_CLIENT_REGIONS)));
     assert!(!valid_attach_flags(ATTACH_SSO | ATTACH_IN_PRIVATE));
     assert!(valid_attach_flags(1 << 5));
     assert!(valid_attach_flags(ATTACH_SSO | ATTACH_DISABLE_DOWNLOADS));
@@ -425,10 +442,13 @@ fn private_webview_options_exclude_primary_account_sso() {
         ATTACH_IN_PRIVATE | ATTACH_UNIQUE_PRIVATE_PROFILE
     ));
     assert!(!valid_attach_flags(ATTACH_UNIQUE_PRIVATE_PROFILE));
-    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 13)));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 15)));
     assert!(valid_attach_flags(ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE));
     assert!(!valid_attach_flags(ATTACH_SWIPE_NAVIGATION));
     assert!(!valid_attach_flags(ATTACH_PASSWORD_AUTOSAVE));
+    assert!(valid_attach_flags(ATTACH_ENABLE_NON_CLIENT_REGIONS));
+    assert!(valid_attach_flags(ATTACH_DISABLE_NON_CLIENT_REGIONS));
+    assert!(!valid_attach_flags(ATTACH_NON_CLIENT_REGIONS));
 }
 
 #[no_mangle]
@@ -697,6 +717,8 @@ unsafe fn attach(
             .then_some(flags & ATTACH_ENABLE_SWIPE_NAVIGATION != 0),
         password_autosave: (flags & ATTACH_PASSWORD_AUTOSAVE != 0)
             .then_some(flags & ATTACH_ENABLE_PASSWORD_AUTOSAVE != 0),
+        non_client_regions: (flags & ATTACH_NON_CLIENT_REGIONS != 0)
+            .then_some(flags & ATTACH_ENABLE_NON_CLIENT_REGIONS != 0),
         escape: transient_escape::take(id),
         bounds: Cell::new(RECT {
             right: width,

@@ -21,6 +21,9 @@ internal enum WebView2StartOptions
     EnableSwipeNavigation = 1024,
     DisablePasswordAutosave = 2048,
     EnablePasswordAutosave = 4096,
+    DisableNonClientRegions = 8192,
+    EnableNonClientRegions = 16384,
+    NonClientRegions = DisableNonClientRegions | EnableNonClientRegions,
 }
 
 internal static partial class Native
