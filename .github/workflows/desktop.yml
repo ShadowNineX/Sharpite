@@ -134,7 +134,11 @@ jobs:
       - name: Check native Windows About and Hide application menu roles
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./eng/test-windows-application-roles.ps1
+        run: |
+          ./eng/test-windows-application-roles.ps1
+          if ('${{ matrix.rid }}' -eq 'win-x64') {
+            ./eng/test-windows-application-roles.ps1 -RuntimeIdentifier win-x86
+          }
       - name: Exercise the WinUI 3 tray on Windows 11 ARM64
         if: matrix.rid == 'win-arm64'
         shell: pwsh

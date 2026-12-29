@@ -1,5 +1,9 @@
 #Requires -Version 7.3
-param([switch] $BuildOnly, [switch] $WithLocalProfile)
+param(
+    [switch] $BuildOnly,
+    [switch] $WithLocalProfile,
+    [ValidateSet('win-x86', 'win-x64', 'win-arm64')] [string] $RuntimeIdentifier
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -19,6 +23,12 @@ Set-Content "$probe/Program.cs" @'
 using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
+
+string? expectedRid = args.FirstOrDefault(arg => arg.StartsWith("--expect-rid=", StringComparison.Ordinal))?[13..];
+if (expectedRid is not null && RuntimeInformation.RuntimeIdentifier != expectedRid)
+    throw new PlatformNotSupportedException($"Expected {expectedRid}, got {RuntimeInformation.RuntimeIdentifier}.");
+Console.WriteLine($"Application roles probe architecture: {RuntimeInformation.ProcessArchitecture} " +
+    $"on {RuntimeInformation.OSArchitecture} ({RuntimeInformation.RuntimeIdentifier}).");
 
 var key = Guid.NewGuid().ToString("N");
 var appName = "Sharpite roles " + key;
@@ -108,7 +118,18 @@ internal static partial class Probe
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Windows application roles probe</title>'
 
-dotnet build $project -c Release -m:1 -p:AllowUnsafeBlocks=true -p:UseSharedCompilation=false -p:NuGetAudit=false -v:q
-$program = "$probe/bin/Release/net11.0/ApplicationRolesProbe.exe"
+$buildOptions = @('-c', 'Release', '-m:1', '-p:AllowUnsafeBlocks=true', '-p:UseSharedCompilation=false', '-p:NuGetAudit=false', '-v:q')
+if ($RuntimeIdentifier) {
+    dotnet publish $project @buildOptions -r $RuntimeIdentifier --self-contained true -o "$probe/publish"
+    $program = "$probe/publish/ApplicationRolesProbe.exe"
+} else {
+    dotnet build $project @buildOptions
+    $program = "$probe/bin/Release/net11.0/ApplicationRolesProbe.exe"
+}
 if ($BuildOnly) { $program; return }
-Invoke-SharpiteSmoke $program @() -TimeoutSeconds 65
+$expectedRid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else {
+    [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
+}
+Invoke-SharpiteSmoke $program @("--expect-rid=$expectedRid") -TimeoutSeconds 65 -Environment @{
+    WEBVIEW2_USER_DATA_FOLDER = "$probe/webview-profile"
+}
