@@ -270,7 +270,8 @@ unsafe fn create_window(
     );
     let panel = notch::prepared(id);
     let title_bar = title_bar::take(id);
-    if panel && title_bar.is_some() {
+    let prevent_fullscreen_escape = fullscreen_escape::take_prepared(id);
+    if panel && (title_bar.is_some() || prevent_fullscreen_escape) {
         let _: () = msg_send![config, release];
         return 0;
     }
@@ -360,6 +361,7 @@ unsafe fn create_window(
         decorated: Cell::new(borderless == 0),
         caption_buttons: Cell::new([None; 3]),
         fullscreen_transition: Cell::new(false),
+        prevent_fullscreen_escape,
         fullscreen_pending: Cell::new(None),
         fullscreen_request: Cell::new(None),
         fullscreen_original_origin: Cell::new(None),

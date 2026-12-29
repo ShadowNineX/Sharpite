@@ -1079,6 +1079,12 @@ builder.MainWindow(window => window.Menu(menu => menu.Submenu("Help", help => he
 
 Windows, macOS, and GTK 3 show the optional name, version, and copyright. Windows also displays the short version, authors, comments, license, and website as plain text. The AppKit About panel uses the short version, credits, and optional RGBA icon. GTK 3 displays the short version and optional RGBA icon, and displays comments, authors, license, and credits together as plain text. On GTK, the configured HTTP or HTTPS website opens in the default browser when the user explicitly activates its link. The remaining fields display as text. [GTK About link activation](https://docs.gtk.org/gtk3/signal.AboutDialog.activate-link.html).
 
+### Keep macOS native fullscreen when Escape is pressed
+
+Set `options.PreventMacEscapeFromExitingFullscreen()` before opening a macOS system window to suppress AppKit's Escape cancellation command while the window uses native fullscreen. Key dispatch still follows AppKit and WebKit's responder path. Call `SetFullscreen(false)` or use the standard fullscreen control to leave fullscreen explicitly.
+
+Omit the option or pass `false` for standard AppKit behavior. Current-space fullscreen and transient window dismissal follow their own existing settings. [Wails 3.2.0 AppKit cancel command](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_darwin.m#L123-L129).
+
 ### Choose which window state to restore
 
 `w.PersistState()` saves and restores normal size, position and maximized state. Pass `WindowStateParts` to select the state you want to carry across runs. For example, restore the user's window size and fullscreen choice while letting the desktop place the window on each launch.

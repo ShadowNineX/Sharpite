@@ -560,6 +560,10 @@ pub(super) unsafe fn window_class() -> &'static AnyClass {
     static CLASS: OnceLock<&AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut b = ClassBuilder::new(c"SharpiteNativeWindow", class!(NSWindow)).unwrap();
+        b.add_method(
+            sel!(cancelOperation:),
+            fullscreen_escape::cancel_operation as unsafe extern "C-unwind" fn(_, _, _),
+        );
         for selector in [sel!(canBecomeKeyWindow), sel!(canBecomeMainWindow)] {
             b.add_method(
                 selector,

@@ -88,6 +88,7 @@ public sealed partial class Window
         macSwipeNavigation = options.MacSwipeNavigation;
         macMinimumFontSize = options.MacMinimumFontSize;
         macWindowLevel = options.ConfiguredMacWindowLevel;
+        MacFullscreenEscapeExitPrevented = options.MacFullscreenEscapeExitPrevented;
         dismissal = options.Dismissal;
         macInactiveSchedulingPolicy = options.MacInactiveScheduling;
         nativeOwnerHandle = options.NativeOwnerHandle;
@@ -154,6 +155,7 @@ public sealed partial class Window
         bool macMagnificationPrepared = false, macSwipeNavigationPrepared = false;
         bool macMinimumFontSizePrepared = false;
         bool macWindowLevelPrepared = false;
+        bool macFullscreenEscapePrepared = false;
         bool transientDismissalPrepared = false;
         bool macTabbingPrepared = false, macTitleBarPrepared = false, macShadowPrepared = false, macTrafficLightsPrepared = false;
         try
@@ -165,6 +167,7 @@ public sealed partial class Window
             macSwipeNavigationPrepared = PrepareMacSwipeNavigation();
             macMinimumFontSizePrepared = PrepareMacMinimumFontSize();
             macWindowLevelPrepared = PrepareMacWindowLevel();
+            macFullscreenEscapePrepared = PrepareMacFullscreenEscape();
             PrepareMacInactiveScheduling();
             macTabbingPrepared = PrepareMacTabbing();
             macTitleBarPrepared = PrepareMacTitleBar();
@@ -197,6 +200,7 @@ public sealed partial class Window
             if (macTrafficLightsPrepared) Native.sp_mac_traffic_lights_cancel(Id);
             if (macShadowPrepared) Native.sp_window_shadow_cancel(Id);
             CancelMacInactiveScheduling();
+            if (macFullscreenEscapePrepared) Native.sp_mac_fullscreen_escape_cancel(Id);
             if (macWindowLevelPrepared) Native.sp_mac_window_level_cancel(Id);
             if (macMinimumFontSizePrepared) Native.sp_mac_minimum_font_size_cancel(Id);
             if (macSwipeNavigationPrepared) Native.sp_window_mac_swipe_navigation_cancel(Id);

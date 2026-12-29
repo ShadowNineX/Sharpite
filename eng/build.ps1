@@ -50,6 +50,7 @@ try {
         if ($IsMacOS) {
             Invoke-DesktopCheck 'macos-window-input' { sh rust/test.sh macos-input }
             Invoke-DesktopCheck 'macos-simple-fullscreen' { sh rust/test.sh macos-simple-fullscreen }
+            Invoke-DesktopCheck 'macos-fullscreen-escape' { sh rust/test.sh macos-fullscreen-escape }
             Invoke-DesktopCheck 'macos-file-drag' { sh rust/test.sh macos-file-drag }
             Invoke-DesktopCheck 'macos-window-shadow-native' { sh rust/test.sh macos-window-shadow }
             Invoke-DesktopCheck 'macos-window-shadow' { pwsh -NoProfile -File ./eng/test-macos-window-shadow.ps1 }

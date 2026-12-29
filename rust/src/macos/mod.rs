@@ -22,6 +22,7 @@ mod delegate;
 mod dock;
 mod download_policy;
 mod first_mouse;
+mod fullscreen_escape;
 mod fullscreen_target;
 mod inactive_scheduling;
 mod input_enabled;
@@ -67,6 +68,7 @@ struct WindowEntry {
     decorated: Cell<bool>,
     caption_buttons: Cell<[Option<bool>; 3]>,
     fullscreen_transition: Cell<bool>,
+    prevent_fullscreen_escape: bool,
     fullscreen_pending: Cell<Option<bool>>,
     fullscreen_request: Cell<Option<u64>>,
     fullscreen_original_origin: Cell<Option<objc2_foundation::NSPoint>>,

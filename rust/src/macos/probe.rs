@@ -295,7 +295,7 @@ unsafe extern "C" fn asset(
 unsafe extern "C" fn upload(_: i32, _: *const c_char, _: *mut c_void, _: sp_read_body_fn) -> i32 {
     0
 }
-unsafe fn pump(seconds: f64) {
+pub(super) unsafe fn pump(seconds: f64) {
     let loop_: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
     let until: *mut AnyObject = msg_send![class!(NSDate),dateWithTimeIntervalSinceNow:seconds];
     let _: () = msg_send![loop_,runUntilDate:until];
@@ -394,6 +394,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-window-effective-theme" => super::appearance::probe(),
         "macos-traffic-lights" => super::title_bar::traffic_lights_probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),
+        "macos-fullscreen-escape" => super::fullscreen_escape::run_probe(),
         "macos-cursor-position" => super::cursor::probe(),
         "macos-cursor-appearance" => super::cursor_appearance::probe(),
         "macos-cursor-grab-lifecycle" => super::cursor_grab::probe(),
