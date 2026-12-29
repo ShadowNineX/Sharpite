@@ -46,11 +46,14 @@ public sealed partial class WindowsMachineMsiStageHostedTests
         Assert.Equal(1, ReadTokenInt(elevated.AccessToken, TokenElevation));
         Assert.Equal(FullToken, ReadTokenInt(elevated.AccessToken, TokenElevationType));
         using var filteredToken = ReadLinkedToken(elevated.AccessToken);
-        using var filtered = new WindowsIdentity(filteredToken.DangerousGetHandle());
-        Assert.Equal(elevated.User, filtered.User);
+        WindowsIdentity.RunImpersonated(filteredToken, () =>
+        {
+            using var filtered = WindowsIdentity.GetCurrent();
+            Assert.Equal(elevated.User, filtered.User);
+            Assert.False(new WindowsPrincipal(filtered).IsInRole(WindowsBuiltInRole.Administrator));
+        });
         Assert.Equal(0, ReadTokenInt(filteredToken, TokenElevation));
         Assert.Equal(LimitedToken, ReadTokenInt(filteredToken, TokenElevationType));
-        Assert.False(new WindowsPrincipal(filtered).IsInRole(WindowsBuiltInRole.Administrator));
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var fixture = new WindowsMachineMsiUpdateTests.Fixture();
