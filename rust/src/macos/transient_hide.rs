@@ -80,7 +80,7 @@ unsafe fn eligible(w: &WindowEntry) -> bool {
     window.isVisible() && !window.isMiniaturized() && window.attachedSheet().is_none()
 }
 
-pub(super) fn focus_lost(w: &WindowEntry) {
+fn queue_focus_loss(w: &WindowEntry) {
     if w.dismissal.flags & FOCUS_LOST == 0 {
         return;
     }
@@ -95,6 +95,17 @@ pub(super) fn focus_lost(w: &WindowEntry) {
     DispatchQueue::main().exec_async(move || unsafe { finish_focus_loss(id, sequence) });
 }
 
+pub(super) unsafe fn focus_lost(w: &WindowEntry) {
+    queue_focus_loss(w);
+    // The owner does not resign again when a child subsequently loses focus.
+    for ancestor in ancestors(window(w)) {
+        let native = Retained::as_ptr(&ancestor).cast_mut().cast::<AnyObject>();
+        if let Some(owner) = owner(native).filter(|owner| owner.window == native) {
+            queue_focus_loss(&owner);
+        }
+    }
+}
+
 unsafe fn finish_focus_loss(id: i32, sequence: u64) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -105,18 +116,31 @@ unsafe fn finish_focus_loss(id: i32, sequence: u64) {
 }
 
 fn focus_belongs_to(owner: &NSWindow, key: Option<Retained<NSWindow>>) -> bool {
-    let mut pending = Vec::from_iter(key);
+    key.is_some_and(|key| {
+        std::ptr::eq(owner, &*key)
+            || ancestors(&key).any(|ancestor| std::ptr::eq(owner, &*ancestor))
+    })
+}
+
+fn ancestors(window: &NSWindow) -> impl Iterator<Item = Retained<NSWindow>> {
+    const MAX_WINDOWS: usize = 256;
+    let mut pending = Vec::new();
+    pending.extend(window.parentWindow());
+    pending.extend(window.sheetParent());
     let mut visited = HashSet::new();
-    while let Some(window) = pending.pop() {
-        if std::ptr::eq(owner, &*window) {
-            return true;
+    let start = std::ptr::from_ref(window);
+    std::iter::from_fn(move || {
+        while visited.len() < MAX_WINDOWS {
+            let ancestor = pending.pop()?;
+            let pointer = Retained::as_ptr(&ancestor);
+            if pointer != start && visited.insert(pointer) {
+                pending.extend(ancestor.parentWindow());
+                pending.extend(ancestor.sheetParent());
+                return Some(ancestor);
+            }
         }
-        if visited.insert(Retained::as_ptr(&window)) {
-            pending.extend(window.parentWindow());
-            pending.extend(window.sheetParent());
-        }
-    }
-    false
+        None
+    })
 }
 
 unsafe fn finish_focus_loss_with_key(
@@ -264,17 +288,29 @@ pub(super) unsafe fn probe() {
         native_window::sp_extra(GRANDCHILD, SP_OWNER, CHILD, null()),
         1
     );
-    for owned in [&child, &grandchild] {
-        resign(&focus);
-        finish_focus_loss_with_key(FOCUS_WINDOW, focus.dismissal.sequence.get(), || {
-            Retained::retain(owned.window.cast::<NSWindow>())
+    for (previous, next) in [(&focus, &child), (&child, &grandchild)] {
+        resign(previous);
+        let scheduled = focus.dismissal.sequence.get();
+        assert_ne!(
+            scheduled, 0,
+            "owner did not observe focus leaving its family member"
+        );
+        finish_focus_loss_with_key(FOCUS_WINDOW, scheduled, || {
+            Retained::retain(next.window.cast::<NSWindow>())
         });
         assert!(
             window(&focus).isVisible(),
             "focus in an owned window hid its owner"
         );
+        assert_eq!(child.dismissal.sequence.get(), 0);
     }
-    resign(&focus);
+    resign(&grandchild);
+    assert_ne!(
+        focus.dismissal.sequence.get(),
+        0,
+        "nested child did not schedule its owner's check"
+    );
+    assert_eq!(grandchild.dismissal.sequence.get(), 0);
     finish_focus_loss_with_key(FOCUS_WINDOW, focus.dismissal.sequence.get(), || {
         Retained::retain(peer.window.cast::<NSWindow>())
     });
