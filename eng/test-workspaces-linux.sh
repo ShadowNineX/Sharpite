@@ -10,6 +10,7 @@ export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" XDG_CACHE
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tcp' \
     sh -ec '
+        export SHARPITE_HOTKEY_TEST_DISPLAY="$DISPLAY"
         openbox --sm-disable >"$1/openbox.log" 2>&1 &
         wm=$!
         trap '\''kill "$wm" 2>/dev/null || true'\'' EXIT

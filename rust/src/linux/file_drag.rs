@@ -651,6 +651,7 @@ mod tests {
 
         thread_local! {
             static EVENTS_SEEN: RefCell<Vec<(i32, i32, String)>> = const { RefCell::new(Vec::new()) };
+            static DRAG_STARTED: Cell<bool> = const { Cell::new(false) };
         }
 
         unsafe extern "C" fn event(
@@ -707,12 +708,16 @@ mod tests {
             gtk_selection_data_set_uris(selection, uris.as_mut_ptr());
         }
 
-        unsafe fn pump_until(ready: impl Fn() -> bool) {
+        unsafe extern "C" fn drag_started(_: *mut GtkWidget, _: *mut GdkDragContext, _: gpointer) {
+            DRAG_STARTED.set(true);
+        }
+
+        unsafe fn pump_until(expected: &str, ready: impl Fn() -> bool) {
             let deadline = Instant::now() + Duration::from_secs(5);
             while !ready() {
                 assert!(
                     Instant::now() < deadline,
-                    "GTK drag did not reach expected state: {:?}",
+                    "GTK drag did not reach {expected}: {:?}",
                     EVENTS_SEEN.with_borrow(|seen| seen.clone())
                 );
                 while g_main_context_iteration(null_mut(), 0) != 0 {}
@@ -730,12 +735,17 @@ mod tests {
         }
 
         #[test]
-        #[ignore = "requires an isolated Xvfb display"]
+        #[ignore = "requires an isolated Xvfb display with XTEST"]
         fn gtk_file_drag_phases_follow_owned_x11_pointer_and_preserve_legacy_drop() {
             unsafe {
                 assert_eq!(
                     std::env::var("SHARPITE_TEST_PRIVATE_DISPLAY").as_deref(),
                     Ok("1")
+                );
+                let display_name = std::env::var("DISPLAY").expect("private X11 display");
+                assert_eq!(
+                    std::env::var("SHARPITE_HOTKEY_TEST_DISPLAY").as_deref(),
+                    Ok(display_name.as_str())
                 );
                 assert_eq!(window::sp_chromium_mode(), 1);
                 assert_eq!(window::sp_init(Some(event), Some(asset), Some(upload)), 1);
@@ -786,8 +796,28 @@ mod tests {
                     None,
                     0,
                 );
+                g_signal_connect_data(
+                    source_item.cast(),
+                    c"drag-begin".as_ptr(),
+                    Some(std::mem::transmute::<*const (), unsafe extern "C" fn()>(
+                        drag_started as *const (),
+                    )),
+                    null_mut(),
+                    None,
+                    0,
+                );
                 gtk_widget_show_all(source);
-                pump_until(|| gtk_widget_get_mapped(source) != 0);
+                // GTK marks widgets mapped before the X11 window manager configures
+                // their real positions. Wait for the requested frame placement.
+                pump_until("window manager placement", || {
+                    [(source, 50), ((*lookup(1)).window, 320), ((*lookup(2)).window, 620)]
+                        .into_iter()
+                        .all(|(widget, x)| {
+                            let mut frame: GdkRectangle = std::mem::zeroed();
+                            gdk_window_get_frame_extents(gtk_widget_get_window(widget), &mut frame);
+                            (frame.x, frame.y) == (x, 200)
+                        })
+                });
 
                 let x11 = gdk_x11_display_get_xdisplay(gtk_widget_get_display(source));
                 assert!(!x11.is_null());
@@ -803,23 +833,26 @@ mod tests {
                     );
                     XSync(x11, 0);
                     let deadline = Instant::now() + Duration::from_millis(80);
-                    pump_until(|| Instant::now() >= deadline);
+                    pump_until("pointer motion", || Instant::now() >= deadline);
                 };
                 move_to(source_item, 25, 30);
                 assert_ne!(XTestFakeButtonEvent(x11, 1, 1, 0), 0);
                 XSync(x11, 0);
                 move_to(source_item, 60, 36);
+                pump_until("source drag-begin", || DRAG_STARTED.get());
                 let first = (*lookup(1)).surface;
                 let second = (*lookup(2)).surface;
                 move_to(first, 31, 40);
-                pump_until(|| phase(1, "enter"));
+                pump_until("first target enter", || phase(1, "enter"));
                 move_to(first, 70, 56);
-                pump_until(|| phase(1, "over"));
+                pump_until("first target over", || phase(1, "over"));
                 move_to(second, 45, 54);
-                pump_until(|| phase(1, "leave") && phase(2, "enter"));
+                pump_until("first target leave and second target enter", || {
+                    phase(1, "leave") && phase(2, "enter")
+                });
                 assert_ne!(XTestFakeButtonEvent(x11, 1, 0, 0), 0);
                 XSync(x11, 0);
-                pump_until(|| phase(2, "drop"));
+                pump_until("second target drop", || phase(2, "drop"));
                 assert!(!phase(2, "leave"));
                 let expected = payload(
                     "drop",
@@ -845,7 +878,9 @@ mod tests {
                 gtk_widget_destroy(source);
                 window::sp_close(1);
                 window::sp_close(2);
-                pump_until(|| lookup(1).is_null() && lookup(2).is_null());
+                pump_until("closing the target windows", || {
+                    lookup(1).is_null() && lookup(2).is_null()
+                });
                 println!(
                     "PASS: GTK X11 real file drag enter, over, leave and drop with legacy delivery"
                 );
