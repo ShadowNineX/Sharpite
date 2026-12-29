@@ -34,6 +34,8 @@ Probe.Paths = [folder, report, readme, privateFile, outside, link];
 Probe.UseFileHandler = args.Contains("--file-handler");
 Probe.ExpectUnavailable = args.Contains("--expect-unavailable");
 Probe.AllowedUrl = Environment.GetEnvironmentVariable("SHARPITE_OPENER_EXPECTED_URL") ?? "";
+var namedDesktop = OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("SHARPITE_OPENER_NAMED_DESKTOP") : null;
+Probe.UseNamedHandler = !string.IsNullOrEmpty(namedDesktop) && Probe.AllowedUrl.Length != 0;
 var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.opener." + Guid.NewGuid().ToString("N"), "Opener probe")
     .CaptureFrontendErrors().MainWindow(w =>
     {
@@ -44,7 +46,15 @@ var builder = SharpiteApp.CreateBuilder(args).Identity("org.sharpite.probe.opene
         if (Probe.AllowedUrl.Length != 0)
             w.AllowOpenerUrl("sharpite-opener-test://hand-off/allowed", includeDescendants: true)
                 .DenyOpenerUrl("sharpite-opener-test://hand-off/allowed/private", includeDescendants: true);
+        if (Probe.UseNamedHandler)
+            w.AllowOpenerPath(outside, OpenerAccess.Open)
+                .AllowOpenerPathWith("recorder", folder, includeDescendants: true)
+                .DenyOpenerPathWith("recorder", privateFolder, includeDescendants: true)
+                .AllowOpenerUrlWith("recorder", "sharpite-opener-test://hand-off/allowed", includeDescendants: true)
+                .DenyOpenerUrlWith("recorder", "sharpite-opener-test://hand-off/allowed/private", includeDescendants: true);
     });
+if (Probe.UseNamedHandler)
+    builder.RegisterOpener("recorder", namedDesktop!).RegisterOpener("ungranted-recorder", namedDesktop!);
 if (Probe.AllowedUrl.Length != 0) builder.Window("url-peer", w => w.Navigate("/?url-peer"));
 if (args.Contains("--chromium")) builder.UseBackend(WebViewBackend.Chromium);
 using var app = builder.Build();
@@ -70,12 +80,12 @@ public static class Probe
     private static int completed;
     internal static string[] Paths = [];
     internal static string AllowedUrl = "";
-    internal static bool UseFileHandler, ExpectUnavailable;
+    internal static bool UseFileHandler, ExpectUnavailable, UseNamedHandler;
     internal static SmokeTest Smoke = null!;
     /// <summary>Returns the generated fixture paths.</summary>
     [JsFunction] public static string[] Inputs() => Paths;
-    /// <summary>Returns the expected opener and file manager availability.</summary>
-    [JsFunction] public static bool[] Mode() => [UseFileHandler, ExpectUnavailable];
+    /// <summary>Returns the expected opener, file manager and selected handler availability.</summary>
+    [JsFunction] public static bool[] Mode() => [UseFileHandler, ExpectUnavailable, UseNamedHandler];
     /// <summary>Returns the URI expected by the isolated default handler.</summary>
     [JsFunction] public static string UrlInput() => AllowedUrl;
     /// <summary>Records a completed check.</summary>
@@ -102,12 +112,17 @@ async function forbidden(request) {
 }
 try {
   const allowedUrl = await urlInput();
+  const [folder, report, readme, privateFile, outside, link] = await inputs();
+  const [fileHandler, unavailable, named] = await mode();
   if (peer) {
     await forbidden(opener.openUrl(allowedUrl));
     await checkpoint('OK: the ungranted peer cannot dispatch the allowed URI');
+    if (named) {
+      await forbidden(opener.openPathWith(report, 'recorder'));
+      await forbidden(opener.openUrlWith(allowedUrl, 'recorder'));
+      await checkpoint('OK: the ungranted peer cannot invoke the selected file or URI handler');
+    }
   } else {
-    const [folder, report, readme, privateFile, outside, link] = await inputs();
-    const [fileHandler, unavailable] = await mode();
     await forbidden(opener.openPath(readme));
     await forbidden(opener.reveal(privateFile));
     await forbidden(opener.reveal(outside));
@@ -125,6 +140,18 @@ try {
       await forbidden(opener.openUrl(allowedUrl.replace('sharpite-opener-test:', 'sharpite-opener-other:')));
       if (!await opener.openUrl(allowedUrl)) throw new Error('GIO refused the allowed URI.');
       await checkpoint('OK: URI descendant grant, deny override, and separate scheme exclusion');
+    }
+    if (named) {
+      await forbidden(opener.openPathWith(report, 'ungranted-recorder'));
+      await forbidden(opener.openUrlWith(allowedUrl, 'ungranted-recorder'));
+      await forbidden(opener.openPathWith(privateFile, 'recorder'));
+      await forbidden(opener.openPathWith(outside, 'recorder'));
+      if (link) await forbidden(opener.openPathWith(link, 'recorder'));
+      await forbidden(opener.openUrlWith('sharpite-opener-test://hand-off/allowed/private/file', 'recorder'));
+      await forbidden(opener.openUrlWith(allowedUrl.replace('sharpite-opener-test:', 'sharpite-opener-other:'), 'recorder'));
+      if (!await opener.openPathWith(report, 'recorder') || !await opener.openUrlWith(allowedUrl, 'recorder'))
+        throw new Error('GIO refused the allowed file or URI for the selected handler.');
+      await checkpoint('OK: named grants are exact to the handler and independent of default path grants');
     }
   }
   await finish(peer, null);
