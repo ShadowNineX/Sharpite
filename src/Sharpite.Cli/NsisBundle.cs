@@ -36,7 +36,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         "Ukrainian", "Uzbek", "Vietnamese", "Welsh"
     ];
 
-    internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
+    internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token,
+        string? signCommand = null)
     {
         string compiler = processes.FindTool("makensis") ??
             throw new FileNotFoundException("Install NSIS 3 and add its makensis executable to PATH.");
@@ -45,6 +46,8 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             .Equals(Uninstaller, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException($"The NSIS installer reserves '{Uninstaller}' at the top level of the publish directory.");
         string destination = files.ResolveDestination(output, ".exe", "-setup");
+        var signing = signCommand is null ? null : WindowsPackageSigning.Read(signCommand);
+        if (signing is not null) await signing.SignAppAsync(processes, files, token);
         string working = Directory.CreateDirectory(Path.Combine(files.StagingDirectory, "nsis")).FullName;
         if (files.Manifest.Nsis is { } nsis)
         {
@@ -96,7 +99,9 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
         int status = await processes.RunAsync(start, token);
         if (status != 0) return status;
         token.ThrowIfCancellationRequested();
-        await PublishAsync(Path.Combine(working, CompiledInstaller), destination, token);
+        var compiled = Path.Combine(working, CompiledInstaller);
+        if (signing is not null) await signing.SignAsync(processes, compiled, token);
+        await WindowsInstallerOutput.PublishAsync(compiled, destination, token);
         Console.WriteLine(destination);
         return 0;
     }
@@ -204,24 +209,6 @@ internal sealed partial class NsisBundle(ProcessRunner processes)
             : imageSize;
         if (bytesRequired == 0 || Math.Max(bytesRequired, imageSize) > fileLength - pixelOffset)
             throw new InvalidDataException($"{setting} has an incomplete BMP pixel payload.");
-    }
-
-    private static async Task PublishAsync(string compiled, string destination, CancellationToken token)
-    {
-        string pending = Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.exe");
-        bool created = false;
-        try
-        {
-            using (var source = File.OpenRead(compiled))
-            using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                created = true;
-                await source.CopyToAsync(output, token);
-            }
-            token.ThrowIfCancellationRequested();
-            File.Move(pending, destination);
-        }
-        finally { if (created) File.Delete(pending); }
     }
 
     private static string SourceName(int index) => FormattableString.Invariant($"{index:D8}.bin");

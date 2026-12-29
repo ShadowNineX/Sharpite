@@ -115,7 +115,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
     {
         BundleCommand("deb", "Bundle a published Linux app using dpkg-deb.", "Published Linux app directory.", debian.BuildAsync),
         BundleCommand("rpm", "Bundle a published Linux app using rpmbuild.", "Published Linux app directory.", rpm.BuildAsync),
-        BundleCommand("nsis", "Build a Windows setup executable using NSIS.", "Published Windows app directory.", nsis.BuildAsync, "exe"),
+        WindowsSetupInstaller(),
         WindowsInstaller(),
         BundleCommand("msix", "Build an unsigned Windows MSIX package using MakeAppx.", "Published Windows app directory.", msix.BuildAsync,
             manifestDescription: "Authored AppxManifest.xml to include in the MSIX package."),
@@ -155,6 +155,23 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         return command;
     }
 
+    private static Option<string> SignCommandOption() => new("--sign-command")
+    {
+        Description = "Trusted JSON command to sign the staged application and finished installer."
+    };
+
+    private Command WindowsSetupInstaller()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Published Windows app directory." };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
+        var output = new Option<string>("--output", "-o") { Description = "Destination .exe path. Defaults to the current directory." };
+        var sign = SignCommandOption();
+        var command = new Command("nsis", "Build a Windows setup executable using NSIS.") { input, manifest, output, sign };
+        command.SetAction((result, token) => nsis.BuildAsync(result.GetRequiredValue(input),
+            result.GetRequiredValue(manifest), result.GetValue(output), token, result.GetValue(sign)));
+        return command;
+    }
+
     private Command WindowsInstaller()
     {
         var input = new Option<string>("--input") { Required = true, Description = "Published Windows app directory." };
@@ -168,13 +185,14 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         {
             Description = "Pass the WiX EULA ID you explicitly accept, such as wix7."
         };
+        var sign = SignCommandOption();
         var command = new Command("msi", "Build a Windows Installer package using WiX.")
         {
-            input, manifest, output, acceptEula, authoring
+            input, manifest, output, acceptEula, authoring, sign
         };
         command.SetAction((result, token) => msi.BuildAsync(result.GetRequiredValue(input),
             result.GetRequiredValue(manifest), result.GetValue(output), result.GetValue(acceptEula), token,
-            result.GetValue(authoring)));
+            result.GetValue(authoring), result.GetValue(sign)));
         return command;
     }
 

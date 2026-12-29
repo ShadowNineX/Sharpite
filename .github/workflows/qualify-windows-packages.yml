@@ -178,6 +178,22 @@ jobs:
           Write-Host "Using native win-$env:NATIVE_DOTNET_ARCH .NET SDK $(& $nativeDotnet --version) for the win-$target broker."
           & $nativeDotnet restore src/Sharpite.Windows.UpdateBroker -r "win-$target"
           ./eng/test-windows-machine-broker-artifact.ps1 -Architecture $target
+      - name: Check the package signing command with an inert signer
+        if: ${{ !cancelled() && matrix.target == 'x64' && steps.packaging-tools.conclusion == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!(Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+            $archiveTool = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+            if (!(Test-Path -LiteralPath $archiveTool -PathType Leaf)) {
+              throw 'The signing-command fixture requires the installed 7-Zip tool.'
+            }
+            $env:PATH = "$(Split-Path -Parent $archiveTool);$env:PATH"
+          }
+          dotnet build src/Sharpite.Cli -c Release -o artifacts/package-sign-command-cli
+          ./eng/test-windows-package-sign-command.ps1 -Cli artifacts/package-sign-command-cli/Sharpite.Cli.dll
       - name: Verify the local machine broker pipe rendezvous without sending data
         if: ${{ !cancelled() && steps.demo.conclusion == 'success' }}
         shell: pwsh

@@ -19,12 +19,14 @@ internal sealed class MsiBundle(ProcessRunner processes)
     private const string NewProduct = "NOT Installed AND NOT (REMOVE~=\"ALL\")";
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, string? acceptWixEula,
-        CancellationToken token, string? authoringOutput = null)
+        CancellationToken token, string? authoringOutput = null, string? signCommand = null)
     {
         if (acceptWixEula is not (null or "wix7"))
             throw new ArgumentException("The supported WiX EULA identifier is wix7.");
         if (authoringOutput is not null && (output is not null || acceptWixEula is not null))
             throw new ArgumentException("Use --emit-authoring without --output or --accept-wix-eula.");
+        if (authoringOutput is not null && signCommand is not null)
+            throw new ArgumentException("Use --sign-command when building an MSI, without --emit-authoring.");
         using var files = WindowsInstallerFiles.Stage(input, manifestPath, token, authoringOutput);
         var wix = files.AuthoringDestination is null
             ? processes.FindTool("wix") ?? throw new FileNotFoundException("Install WiX 5 or later and add wix to PATH.")
@@ -39,9 +41,13 @@ internal sealed class MsiBundle(ProcessRunner processes)
         var majorVersion = await ReadWixMajorVersionAsync(wix, token);
         var culture = files.Manifest.Msi?.Culture ?? "en-US";
         var destination = files.ResolveDestination(output, ".msi", culture == "en-US" ? "" : "-" + culture);
+        var signing = signCommand is null ? null : WindowsPackageSigning.Read(signCommand);
+        if (signing is not null) await signing.SignAppAsync(processes, files, token);
         var authoring = Path.Combine(files.StagingDirectory, "package.wxs");
         CreateAuthoring(files, upgradeCode, token).Save(authoring);
-        var pending = Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.msi");
+        var pending = signing is null
+            ? Path.Combine(Path.GetDirectoryName(destination)!, $".sharpite-{Guid.NewGuid():N}.msi")
+            : Path.Combine(files.StagingDirectory, "sharpite-package.msi");
         try
         {
             List<string> args = ["build", authoring, "-arch", files.Target, "-intermediatefolder",
@@ -52,12 +58,20 @@ internal sealed class MsiBundle(ProcessRunner processes)
                 WorkingDirectory = files.StagingDirectory,
             }, token);
             if (status != 0) return status;
-            token.ThrowIfCancellationRequested();
-            File.Move(pending, destination);
+            if (signing is not null)
+            {
+                await signing.SignAsync(processes, pending, token);
+                await WindowsInstallerOutput.PublishAsync(pending, destination, token);
+            }
+            else
+            {
+                token.ThrowIfCancellationRequested();
+                File.Move(pending, destination);
+            }
             Console.WriteLine(destination);
             return 0;
         }
-        finally { File.Delete(pending); }
+        finally { if (signing is null) File.Delete(pending); }
     }
 
     private static void ExportAuthoring(WindowsInstallerFiles files, Guid upgradeCode, CancellationToken token)

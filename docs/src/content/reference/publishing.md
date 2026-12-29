@@ -217,6 +217,23 @@ Set `icon` to an `.ico` file relative to the manifest. `schemes` and `fileAssoci
 
 Ship the completed publish, including external frontend assets, sidecars and any bundled browser files. For a System app, provision Evergreen WebView2 with the installer option below, make it available on target machines separately, or [bundle a Fixed Version runtime](#bundle-a-fixed-version-webview2-runtime). Keep user data in an application data folder outside the install directory. Sign the completed installers through your release signing process. Test install, Start menu launch, upgrade and removal in a disposable Windows environment. When you register protocols or file types, test opening them before and after an upgrade. [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
+#### Sign Windows packages during a build
+
+Pass `--sign-command` to `sharpite bundle msi` or `sharpite bundle nsis` to use your release signing executable. Supply a trusted JSON file with the absolute executable path and its argument array. Use one standalone `%1` argument for the file being signed.
+
+```json
+{
+  "cmd": "C:\\Release Tools\\SignPackage.exe",
+  "args": ["--profile", "desktop release", "%1"]
+}
+```
+
+```powershell
+sharpite bundle msi --input ./publish --manifest ./windows.json --sign-command ./sign-command.json
+```
+
+The command runs directly with the JSON file's directory as its working directory. It signs the staged application executable before packaging, then the finished MSI or NSIS setup before publication. Update the supplied file in place and use a nonzero exit code to stop the build if signing fails. The original publish files stay intact. Configure credentials separately through your signing provider. Verify the resulting signatures in your release workflow. The hook covers the application executable and the outer installer. Sign sidecars and other payload binaries before packaging as appropriate. The embedded NSIS uninstaller and `--emit-authoring` are outside this workflow. [Tauri signing command](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-utils/src/config.rs#L1239-L1267) · [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+
 #### Include the Evergreen WebView2 installer
 
 For a Windows System app that uses Evergreen WebView2, add a `webView2` object to the shared NSIS and MSI manifest. The two embedded modes include a Microsoft setup executable you supply at package build time.
