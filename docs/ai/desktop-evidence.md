@@ -216,7 +216,7 @@ The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs
 
 The [managed role tests](../../tests/Sharpite.Tests/ApplicationMenuRoleTests.cs) and heading regression tests passed all 14 cases on Windows x64. The [AppKit probe](../../rust/src/macos/services/menu.rs) compiled for Intel and Apple Silicon, including role identity, default shortcuts, unknown-role fallback and command indexes in application, context and tray menus. Live AppKit presentation and action dispatch remain open.
 
-The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. Windows x86, native ARM64 and live context and tray activation remain open.
+The [Windows x64 fixture](../../eng/test-windows-application-roles.ps1) passed against a locked native source build using two fixture-owned WebView2 windows. The native About Task Dialog reported the correct owner and accepted its own OK button. Hide kept the invoking HWND alive and invisible while its peer stayed visible. All 23 managed and native menu handle tests passed, including disabled unsupported entries, stable command indexes and denial of role construction through the frontend context menu. The self-contained Windows x86 fixture under WOW64 and the default x64 fixture also passed with dedicated private WebView2 profiles. The x86 process and native adapter architectures were checked explicitly. Native ARM64 and live context and tray activation remain open.
 
 ## Windows x86 log destinations
 
@@ -281,6 +281,8 @@ The Wails 3.2 Linux baseline uses GTK 4 and WebKitGTK 6. The standalone Rust pro
 The [GTK 4 webview module](../../rust/gtk4/webview.rs) now owns the WebKit contexts, views and default, ephemeral or persistent network sessions. The probe checks context and session identity, shared persistent sessions, and data and cache paths. At `6152b84`, the [standalone probe](https://github.com/ShadowNineX/Sharpite/blob/6152b84/rust/gtk4/probe.rs) passed on Ubuntu x64 with GTK 4.22.4 and WebKitGTK 2.52.6 (API 6.0) over private X11 and Weston Wayland. It checked the default, ephemeral and shared persistent sessions, including exact data and cache paths. The asset stream, single close, CSP, scope, status and header checks passed with the WebKit sandbox enabled. The newer profile checks still need ARM64 results.
 
 The [GTK 4 window primitive](../../rust/gtk4/window.rs) attaches a WebKit view to a top-level window and holds the native references on the UI thread. Linux x64 passed the live close-request probe on X11 and Wayland. The first request kept the window visible. The second closed it and disposal released the callback and unparented its view. The runtime adapter and package integration remain open.
+
+The [GTK 4 dispatcher](../../rust/gtk4/event_loop.rs) passed on Linux x64 over X11 and Wayland. Posts from the UI thread and a worker queued before run, ran on the GTK UI thread in FIFO order, and accepted a nested post. Quit rejected later posts and released an abandoned callback without running it. The locked release build and the existing profile, window and asset checks passed in both sessions.
 
 ## Installed packages at c60c63b
 
@@ -497,6 +499,8 @@ All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTes
 The [native Type 2 launcher](../../rust/windows/msi/src/launcher.rs) passed all 11 standard DLL and launcher tests and five opt-in no-install cases on Windows x64 and x86 under WOW64. The opt-in cases included acceptance of an unelevated interactive identity with its exact loaded user hive, protected staging ownership and cleanup, and signed-file verification and tamper rejection. Each real release executable rejected an invalid scope before staging or network access.
 
 The [read-only MSI fixture](../../eng/test-windows-msi-prerequisite-tables.ps1) passed four online cases each for x86 and x64 with the exact native launcher embedded. ARM64 passed the same WiX action-table checks with a labeled PE substitute. It checked the fixed scope, default and configured versions, deferred action flags and sequence, and exact embedded bytes. No MSI or Microsoft installer ran in this qualification. Actual MSI token handoff, LocalSystem production staging, native ARM64 launcher and full Evergreen provisioning remain open.
+
+The [inert token fixture](../../eng/test-windows-msi-token-handoff.ps1) built and passed read-only inspection for both scopes on x86 and x64. Its hosted Windows test checks the actual child identity and forces rollback before file installation. Local execution was refused and live hosted results remain open.
 
 ## MSI current-user Evergreen detection
 
