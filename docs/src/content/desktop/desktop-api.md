@@ -262,6 +262,10 @@ const state = await desktop.window.getState();
 
 On Windows and macOS, changing decorations in fullscreen updates the frame the window will use when it leaves fullscreen. On Windows, a WebView2 window that starts with native decorations uses Sharpite's local-page drag handling if it switches to a borderless frame at runtime.
 
+## Read a macOS window's effective theme
+
+Trusted C# can call `window.GetMacEffectiveThemeAsync()` to read the AppKit appearance for an individual window, including inherited appearance. Give a local window `.AllowMacWindowThemeRead()` to expose `desktop.window.getMacEffectiveTheme()` to its page. The result is `light`, `dark`, `unknown` if AppKit cannot classify the appearance, or `null` when the window or native feature is unavailable. Use `desktop.theme.get()` for the app's existing system theme read. [AppKit appearance inheritance](https://developer.apple.com/documentation/AppKit/NSAppearanceCustomization) · [Tauri 2.13.1 window theme](https://github.com/tauri-apps/tauri/blob/tauri-v2.13.1/packages/api/src/window.ts#L901-L919).
+
 ## Choose a macOS title-bar style
 
 Set `UseMacTitleBarStyle` when configuring a decorated macOS window. AppKit supplies the native close, minimize, and zoom controls.

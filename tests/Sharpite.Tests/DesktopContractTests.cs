@@ -124,7 +124,8 @@ public sealed class DesktopContractTests
                     "window.setAlwaysOnBottom" or "window.setSimpleFullscreen" or "window.setFullscreenOnMonitor" or
                     "window.setMacTitleBarStyle" or "window.getCursorPosition" or "window.setCursorPosition" or
                     "window.getShadow" or "window.setShadow" or "window.startResizeDragging" or "window.setCursorGrab" or
-                    "window.setCursorIcon" or "window.setCursorVisible")).Select(m => m.WireName).ToArray(),
+                    "window.setCursorIcon" or "window.setCursorVisible" or
+                    "window.getMacEffectiveTheme")).Select(m => m.WireName).ToArray(),
                 DesktopAccess.ClipboardRead => ["desktop:clipboard.readText"],
                 DesktopAccess.ClipboardWrite => ["desktop:clipboard.writeText", "desktop:clipboard.clear"],
                 DesktopAccess.Notifications => ["desktop:notifications.show", "desktop:notifications.send"],
@@ -146,6 +147,29 @@ public sealed class DesktopContractTests
                 document.Receive(new("unsubscribe", route));
                 Assert.False(document.Observes(route));
             }
+        }
+        finally { await document.EndAsync(); }
+    }
+
+    /// <summary>Reading the window's native appearance needs an independent local grant.</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    public async Task MacEffectiveThemeRequiresItsOwnLocalGrant(bool remote, bool grant, bool expected)
+    {
+        const string theme = "desktop:window.getMacEffectiveTheme";
+        await using var app = SharpiteApp.CreateBuilder().Build();
+        var options = new WindowOptions("test").AllowDesktop(DesktopAccess.Theme);
+        if (grant) options.AllowMacWindowThemeRead();
+        if (remote) options.Navigate("https://example.invalid").AllowOrigin("https://example.invalid", theme);
+        var owner = new Window(app, 1, options, null, null);
+        var document = new Document(app.Services, app.Exports, remote ? new HashSet<string> { theme } : null,
+            "test", _ => { }, _ => { }, owner: owner);
+        try
+        {
+            Assert.Equal(expected, owner.ResolveDesktop(theme, document) is not null);
+            Assert.Null(owner.ResolveDesktop("desktop:window.setTitleBarTheme", document));
         }
         finally { await document.EndAsync(); }
     }
@@ -289,6 +313,7 @@ public sealed class DesktopContractTests
             .AllowWindowCursorGrab()
             .AllowWindowCursorIconChanges().AllowWindowCursorVisibilityChanges()
             .AllowMacTitleBarStyleChanges()
+            .AllowMacWindowThemeRead()
             .AllowWindowFullscreenPlacement()
             .AllowFullWebViewDataClearing()
             .AllowNotificationPermissionChecks()

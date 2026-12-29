@@ -271,6 +271,7 @@ internal sealed record DesktopMethod(string Name, string Parameters = "", string
         new("stores.save", "store: string"), new("stores.reload", "store: string, replace?: boolean"),
         new("window.setBackdrop", "backdrop: WindowBackdrop"),
         new("window.setTitleBarTheme", "theme: TitleBarTheme"),
+        new("window.getMacEffectiveTheme", Result: "SystemTheme | null"),
         new("window.setMacTitleBarStyle", "style: 'visible' | 'transparent' | 'overlay' | 'hidden' | 'hiddenInset' | 'hiddenInsetUnified', " +
             "options?: boolean | { readonly hideTitle?: boolean; readonly extendContent?: boolean }", "boolean"),
         new("storage.getProfile", Result: "string | null"),

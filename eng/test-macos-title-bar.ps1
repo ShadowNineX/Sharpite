@@ -18,7 +18,9 @@ using var app = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.titlebar." + Guid.NewGuid().ToString("N"), "Native title-bar probe")
     .CaptureFrontendErrors()
     .MainWindow(window => window.Title(Probe.Caption("main")).Size(470, 300)
-        .UseMacTitleBarStyle(MacTitleBarStyle.Hidden).AllowMacTitleBarStyleChanges().AllowWindowDecorations())
+        .UseMacTitleBarStyle(MacTitleBarStyle.Hidden).AllowMacTitleBarStyleChanges().AllowWindowDecorations()
+        .TitleBarTheme(TitleBarTheme.Dark).AllowDesktop(DesktopAccess.Window | DesktopAccess.Theme)
+        .AllowMacWindowThemeRead())
     .Window("peer", window => window.Title(Probe.Caption("peer")).Size(400, 250).Navigate("/?peer")
         .AllowDesktop(DesktopAccess.Window))
     .Build();
@@ -28,6 +30,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
     if (error is null)
     {
         Console.WriteLine("PASS: AppKit title-bar styles, native buttons, decoration restoration and peer grant isolation");
+        Console.WriteLine("PASS: macOS generated and managed window theme readback, inheritance and peer grant isolation");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -55,6 +58,11 @@ public static partial class Probe
     /// <summary>Waits for the separate peer document to check its permissions.</summary>
     [JsFunction]
     public static Task WaitForPeer() => Peer.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+    /// <summary>Reads the main window's appearance through the trusted C# API.</summary>
+    [JsFunction]
+    public static async Task<string?> ReadManagedTheme() =>
+        (await App.MainWindow.GetMacEffectiveThemeAsync())?.ToString().ToLowerInvariant();
 
     /// <summary>Checks native title visibility, decoration, toolbar, and button properties on the UI thread.</summary>
     [JsFunction]
@@ -158,18 +166,29 @@ public static partial class Probe
 '@
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Title-bar fixture</title><script type="module" src="/check.js"></script>'
 Set-Content "$probe/frontend/check.js" @'
-import { desktop, finish, peerDenied, restoreVisible, setToolbarChrome, verify, verifyDetachedToolbarChrome, waitForPeer } from './sharpite/bindings.js';
+import { desktop, finish, peerDenied, readManagedTheme, restoreVisible, setToolbarChrome,
+    verify, verifyDetachedToolbarChrome, waitForPeer } from './sharpite/bindings.js';
 const peer = new URLSearchParams(location.search).has('peer');
 const requireApplied = async (...args) => {
     if (!await desktop.window.setMacTitleBarStyle(...args)) throw new Error('Rejected title-bar style ' + args[0]);
+};
+const requireTheme = async expected => {
+    const nativeTheme = await desktop.window.getMacEffectiveTheme();
+    const managedTheme = await readManagedTheme();
+    if (nativeTheme !== expected || managedTheme !== expected)
+        throw new Error(`Expected ${expected} effective theme, received ${nativeTheme} and ${managedTheme}.`);
 };
 try {
     if (peer) {
         const denied = await desktop.window.setMacTitleBarStyle('hidden').then(() => false, error => String(error).includes('forbidden'));
         if (!denied) throw new Error('The peer unexpectedly changed its title-bar style.');
+        const themeDenied = await desktop.window.getMacEffectiveTheme().then(() => false, error => error.message === 'forbidden');
+        if (!themeDenied) throw new Error('The peer unexpectedly read its effective window theme.');
         await peerDenied();
     } else {
         await waitForPeer();
+        const appTheme = await desktop.theme.get();
+        await requireTheme('dark');
         await verify('main', true, true, true, true, -1);
         await requireApplied('transparent', true);
         await verify('main', true, false, true, true, -1);
@@ -195,6 +214,13 @@ try {
         await verify('main', true, false, false, false, -1);
         await verifyDetachedToolbarChrome(4, 3);
         await verify('peer', true, false, false, false, -1);
+        await desktop.window.setTitleBarTheme('light');
+        await requireTheme('light');
+        await desktop.window.setTitleBarTheme('dark');
+        await requireTheme('dark');
+        await desktop.window.setTitleBarTheme('system');
+        await requireTheme(appTheme);
+        if (await desktop.theme.get() !== appTheme) throw new Error('Window changes unexpectedly affected the app theme.');
         await finish(null);
     }
 } catch (error) {

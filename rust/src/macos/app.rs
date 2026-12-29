@@ -66,25 +66,7 @@ pub unsafe extern "C" fn sp_theme() -> i32 {
     if !objc2::available!(macos = 10.14) {
         return 0;
     }
-    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-    let appearance: *mut AnyObject = msg_send![app, effectiveAppearance];
-    if appearance.is_null() {
-        return 0;
-    }
-    let aqua: *mut AnyObject =
-        msg_send![class!(NSString), stringWithUTF8String: c"NSAppearanceNameAqua".as_ptr()];
-    let dark: *mut AnyObject =
-        msg_send![class!(NSString), stringWithUTF8String: c"NSAppearanceNameDarkAqua".as_ptr()];
-    let names = [aqua, dark];
-    let array: *mut AnyObject =
-        msg_send![class!(NSArray), arrayWithObjects: names.as_ptr(), count: names.len()];
-    let match_name: *mut AnyObject =
-        msg_send![appearance, bestMatchFromAppearancesWithNames: array];
-    if match_name.is_null() {
-        return 0;
-    }
-    let is_dark: Bool = msg_send![match_name, isEqualToString: dark];
-    i32::from(is_dark.as_bool())
+    super::appearance::effective_color(application()).unwrap_or(0)
 }
 
 thread_local! {

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 mod activation_policy;
 mod app;
 mod app_icon;
+mod appearance;
 mod assets;
 mod browser_downloads;
 mod caption;

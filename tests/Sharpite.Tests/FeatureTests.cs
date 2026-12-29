@@ -163,6 +163,7 @@ public sealed class FeatureTests
                 .AllowWindowDecorations().AllowWindowInputChanges().AllowWindowWorkspaceChanges().AllowWindowTaskbarChanges()
                 .AllowWindowEnabledChanges().AllowWindowContentProtectionChanges().AllowWindowCaptionButtonChanges()
                 .AllowCursorPositionRead().AllowWindowCursorPositionChanges().AllowMacTitleBarStyleChanges()
+                .AllowMacWindowThemeRead()
                 .AllowWindowBottomPlacementChanges()
                 .AllowWindowSimpleFullscreen()
                 .AllowWindowShadowChanges().AllowWindowResizeDragging()

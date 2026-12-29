@@ -299,6 +299,10 @@ The [WKWebView magnification probe](../../rust/src/macos/magnification.rs) compi
 
 Six managed magnification and swipe tests passed together. Locked AppKit checks compiled the native fixture for Intel and Apple Silicon. The [native probe](../../rust/src/macos/swipe_navigation.rs) compares explicit enable, explicit disable and the untouched WebKit default across separate windows, checks independence from magnification and tests cleanup after a failed window creation. Live hosted readback and physical trackpad navigation remain open.
 
+## macOS effective window appearance
+
+Fifty desktop contract tests, the blanket grant test, and the generator test passed on Windows x64. Both locked Apple targets compiled the AppKit probe. The [managed fixture](../../eng/test-macos-title-bar.ps1) built and verifies generated and trusted reads, inheritance and independent peer denial. Live AppKit results remain pending. [Native probe](../../rust/src/macos/appearance.rs) · [AppKit appearance inheritance](https://developer.apple.com/documentation/AppKit/NSAppearanceCustomization).
+
 ## Native cursor appearance
 
 The [GTK native fixture](../../rust/src/linux/cursor_appearance.rs) passed on Ubuntu x64 under Xvfb and nested Weston with an input seat. It verified that the override targeted the owned surface, left the peer alone and restored the previous device cursor. A separate local WebKitGTK test moved an isolated pointer, observed crosshair and transparent cursor pixels through XFixes on X11, and tested browser click delivery. On native Wayland it observed the compositor detach the cursor surface while hidden. Both displays restored the selected icon on show and returned to the current CSS cursor on clear. Native Linux ARM64 and the separately owned X11 Chromium child remain open.

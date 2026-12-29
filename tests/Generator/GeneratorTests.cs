@@ -138,7 +138,7 @@ public sealed partial class GeneratorTests
     public async Task GeneratedFrontendUsesTypedPublicContract()
     {
         var fixture = await Generate(Contract);
-        Assert.Equal(0, fixture.Result.ExitCode);
+        Assert.True(fixture.Result.ExitCode == 0, fixture.Result.Output);
         var declarations = await File.ReadAllTextAsync(Path.Combine(fixture.Path, "bindings.d.ts"), TestContext.Current.CancellationToken);
         Assert.Contains("theme(): Promise<{ \"name\": string; \"size\": number }>", declarations);
         Assert.Contains("echo(value: string): Promise<string>", declarations);
@@ -161,6 +161,7 @@ public sealed partial class GeneratorTests
             globalThis.__sharpite = { invoke: (name, args) => [name, args], on: (name, callback) => [name, callback], handle: (name, callback) => [name, callback] };
             const client = await import(process.argv[2]);
             assert.deepEqual(client.desktop.window.setSize(800, 600), ['desktop:window.setSize', [800, 600]]);
+            assert.deepEqual(client.desktop.window.getMacEffectiveTheme(), ['desktop:window.getMacEffectiveTheme', []]);
             assert.deepEqual(client.desktop.clipboard.readText(), ['desktop:clipboard.readText', []]);
             assert.equal(client.desktop.window.onChanged(() => {})[0], 'desktop:window.changed');
             assert.equal(client.desktop.files.onDropped(() => {})[0], 'desktop:files.dropped');
@@ -189,8 +190,9 @@ public sealed partial class GeneratorTests
             Assert.True(js.ExitCode == 0, js.Output);
         }
         await File.WriteAllTextAsync(Path.Combine(fixture.Path, "check.mts"), """
-            import { desktop, greet, files, themeSettings, events, requests, type WindowState } from '#bindings';
+            import { desktop, greet, files, themeSettings, events, requests, type SystemTheme, type WindowState } from '#bindings';
             const state: Promise<WindowState> = desktop.window.getState();
+            const effectiveTheme: Promise<SystemTheme | null> = desktop.window.getMacEffectiveTheme();
             await desktop.window.setIgnoreCursorEvents(false);
             await desktop.window.setFocusable(true);
             await desktop.window.setVisibleOnAllWorkspaces(true);

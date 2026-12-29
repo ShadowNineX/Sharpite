@@ -73,6 +73,7 @@ public sealed partial class Window
             IsLocalDesktopPage && Options.Drops && Options.FileDragEvents && Options.FileDragAccess,
         "window" when name == "window.setDecorations" => IsLocalDesktopPage && Options.WindowDecorations,
         "window" when name == "window.setMacTitleBarStyle" => IsLocalDesktopPage && Options.MacTitleBarStyleChanges,
+        "window" when name == "window.getMacEffectiveTheme" => IsLocalDesktopPage && Options.MacWindowThemeRead,
         "window" when name is "window.getShadow" or "window.setShadow" => IsLocalDesktopPage && Options.WindowShadowChanges,
         "window" when name == "window.startResizeDragging" => IsLocalDesktopPage && Options.WindowResizeDragging,
         "window" when name is "window.setIgnoreCursorEvents" or "window.setFocusable" =>
@@ -283,6 +284,13 @@ public sealed partial class Window
                 ? JsonSerializer.SerializeToElement(display, DesktopJson.Default.DisplayInfo)
                 : JsonElement.Parse("null");
             case "window.getState": return JsonSerializer.SerializeToElement(Inspect(), BridgeJson.Default.WindowState);
+            case "window.getMacEffectiveTheme": return StringResult(ReadMacEffectiveTheme() switch
+            {
+                SystemTheme.Light => "light",
+                SystemTheme.Dark => "dark",
+                SystemTheme.Unknown => "unknown",
+                _ => null
+            });
             case "window.setTitle": SetTitle(Text()); break;
             case "window.setSize": SetSize(Number(), Number(1)); break;
             case "window.setMinSize": SetMinSize(Number(), Number(1)); break;
