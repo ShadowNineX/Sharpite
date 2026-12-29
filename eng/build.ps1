@@ -59,6 +59,7 @@ try {
             Invoke-DesktopCheck 'macos-swipe-navigation' { sh rust/test.sh macos-swipe-navigation }
             Invoke-DesktopCheck 'macos-minimum-font-size' { sh rust/test.sh macos-minimum-font-size }
             Invoke-DesktopCheck 'macos-window-effective-theme' { sh rust/test.sh macos-window-effective-theme }
+            Invoke-DesktopCheck 'macos-window-level' { sh rust/test.sh macos-window-level }
             Invoke-DesktopCheck 'macos-transient-hide' { sh rust/test.sh macos-transient-hide }
             Invoke-DesktopCheck 'macos-cursor-grab-lifecycle' { sh rust/test.sh macos-cursor-grab-lifecycle }
             Invoke-DesktopCheck 'macos-about-metadata' { sh rust/test.sh macos-about-metadata }

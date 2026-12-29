@@ -1,9 +1,73 @@
 //! Native AppKit window levels for ordinary top-level windows.
-use super::{entry, is_quitting, WindowEntry};
+use super::{entry, is_initialized, is_quitting, WindowEntry};
 use objc2::{msg_send, runtime::AnyObject, MainThreadMarker};
-use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSFloatingWindowLevel, NSMainMenuWindowLevel, NSModalPanelWindowLevel, NSNormalWindowLevel,
+    NSPopUpMenuWindowLevel, NSScreenSaverWindowLevel, NSStatusWindowLevel,
+    NSTornOffMenuWindowLevel, NSWindowStyleMask,
+};
+use std::{
+    cell::RefCell,
+    collections::{hash_map::Entry, HashMap},
+};
+
+#[cfg(feature = "native-probes")]
+#[path = "window_level_probe.rs"]
+mod level_probe;
+#[cfg(feature = "native-probes")]
+pub(super) use level_probe::probe as levels_probe;
 
 const BELOW_NORMAL: isize = -1;
+
+thread_local! {
+    static PREPARED: RefCell<HashMap<i32, isize>> = RefCell::new(HashMap::new());
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_mac_window_level_prepare(id: i32, requested: i32) -> i32 {
+    let selected = match requested {
+        0 => NSNormalWindowLevel,
+        1 => NSFloatingWindowLevel,
+        2 => NSTornOffMenuWindowLevel,
+        3 => NSModalPanelWindowLevel,
+        4 => NSMainMenuWindowLevel,
+        5 => NSStatusWindowLevel,
+        6 => NSPopUpMenuWindowLevel,
+        7 => NSScreenSaverWindowLevel,
+        _ => return 0,
+    };
+    if MainThreadMarker::new().is_none()
+        || !is_initialized()
+        || is_quitting()
+        || id <= 0
+        || entry(id).is_some()
+    {
+        return 0;
+    }
+    PREPARED.with_borrow_mut(|policies| match policies.entry(id) {
+        Entry::Vacant(slot) => {
+            slot.insert(selected);
+            1
+        }
+        Entry::Occupied(_) => 0,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sp_mac_window_level_cancel(id: i32) {
+    PREPARED.with_borrow_mut(|policies| policies.remove(&id));
+}
+
+pub(super) unsafe fn apply_prepared(id: i32, window: *mut AnyObject, notch: bool) -> bool {
+    let Some(selected) = PREPARED.with_borrow_mut(|policies| policies.remove(&id)) else {
+        return true;
+    };
+    if notch {
+        return false;
+    }
+    let _: () = msg_send![window, setLevel: selected];
+    level(window) == selected
+}
 
 unsafe fn level(window: *mut AnyObject) -> isize {
     msg_send![window, level]

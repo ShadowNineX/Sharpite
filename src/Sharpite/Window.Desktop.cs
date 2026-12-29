@@ -77,7 +77,7 @@ public sealed partial class Window
         }
         if (Options.Origin is { } position) SetPosition(position.X, position.Y);
         if (Options.Centered) Center();
-        if (Options.Topmost) SetAlwaysOnTop(true);
+        if (ShouldApplyStartupTopmost) SetAlwaysOnTop(true);
         if (Options.FixedSize) SetResizable(false);
         ConfigureFeatures();
         var restored = RestoreConfiguredStateOnStartup();

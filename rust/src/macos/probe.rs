@@ -390,6 +390,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
     match scope {
         "macos-input" => super::input_enabled::probe(),
         "macos-window-shadow" => super::window_shadow::probe(),
+        "macos-window-level" => super::window_order::levels_probe(),
         "macos-window-effective-theme" => super::appearance::probe(),
         "macos-traffic-lights" => super::title_bar::traffic_lights_probe(),
         "macos-simple-fullscreen" => super::simple_fullscreen::probe(),

@@ -318,6 +318,12 @@ The debounce applies to `WindowsMoved`. Other state subscribers, including local
 
 Subscribe to `window.LinuxX11Moved` in the C# host to receive position changes from GTK 3 under X11 or XWayland. The UI-thread event uses the same logical coordinates as `WindowState`. Call `options.DebounceLinuxX11Moves()` to deliver the most recent position after 50 milliseconds of quiet, or supply a delay from 1 to 65,535 milliseconds. Omit the option or pass zero to deliver each observed position without a debounce delay. Native Wayland does not provide global window coordinates. [GTK window position](https://docs.gtk.org/gtk3/method.Window.get_position.html).
 
+## Choose a macOS window level
+
+Set `options.UseMacWindowLevel(MacWindowLevel.ModalPanel)` before opening a macOS system window to choose its AppKit stacking layer. The named levels include `Normal`, `Floating`, `TornOffMenu`, `ModalPanel`, `MainMenu`, `Status`, `PopUpMenu`, and `ScreenSaver`. Choose the layer that matches the window's role. AppKit gives floating palettes and torn-off menus the same native level.
+
+An explicit layer takes precedence over startup always-on-top. Omit the option or pass `null` to use the normal startup policy. Use the existing runtime topmost or bottom placement controls to change ordering later. The notch panel manages its own stack level. [Apple NSWindow levels](https://developer.apple.com/documentation/appkit/nswindow/level-swift.struct).
+
 ## macOS notch notification windows
 
 Configure a window with `window.MacNotch(new MacNotchOptions { Width = 660, Height = 92, Animated = true })` to create a macOS notification panel attached to the camera housing. It starts hidden; call `Show()` and `Hide()` to reuse its webview, and `Close()` to destroy it. Width and height describe the web content in points. The panel owns its frame, position and resize policy. `AnimationDuration` defaults to 420 milliseconds; hiding takes two thirds of that time.

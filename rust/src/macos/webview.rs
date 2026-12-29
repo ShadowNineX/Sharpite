@@ -291,6 +291,7 @@ unsafe fn create_window(
     }
     if !tabbing::apply(id, win, !panel && borderless == 0 && transparent == 0)
         || !window_shadow::apply_prepared(id, win, panel)
+        || !window_order::apply_prepared(id, win, panel)
     {
         if panel {
             notch::closed(id);
