@@ -43,7 +43,26 @@ internal static class IconGenerator
         return 0;
     }
 
-    private static byte[] ReadSource(string path, string? fit, bool allowManifest)
+    internal static (int Width, int Height, byte[] Pixels) ReadArtwork(string path) =>
+        PngPixels.Decode(ReadSource(path, "contain", allowManifest: false, preserveSvgAspect: true), requireSquare: false);
+
+    internal static byte[] RenderContainedPng((int Width, int Height, byte[] Pixels) image, int width, int height)
+    {
+        var scale = Math.Min((double)width / image.Width, (double)height / image.Height);
+        var scaledWidth = Math.Clamp((int)Math.Round(image.Width * scale), 1, width);
+        var scaledHeight = Math.Clamp((int)Math.Round(image.Height * scale), 1, height);
+        var scaled = Resize(image.Pixels, image.Width, image.Height, scaledWidth, scaledHeight);
+        if (scaledWidth == width && scaledHeight == height) return EncodePng(scaled, width, height);
+
+        var pixels = new byte[width * height * 4];
+        var left = (width - scaledWidth) / 2;
+        var top = (height - scaledHeight) / 2;
+        for (int y = 0; y < scaledHeight; y++)
+            scaled.AsSpan(y * scaledWidth * 4, scaledWidth * 4).CopyTo(pixels.AsSpan(((y + top) * width + left) * 4));
+        return EncodePng(pixels, width, height);
+    }
+
+    private static byte[] ReadSource(string path, string? fit, bool allowManifest, bool preserveSvgAspect = false)
     {
         using var source = File.OpenRead(path);
         string extension = Path.GetExtension(path);
@@ -61,7 +80,7 @@ internal static class IconGenerator
             source.Position = 0;
         }
 
-        if (svg) return SvgIconRasterizer.Rasterize(source, fit);
+        if (svg) return SvgIconRasterizer.Rasterize(source, fit, preserveSvgAspect);
 
         if (!manifest)
         {
@@ -103,36 +122,40 @@ internal static class IconGenerator
         return (size, pixels);
     }
 
-    private static byte[] Resize(byte[] source, int from, int to)
+    private static byte[] Resize(byte[] source, int from, int to) => Resize(source, from, from, to, to);
+
+    private static byte[] Resize(byte[] source, int fromWidth, int fromHeight, int width, int height)
     {
-        var result = new byte[to * to * 4];
+        var result = new byte[width * height * 4];
         // Area averaging avoids losing detail when reducing a large icon and preserves alpha edges.
-        for (int y = 0; y < to; y++) for (int x = 0; x < to; x++)
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
         {
-            double left = (double)x * from / to, right = (double)(x + 1) * from / to;
-            double top = (double)y * from / to, bottom = (double)(y + 1) * from / to;
+            double left = (double)x * fromWidth / width, right = (double)(x + 1) * fromWidth / width;
+            double top = (double)y * fromHeight / height, bottom = (double)(y + 1) * fromHeight / height;
             double alpha = 0, red = 0, green = 0, blue = 0, weight = 0;
             for (int sy = (int)top; sy < Math.Ceiling(bottom); sy++) for (int sx = (int)left; sx < Math.Ceiling(right); sx++)
             {
                 double w = (Math.Min(right, sx + 1) - Math.Max(left, sx)) * (Math.Min(bottom, sy + 1) - Math.Max(top, sy));
-                int i = (sy * from + sx) * 4; double a = source[i + 3] / 255.0;
+                int i = (sy * fromWidth + sx) * 4; double a = source[i + 3] / 255.0;
                 weight += w; alpha += w * a; red += w * a * source[i]; green += w * a * source[i + 1]; blue += w * a * source[i + 2];
             }
-            int d = (y * to + x) * 4;
+            int d = (y * width + x) * 4;
             if (alpha > 0) { result[d] = (byte)Math.Round(red / alpha); result[d + 1] = (byte)Math.Round(green / alpha); result[d + 2] = (byte)Math.Round(blue / alpha); }
             result[d + 3] = (byte)Math.Round(alpha / weight * 255);
         }
         return result;
     }
 
-    private static byte[] EncodePng(byte[] pixels, int size)
+    private static byte[] EncodePng(byte[] pixels, int size) => EncodePng(pixels, size, size);
+
+    private static byte[] EncodePng(byte[] pixels, int width, int height)
     {
         using var result = new MemoryStream(); result.Write(PngPixels.Signature);
-        var header = new byte[13]; BinaryPrimitives.WriteInt32BigEndian(header, size); BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), size);
+        var header = new byte[13]; BinaryPrimitives.WriteInt32BigEndian(header, width); BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
         header[8] = 8; header[9] = 6; Chunk(result, "IHDR", header);
         using var compressed = new MemoryStream();
         using (var z = new ZLibStream(compressed, CompressionLevel.Optimal, true))
-            for (int y = 0; y < size; y++) { z.WriteByte(0); z.Write(pixels, y * size * 4, size * 4); }
+            for (int y = 0; y < height; y++) { z.WriteByte(0); z.Write(pixels, y * width * 4, width * 4); }
         Chunk(result, "IDAT", compressed.ToArray()); Chunk(result, "IEND", []);
         return result.ToArray();
     }

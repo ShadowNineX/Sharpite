@@ -356,7 +356,12 @@ jobs:
       - name: Verify the demo MSIX package
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot -Cli src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+        run: |
+          $cli = 'src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll'
+          ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-aot -Cli $cli -GeneratedMetadata
+          if ('${{ matrix.rid }}' -eq 'win-x64') {
+            ./eng/test-msix.ps1 -PublishedDirectory artifacts/demo-x86 -Cli $cli -GeneratedMetadata
+          }
       - name: Verify the demo Debian package
         if: runner.os == 'Linux'
         env:

@@ -8,18 +8,20 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Sharpite.Cli;
 
-/// <summary>Packages an existing Windows publish and an authored AppX manifest through the Windows SDK.</summary>
+/// <summary>Packages an existing Windows publish through the Windows SDK.</summary>
 internal sealed class MsixBundle(ProcessRunner processes)
 {
     private const string ManifestName = "AppxManifest.xml";
     private static readonly XNamespace ManifestNamespace = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
 
-    internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
+    internal async Task<int> BuildAsync(string input, string? manifestPath, string? metadataPath, string? output, CancellationToken token)
     {
+        if ((manifestPath is null) == (metadataPath is null))
+            throw new ArgumentException("Choose exactly one of --manifest or --metadata to build an MSIX.");
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("MSIX packaging requires Windows and MakeAppx.");
         var source = BundleFiles.ResolveDirectory(Path.GetFullPath(input));
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException($"Published app directory '{source}' was not found.");
-        var manifest = ResolveManifest(manifestPath);
+        var authoring = ResolveAuthoringFile(manifestPath ?? metadataPath!, manifestPath is not null ? "AppX manifest" : "MSIX metadata");
         var staging = Directory.CreateTempSubdirectory("sharpite-msix-");
         try
         {
@@ -27,8 +29,11 @@ internal sealed class MsixBundle(ProcessRunner processes)
             BundleFiles.RequireOutside(source, stagingRoot);
             List<string> files = [];
             WindowsInstallerFiles.CopyTree(source, stagingRoot, "", files, token);
-            var stagedManifest = StageManifest(source, stagingRoot, manifest, files);
-            var (name, version, architecture) = ValidateManifest(stagingRoot, stagedManifest, files);
+            var indexed = files.ToDictionary(path => path, StringComparer.OrdinalIgnoreCase);
+            var stagedManifest = manifestPath is not null
+                ? StageManifest(source, stagingRoot, authoring, indexed)
+                : StageGeneratedManifest(stagingRoot, authoring, indexed, token);
+            var (name, version, architecture) = ValidateManifest(stagingRoot, stagedManifest, indexed);
 
             var requested = Path.GetFullPath(output ?? $"{name}-{version}-{architecture}.msix");
             if (!WindowsInstallerFiles.IsWindowsLeaf(Path.GetFileName(requested)))
@@ -55,22 +60,22 @@ internal sealed class MsixBundle(ProcessRunner processes)
         finally { staging.Delete(recursive: true); }
     }
 
-    private static string ResolveManifest(string path)
+    private static string ResolveAuthoringFile(string path, string kind)
     {
         var requested = Path.GetFullPath(path);
-        var parent = Path.GetDirectoryName(requested) ?? throw new ArgumentException("Choose a regular AppX manifest file.");
+        var parent = Path.GetDirectoryName(requested) ?? throw new ArgumentException($"Choose a regular {kind} file.");
         var filename = Path.GetFileName(requested);
-        if (!WindowsInstallerFiles.IsWindowsLeaf(filename)) throw new ArgumentException("Choose a valid Windows filename for the AppX manifest.");
+        if (!WindowsInstallerFiles.IsWindowsLeaf(filename))
+            throw new ArgumentException($"Choose a valid Windows filename for the {kind}.");
         var manifest = Path.Combine(BundleFiles.ResolveDirectory(parent), filename);
         if ((File.GetAttributes(manifest) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-            throw new InvalidDataException("The AppX manifest must be a regular file.");
+            throw new InvalidDataException($"The {kind} must be a regular file.");
         return manifest;
     }
 
-    private static string StageManifest(string source, string staging, string manifest, List<string> files)
+    private static string StageManifest(string source, string staging, string manifest, Dictionary<string, string> files)
     {
-        var existing = files.FirstOrDefault(path => path.Equals(ManifestName, StringComparison.OrdinalIgnoreCase));
-        if (existing is not null)
+        if (files.TryGetValue(ManifestName, out var existing))
         {
             var inputManifest = Path.Combine(source, existing);
             if (!manifest.Equals(inputManifest, StringComparison.Ordinal) &&
@@ -82,6 +87,15 @@ internal sealed class MsixBundle(ProcessRunner processes)
         var stagedManifest = Path.Combine(staging, ManifestName);
         WindowsInstallerFiles.CopyFile(manifest, stagedManifest);
         return stagedManifest;
+    }
+
+    private static string StageGeneratedManifest(string staging, string authoring, Dictionary<string, string> files,
+        CancellationToken token)
+    {
+        var metadata = MsixAuthoring.Read(authoring);
+        var executable = ResolveExecutable(metadata.Executable, files);
+        var architecture = WindowsInstallerFiles.ReadTarget(Path.Combine(staging, executable), isLibrary: false);
+        return metadata.Stage(staging, authoring, executable, architecture, token);
     }
 
     private static bool IsSameFile(string left, string right)
@@ -108,7 +122,7 @@ internal sealed class MsixBundle(ProcessRunner processes)
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass, out FileIdentity data, uint size);
 
     private static (string Name, Version Version, string Architecture) ValidateManifest(string staging, string manifest,
-        List<string> files)
+        Dictionary<string, string> files)
     {
         using var stream = File.OpenRead(manifest);
         using var reader = XmlReader.Create(stream, new XmlReaderSettings
@@ -138,27 +152,32 @@ internal sealed class MsixBundle(ProcessRunner processes)
         if (applications is null or [])
             throw new InvalidDataException("Declare at least one MSIX Application with a published executable.");
 
-        var indexed = files.ToDictionary(path => path, StringComparer.OrdinalIgnoreCase);
         var adapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sharpite_native.dll" };
         foreach (var application in applications)
         {
             var executable = (string?)application.Attribute("Executable");
-            var segments = executable?.Split('\\', '/');
-            if (segments is null || !segments.All(WindowsInstallerFiles.IsWindowsLeaf) ||
-                !segments[^1].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Set each MSIX Application Executable to a publish-relative Windows executable path.");
-            if (!indexed.TryGetValue(Path.Combine(segments), out var relative))
-                throw new FileNotFoundException($"Published MSIX Application Executable '{executable}' was not found.");
+            var relative = ResolveExecutable(executable, files);
             if (WindowsInstallerFiles.ReadTarget(Path.Combine(staging, relative), isLibrary: false) != architecture)
                 throw new InvalidDataException($"MSIX Identity ProcessorArchitecture does not match Application Executable '{executable}'.");
             adapters.Add(Path.Combine(Path.GetDirectoryName(relative)!, "sharpite_native.dll"));
         }
 
         foreach (var adapter in adapters)
-            if (indexed.TryGetValue(adapter, out var relative) &&
+            if (files.TryGetValue(adapter, out var relative) &&
                 WindowsInstallerFiles.ReadTarget(Path.Combine(staging, relative), isLibrary: true) != architecture)
                 throw new InvalidDataException("The Sharpite adapter and MSIX Identity ProcessorArchitecture must match.");
         return (name, version, architecture);
+    }
+
+    private static string ResolveExecutable(string? executable, Dictionary<string, string> files)
+    {
+        var segments = executable?.Split('\\', '/');
+        if (segments is null || !segments.All(WindowsInstallerFiles.IsWindowsLeaf) ||
+            !segments[^1].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Set each MSIX Application Executable to a publish-relative Windows executable path.");
+        if (!files.TryGetValue(Path.Combine(segments), out var relative))
+            throw new FileNotFoundException($"Published MSIX Application Executable '{executable}' was not found.");
+        return relative;
     }
 
     private string FindMakeAppx()

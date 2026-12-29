@@ -306,6 +306,28 @@ Keep the app's complete publish output in the package, including external fronte
 
 Sign the package through your normal release signing process with the SHA-256 digest used by MakeAppx. Verify the signature and test installation, Start menu launch, upgrade and removal in a disposable Windows environment. For apps with a registered protocol, also exercise cold and warm activation. [Microsoft's MSIX signing guide](https://learn.microsoft.com/windows/msix/package/sign-app-package-using-signtool).
 
+#### Generate the MSIX manifest and artwork
+
+Pass `--metadata` in place of `--manifest` to generate a standard full-trust desktop application manifest and its five core logo assets. The metadata file supplies the package identity and points to a PNG or SVG icon relative to the metadata file.
+
+```json
+{
+  "identityName": "Example.MyApp",
+  "publisher": "CN=Example",
+  "version": "1.0.0.0",
+  "displayName": "My App",
+  "publisherDisplayName": "Example",
+  "executable": "MyApp.exe",
+  "icon": "artwork/app.svg"
+}
+```
+
+```powershell
+sharpite bundle msix --input ../publish --metadata ./msix.json --output ../MyApp.msix
+```
+
+Set `executable` to the publish-relative path to your apphost. Sharpite reads the target architecture from that executable and generates the store, square, wide, and splash assets with a transparent contain fit. Omit the optional `description` to use the display name. The package uses the same unsigned Windows SDK workflow. To specify custom package extensions such as protocols and file associations, provide your own `AppxManifest.xml`. [Wails 3.2.0 MSIX manifest and artwork generation](https://github.com/wailsapp/wails/blob/v3.2.0/v3/internal/commands/msix.go#L357-L447).
+
 ## Package for macOS
 
 Publish a self-contained app for `osx-arm64` on Apple Silicon or `osx-x64` for Intel. Keep each publish in a fresh directory. On macOS or Linux, assemble the publish as an application bundle.

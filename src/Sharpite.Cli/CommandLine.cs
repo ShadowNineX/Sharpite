@@ -117,8 +117,7 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         BundleCommand("rpm", "Bundle a published Linux app using rpmbuild.", "Published Linux app directory.", rpm.BuildAsync),
         WindowsSetupInstaller(),
         WindowsInstaller(),
-        BundleCommand("msix", "Build an unsigned Windows MSIX package using MakeAppx.", "Published Windows app directory.", msix.BuildAsync,
-            manifestDescription: "Authored AppxManifest.xml to include in the MSIX package."),
+        Msix(),
         Pacman(),
         AppImage(),
         BundleCommand("app", "Assemble a published macOS app into an application bundle.", "Published macOS app directory.", mac.BuildAsync),
@@ -196,12 +195,26 @@ internal sealed class CommandLine(ProjectCommands projects, Packaging packaging,
         return command;
     }
 
+    private Command Msix()
+    {
+        var input = new Option<string>("--input") { Required = true, Description = "Published Windows app directory." };
+        var manifest = new Option<string>("--manifest") { Description = "Authored AppxManifest.xml. Use either --manifest or --metadata." };
+        var metadata = new Option<string>("--metadata") { Description = "Generate an AppxManifest.xml and artwork from JSON metadata." };
+        var output = new Option<string>("--output", "-o") { Description = "Destination .msix path. Defaults to the current directory." };
+        var command = new Command("msix", "Build an unsigned Windows MSIX package using MakeAppx.")
+        {
+            input, manifest, metadata, output
+        };
+        command.SetAction((result, token) => msix.BuildAsync(result.GetRequiredValue(input), result.GetValue(manifest),
+            result.GetValue(metadata), result.GetValue(output), token));
+        return command;
+    }
+
     private static Command BundleCommand(string format, string description, string source,
-        Func<string, string, string?, CancellationToken, Task<int>> build, string? extension = null,
-        string manifestDescription = "Package metadata in JSON.")
+        Func<string, string, string?, CancellationToken, Task<int>> build, string? extension = null)
     {
         var input = new Option<string>("--input") { Required = true, Description = source };
-        var manifest = new Option<string>("--manifest") { Required = true, Description = manifestDescription };
+        var manifest = new Option<string>("--manifest") { Required = true, Description = "Package metadata in JSON." };
         var output = new Option<string>("--output", "-o") { Description = $"Destination .{extension ?? format} path. Defaults to the current directory." };
         var command = new Command(format, description) { input, manifest, output };
         command.SetAction((result, token) => build(result.GetRequiredValue(input),
