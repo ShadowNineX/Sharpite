@@ -55,6 +55,7 @@ public sealed partial class Window
     internal void RaiseClosed()
     {
         RetireWindowsMoveEvents();
+        RetireLinuxX11MoveEvents();
         StopObservingCooperativeNativeOwner();
         ReleaseHostBrowserDownloads();
         Closed?.Invoke();

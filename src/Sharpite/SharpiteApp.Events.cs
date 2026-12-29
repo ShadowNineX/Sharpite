@@ -142,7 +142,11 @@ public sealed partial class SharpiteApp
             case 2: return window.CanNavigate(value) ? 0 : 1;
             case 11: window.Committed(value); break;
             case 14: window.MaximizeHover(value); break;
-            case 15: Chromium?.Resize(id); window.QueueStateChange(); break;
+            case 15:
+                Chromium?.Resize(id);
+                window.QueueStateChange();
+                if (OperatingSystem.IsLinux() && value == Window.LinuxX11ConfigureNotification) window.QueueLinuxX11Move();
+                break;
             case 24: Chromium?.Input(id, value); break;
             case 17: window.FileDrop(value); break;
             case Native.FileDragChangedEvent: window.ReceiveNativeFileDrag(value); break;

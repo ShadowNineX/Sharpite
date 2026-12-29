@@ -1487,12 +1487,18 @@ unsafe extern "C" fn window_changed(
         if (*w).content_limits != 0 {
             apply_size_hints(w, false);
         }
-        emit(
-            (*w).id,
-            SP_WINDOW_CHANGED,
-            std::ptr::null(),
-            std::ptr::null(),
-        );
+        let display = gtk_widget_get_display(widget);
+        let configure = if !event.is_null()
+            && gdk_event_get_event_type(event) == GDK_CONFIGURE
+            && !display.is_null()
+            && g_type_check_instance_is_a(display.cast(), gdk_x11_display_get_type()) != 0
+        {
+            // Existing consumers ignore this optional geometry-event value.
+            c"gtk3-x11-configure".as_ptr()
+        } else {
+            std::ptr::null()
+        };
+        emit((*w).id, SP_WINDOW_CHANGED, configure, std::ptr::null());
     }
     0
 }

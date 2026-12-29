@@ -308,6 +308,10 @@ Subscribe to `window.WindowsMoved` in the C# host to receive the top-level windo
 
 The debounce applies to `WindowsMoved`. Other state subscribers, including local pages with the window grant, still receive the existing coalesced window-state updates.
 
+## Observe GTK window moves on X11
+
+Subscribe to `window.LinuxX11Moved` in the C# host to receive position changes from GTK 3 under X11 or XWayland. The UI-thread event uses the same logical coordinates as `WindowState`. Call `options.DebounceLinuxX11Moves()` to deliver the most recent position after 50 milliseconds of quiet, or supply a delay from 1 to 65,535 milliseconds. Omit the option or pass zero to deliver each observed position without a debounce delay. Native Wayland does not provide global window coordinates. [GTK window position](https://docs.gtk.org/gtk3/method.Window.get_position.html).
+
 ## macOS notch notification windows
 
 Configure a window with `window.MacNotch(new MacNotchOptions { Width = 660, Height = 92, Animated = true })` to create a macOS notification panel attached to the camera housing. It starts hidden; call `Show()` and `Hide()` to reuse its webview, and `Close()` to destroy it. Width and height describe the web content in points. The panel owns its frame, position and resize policy. `AnimationDuration` defaults to 420 milliseconds; hiding takes two thirds of that time.

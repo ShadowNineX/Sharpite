@@ -41,4 +41,5 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset -nolisten tc
           -- --ignored --exact --nocapture --test-threads=1
         pwsh -NoProfile -File "$2/eng/test-workspaces.ps1" -ExpectBottomPlacement
         pwsh -NoProfile -File "$2/eng/test-fullscreen-monitor.ps1" -Simple
+        pwsh -NoProfile -File "$2/eng/test-linux-move-events.ps1" -DisplayBackend X11
     ' sh "$scratch" "$root"

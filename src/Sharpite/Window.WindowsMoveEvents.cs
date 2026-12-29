@@ -24,7 +24,7 @@ public sealed partial class WindowOptions
 public sealed partial class Window
 {
     private WindowsWindowPosition? windowsMovePosition;
-    private WindowsMoveDebouncer? windowsMoveDebouncer;
+    private WindowMoveDebouncer<WindowsWindowPosition>? windowsMoveDebouncer;
     private int? windowsMoveDelay;
     private bool windowsMovesRetired;
 
@@ -74,52 +74,5 @@ public sealed partial class SharpiteApp
     {
         if (current is { quitting: false } app && app.windows.TryGetValue(id, out var window))
             window.TrackWindowsMove(position);
-    }
-}
-
-// Movement and delivery are both serialized on the UI dispatcher. The timer
-// only posts, so a queued callback rechecks the most recent deadline on UI.
-internal sealed class WindowsMoveDebouncer(TimeProvider clock, TimeSpan delay, Action<Action> post,
-    Action<WindowsWindowPosition> deliver) : IDisposable
-{
-    private ITimer? timer;
-    private WindowsWindowPosition? pending;
-    private long lastMove;
-    private bool retired;
-
-    internal void Move(WindowsWindowPosition position)
-    {
-        if (retired) return;
-        pending = position;
-        Continue();
-    }
-
-    internal void Continue()
-    {
-        if (pending is null) return;
-        lastMove = clock.GetTimestamp();
-        timer ??= clock.CreateTimer(_ => post(Deliver), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        timer.Change(delay, Timeout.InfiniteTimeSpan);
-    }
-
-    private void Deliver()
-    {
-        if (pending is not { } position) return;
-        var remaining = delay - clock.GetElapsedTime(lastMove);
-        if (remaining > TimeSpan.Zero)
-        {
-            timer!.Change(remaining, Timeout.InfiniteTimeSpan);
-            return;
-        }
-        pending = null;
-        deliver(position);
-    }
-
-    public void Dispose()
-    {
-        retired = true;
-        pending = null;
-        timer?.Dispose();
-        timer = null;
     }
 }

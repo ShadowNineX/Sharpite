@@ -148,6 +148,10 @@ The [hosted caption fixture](../../eng/test-windows-caption-icon.ps1) compiled o
 
 Fifty-four focused managed tests passed on Windows x64, covering the timing boundary, obsolete callbacks, independent windows, option validation and close retirement. The [native fixture](../../eng/test-windows-move-events.ps1) built for x64, x86 and ARM64. On a disposable hosted desktop it moves the owned windows programmatically and checks the final outer-frame coordinates, early delivery of existing state changes, the immediate peer and suppression after close. Live hosted results and interactive moves remain open. [Wails 3.2.0 move debounce](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_windows.go#L654-L659) · [Win32 WM_MOVE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-move).
 
+## Linux GTK 3 move notifications
+
+The [managed fixture](../../eng/test-linux-move-events.ps1) with a rebuilt GTK 3 adapter passed on Linux x64 in isolated Openbox/Xvfb and headless Weston sessions. The X11 case checked the trailing logical position, immediate peer delivery, suppression after resize or a no-op, and close cancellation. Native Wayland resized two real windows without reporting a global move. Fifty-five focused managed cases passed. Live XWayland and native Linux ARM64 remain open. [Wails 3.2.0 GTK 3 configure handler](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/linux_cgo_gtk3.go#L1833-L1855) · [GTK positioning constraints](https://docs.gtk.org/gtk3/method.Window.get_position.html).
+
 ## Linux launcher indicators
 
 The [launcher fixture](../../eng/test-linux-launcher.sh) started a WebKitGTK app on Ubuntu 26.04 WSLg x64 over Wayland and XWayland and monitored only its private D-Bus session. The managed taskbar API emitted typed Unity LauncherEntry updates for 37 percent progress and a count of 91 against the configured `.desktop` ID. It cleared progress and count independently and rejected a nonnumeric badge.
