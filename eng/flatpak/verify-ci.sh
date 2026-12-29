@@ -62,7 +62,14 @@ flatpak info --user --show-permissions "$app_ref" > "$work/permissions.ini"
 cat "$work/permissions.ini"
 grep -Fxq 'shared=ipc;' "$work/permissions.ini"
 grep -Fxq 'devices=dri;' "$work/permissions.ini"
-grep -Fxq -e 'sockets=wayland;fallback-x11;' -e 'sockets=fallback-x11;wayland;' "$work/permissions.ini"
+# Flatpak may serialize x11 as a compatibility alias when fallback-x11 is set.
+# fallback-x11 takes precedence on supported Flatpak versions.
+socket_permissions=$(sed -n 's/^sockets=//p' "$work/permissions.ini" |
+  tr ';' '\n' | sed '/^$/d' | LC_ALL=C sort | paste -sd ';' -)
+case "$socket_permissions" in
+  'fallback-x11;wayland'|'fallback-x11;wayland;x11') ;;
+  *) echo "Unexpected socket permissions in Flatpak deployment: $socket_permissions" >&2; exit 1 ;;
+esac
 if grep -Eq '^filesystems=|^\[(System Bus Policy|Session Bus Policy)\]' "$work/permissions.ini"; then
   echo 'Unexpected filesystem or D-Bus permissions in Flatpak deployment.' >&2
   exit 1
