@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -9,7 +10,9 @@ internal sealed class DebianBundle(ProcessRunner processes)
 {
     private sealed record Manifest(string Package, string Version, string Name, string Executable, string Maintainer,
         string? Description = null, string? Icon = null, string[]? Depends = null, string[]? Schemes = null,
-        string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null);
+        string[]? MimeTypes = null, FileAssociation[]? FileAssociations = null, CompressionOptions? Compression = null);
+
+    private sealed record CompressionOptions(string Type, int? Level = null);
 
     internal async Task<int> BuildAsync(string input, string manifestPath, string? output, CancellationToken token)
     {
@@ -18,6 +21,8 @@ internal sealed class DebianBundle(ProcessRunner processes)
         var manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(manifestPath), BundleFiles.ManifestJson)
             ?? throw new InvalidDataException("Expected a Debian package manifest object.");
         Validate(manifest);
+        List<string> arguments = ["--root-owner-group"];
+        AddCompressionArguments(arguments, manifest.Compression);
         var application = new LinuxApplicationFiles(manifest.Package, manifest.Name, manifest.Executable,
             manifest.Icon, manifest.Schemes, manifest.MimeTypes, manifest.FileAssociations);
         application.Validate();
@@ -44,7 +49,8 @@ internal sealed class DebianBundle(ProcessRunner processes)
             ]);
             LinuxPackageFiles.NormalizeDirectoryModes(root);
 
-            var status = await processes.RunAsync(new ProcessStartInfo(dpkg, ["--root-owner-group", "--build", root, pending]), token);
+            arguments.AddRange(["--build", root, pending]);
+            var status = await processes.RunAsync(new ProcessStartInfo(dpkg, arguments), token);
             if (status != 0) return status;
             token.ThrowIfCancellationRequested();
             File.Move(pending, destination);
@@ -56,6 +62,25 @@ internal sealed class DebianBundle(ProcessRunner processes)
             File.Delete(pending);
             staging.Delete(recursive: true);
         }
+    }
+
+    private static void AddCompressionArguments(List<string> arguments, CompressionOptions? compression)
+    {
+        if (compression is null) return;
+
+        int? maxLevel = compression.Type switch
+        {
+            "gzip" or "xz" => 9,
+            "zstd" => 22,
+            "none" => null,
+            _ => throw new ArgumentException("Set compression.type to gzip, xz, zstd or none.")
+        };
+        arguments.AddRange(["-Z", compression.Type]);
+        if (compression.Level is not { } level) return;
+        if (maxLevel is null) throw new ArgumentException("Omit compression.level when compression.type is none.");
+        if (level < 0 || level > maxLevel)
+            throw new ArgumentException($"Set compression.level between 0 and {maxLevel.Value.ToString(CultureInfo.InvariantCulture)} for {compression.Type}.");
+        arguments.AddRange(["-z", level.ToString(CultureInfo.InvariantCulture)]);
     }
 
     private static void Validate(Manifest manifest)

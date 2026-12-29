@@ -21,6 +21,7 @@ on:
       - .github/workflows/qualify-system-webview.yml
       - eng/test-rpm.sh
       - eng/test-deb.sh
+      - eng/test-deb-compression.sh
       - eng/test-linux-file-association.sh
       - eng/fetch-appimage-test-tools.sh
       - eng/test-appimage.sh
@@ -182,6 +183,7 @@ jobs:
           dotnet publish samples/Sharpite.Demo -c Release -r linux-arm64 --self-contained true -o artifacts/demo-linux
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
             sh eng/test-deb.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
+            sh eng/test-deb-compression.sh dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
           dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
             sh eng/test-rpm.sh artifacts/demo-linux dotnet src/Sharpite.Cli/bin/Release/net11.0/Sharpite.Cli.dll
       - name: Verify the ARM64 AppImage

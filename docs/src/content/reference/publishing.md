@@ -323,6 +323,8 @@ The CLI infers the Debian architecture from the published executable and checks 
 
 The default filename is `package_version_architecture.deb` in the current directory. Use `--output` to set another file outside the publish directory. Package creation preserves an existing destination. The installed command is `/usr/bin/<package>`, and the application files live under `/usr/lib/<package>`.
 
+Set `"compression": { "type": "zstd", "level": 3 }` in `deb.json` to choose the archive compression. The supported types are `gzip` and `xz` with levels 0 through 9, `zstd` with levels 0 through 22, and `none` without a level. With gzip, level 0 produces an uncompressed archive. Omit `level` to use the compressor's default or omit `compression` to use the build host's default. Building and installing Zstandard packages requires dpkg 1.21.18 or later. [Debian archive compression options](https://manpages.debian.org/trixie/dpkg/dpkg-deb.1.en.html#OPTIONS).
+
 Test `sudo apt install ./your-package_1.0.0_amd64.deb`, launch from the application menu, then test upgrade and removal in a disposable environment. Keep the package name stable and increase its Debian version for an upgrade.
 
 ## Package for Fedora with RPM
