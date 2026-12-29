@@ -20,6 +20,7 @@ public sealed class TrayOptions
     internal string Tip = AppDomain.CurrentDomain.FriendlyName;
     internal string IconPath = "";
     internal bool CloseToTray = true;
+    internal bool MenuOnLeftClick;
     internal MenuBuilder Items = new MenuBuilder().Open().Quit();
     internal Action<SharpiteApp, TrayActivationSource>? Activated;
     /// <summary>Sets the tray tooltip.</summary>
@@ -34,6 +35,12 @@ public sealed class TrayOptions
     /// <param name="enabled">Whether to hide instead of destroy; defaults to <see langword="true"/>.</param>
     /// <returns>This configuration.</returns>
     public TrayOptions HideOnClose(bool enabled = true) { CloseToTray = enabled; return this; }
+    /// <summary>Opens the tray menu on a left click on Windows.</summary>
+    /// <param name="enabled">Whether a left click opens a configured menu.</param>
+    /// <returns>This configuration.</returns>
+    /// <remarks>Keyboard activation and clicks while the menu is empty use <see cref="OnActivated"/>.</remarks>
+    public TrayOptions ShowMenuOnLeftClick(bool enabled = true) { MenuOnLeftClick = enabled; return this; }
+
     /// <summary>Runs a callback when the user activates the tray icon directly.</summary>
     /// <param name="callback">The action to run on the UI thread, receiving the app and reported input source.</param>
     /// <returns>This configuration.</returns>

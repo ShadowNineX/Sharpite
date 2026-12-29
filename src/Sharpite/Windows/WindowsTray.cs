@@ -72,14 +72,20 @@ internal sealed unsafe class WindowsTray(nint owner, nint defaultIcon) : IDispos
 
     internal uint CallbackEvent(nint parameter) => versionFour ? (ushort)parameter : (uint)parameter;
 
-    internal bool OpensMenu(uint callback) => !temporary &&
-        callback == (versionFour ? PInvoke.WM_CONTEXTMENU : PInvoke.WM_RBUTTONUP);
+    internal bool OpensMenu(uint callback, bool leftClickHasMenu) =>
+        registered && !temporary && IsMenuCallback(callback, versionFour, leftClickHasMenu);
+
+    internal static bool IsMenuCallback(uint callback, bool versionFour, bool leftClickHasMenu) =>
+        callback == (versionFour ? PInvoke.WM_CONTEXTMENU : PInvoke.WM_RBUTTONUP) ||
+        (leftClickHasMenu && IsPointerActivation(callback, versionFour));
+
+    private static bool IsPointerActivation(uint callback, bool versionFour) =>
+        callback == (versionFour ? PointerSelect : PInvoke.WM_LBUTTONUP);
 
     internal string? ActivationInput(uint callback) => !registered || temporary ? null : callback switch
     {
-        PointerSelect when versionFour => "pointer",
+        _ when IsPointerActivation(callback, versionFour) => "pointer",
         KeyboardSelect when versionFour => "keyboard",
-        PInvoke.WM_LBUTTONUP when !versionFour => "pointer",
         _ => null
     };
 

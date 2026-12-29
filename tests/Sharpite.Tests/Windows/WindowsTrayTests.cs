@@ -10,6 +10,31 @@ namespace Sharpite.Tests;
 /// <summary>Checks temporary Windows tray registration and recovery.</summary>
 public sealed class WindowsTrayTests
 {
+    /// <summary>Routes only the shell's pointer activation to an opt-in left-click menu.</summary>
+    [Theory]
+    [InlineData(true, 0x0400u, 0x007bu)]
+    [InlineData(false, 0x0202u, 0x0205u)]
+    public void LeftClickMenuUsesVersionedPointerCallback(bool versionFour, uint leftClick, uint contextClick)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) return;
+        var trayOptions = new TrayOptions();
+        Assert.False(trayOptions.MenuOnLeftClick);
+        Assert.Same(trayOptions, trayOptions.ShowMenuOnLeftClick());
+        Assert.True(trayOptions.MenuOnLeftClick);
+        Assert.False(trayOptions.ShowMenuOnLeftClick(false).MenuOnLeftClick);
+
+        Assert.False(WindowsTray.IsMenuCallback(leftClick, versionFour, leftClickHasMenu: false));
+        Assert.True(WindowsTray.IsMenuCallback(leftClick, versionFour, leftClickHasMenu: true));
+        Assert.True(WindowsTray.IsMenuCallback(contextClick, versionFour, leftClickHasMenu: false));
+        Assert.False(WindowsTray.IsMenuCallback(leftClick, !versionFour, leftClickHasMenu: true));
+        Assert.False(WindowsTray.IsMenuCallback(contextClick, !versionFour, leftClickHasMenu: true));
+        Assert.False(WindowsTray.IsMenuCallback(0x0401, versionFour, leftClickHasMenu: true)); // NIN_KEYSELECT
+        Assert.False(WindowsTray.IsMenuCallback(0x0203, versionFour, leftClickHasMenu: true)); // WM_LBUTTONDBLCLK
+        using var unregistered = new WindowsTray(0, 0);
+        Assert.False(unregistered.OpensMenu(leftClick, leftClickHasMenu: true));
+        Assert.False(unregistered.OpensMenu(contextClick, leftClickHasMenu: true));
+    }
+
     /// <summary>A failed icon update preserves a previously registered tray.</summary>
     [Fact]
     public unsafe void TrayRegistrationAndRecovery()

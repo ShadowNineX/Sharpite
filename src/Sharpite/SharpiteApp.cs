@@ -210,6 +210,7 @@ public sealed partial class SharpiteApp : IDisposable, IAsyncDisposable
             if (builder.Tray is { } tray)
             {
                 if (tray.Activated is not null) Native.EnableTrayActivation();
+                if (Native.Windows && tray.MenuOnLeftClick) WindowsHost.EnableTrayMenuOnLeftClick();
                 trayActive = Native.sp_tray(tray.Tip, tray.IconPath, tray.Items.Labels) == TrayStatus.Active;
             }
             if (TryGetWindow("main", out var main)) main.RestoreDeferredPlacementVisibility();

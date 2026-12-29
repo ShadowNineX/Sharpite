@@ -940,6 +940,8 @@ Assign an ID to a menu item when it needs later updates. `UpdateMenuItemAsync` a
 
 Use `OnActivated` to run a managed callback when the user activates the icon itself. For example, restore the main window with `builder.UseTray(tray => tray.OnActivated((app, _) => app.FocusWindow("main")))`. The callback runs on the UI thread and receives the pointer or keyboard source when the platform provides it. Secondary activation opens the tray menu.
 
+On Windows, add `ShowMenuOnLeftClick()` to open the existing tray menu on both left and right clicks. When the menu is empty, the left click follows `OnActivated`. Keyboard activation follows `OnActivated`, and Shift+F10 opens the menu. [Tauri tray menu click behavior](https://v2.tauri.app/learn/system-tray/#add-a-menu).
+
 On Linux, X11 requires an XEmbed tray host. Native Wayland uses a StatusNotifierItem host, which draws the icon and menu and reports activation without the input source. If no host is available, closing the main window follows the regular close behavior. If a host disconnects, Sharpite restores a window that was hidden to the tray. [StatusNotifierItem specification](https://specifications.freedesktop.org/status-notifier-item/latest-single/).
 
 ```csharp
