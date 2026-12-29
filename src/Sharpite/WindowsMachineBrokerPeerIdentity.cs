@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
@@ -24,30 +23,72 @@ internal sealed partial record WindowsMachineBrokerPeerIdentity(int ProcessId, l
     private const int InsufficientBuffer = 122;
     private const int NotFound = 1168;
     private const int MaximumTokenBuffer = 65536;
+    private const uint WaitTimeout = 258;
     private const uint MediumIntegrity = 0x2000;
     private const uint HighIntegrity = 0x3000;
 
     internal static WindowsMachineBrokerPeerIdentity ReadCurrentProcess()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
-        using var process = Process.GetCurrentProcess();
-        var executable = Environment.ProcessPath ?? throw InvalidIdentity();
+        using var process = new SafeProcessHandle((nint)(-1), ownsHandle: false);
+        return ReadRetainedProcess(process);
+    }
+
+    // The caller owns the live PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE handle and any expected image lease.
+    // A pseudo-handle for this process is valid. The primary token's ACL must separately allow TOKEN_QUERY.
+    internal static WindowsMachineBrokerPeerIdentity ReadRetainedProcess(SafeProcessHandle process)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10)) throw new PlatformNotSupportedException();
+        if (!IsRetainedProcessAlive(process)) throw InvalidIdentity();
+        var pid = GetProcessId(process);
+        if (pid is 0 or > int.MaxValue || !GetProcessTimes(process, out var created, out _, out _, out _) || created <= 0)
+            throw InvalidIdentity();
         // The current image path is a snapshot. A transport must separately hold the expected protected image lease.
-        using var file = File.OpenHandle(executable, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (!OpenProcessToken(process.SafeHandle, TokenQuery, out var token))
+        using var file = File.OpenHandle(ReadProcessImage(process), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (!OpenProcessToken(process, TokenQuery, out var token))
         {
             token?.Dispose();
             throw InvalidIdentity();
         }
         using (token)
         {
-            return new(process.Id, process.StartTime.ToUniversalTime().ToFileTimeUtc(),
+            var snapshot = new WindowsMachineBrokerPeerIdentity((int)pid, created,
                 WindowsProtectedBrokerLease.ReadFinalPath(file), WindowsMachineMsiUpdate.FileIdentity.Read(file), ReadToken(token));
+            if (!IsRetainedProcessAlive(process)) throw InvalidIdentity();
+            return snapshot;
         }
     }
 
-    // The transport must retain the live process and expected protected image leases. Use the broker lease's
-    // ResolvedPath and ImageFile for the expected image and bind the actual snapshot from the same live peer handle.
+    internal static bool IsRetainedProcessAlive(SafeProcessHandle process) =>
+        !process.IsClosed && WaitForSingleObject(process, 0) == WaitTimeout;
+
+    private static unsafe string ReadProcessImage(SafeProcessHandle process) // sonda-ignore: cs/unsafe-code -- Win32 writes synchronously to a pinned, bounded path buffer.
+    {
+        Span<char> path = stackalloc char[512];
+        while (true)
+        {
+            var length = (uint)path.Length;
+            bool read;
+            fixed (char* output = path)
+                read = QueryFullProcessImageName(process, 0, output, ref length);
+            if (read)
+            {
+                if (length == 0 || length >= path.Length) throw InvalidIdentity();
+                return new string(path[..(int)length]);
+            }
+            var capacity = NextProcessImageCapacity(path.Length, Marshal.GetLastPInvokeError());
+            if (capacity == 0) throw InvalidIdentity();
+            path = new char[capacity];
+        }
+    }
+
+    internal static int NextProcessImageCapacity(int capacity, int status) =>
+        status == InsufficientBuffer && capacity is > 0 and < WindowsProtectedBrokerLease.MaximumWin32PathBuffer
+            ? Math.Min(capacity * 2, WindowsProtectedBrokerLease.MaximumWin32PathBuffer)
+            : 0;
+
+    // Hold the protected image and ancestor leases before launch through peer authentication. Bind the lease's
+    // ResolvedPath and ImageFile to a snapshot from the retained live process and the kernel endpoint PID and session.
     internal static void RequireEndpoint(WindowsMachineBrokerPeerIdentity expected, WindowsMachineBrokerPeerIdentity actual,
         int endpointPid, uint endpointSession)
     {
@@ -187,6 +228,24 @@ internal sealed partial record WindowsMachineBrokerPeerIdentity(int ProcessId, l
         internal uint PrivilegeCount;
         internal ulong ModifiedId;
     }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll")]
+    private static partial uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetProcessId(SafeProcessHandle process);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, char* path, ref uint capacity); // sonda-ignore: cs/unsafe-code -- The native path API requires an output pointer and character capacity.
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [LibraryImport("advapi32.dll")]

@@ -53,6 +53,8 @@ try {
     if ($PipeOnly) {
         & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineBrokerPipeTests' -explicit only -failSkips
         Write-Output "PASS: $Architecture local broker pipe reports both kernel peers and rejects incorrect peers without exchanging bytes"
+        & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineBrokerPipeProcessHostedTests' -explicit only -failSkips
+        Write-Output "PASS: $Architecture broker pipe matched both retained same-integrity processes without exchanging bytes"
     } else {
         & (Join-Path $output 'Sharpite.Tests.exe') -class 'Sharpite.Tests.WindowsMachineMsiStageHostedTests' -explicit only -failSkips
         Write-Output "PASS: $Architecture elevated protected machine MSI staging and exact cleanup on hosted Windows"

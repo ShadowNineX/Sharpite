@@ -8,6 +8,7 @@ on:
       - tests/Fixtures/UpdateHelperProbe/**
       - tests/Sharpite.Tests/Windows/WindowsMachineMsi*Tests.cs
       - tests/Sharpite.Tests/Windows/WindowsMachineBrokerPipeTests.cs
+      - tests/Sharpite.Tests/Windows/WindowsMachineBrokerPipeProcessHostedTests.cs
       - src/Sharpite.Windows.UpdateBroker/**
       - rust/**
       - src/Sharpite.Cli/**

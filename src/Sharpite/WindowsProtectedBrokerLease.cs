@@ -12,6 +12,7 @@ namespace Sharpite;
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsProtectedBrokerLease : IDisposable
 {
+    internal const int MaximumWin32PathBuffer = 32768;
     private const int FileObject = 1;
     private const uint OwnerAndDacl = 5;
     private const uint PersistentAcls = 8;
@@ -225,11 +226,16 @@ internal sealed partial class WindowsProtectedBrokerLease : IDisposable
     internal static unsafe string ReadFinalPath(SafeFileHandle file) // sonda-ignore: cs/unsafe-code -- Win32 writes synchronously to a pinned, bounded path buffer.
     {
         Span<char> buffer = stackalloc char[512];
-        fixed (char* output = buffer)
+        while (true)
         {
-            var length = GetFinalPathNameByHandle(file, output, (uint)buffer.Length, VolumeGuidPath);
-            if (length == 0 || length >= buffer.Length) throw Unprotected();
-            return new string(buffer[..(int)length]);
+            uint length;
+            fixed (char* output = buffer)
+                length = GetFinalPathNameByHandle(file, output, (uint)buffer.Length, VolumeGuidPath);
+            if (length == 0) throw Unprotected();
+            if (length < buffer.Length) return new string(buffer[..(int)length]);
+            // A buffer-too-small result is the required capacity, including the terminating null.
+            if (length <= buffer.Length || length > MaximumWin32PathBuffer) throw Unprotected();
+            buffer = new char[length];
         }
     }
 
