@@ -10,7 +10,7 @@ fn main() {
             "#include <gtk/gtk.h>\n#include <webkit/webkit.h>\n#include <jsc/jsc.h>\n#include <libsoup/soup.h>",
         )
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
-        .allowlist_function("gtk_(init_check|window_(new|set_title|set_default_size|set_child|present|destroy))")
+        .allowlist_function("gtk_(init_check|widget_get_(parent|visible)|window_(new|set_title|set_default_size|set_child|present|close|destroy))")
         .allowlist_function("gdk_display_get_default")
         .allowlist_function("webkit_(network_session_(get_default|get_website_data_manager|is_ephemeral|new|new_ephemeral)|web_context_(new|get_security_manager|register_uri_scheme)|security_manager_register_uri_scheme_as_(secure|cors_enabled))")
         .allowlist_function("webkit_(uri_scheme_request_(get_uri|get_web_view|finish_with_response|finish_error)|uri_scheme_response_(new|set_(content_type|http_headers|status))|web_view_(get_type|get_context|get_network_session|get_uri|get_user_content_manager|load_uri)|user_content_manager_register_script_message_handler|website_data_manager_get_base_(data|cache)_directory)")

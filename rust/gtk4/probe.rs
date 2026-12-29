@@ -4,12 +4,14 @@ use crate::{
     gtk::*,
     webkit_asset_response::response,
     webview::{Context, Session, View},
+    window::Window,
 };
 use std::{
     cell::Cell,
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_void, CStr},
     os::unix::ffi::OsStrExt,
     ptr::{null, null_mut},
+    rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -267,6 +269,16 @@ unsafe fn smoke() -> Result<(), &'static str> {
 
     let (context, browser) = profiles()?;
     let view = browser.as_ptr();
+    let window = Window::new(&browser, c"Sharpite GTK 4 probe", 360, 180)?;
+    let close_attempts = Rc::new(Cell::new(0));
+    window.on_close_request({
+        let close_attempts = Rc::clone(&close_attempts);
+        move || {
+            let attempts = close_attempts.get() + 1;
+            close_attempts.set(attempts);
+            attempts == 1
+        }
+    })?;
     let manager = webkit_web_view_get_user_content_manager(view);
     let main_loop = g_main_loop_new(null_mut(), 0);
     let data = Box::into_raw(Box::new(Probe {
@@ -278,11 +290,6 @@ unsafe fn smoke() -> Result<(), &'static str> {
         timed_out: Cell::new(false),
     }))
     .cast();
-    let window: *mut GtkWindow = gtk_window_new().cast();
-    g_object_ref(window.cast());
-    gtk_window_set_child(window, view.cast());
-    gtk_window_set_title(window, c"Sharpite GTK 4 probe".as_ptr());
-    gtk_window_set_default_size(window, 360, 180);
     let handler = g_signal_connect_data(
         manager.cast(),
         c"script-message-received::sharpite".as_ptr(),
@@ -305,8 +312,6 @@ unsafe fn smoke() -> Result<(), &'static str> {
             g_signal_handler_disconnect(manager.cast(), handler);
         }
         destroy_probe(data);
-        gtk_window_destroy(window);
-        g_object_unref(window.cast());
         g_main_loop_unref(main_loop);
         return Err("could not register WebKit's script message handler");
     }
@@ -327,7 +332,7 @@ unsafe fn smoke() -> Result<(), &'static str> {
     );
     let timer = g_timeout_add_seconds(20, Some(expire), data);
     let stream_timer = g_timeout_add(20, Some(check_stream_closed), data);
-    gtk_window_present(window);
+    window.present();
     webkit_web_view_load_uri(view, PAGE.as_ptr());
     g_main_loop_run(main_loop);
 
@@ -339,8 +344,6 @@ unsafe fn smoke() -> Result<(), &'static str> {
     }
     g_source_remove(stream_timer);
     g_signal_handler_disconnect(manager.cast(), handler);
-    gtk_window_destroy(window);
-    g_object_unref(window.cast());
     g_main_loop_unref(main_loop);
     if timed_out {
         return Err("timed out waiting for the local asset, stream close and script message");
@@ -354,6 +357,22 @@ unsafe fn smoke() -> Result<(), &'static str> {
     {
         return Err("unexpected GIO asset stream read or close count");
     }
+    if !window.is_visible() {
+        return Err("the GTK 4 window did not become visible");
+    }
+    window.request_close();
+    if close_attempts.get() != 1 || !window.is_visible() {
+        return Err("the first GTK 4 close request did not honor the veto");
+    }
+    window.request_close();
+    if close_attempts.get() != 2 || window.is_visible() {
+        return Err("the second GTK 4 close request did not close the window");
+    }
+    drop(window);
+    if Rc::strong_count(&close_attempts) != 1 || !gtk_widget_get_parent(view.cast()).is_null() {
+        return Err("GTK 4 retained the close callback or webview parent after disposal");
+    }
+    println!("PASS: GTK 4 window presented, vetoed the first close, then closed and released its callback and webview parent");
     println!(
         "PASS: GTK 4 and WebKitGTK 6 on {} streamed the page, closed the asset once, enforced CSP and scope, and returned HTTP status and headers",
         backend.to_string_lossy()

@@ -26,6 +26,9 @@ mod probe;
 mod webview;
 
 #[cfg(target_os = "linux")]
+mod window;
+
+#[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     probe::run()
 }
