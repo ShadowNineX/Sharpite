@@ -488,6 +488,14 @@ The [GTK fixture](../../rust/src/linux/message_dialog_fixture.rs) passed on Ubun
 
 All 44 [managed NSIS generator tests](../../tests/Sharpite.Tests/NsisLanguageTests.cs) passed on Windows x64. MakeNSIS 3.13 compiled the online mode with x86, x64 and ARM64 payloads in fixed current-user, fixed per-machine and selectable scopes. A standalone x86 probe under WOW64 resolved and invoked the real installer-helper export with an empty input, returning Win32 error 87 before network access. The [native helper tests](../../rust/windows/msi/src/evergreen.rs) passed nine cases, including real Microsoft HTTPS acquisition and Authenticode verification without execution. The CLI rejected online mode for MSI and rejected file and hash fields in NSIS online mode. Full NSIS installation, upgrade and minimum-version recovery with the online prerequisite remain open.
 
+## MSI current-user Evergreen detection
+
+The [native MSI evaluator](../../rust/windows/msi/src/lib.rs) still checks machine-wide Evergreen first. A per-user fallback obtains and closes the registry handle for the current thread token. Six standard tests passed on Windows x64 and x86 under WOW64, including a read-only query under self-impersonation. A different-account MSI installation and native ARM64 runtime verification remain open. [Microsoft RegOpenCurrentUser](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopencurrentuser).
+
+## Linux in-app owned windows
+
+The [owned-window fixture at 9befb9b](https://github.com/ShadowNineX/Sharpite/blob/9befb9b/eng/test-owned-windows.ps1) passed on Linux x64 WebKitGTK over private Xvfb and Weston. Both runs checked startup and runtime nested ownership, a canceled owner close that preserved the child relationships, and the survival of a child that detached when the owner closed. The live Wayland trace recorded both `xdg_toplevel.set_parent` relationships. Detachment was confirmed through managed state and survival after the owner surface was destroyed.
+
 ## Distribution limits
 
 The Linux x64 package resource probe at `42e7a73` launched the extracted Debian package and the extract-and-run AppImage with WebKitGTK inside an isolated X11 and D-Bus session. Both resolved the app directory and a normalized bundled resource and rejected traversal outside it. The Debian probe opened an associated document through GIO with a disposable XDG profile. RPM execution and installing the Debian package transactionally were outside this run. [Debian probe](../../eng/test-deb.sh) · [AppImage probe](../../eng/test-appimage.sh) · [Demo assertions at 42e7a73](https://github.com/ShadowNineX/Sharpite/tree/42e7a73/samples/Sharpite.Demo).
