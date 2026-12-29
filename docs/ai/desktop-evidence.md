@@ -15,6 +15,7 @@ These runs support the [capability matrix](feature-parity.md). Each revision ide
 | `cc6e7d0` | Windows tray left-click routing and hosted machine MSI fixture | 978 Windows x64 managed tests passed. The one explicit hosted-only test was skipped as intended. The pinned source quality gate passed. |
 | `979cf88` | Shared transient options and Windows focus and Escape paths | 1,026 Windows x64 managed tests passed. The one hosted-only test was skipped as intended. The source snapshot included the staged Windows changes. |
 | `ad707ad` | Scoped URL handoff, AppImage paths and deterministic OLE release fixture | 1,098 Windows x64 managed tests passed. Four hosted-only checks were skipped by explicit filtering. The pinned source quality gate passed. |
+| `2e8878f` | Named desktop Opener, macOS history gestures and retained Windows broker identity | 1,118 Windows x64 managed tests passed. Six hosted-only checks were skipped by explicit filtering. The pinned source quality gate and the 43-page documentation build passed. |
 
 These are local build and unit results. They do not establish native UI, installer, browser session, or wider platform behavior for these revisions.
 
