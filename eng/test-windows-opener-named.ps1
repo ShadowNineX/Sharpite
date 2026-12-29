@@ -19,6 +19,7 @@ if (!$IsWindows -or (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or
 $root = Split-Path $PSScriptRoot -Parent
 $id = [Guid]::NewGuid().ToString('N')
 $scheme = "sharpiteopener$id"
+$privateExtension = ".$scheme"
 $parent = if ($ArtifactsPath) { [IO.Path]::GetFullPath($ArtifactsPath) } else { Join-Path $root 'artifacts' }
 $probe = Join-Path $parent "windows-opener-named-$id"
 $project = Join-Path $probe 'WindowsNamedOpenerProbe.csproj'
@@ -71,16 +72,16 @@ string decoy = Path.Combine(directory, Fixture.ImageName("decoy", fixture.Id));
 string unregistered = Path.Combine(directory, Fixture.ImageName("unregistered", fixture.Id));
 if (args is ["--inspect", "before" or "registered" or "clean"])
 {
-    var inventory = ShellInventory.Read(fixture.Scheme, selected, decoy, unregistered);
+    var inventory = ShellInventory.Read(fixture.Scheme, fixture.PrivateExtension, selected, decoy, unregistered);
     File.WriteAllText(Path.Combine(directory, $"inventory-{args[1]}.json"), JsonSerializer.Serialize(inventory));
     Console.WriteLine("PASS: collected read-only Shell association inventory");
     return 0;
 }
-if (args is not ["--check", _, _] || !bool.TryParse(args[1], out bool urlAvailable) ||
-    !bool.TryParse(args[2], out bool fileAvailable)) return 2;
+if (args is not ["--check", _, _, _] || !bool.TryParse(args[1], out bool urlAvailable) ||
+    !bool.TryParse(args[2], out bool fileAvailable) || !bool.TryParse(args[3], out bool privateAvailable)) return 2;
 
-Probe.Requests = [fixture.AllowedUrl, fixture.DeniedUrl, fixture.AllowedFile, fixture.DeniedFile,
-    urlAvailable ? "yes" : "no", fileAvailable ? "yes" : "no"];
+Probe.Requests = [fixture.AllowedUrl, fixture.DeniedUrl, fixture.AllowedFile, fixture.DeniedFile, fixture.PrivateFile,
+    urlAvailable ? "yes" : "no", fileAvailable ? "yes" : "no", privateAvailable ? "yes" : "no"];
 using var app = SharpiteApp.CreateBuilder()
     .Identity($"org.sharpite.probe.namedopener.{fixture.Id}", "Windows named Opener probe")
     .UseBackend(WebViewBackend.System)
@@ -92,6 +93,7 @@ using var app = SharpiteApp.CreateBuilder()
         .DenyOpenerUrlWith("selected", fixture.DeniedUrl)
         .AllowOpenerUrlWith("unregistered", fixture.AllowedUrl)
         .AllowOpenerPathWith("selected", Path.GetDirectoryName(fixture.AllowedFile)!, includeDescendants: true)
+        .AllowOpenerPathWith("unregistered", fixture.PrivateFile)
         .DenyOpenerPathWith("selected", fixture.DeniedFile))
     .Window("peer", window => window.Navigate("/?peer"))
     .CaptureFrontendErrors()
@@ -113,8 +115,8 @@ app.WindowReady += _ => smoke.Begin("both named Opener fixture pages");
 app.Run();
 return Environment.ExitCode;
 
-internal sealed record Fixture(string Id, string Rid, string Scheme, string AllowedOrigin,
-    string AllowedUrl, string DeniedUrl, string AllowedFile, string DeniedFile)
+internal sealed record Fixture(string Id, string Rid, string Scheme, string PrivateExtension, string AllowedOrigin,
+    string AllowedUrl, string DeniedUrl, string AllowedFile, string DeniedFile, string PrivateFile)
 {
     internal static string ImageName(string role, string id) => $"SharpiteOpener-{role}-{id}.exe";
 }
@@ -145,7 +147,7 @@ internal static class ShellInventory
 {
     private const uint NoFixups = 0x100, Protocol = 0x1000;
 
-    internal static Inventory Read(string scheme, string selected, string decoy, string unregistered)
+    internal static Inventory Read(string scheme, string privateExtension, string selected, string decoy, string unregistered)
     {
         var result = new TaskCompletionSource<Inventory>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -157,9 +159,10 @@ internal static class ShellInventory
                 {
                     result.SetResult(new Inventory(
                         Query(".txt", protocol: false, field: 1), Query(".txt", protocol: false, field: 2),
-                        Query(scheme, protocol: true, field: 2),
+                        Query(scheme, protocol: true, field: 2), Query(privateExtension, protocol: false, field: 2),
                         Enumerate(".txt", protocol: false, selected, decoy, unregistered),
-                        Enumerate(scheme, protocol: true, selected, decoy, unregistered)));
+                        Enumerate(scheme, protocol: true, selected, decoy, unregistered),
+                        Enumerate(privateExtension, protocol: false, selected, decoy, unregistered)));
                 }
                 finally { OleUninitialize(); }
             }
@@ -237,7 +240,7 @@ internal static class ShellInventory
 
 internal sealed record Matches(int Selected, int Decoy, int Unregistered, string? Error);
 internal sealed record Inventory(string? FileDefaultCommand, string? FileDefaultExecutable,
-    string? ProtocolDefaultExecutable, Matches File, Matches Protocol);
+    string? ProtocolDefaultExecutable, string? PrivateDefaultExecutable, Matches File, Matches Protocol, Matches Private);
 '@
 
 Set-Content -LiteralPath "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Named opener probe</title><script type="module" src="/check.js"></script>'
@@ -256,13 +259,15 @@ async function forbidden(request, label) {
 }
 
 try {
-  const [url, deniedUrl, file, deniedFile, urlAvailable, fileAvailable] = await inputs();
+  const [url, deniedUrl, file, deniedFile, privateFile, urlAvailable, fileAvailable, privateAvailable] = await inputs();
   if (peer) {
     await forbidden(() => opener.openUrlWith(url, 'selected'), 'Ungranted peer URL request');
     await forbidden(() => opener.openPathWith(file, 'selected'), 'Ungranted peer file request');
+    await forbidden(() => opener.openPathWith(privateFile, 'selected'), 'Ungranted peer private file request');
   } else {
     await forbidden(() => opener.openUrl(url), 'Default URL request under a named grant');
     await forbidden(() => opener.openPath(file), 'Default file request under a named grant');
+    await forbidden(() => opener.openPath(privateFile), 'Default private file request under a named grant');
     await forbidden(() => opener.openUrlWith(deniedUrl, 'selected'), 'Excluded named URL');
     await forbidden(() => opener.openPathWith(deniedFile, 'selected'), 'Excluded named file');
     await forbidden(() => opener.openUrlWith(url, 'decoy'), 'URL request for an ungranted app');
@@ -275,6 +280,12 @@ try {
     }
     if (fileAvailable === 'yes' && !await opener.openPathWith(file, 'selected'))
       throw new Error('The enumerated named file handler did not dispatch.');
+    if (privateAvailable === 'yes') {
+      if (await opener.openPathWith(privateFile, 'unregistered'))
+        throw new Error('Named private file without an association unexpectedly dispatched.');
+      if (!await opener.openPathWith(privateFile, 'selected'))
+        throw new Error('The enumerated named private file handler did not dispatch.');
+    }
   }
   await finish(peer, null);
 } catch (error) {
@@ -312,13 +323,15 @@ $targetDirectory = Join-Path $probe 'documents'
 New-Item -ItemType Directory -Path $targetDirectory | Out-Null
 $allowedFile = Join-Path $targetDirectory 'report with spaces & brackets [test].txt'
 $deniedFile = Join-Path $targetDirectory 'excluded report.txt'
-Set-Content -LiteralPath $allowedFile, $deniedFile -Value 'Private named opener fixture'
+$privateFile = Join-Path $targetDirectory "private report with spaces & brackets [test]$privateExtension"
+Set-Content -LiteralPath $allowedFile, $deniedFile, $privateFile -Value 'Private named opener fixture'
 $origin = "${scheme}://fixture"
 $allowedUrl = "$origin/allowed/read%20me?literal=a%2Bb%25&order=two#section"
 $deniedUrl = "$origin/allowed/blocked"
 @{
-    Id = $id; Rid = $RuntimeIdentifier; Scheme = $scheme; AllowedOrigin = "$origin/allowed"
-    AllowedUrl = $allowedUrl; DeniedUrl = $deniedUrl; AllowedFile = $allowedFile; DeniedFile = $deniedFile
+    Id = $id; Rid = $RuntimeIdentifier; Scheme = $scheme; PrivateExtension = $privateExtension
+    AllowedOrigin = "$origin/allowed"; AllowedUrl = $allowedUrl; DeniedUrl = $deniedUrl
+    AllowedFile = $allowedFile; DeniedFile = $deniedFile; PrivateFile = $privateFile
 } | ConvertTo-Json | Set-Content -LiteralPath "$published/fixture.json"
 $images = @{}
 foreach ($role in 'selected', 'decoy', 'unregistered') {
@@ -386,11 +399,20 @@ $applications = $null
 $registered = $null
 $urlAvailable = $false
 $fileAvailable = $false
+$privateAvailable = $false
+$privateProgIds = @{}
 $cleanupIssues = [Collections.Generic.List[string]]::new()
 try {
     if (!$classes -or !$software) { throw 'The owning guest user registry is unavailable.' }
     $applications = $classes.OpenSubKey('Applications', $true)
     $registered = $software.OpenSubKey('RegisteredApplications', $true)
+    Write-Output "INFO: existing HKCU parents Applications=$([bool]$applications), RegisteredApplications=$([bool]$registered)."
+    $txtRegistration = if ($applications) { 'per-app SupportedTypes' }
+        elseif ($registered) { 'per-user FileAssociations capabilities' } else { 'no writable existing parent' }
+    Write-Output "INFO: .txt candidate provisioning used $txtRegistration. The .txt association was queried read-only."
+    $urlRegistration = if ($registered) { 'per-user URLAssociations capabilities and a private default decoy' }
+        else { 'a private default decoy only' }
+    Write-Output "INFO: private URL candidate provisioning used $urlRegistration."
 
     $protocol = New-OwnedKey $classes $scheme
     try {
@@ -404,6 +426,12 @@ try {
         $fileProgId = "$name.File"
         $urlProgId = "$name.Url"
         $image = $images[$role]
+        $privateProgIds[$role] = "$name.PrivateFile"
+        $privateType = New-OwnedKey $classes $privateProgIds[$role]
+        try {
+            $privateType.SetValue('', $name)
+            Write-OpenCommand $privateType $image
+        } finally { $privateType.Dispose() }
         if ($applications) {
             $application = New-OwnedKey $applications ([IO.Path]::GetFileName($image))
             try {
@@ -443,6 +471,16 @@ try {
         $registeredValues.Add($name, $registration)
         $registered.SetValue($name, $registration, [Microsoft.Win32.RegistryValueKind]::String)
     }
+    $extension = New-OwnedKey $classes $privateExtension
+    try {
+        $extension.SetValue('', $privateProgIds.decoy, [Microsoft.Win32.RegistryValueKind]::String)
+        $openWith = $extension.CreateSubKey('OpenWithProgIDs')
+        try {
+            foreach ($progId in $privateProgIds.Values) {
+                $openWith.SetValue($progId, '', [Microsoft.Win32.RegistryValueKind]::String)
+            }
+        } finally { $openWith.Dispose() }
+    } finally { $extension.Dispose() }
     Invoke-AssociationRefresh
 
     $observed = Read-Inventory 'registered'
@@ -450,16 +488,25 @@ try {
     $urlAvailable = (Test-FixtureMatches $observed.Protocol) -and $observed.ProtocolDefaultExecutable -ieq $images.decoy
     $fileAvailable = (Test-FixtureMatches $observed.File) -and [bool]$baseline.FileDefaultCommand -and
         $baseline.FileDefaultExecutable -ine $images.selected -and $baseline.FileDefaultExecutable -ine $images.decoy
+    $privateAvailable = (Test-FixtureMatches $observed.Private) -and $observed.PrivateDefaultExecutable -ieq $images.decoy
     if (!$urlAvailable) {
         Write-Output "UNAVAILABLE: private URL Shell associations ($($observed.Protocol | ConvertTo-Json -Compress))."
     }
     if (!$fileAvailable) {
         Write-Output "UNAVAILABLE: .txt Shell associations ($($observed.File | ConvertTo-Json -Compress))."
     }
+    if (!$privateAvailable) {
+        Write-Output "UNAVAILABLE: GUID-owned file extension Shell associations ($($observed.Private | ConvertTo-Json -Compress))."
+    }
 
     $webview = @{ WEBVIEW2_USER_DATA_FOLDER = "$probe/webview" }
-    Invoke-SharpiteSmoke $program @('--check', $urlAvailable.ToString(), $fileAvailable.ToString()) -TimeoutSeconds 75 -Environment $webview
-    $expected = @(if ($urlAvailable) { $allowedUrl }; if ($fileAvailable) { $allowedFile })
+    $availability = @('--check', $urlAvailable.ToString(), $fileAvailable.ToString(), $privateAvailable.ToString())
+    Invoke-SharpiteSmoke $program $availability -TimeoutSeconds 75 -Environment $webview
+    $expected = @(
+        if ($urlAvailable) { $allowedUrl }
+        if ($fileAvailable) { $allowedFile }
+        if ($privateAvailable) { $privateFile }
+    )
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         $records = @(Get-ChildItem -LiteralPath $published -File -Filter 'dispatch-*.json')
@@ -516,10 +563,14 @@ try {
             $clean = Read-Inventory 'clean'
             Confirm-TxtDefault $baseline $clean
             if ($clean.ProtocolDefaultExecutable) { throw 'The private protocol remains registered after cleanup.' }
+            if ($clean.PrivateDefaultExecutable -cne $baseline.PrivateDefaultExecutable) {
+                throw 'The GUID-owned file extension remains registered after cleanup.'
+            }
         } catch { $cleanupIssues.Add($_.Exception.Message) }
     }
     if ($cleanupIssues.Count) { throw ($cleanupIssues -join [Environment]::NewLine) }
 }
 if ($urlAvailable) { Write-Output 'PASS: selected Windows URL handler received one exact URI and the registered decoy never ran' }
 if ($fileAvailable) { Write-Output 'PASS: selected Windows .txt handler received one exact path and the existing default remained selected' }
-if (!$urlAvailable -or !$fileAvailable) { exit 77 }
+if ($privateAvailable) { Write-Output 'PASS: selected Windows GUID-owned file handler received one exact path and the fixture default never ran' }
+if (!$urlAvailable -or !$fileAvailable -or !$privateAvailable) { exit 77 }

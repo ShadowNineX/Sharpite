@@ -219,9 +219,14 @@ jobs:
           $result = pwsh -NoLogo -NoProfile -File ./eng/test-windows-opener-named.ps1 -RuntimeIdentifier 'win-${{ matrix.target }}'
           $code = $LASTEXITCODE
           $result | Write-Host
-          $result | Where-Object { $_ -match '^(PASS: selected Windows|UNAVAILABLE:)' } >> $env:GITHUB_STEP_SUMMARY
+          $associationResults = $result | Where-Object { $_ -match '^(PASS: selected Windows|UNAVAILABLE:)' }
+          $associationResults >> $env:GITHUB_STEP_SUMMARY
           if ($code -eq 77) {
+            if (!($associationResults -match '^UNAVAILABLE:')) {
+              throw 'The named Opener probe returned 77 without an unavailability marker.'
+            }
             'At least one named Shell association was unavailable. The logs show the result for each target kind.' >> $env:GITHUB_STEP_SUMMARY
+            exit 0
           } elseif ($code -ne 0) {
             exit $code
           }

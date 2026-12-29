@@ -725,6 +725,8 @@ The [hosted macOS named fixture](../../eng/test-macos-opener-url.ps1) uses separ
 
 The [hosted Windows named fixture](../../eng/test-windows-opener-named.ps1) built for x86, x64 and ARM64. It inventories the selected registered executable for a private URI scheme and the existing `.txt` type before invoking either route. Exact target delivery, absence of decoy dispatch, the original `.txt` default and cleanup are checked separately. Live qualification remains pending for all three architectures. [Windows application registration](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration).
 
+Hosted Windows runs at [`30d6ae7`](https://github.com/ShadowNineX/Sharpite/actions/runs/52437542066) and [`3227645`](https://github.com/ShadowNineX/Sharpite/actions/runs/52438343687) delivered the exact default custom URI and passed the named permission and cleanup checks on x64, x86 under WOW64 and native ARM64. The Shell did not enumerate the selected handler for the private scheme or the existing `.txt` type. The revised fixture also qualifies a separately owned file extension, with its own default and two candidate handlers. The hosted wrapper requires an explicit unavailability marker to accept exit 77. Positive named handoff remains open.
+
 ## Linux local webview navigation
 
 The [navigation fixture at b9811ed](https://github.com/ShadowNineX/Sharpite/blob/b9811ed/eng/test-webview-navigation.ps1) passed on Linux x64 WebKitGTK over private X11 and Weston Wayland. Both sessions verified zoom limits, native back and forward history, pending call cancellation on reload, committed-origin event delivery, revocation of a grant and denial to an ungranted peer. The fixture used local pages.
