@@ -19,6 +19,7 @@ mod probe;
 mod webview;
 
 #[cfg(target_os = "linux")]
+#[allow(dead_code)] // The lifecycle library also uses window controls.
 mod window;
 
 #[cfg(target_os = "linux")]

@@ -220,7 +220,9 @@ The [managed heading tests](../../tests/Sharpite.Tests/MenuSectionHeaderTests.cs
 
 The [capture-affinity-only fixture](../../eng/test-windows-window-policies.ps1) passed on Windows 11 build 26300.10253 on x64 and x86 under WOW64. The main window's native affinity changed from `0x00` to `0x11` and back, the peer stayed at `0x00`, and the peer's ungranted reads and writes were denied. Native ARM64 already passed the [window policy smoke](#windows-local-unit-checkpoints).
 
-The [Windows Graphics Capture fixture](../../eng/test-windows-capture-affinity-output.ps1) reproduced the native output changes on Windows x64 and x86 under WOW64. It captured only its own synthetic HWND and sampled the expected two colors before protection and after restoring `WDA_NONE`. A fresh capture session produced no frames in the two-second `WDA_EXCLUDEFROMCAPTURE` observation. Native ARM64 capture output remains open. [Microsoft CreateForWindow](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) · [Microsoft display affinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
+The [Windows Graphics Capture fixture](../../eng/test-windows-capture-affinity-output.ps1) reproduced the native output changes on Windows x64 and x86 under WOW64. It captured only its own synthetic HWND and sampled the expected two colors before protection and after restoring `WDA_NONE`. A fresh capture session produced no frames in the two-second `WDA_EXCLUDEFROMCAPTURE` observation. [Microsoft CreateForWindow](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) · [Microsoft display affinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity).
+
+At `4d6dfe9`, the [native Windows ARM64 job](https://github.com/ShadowNineX/Sharpite/actions/runs/52420762398/job/162155832418) passed the same single-window capture fixture. Its exit status confirms the expected pixels before protection and after restoration and their absence during exclusion.
 
 ## Standard application menu roles
 
@@ -305,6 +307,8 @@ The private library now also loads [local assets](../../rust/gtk4/assets.rs) thr
 The [private IPC path](../../rust/gtk4/ipc.rs) passed on Linux x64 under X11 and Weston Wayland. The C harness used the existing `sp_send` and `SP_MESSAGE` conventions and observed exact payloads and committed source URIs across two real document navigations. It checked stale document tokens, malformed messages, wrong-thread sends, close and window-ID reuse. The first test used a local page receiver.
 
 The generated document-start qualification then passed on both x64 display protocols with the real Bun-built bridge, managed bridge substitutions and generator-emitted `bindings.js`. The local module saw the bridge at startup and called `desktop.app.getFrameworkVersion()` through the C fixture host. A child frame stayed unprivileged and the existing stale-generation cases still passed. Managed application startup and production adapter integration remain open.
+
+The private runtime's [window controls](../../rust/gtk4/window.rs) passed on Linux x64 under Openbox X11 and Weston Wayland. Both desktops acknowledged show and hide, title changes, maximize, toggling and restore. The fixture read native state, hid a window during a close veto, then showed it with the original document and accepted a later close. X11 also acknowledged minimize and restore. The Wayland trace confirmed that the runtime declined minimize. Managed startup, desktop services and production packaging remain open.
 
 ## Installed packages at c60c63b
 

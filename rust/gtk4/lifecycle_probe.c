@@ -1,4 +1,5 @@
 /* Qualified against the private GTK4 cdylib, never the default GTK3 adapter. */
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -7,8 +8,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum { WAKE = 1, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
+enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
+enum { TITLE = 1, POSITION = 3 };
 
 struct asset_stream;
 typedef int32_t (*event_fn)(int32_t, int32_t, const char *, const char *);
@@ -27,10 +31,21 @@ struct asset_stream {
     void (*cancel)(void *);
 };
 
+struct window_info {
+    int32_t x, y, width, height, visible, focused, minimized, maximized, fullscreen,
+            topmost, resizable, zoom, can_back, can_forward;
+};
+
+_Static_assert(sizeof(struct window_info) == 56, "window info ABI layout");
+
 static int32_t (*init)(event_fn, asset_fn, upload_fn);
 static int32_t (*create_window)(int32_t, const char *, int32_t, int32_t, const char *,
                                 const char *, int32_t, int32_t, const char *, int32_t);
 static void (*show_window)(int32_t);
+static void (*hide_window)(int32_t);
+static void (*window_action)(int32_t, int32_t);
+static int32_t (*control)(int32_t, int32_t, int32_t, int32_t, const char *);
+static int32_t (*inspect)(int32_t, struct window_info *);
 static void (*close_window)(int32_t);
 static void (*send_message)(int32_t, const char *);
 static void (*wake)(void);
@@ -554,6 +569,149 @@ static void test_generated_bridge(const char *initializer_path, const char *bind
     puts("PASS: GTK4 loaded the generated bridge at document start, exchanged hello and a generated binding reply, and kept the subframe unprivileged");
 }
 
+enum control_phase {
+    WAIT_MAXIMIZED, WAIT_UNMAXIMIZED, WAIT_TOGGLED, WAIT_RESTORED, WAIT_MINIMIZED,
+    WAIT_UNMINIMIZED, WAIT_WAYLAND_NO_MINIMIZE, CONTROLS_DONE
+};
+static enum control_phase controls_phase;
+static int32_t control_requests, control_closes, control_polls, skip_minimize_polls;
+static int controls_x11, controls_with_wm;
+
+static void wait_for_control_change(void)
+{
+    const struct timespec delay = { 0, 10000000 };
+    assert(++control_polls < 600);
+    nanosleep(&delay, NULL);
+    wake();
+}
+
+static void finish_controls(void)
+{
+    controls_phase = CONTROLS_DONE;
+    close_window(51);
+    struct window_info state;
+    assert(control_requests == 1 && inspect(51, &state) == 1 && state.visible == 0);
+    show_window(51);
+    assert(inspect(51, &state) == 1 && state.visible == 1);
+    close_window(51);
+}
+
+static void probe_window_manager(void)
+{
+    struct window_info state;
+    assert(inspect(51, &state) == 1 && state.visible == 1);
+    switch (controls_phase) {
+    case WAIT_MAXIMIZED:
+        if (state.maximized) {
+            window_action(51, TOGGLE_MAXIMIZE);
+            controls_phase = WAIT_UNMAXIMIZED;
+        }
+        break;
+    case WAIT_UNMAXIMIZED:
+        if (!state.maximized) {
+            window_action(51, TOGGLE_MAXIMIZE);
+            controls_phase = WAIT_TOGGLED;
+        }
+        break;
+    case WAIT_TOGGLED:
+        if (state.maximized) {
+            window_action(51, RESTORE);
+            controls_phase = WAIT_RESTORED;
+        }
+        break;
+    case WAIT_RESTORED:
+        if (!state.maximized) {
+            window_action(51, MINIMIZE);
+            controls_phase = controls_x11 ? WAIT_MINIMIZED : WAIT_WAYLAND_NO_MINIMIZE;
+        }
+        break;
+    case WAIT_MINIMIZED:
+        if (state.minimized) {
+            window_action(51, RESTORE);
+            controls_phase = WAIT_UNMINIMIZED;
+        }
+        break;
+    case WAIT_UNMINIMIZED:
+        if (!state.minimized) finish_controls();
+        break;
+    case WAIT_WAYLAND_NO_MINIMIZE:
+        assert(!state.minimized);
+        if (++skip_minimize_polls == 10) finish_controls();
+        break;
+    case CONTROLS_DONE:
+        abort();
+    }
+    if (controls_phase != CONTROLS_DONE) wait_for_control_change();
+}
+
+static int32_t controls_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && source == NULL);
+    if (kind == READY) {
+        assert(id == 51 && value && strcmp(value, "about:blank") == 0);
+        struct window_info state;
+        assert(inspect(id, &state) == 1 && state.visible == 1 && state.zoom == 100);
+        assert(state.width > 0 && state.height > 0 && state.resizable == 1);
+        assert(control(id, TITLE, 0, 0, "GTK4 updated title") == 1);
+        assert(control(id, POSITION, 1, 2, "") == 0);
+        window_action(id, DRAG);
+        window_action(id, 999);
+        hide_window(id);
+        assert(inspect(id, &state) == 1 && state.visible == 0);
+        assert(control(id, TITLE, 0, 0, NULL) == 1);
+        assert(control(id, TITLE, 0, 0, "GTK4 restored title") == 1);
+        show_window(id);
+        assert(inspect(id, &state) == 1 && state.visible == 1 && !state.minimized);
+        if (controls_with_wm) {
+            window_action(id, MAXIMIZE);
+            wait_for_control_change();
+        } else {
+            finish_controls();
+        }
+    } else if (kind == WAKE) {
+        assert(id == 0 && controls_with_wm);
+        probe_window_manager();
+    } else if (kind == CLOSING) {
+        assert(id == 51 && controls_phase == CONTROLS_DONE);
+        struct window_info state;
+        assert(inspect(id, &state) == 1 && state.visible == 1);
+        if (++control_requests == 1) {
+            hide_window(id);
+            assert(inspect(id, &state) == 1 && state.visible == 0);
+            return 1;
+        }
+    } else if (kind == CLOSED) {
+        struct window_info state;
+        assert(id == 51 && inspect(id, &state) == 0 && control_closes++ == 0);
+        quit();
+    } else {
+        assert(kind == COMMITTED && id == 51);
+    }
+    return 0;
+}
+
+static void test_window_controls(void)
+{
+    const char *backend = getenv("GDK_BACKEND");
+    const char *has_wm = getenv("SHARPITE_GTK4_TEST_WINDOW_CONTROLS");
+    controls_with_wm = has_wm && strcmp(has_wm, "1") == 0;
+    controls_x11 = backend && strcmp(backend, "x11") == 0;
+    assert(init(controls_events, assets, uploads) == 1);
+    assert(create_blank(51) == 1);
+    struct window_info state;
+    assert(inspect(51, NULL) == 0 && inspect(99, &state) == 0);
+    assert(inspect(51, &state) == 1 && state.visible == 0);
+    show_window(51);
+    run();
+    assert(control_requests == 2 && control_closes == 1 && controls_phase == CONTROLS_DONE);
+    puts("PASS: GTK4 title round-tripped, and hide/show preserved the document even during a vetoed close");
+    if (controls_with_wm) {
+        puts(controls_x11
+            ? "PASS: GTK4 X11 acknowledged maximize, toggle, minimize and restore"
+            : "PASS: GTK4 Wayland acknowledged maximize, toggle and restore and declined minimize");
+    }
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4);
@@ -565,6 +723,10 @@ int main(int argc, char **argv)
     init = symbol(library, "sp_init");
     create_window = symbol(library, "sp_create_window");
     show_window = symbol(library, "sp_show");
+    hide_window = symbol(library, "sp_hide");
+    window_action = symbol(library, "sp_window_action");
+    control = symbol(library, "sp_control");
+    inspect = symbol(library, "sp_inspect");
     close_window = symbol(library, "sp_close");
     send_message = symbol(library, "sp_send");
     wake = symbol(library, "sp_wake");
@@ -599,6 +761,7 @@ int main(int argc, char **argv)
     puts("PASS: dynamically loaded GTK4 lifecycle ABI delivered worker wake, WebKit load, close veto, and shutdown on the UI thread");
     test_local_assets();
     test_local_ipc();
+    test_window_controls();
     if (argc == 4) test_generated_bridge(argv[2], argv[3]);
     assert(dlclose(library) == 0);
     return 0;

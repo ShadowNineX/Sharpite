@@ -1,8 +1,8 @@
 //! Private native ABI slice for the GTK 4 loop and local app assets.
 use crate::{
     abi::{
-        sp_asset_fn, sp_event_fn, sp_upload_fn, SP_CLOSED, SP_CLOSING, SP_COMMITTED, SP_MESSAGE,
-        SP_READY, SP_WAKE,
+        sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_CLOSED, SP_CLOSING,
+        SP_COMMITTED, SP_MESSAGE, SP_READY, SP_TITLE, SP_WAKE,
     },
     assets,
     event_loop::{Dispatcher, EventLoop},
@@ -29,7 +29,14 @@ struct NativeWindow {
     policy_handler: std::ffi::c_ulong,
     start_uri: CString,
     started: Cell<bool>,
-    closing: Cell<bool>,
+    close_phase: Cell<ClosePhase>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClosePhase {
+    Open,
+    Deciding,
+    Accepted,
 }
 
 impl Drop for NativeWindow {
@@ -42,6 +49,14 @@ impl Drop for NativeWindow {
 }
 
 impl NativeWindow {
+    fn is_closing(&self) -> bool {
+        self.close_phase.get() != ClosePhase::Open
+    }
+
+    fn accepts_controls(&self) -> bool {
+        self.close_phase.get() != ClosePhase::Accepted
+    }
+
     fn is_local(&self) -> bool {
         self.start_uri.as_c_str() != c"about:blank"
     }
@@ -96,7 +111,7 @@ pub(super) fn asset_owner(view: *mut WebKitWebView) -> Option<(i32, sp_asset_fn)
             if window.view.as_ptr() == view
                 && window.is_local()
                 && window.started.get()
-                && !window.closing.get()
+                && !window.is_closing()
             {
                 Some((id, host.asset))
             } else {
@@ -311,7 +326,7 @@ pub unsafe extern "C" fn sp_create_window(
                 policy_handler,
                 start_uri: url.to_owned(),
                 started: Cell::new(false),
-                closing: Cell::new(false),
+                close_phase: Cell::new(ClosePhase::Open),
             }),
         );
         1
@@ -321,7 +336,7 @@ pub unsafe extern "C" fn sp_create_window(
 #[no_mangle]
 pub extern "C" fn sp_show(id: i32) {
     if let Some(window) = find_window(id) {
-        if !window.closing.get() {
+        if window.accepts_controls() {
             window.window.present();
             if !window.started.replace(true) {
                 unsafe {
@@ -333,9 +348,61 @@ pub extern "C" fn sp_show(id: i32) {
 }
 
 #[no_mangle]
+pub extern "C" fn sp_hide(id: i32) {
+    if let Some(window) = find_window(id) {
+        if window.accepts_controls() {
+            window.window.hide();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sp_window_action(id: i32, action: i32) {
+    if let Some(window) = find_window(id) {
+        if window.accepts_controls() {
+            window.window.action(action);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_control(
+    id: i32,
+    command: i32,
+    _: i32,
+    _: i32,
+    text: *const c_char,
+) -> i32 {
+    let Some(window) = find_window(id) else {
+        return 0;
+    };
+    if command != SP_TITLE || !window.accepts_controls() {
+        return 0;
+    }
+    let title = if text.is_null() {
+        c""
+    } else {
+        CStr::from_ptr(text)
+    };
+    window.window.set_title(title) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_inspect(id: i32, out: *mut sp_window_info) -> i32 {
+    let Some(window) = find_window(id) else {
+        return 0;
+    };
+    if out.is_null() || !window.accepts_controls() {
+        return 0;
+    }
+    out.write(window.window.inspect(&window.view));
+    1
+}
+
+#[no_mangle]
 pub extern "C" fn sp_close(id: i32) {
     if let Some(window) = find_window(id) {
-        if !window.closing.get() {
+        if !window.is_closing() {
             if window.window.is_visible() {
                 window.window.request_close();
             } else {
@@ -350,7 +417,7 @@ pub unsafe extern "C" fn sp_send(id: i32, message: *const c_char) {
     let Some(window) = find_window(id) else {
         return;
     };
-    if window.closing.get() || message.is_null() {
+    if window.is_closing() || message.is_null() {
         return;
     }
     if let Some(ipc) = &window.ipc {
@@ -366,20 +433,24 @@ fn close_requested(id: i32) -> bool {
     let Some(window) = find_window(id) else {
         return true;
     };
-    if window.closing.replace(true) {
+    if window.is_closing() {
         return true;
     }
+    window.close_phase.set(ClosePhase::Deciding);
     if emit(id, SP_CLOSING, null()) != 0 {
-        window.closing.set(false);
-    } else if let Some(dispatch) =
-        HOST.with_borrow(|host| Some(host.as_ref()?.event_loop.dispatcher()))
-    {
+        window.close_phase.set(ClosePhase::Open);
+    } else {
+        window.close_phase.set(ClosePhase::Accepted);
         if let Some(ipc) = &window.ipc {
             ipc.retire();
         }
         // Finish after GTK's close-request emission has returned. This also
         // releases the view before the host receives the closed notification.
-        dispatch.post(move || finish_close(id));
+        if let Some(dispatch) =
+            HOST.with_borrow(|host| Some(host.as_ref()?.event_loop.dispatcher()))
+        {
+            dispatch.post(move || finish_close(id));
+        }
     }
     // The host removes the window from its registry before destroying it.
     true
@@ -402,7 +473,7 @@ unsafe extern "C" fn load_changed(
     let Some(window) = find_window(id) else {
         return;
     };
-    if window.view.as_ptr() != view || window.closing.get() {
+    if window.view.as_ptr() != view || window.is_closing() {
         return;
     }
     if stage == WEBKIT_LOAD_STARTED {
@@ -438,7 +509,7 @@ pub(super) unsafe fn bridge_connected(
     let Some(window) = find_window(id) else {
         return;
     };
-    if window.view.as_ptr() != view || window.closing.get() {
+    if window.view.as_ptr() != view || window.is_closing() {
         return;
     }
     let uri = webkit_web_view_get_uri(view);
@@ -463,7 +534,7 @@ pub(super) unsafe fn script_message(
     let Some(window) = find_window(id) else {
         return;
     };
-    if window.closing.get() {
+    if window.is_closing() {
         return;
     }
     if let Some(ipc) = &window.ipc {
@@ -489,7 +560,7 @@ unsafe extern "C" fn navigation_policy(
         let uri = webkit_uri_request_get_uri(request);
         if let Some(window) = find_window(data as isize as i32) {
             if window.view.as_ptr() == view
-                && !window.closing.get()
+                && !window.is_closing()
                 && !uri.is_null()
                 && window.permits_navigation(CStr::from_ptr(uri))
             {

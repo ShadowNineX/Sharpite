@@ -1,9 +1,13 @@
 //! GTK 4 top-level window lifetime on the initialized UI thread.
-use crate::{gtk::*, webview::View};
+use crate::{
+    abi::{sp_window_info, SP_MAXIMIZE, SP_MINIMIZE, SP_RESTORE, SP_TOGGLE_MAXIMIZE},
+    gtk::*,
+    webview::View,
+};
 use std::{
     ffi::CStr,
     panic::{catch_unwind, AssertUnwindSafe},
-    ptr::NonNull,
+    ptr::{null, NonNull},
     rc::Rc,
 };
 
@@ -65,6 +69,103 @@ impl Window {
         unsafe { gtk_window_present(self.0.as_ptr()) };
     }
 
+    pub(super) fn hide(&self) {
+        unsafe { gtk_widget_set_visible(self.0.as_ptr().cast(), 0) };
+    }
+
+    pub(super) fn set_title(&self, title: &CStr) -> bool {
+        unsafe {
+            gtk_window_set_title(self.0.as_ptr(), title.as_ptr());
+            let actual = gtk_window_get_title(self.0.as_ptr());
+            !actual.is_null() && CStr::from_ptr(actual) == title
+        }
+    }
+
+    pub(super) fn action(&self, action: i32) {
+        if !self.is_visible() {
+            return;
+        }
+        unsafe {
+            let window = self.0.as_ptr();
+            let Some(toplevel) = self.toplevel() else {
+                return;
+            };
+            let backend = self.backend();
+            let x11 = backend == Some(c"GdkX11Display");
+            if !x11 && backend != Some(c"GdkWaylandDisplay") {
+                return;
+            }
+            let state = gdk_toplevel_get_state(toplevel.as_ptr());
+            match action {
+                SP_MINIMIZE if x11 && supports(toplevel, CAP_MINIMIZE) => {
+                    gtk_window_minimize(window)
+                }
+                SP_MAXIMIZE if supports(toplevel, CAP_MAXIMIZE) => gtk_window_maximize(window),
+                SP_RESTORE => {
+                    if x11 && state & GDK_TOPLEVEL_STATE_MINIMIZED != 0 {
+                        gtk_window_unminimize(window);
+                    }
+                    if state & GDK_TOPLEVEL_STATE_MAXIMIZED != 0 {
+                        gtk_window_unmaximize(window);
+                    }
+                }
+                SP_TOGGLE_MAXIMIZE if supports(toplevel, CAP_MAXIMIZE) => {
+                    if state & GDK_TOPLEVEL_STATE_MAXIMIZED != 0 {
+                        gtk_window_unmaximize(window);
+                    } else {
+                        gtk_window_maximize(window);
+                    }
+                }
+                // GTK4 interactive drag requires a trusted input event. The
+                // private host currently has no such event context.
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn inspect(&self, view: &View) -> sp_window_info {
+        unsafe {
+            let window = self.0.as_ptr();
+            let widget = window.cast();
+            let mut width = gtk_widget_get_width(widget);
+            let mut height = gtk_widget_get_height(widget);
+            if width <= 0 || height <= 0 {
+                gtk_window_get_default_size(window, &mut width, &mut height);
+            }
+            let state = self
+                .toplevel()
+                .map_or(0, |surface| gdk_toplevel_get_state(surface.as_ptr()));
+            let x11 = self.backend() == Some(c"GdkX11Display");
+            let view = view.as_ptr();
+            sp_window_info {
+                // GTK4's portable APIs don't expose global window coordinates.
+                x: 0,
+                y: 0,
+                width,
+                height,
+                visible: gtk_widget_get_visible(widget),
+                focused: gtk_window_is_active(window),
+                minimized: (x11 && state & GDK_TOPLEVEL_STATE_MINIMIZED != 0) as i32,
+                maximized: (state & GDK_TOPLEVEL_STATE_MAXIMIZED != 0) as i32,
+                fullscreen: (state & GDK_TOPLEVEL_STATE_FULLSCREEN != 0) as i32,
+                topmost: (x11 && state & GDK_TOPLEVEL_STATE_ABOVE != 0) as i32,
+                resizable: gtk_window_get_resizable(window),
+                zoom: (webkit_web_view_get_zoom_level(view) * 100.0 + 0.5) as i32,
+                can_back: webkit_web_view_can_go_back(view),
+                can_forward: webkit_web_view_can_go_forward(view),
+            }
+        }
+    }
+
+    unsafe fn toplevel(&self) -> Option<NonNull<GdkToplevel>> {
+        NonNull::new(gtk_native_get_surface(self.0.as_ptr().cast()).cast())
+    }
+
+    unsafe fn backend(&self) -> Option<&CStr> {
+        let display = gtk_widget_get_display(self.0.as_ptr().cast());
+        (!display.is_null()).then(|| CStr::from_ptr(g_type_name_from_instance(display.cast())))
+    }
+
     pub(super) fn request_close(&self) {
         unsafe { gtk_window_close(self.0.as_ptr()) };
     }
@@ -72,6 +173,27 @@ impl Window {
     pub(super) fn is_visible(&self) -> bool {
         unsafe { gtk_widget_get_visible(self.0.as_ptr().cast()) != 0 }
     }
+}
+
+// GTK 4.20 added the GdkToplevel:capabilities flags. Discover the property at
+// runtime so GTK 4.14/Ubuntu 24.04 can still submit traditional GTK requests.
+const CAP_MAXIMIZE: u32 = 1 << 4;
+const CAP_MINIMIZE: u32 = 1 << 6;
+
+unsafe fn supports(toplevel: NonNull<GdkToplevel>, capability: u32) -> bool {
+    let instance = toplevel.as_ptr().cast::<GTypeInstance>();
+    let class = (*instance).g_class.cast();
+    if g_object_class_find_property(class, c"capabilities".as_ptr()).is_null() {
+        return true;
+    }
+    let mut flags = 0u32;
+    g_object_get(
+        instance.cast(),
+        c"capabilities".as_ptr(),
+        &mut flags as *mut u32,
+        null::<std::ffi::c_char>(),
+    );
+    flags & capability != 0
 }
 
 impl Drop for Window {
