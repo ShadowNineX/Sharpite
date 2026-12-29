@@ -111,3 +111,10 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-windows-msi-update.ps1 -Architecture ${{ matrix.target }} -Format nsis -WithCiGuest
+      - name: Verify the MSI prerequisite process tokens with an inert rollback
+        if: matrix.host == 'x64'
+        shell: pwsh
+        timeout-minutes: 7
+        env:
+          SHARPITE_CI_RUNNER: ${{ runner.environment }}
+        run: ./eng/test-windows-msi-token-handoff.ps1 -Architecture ${{ matrix.target }} -WithCiGuest
