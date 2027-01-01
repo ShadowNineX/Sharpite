@@ -11,6 +11,14 @@ toggle and query GTK decorations. The lifecycle probe checks the native GTK
 property before the first show, while mapped, and across hide and show. It also
 checks a decorated peer and rejects operations after close.
 
+## Fullscreen
+
+The private adapter submits ordinary fullscreen requests before first show or
+while mapped. Window inspection reports the state acknowledged by the window
+manager. Set `SHARPITE_GTK4_TEST_WINDOW_CONTROLS=1` when running the lifecycle
+probe with Openbox or Weston to verify both startup and live entry and exit.
+[GTK fullscreen documentation](https://docs.gtk.org/gtk4/method.Window.fullscreen.html).
+
 ## Message dialogs
 
 The private adapter supports owned GTK message dialogs with the OK, OK/Cancel,

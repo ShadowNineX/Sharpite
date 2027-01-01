@@ -129,6 +129,18 @@ impl Window {
         unsafe { gtk_window_get_decorated(self.0.as_ptr()) != 0 }
     }
 
+    // GTK queues the initial state for an unmapped window and asks the
+    // compositor for a mapped one. Inspect reads the acknowledged state.
+    pub(super) fn request_fullscreen(&self, enabled: bool) {
+        unsafe {
+            if enabled {
+                gtk_window_fullscreen(self.0.as_ptr());
+            } else {
+                gtk_window_unfullscreen(self.0.as_ptr());
+            }
+        }
+    }
+
     pub(super) fn action(&self, action: i32) {
         if !self.is_visible() {
             return;

@@ -2,9 +2,9 @@
 use crate::{
     abi::{
         sp_asset_fn, sp_event_fn, sp_upload_fn, sp_window_info, SP_BACK, SP_CLOSED, SP_CLOSING,
-        SP_COMMITTED, SP_DECORATIONS, SP_DECORATIONS_QUERY, SP_FORWARD, SP_MESSAGE, SP_NAVIGATE,
-        SP_NAVIGATING, SP_OWNER, SP_PERMISSION, SP_READY, SP_RESIZABLE, SP_SIZE, SP_TITLE, SP_WAKE,
-        SP_ZOOM,
+        SP_COMMITTED, SP_DECORATIONS, SP_DECORATIONS_QUERY, SP_FORWARD, SP_FULLSCREEN, SP_MESSAGE,
+        SP_NAVIGATE, SP_NAVIGATING, SP_OWNER, SP_PERMISSION, SP_READY, SP_RESIZABLE, SP_SIZE,
+        SP_TITLE, SP_WAKE, SP_ZOOM,
     },
     app_icon::{self, Texture},
     assets,
@@ -772,6 +772,10 @@ pub unsafe extern "C" fn sp_control(
         }
         SP_SIZE => window.window.set_size(a, b),
         SP_RESIZABLE if matches!(a, 0 | 1) => window.window.set_resizable(a != 0),
+        SP_FULLSCREEN if matches!(a, 0 | 1) => {
+            window.window.request_fullscreen(a != 0);
+            true
+        }
         SP_DECORATIONS if matches!(a, 0 | 1) => window.window.set_decorated(a != 0),
         SP_DECORATIONS_QUERY => return if window.window.is_decorated() { 1 } else { 2 },
         SP_ZOOM => window.view.set_zoom(a),

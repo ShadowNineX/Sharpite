@@ -14,6 +14,7 @@ fn main() {
         .allowlist_function("gtk_(widget_(set_visible|get_(width|height|display))|native_get_surface|window_(get_(title|resizable|default_size)|set_resizable|is_active|minimize|unminimize|maximize|unmaximize))")
         .allowlist_function("gtk_window_(get|set)_transient_for")
         .allowlist_function("gtk_window_(get|set)_decorated")
+        .allowlist_function("gtk_window_(un)?fullscreen")
         .allowlist_function("gtk_message_dialog_new")
         .allowlist_function("gtk_(dialog_(add_button|get_widget_for_response)|button_set_(label|use_underline))")
         .allowlist_function("g_dgettext")

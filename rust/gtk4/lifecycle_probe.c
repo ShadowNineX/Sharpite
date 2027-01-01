@@ -16,7 +16,7 @@
 enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 enum { PERMISSION = 28 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
-enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13,
+enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, FULLSCREEN = 8, ZOOM = 11, BACK = 12, FORWARD = 13,
        DECORATIONS = 15, DECORATIONS_QUERY = 16, NAVIGATE = 17 };
 enum { OWNER = 12 };
 
@@ -583,6 +583,7 @@ static void test_generated_bridge(const char *initializer_path, const char *bind
 }
 
 enum control_phase {
+    WAIT_STARTUP_FULLSCREEN, WAIT_STARTUP_FULLSCREEN_EXIT, WAIT_LIVE_FULLSCREEN, WAIT_LIVE_FULLSCREEN_EXIT,
     WAIT_MAXIMIZED, WAIT_UNMAXIMIZED, WAIT_TOGGLED, WAIT_RESTORED, WAIT_MINIMIZED,
     WAIT_UNMINIMIZED, WAIT_WAYLAND_NO_MINIMIZE, CONTROLS_DONE
 };
@@ -593,16 +594,25 @@ static int controls_x11, controls_with_wm;
 static void wait_for_control_change(void)
 {
     const struct timespec delay = { 0, 10000000 };
-    assert(++control_polls < 600);
+    if (++control_polls == 600) {
+        fprintf(stderr, "Window manager did not acknowledge GTK4 control phase %d\n", controls_phase);
+        abort();
+    }
     nanosleep(&delay, NULL);
     wake();
 }
 
 static void finish_controls(void)
 {
+    struct window_info state;
+    hide_window(51);
+    assert(inspect(51, &state) == 1 && state.visible == 0);
+    assert(control(51, TITLE, 0, 0, NULL) == 1);
+    assert(control(51, TITLE, 0, 0, "GTK4 restored title") == 1);
+    show_window(51);
+    assert(inspect(51, &state) == 1 && state.visible == 1 && !state.minimized);
     controls_phase = CONTROLS_DONE;
     close_window(51);
-    struct window_info state;
     assert(control_requests == 1 && inspect(51, &state) == 1 && state.visible == 0);
     show_window(51);
     assert(inspect(51, &state) == 1 && state.visible == 1);
@@ -613,27 +623,56 @@ static void probe_window_manager(void)
 {
     struct window_info state;
     assert(inspect(51, &state) == 1 && state.visible == 1);
+    enum control_phase previous_phase = controls_phase;
+    // GTK sees the compositor state before the view receives its new layout.
+    // Wait for both before submitting another size-changing request.
+    int expanded_layout = state.width > 320 && state.height > 180;
     switch (controls_phase) {
+    case WAIT_STARTUP_FULLSCREEN:
+        if (state.fullscreen && expanded_layout) {
+            assert(control(51, FULLSCREEN, 0, 0, NULL) == 1);
+            controls_phase = WAIT_STARTUP_FULLSCREEN_EXIT;
+        }
+        break;
+    case WAIT_STARTUP_FULLSCREEN_EXIT:
+        if (!state.fullscreen && !expanded_layout) {
+            assert(control(51, FULLSCREEN, 1, 0, NULL) == 1);
+            controls_phase = WAIT_LIVE_FULLSCREEN;
+        }
+        break;
+    case WAIT_LIVE_FULLSCREEN:
+        if (state.fullscreen && expanded_layout) {
+            assert(control(51, FULLSCREEN, 0, 0, NULL) == 1);
+            controls_phase = WAIT_LIVE_FULLSCREEN_EXIT;
+        }
+        break;
+    case WAIT_LIVE_FULLSCREEN_EXIT:
+        if (!state.fullscreen && !expanded_layout) {
+            puts("PASS: GTK4 window manager acknowledged startup and live fullscreen entry and exit");
+            window_action(51, MAXIMIZE);
+            controls_phase = WAIT_MAXIMIZED;
+        }
+        break;
     case WAIT_MAXIMIZED:
-        if (state.maximized) {
+        if (state.maximized && expanded_layout) {
             window_action(51, TOGGLE_MAXIMIZE);
             controls_phase = WAIT_UNMAXIMIZED;
         }
         break;
     case WAIT_UNMAXIMIZED:
-        if (!state.maximized) {
+        if (!state.maximized && !expanded_layout) {
             window_action(51, TOGGLE_MAXIMIZE);
             controls_phase = WAIT_TOGGLED;
         }
         break;
     case WAIT_TOGGLED:
-        if (state.maximized) {
+        if (state.maximized && expanded_layout) {
             window_action(51, RESTORE);
             controls_phase = WAIT_RESTORED;
         }
         break;
     case WAIT_RESTORED:
-        if (!state.maximized) {
+        if (!state.maximized && !expanded_layout) {
             window_action(51, MINIMIZE);
             controls_phase = controls_x11 ? WAIT_MINIMIZED : WAIT_WAYLAND_NO_MINIMIZE;
         }
@@ -654,6 +693,7 @@ static void probe_window_manager(void)
     case CONTROLS_DONE:
         abort();
     }
+    if (controls_phase != previous_phase) control_polls = 0;
     if (controls_phase != CONTROLS_DONE) wait_for_control_change();
 }
 
@@ -669,18 +709,8 @@ static int32_t controls_events(int32_t id, int32_t kind, const char *value, cons
         assert(control(id, POSITION, 1, 2, "") == 0);
         window_action(id, DRAG);
         window_action(id, 999);
-        hide_window(id);
-        assert(inspect(id, &state) == 1 && state.visible == 0);
-        assert(control(id, TITLE, 0, 0, NULL) == 1);
-        assert(control(id, TITLE, 0, 0, "GTK4 restored title") == 1);
-        show_window(id);
-        assert(inspect(id, &state) == 1 && state.visible == 1 && !state.minimized);
-        if (controls_with_wm) {
-            window_action(id, MAXIMIZE);
-            wait_for_control_change();
-        } else {
-            finish_controls();
-        }
+        if (controls_with_wm) wait_for_control_change();
+        else finish_controls();
     } else if (kind == WAKE) {
         assert(id == 0 && controls_with_wm);
         probe_window_manager();
@@ -696,6 +726,7 @@ static int32_t controls_events(int32_t id, int32_t kind, const char *value, cons
     } else if (kind == CLOSED) {
         struct window_info state;
         assert(id == 51 && inspect(id, &state) == 0 && control_closes++ == 0);
+        assert(control(id, FULLSCREEN, 1, 0, NULL) == 0);
         quit();
     } else {
         assert((kind == NAVIGATING || kind == COMMITTED) && id == 51);
@@ -714,6 +745,11 @@ static void test_window_controls(void)
     struct window_info state;
     assert(inspect(51, NULL) == 0 && inspect(99, &state) == 0);
     assert(inspect(51, &state) == 1 && state.visible == 0);
+    assert(control(51, FULLSCREEN, 2, 0, NULL) == 0);
+    if (controls_with_wm) {
+        assert(control(51, FULLSCREEN, 1, 0, NULL) == 1);
+        assert(inspect(51, &state) == 1 && state.visible == 0 && state.fullscreen == 0);
+    }
     show_window(51);
     run();
     assert(control_requests == 2 && control_closes == 1 && controls_phase == CONTROLS_DONE);
