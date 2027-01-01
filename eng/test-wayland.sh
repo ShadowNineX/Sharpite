@@ -47,7 +47,7 @@ if [[ ${1:-} != --existing-display ]]; then
       linux::window::window_menu_fixture::gtk3_window_menu_visibility_preserves_layout_and_shortcuts \
       -- --ignored --exact --nocapture --test-threads=1
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \
-    dbus-run-session -- timeout -k 5s 120s dotnet run --project tests/Fixtures/LinuxRendererRecoveryProbe -c Release
+    dbus-run-session -- timeout -k 5s 120s dotnet run --project tests/Fixtures/RendererRecoveryProbe -c Release
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \
     dbus-run-session -- pwsh -NoProfile -File ./eng/test-linux-move-events.ps1 -DisplayBackend Wayland
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \

@@ -59,6 +59,7 @@ try {
             Invoke-DesktopCheck 'macos-magnification' { sh rust/test.sh macos-magnification }
             Invoke-DesktopCheck 'macos-swipe-navigation' { sh rust/test.sh macos-swipe-navigation }
             Invoke-DesktopCheck 'macos-minimum-font-size' { sh rust/test.sh macos-minimum-font-size }
+            Invoke-DesktopCheck 'macos-webview-print' { sh rust/test.sh macos-webview-print }
             Invoke-DesktopCheck 'macos-window-effective-theme' { sh rust/test.sh macos-window-effective-theme }
             Invoke-DesktopCheck 'macos-window-level' { sh rust/test.sh macos-window-level }
             Invoke-DesktopCheck 'macos-transient-hide' { sh rust/test.sh macos-transient-hide }
@@ -126,7 +127,8 @@ try {
             Invoke-DesktopCheck 'webview2-inprivate' { pwsh -NoProfile -File ./eng/test-windows-inprivate.ps1 }
             Invoke-DesktopCheck 'webview2-downloads' { pwsh -NoProfile -File ./eng/test-windows-webview-downloads.ps1 }
             Invoke-DesktopCheck 'webview2-download-destinations' { pwsh -NoProfile -File ./eng/test-browser-download-destination.ps1 }
-            Invoke-DesktopCheck 'webview2-file-drops' { pwsh -NoProfile -File ./eng/test-windows-webview2-file-drops.ps1 }
+            Invoke-DesktopCheck 'webview2-file-drops' { pwsh -NoProfile -File ./eng/test-windows-webview2-file-drops.ps1 -InProcessDevTools }
+            Invoke-DesktopCheck 'webview2-renderer-recovery' { pwsh -NoProfile -File ./eng/test-windows-webview2-recovery.ps1 }
             Invoke-DesktopCheck 'webview2-print-preview' { pwsh -NoProfile -File ./eng/test-windows-webview-print.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'webview2-zoom-controls' { pwsh -NoProfile -File ./eng/test-windows-webview-zoom.ps1 }
             Invoke-DesktopCheck 'webview2-accelerators' { pwsh -NoProfile -File ./eng/test-windows-webview-accelerators.ps1 }

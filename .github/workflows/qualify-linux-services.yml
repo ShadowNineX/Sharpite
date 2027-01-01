@@ -12,7 +12,7 @@ on:
       - eng/test-linux-print.sh
       - eng/test-appimage*.sh
       - tests/Fixtures/ServerSqlProbe/**
-      - tests/Fixtures/LinuxRendererRecoveryProbe/**
+      - tests/Fixtures/RendererRecoveryProbe/**
       - src/Sharpite/**
       - src/Sharpite.Cli/**
       - src/Sharpite.Build/**

@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
 
-if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("SHARPITE_TEST_PRIVATE_DISPLAY") != "1")
-    throw new InvalidOperationException("Run the renderer recovery probe on an isolated Linux display.");
+bool windows = OperatingSystem.IsWindows();
+if ((!windows && !OperatingSystem.IsLinux()) || Environment.GetEnvironmentVariable("SHARPITE_TEST_PRIVATE_DISPLAY") != "1" ||
+    (windows && (args.Length != 2 || RuntimeInformation.RuntimeIdentifier != args[0])))
+    throw new InvalidOperationException("Run the renderer recovery probe through its isolated desktop harness.");
 
 const string title = "Sharpite renderer recovery fixture";
 const string expectedDraft = "Unsaved text from the original renderer";
@@ -18,14 +20,14 @@ using var smoke = new SmokeTest(TimeProvider.System, 25, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: real WebKitGTK renderer recovery restored the unsaved draft through generated bindings");
+        Console.WriteLine($"PASS: real {(windows ? "WebView2" : "WebKitGTK")} renderer recovery restored the unsaved draft through generated bindings");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
     app.Quit();
 });
 Window? original = null;
-bool retired = false;
+int retirements = 0;
 int losses = 0;
 app.Error += error =>
 {
@@ -43,13 +45,14 @@ RecoveryProbe.Check = (draft, restored) => app.Dispatch(() =>
             smoke.Begin("the replacement renderer to restore the unsaved draft");
             original = app.MainWindow;
             original.Closing += (_, e) => e.Cancel = true;
-            original.Closed += () => retired = true;
+            original.Closed += () => retirements++;
             RecoveryProbe.Draft = draft;
-            GtkProbe.TerminateRenderer(title);
+            if (windows) File.WriteAllText(args[1], "ready");
+            else GtkProbe.TerminateRenderer(title);
         }
         else
         {
-            if (!restored || ReferenceEquals(app.MainWindow, original) || !retired || losses != 1)
+            if (!restored || ReferenceEquals(app.MainWindow, original) || retirements != 1 || losses != 1)
                 throw new InvalidOperationException("The original renderer did not retire exactly once.");
             smoke.Pass();
         }

@@ -38,7 +38,8 @@ try {
         ./eng/test-webview-profile-cookies.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-inprivate.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-downloads.ps1 -RuntimeIdentifier win-x86
-        ./eng/test-windows-webview2-file-drops.ps1 -RuntimeIdentifier win-x86
+        ./eng/test-windows-webview2-file-drops.ps1 -RuntimeIdentifier win-x86 -InProcessDevTools
+        ./eng/test-windows-webview2-recovery.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-print.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-zoom.ps1 -RuntimeIdentifier win-x86
         ./eng/test-windows-webview-accelerators.ps1 -RuntimeIdentifier win-x86
