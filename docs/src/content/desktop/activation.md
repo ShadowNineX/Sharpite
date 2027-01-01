@@ -35,7 +35,7 @@ var desktopEntry = DeepLinkManifest.Linux("myapp", "/opt/myapp/MyApp");
 var plist = DeepLinkManifest.MacOS("myapp");
 ```
 
-- On Windows, insert the Windows fragment in the MSIX application's `Extensions`, with the `uap` namespace declared. For unpackaged apps, use your installer to register the protocol and invoke the executable with the URL as one argument.
+- On Windows, set `protocols` in [generated MSIX metadata](../reference/publishing.md#generate-the-msix-manifest-and-artwork) or insert the Windows fragment in an authored MSIX application's `Extensions`. Declare `xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"` and include `uap10` in the package's `IgnorableNamespaces`. The protocol declaration forwards the URL as one quoted command-line argument to the full-trust app. For unpackaged apps, use your installer to register the protocol and invoke the executable with the URL as one argument.
 - On Linux, put the generated `Exec` and `MimeType` lines in a complete `[Desktop Entry]` file and install it through your packaging system.
 - On macOS, list the scheme in the manifest for `sharpite bundle app` or add the generated dictionary to `CFBundleURLTypes` in your own bundle’s `Info.plist`. Finder open-URL Apple events received before main window readiness appear in `GetInitialDeepLinks()`. Read the getter in `WindowReady`. Later events raise `DeepLinkOpened`. [macOS packaging](../reference/publishing.md#package-for-macos).
 
@@ -69,7 +69,7 @@ app.Run();
 
 Local windows with `DesktopAccess.Activation` can read `desktop.activation.getInitialFiles()` and subscribe to `desktop.activation.onFileOpened(callback)`. The paths are untrusted launch input. Validate the path and file contents in app code before using them. Receiving a path gives the page no filesystem grant.
 
-Declare the same extensions in your installer metadata. Debian, RPM, Pacman, AppImage and macOS bundle manifests accept `fileAssociations`. The Windows MSIX sample declares the file type in its application extensions. See [file association packaging](../reference/publishing.md#register-file-associations).
+Declare the same extensions in your installer metadata. Debian, RPM, Pacman, AppImage, macOS bundle and generated Windows MSIX metadata accept `fileAssociations`. See [file association packaging](../reference/publishing.md#register-file-associations).
 
 ## Application actions
 

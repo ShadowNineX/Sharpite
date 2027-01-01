@@ -46,7 +46,8 @@ if ((Test-Path -LiteralPath "$published/sharpite_native.dll" -PathType Leaf) -an
     throw "The published demo includes a native adapter that does not match $architecture."
 }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$fixture = Join-Path $root "artifacts/msix-$([Guid]::NewGuid().ToString('N'))"
+$outputRoot = if ($env:CODEX_BUILD_OUT) { $env:CODEX_BUILD_OUT } else { Join-Path $root 'artifacts' }
+$fixture = Join-Path $outputRoot "msix-$([Guid]::NewGuid().ToString('N'))"
 $stage = Join-Path $fixture 'stage'
 New-Item -ItemType Directory -Path "$stage/Assets" | Out-Null
 Get-ChildItem -LiteralPath $published | Copy-Item -Destination $stage -Recurse
@@ -229,7 +230,8 @@ if ($GeneratedMetadata) {
             $generatedManifest.Package.Properties.DisplayName -cne $metadata.displayName -or
             $generatedManifest.Package.Properties.PublisherDisplayName -cne $metadata.publisherDisplayName -or
             $generatedManifest.Package.Properties.Description -cne $metadata.description -or
-            ($generatedManifest.Package.Capabilities.Capability.Name -join ',') -cne 'runFullTrust') {
+            ($generatedManifest.Package.Capabilities.Capability.Name -join ',') -cne 'runFullTrust' -or
+            $app.Extensions -or $archive.GetEntry('Assets/FileIcon.png')) {
             throw 'Generated MSIX manifest differs from the metadata, executable or full-trust application policy.'
         }
         $logos = [ordered]@{
@@ -268,7 +270,77 @@ if ($GeneratedMetadata) {
     }
     Confirm-GeneratedRejection 'both-selectors' 'exactly one' @('--manifest', $manifestPath, '--metadata', $metadataPath)
     Confirm-GeneratedRejection 'neither-selector' 'exactly one' @()
+    $associationPath = Join-Path $fixture 'Associations.json'
+    $associationMetadata = $metadata.Clone()
+    $longProtocol = 's' * 2048
+    $associationMetadata.protocols = @(
+        @{ scheme = 'Sharpite-Fixture'; displayName = 'Open & inspect' },
+        @{ scheme = $longProtocol }
+    )
+    $associationMetadata.fileAssociations = @(
+        @{ name = 'probe-document'; displayName = 'Custom & document'; extensions = @('SpDoc', 'sp-note') },
+        @{ name = 'other-document'; extensions = @('sp-other') }
+    )
+    $associationMetadata | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $associationPath
+    $associated = Join-Path $fixture 'Associated.msix'
+    $packOutput = Invoke-SharpiteBundle @('--input', $generatedStage, '--metadata', $associationPath, '--output', $associated)
+    if ($LASTEXITCODE) { throw ($packOutput -join [Environment]::NewLine) }
+    $archive = [IO.Compression.ZipFile]::OpenRead($associated)
+    try {
+        $reader = [IO.StreamReader]::new($archive.GetEntry('AppxManifest.xml').Open())
+        try { $associatedManifest = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+        $extensions = $associatedManifest.Package.Applications.Application.Extensions.Extension
+        $protocols = @($extensions | Where-Object Category -eq 'windows.protocol')
+        $fileTypes = @($extensions | Where-Object Category -eq 'windows.fileTypeAssociation')
+        if ($protocols.Length -ne 2 -or $fileTypes.Length -ne 2 -or
+            $protocols[0].Protocol.Name -cne 'sharpite-fixture' -or $protocols[0].Protocol.DisplayName -cne 'Open & inspect' -or
+            $protocols[1].Protocol.Name -cne $longProtocol -or $protocols[1].Protocol.DisplayName -cne $metadata.displayName -or
+            $fileTypes[0].FileTypeAssociation.Name -cne 'probe-document' -or
+            $fileTypes[0].FileTypeAssociation.DisplayName -cne 'Custom & document' -or
+            ($fileTypes[0].FileTypeAssociation.SupportedFileTypes.FileType -join ',') -cne '.spdoc,.sp-note' -or
+            $fileTypes[1].FileTypeAssociation.Name -cne 'other-document' -or
+            $fileTypes[1].FileTypeAssociation.DisplayName -cne $metadata.displayName -or
+            $fileTypes[1].FileTypeAssociation.SupportedFileTypes.FileType -cne '.sp-other' -or
+            ($associatedManifest.Package.Capabilities.Capability.Name -join ',') -cne 'runFullTrust') {
+            throw 'Generated MSIX did not preserve the association metadata or the existing capability scope.'
+        }
+        foreach ($protocol in $protocols.Protocol) {
+            if ($protocol.Parameters -cne '"%1"') { throw 'Expected a quoted protocol target parameter.' }
+        }
+        foreach ($fileType in $fileTypes.FileTypeAssociation) {
+            if ($fileType.Parameters -cne '"%1"' -or $fileType.Logo -cne 'Assets\FileIcon.png') {
+                throw 'Expected a quoted document parameter and generated association artwork.'
+            }
+        }
+        $icon = $archive.GetEntry('Assets/FileIcon.png').Open()
+        $appIcon = $archive.GetEntry('Assets/Square44x44Logo.png').Open()
+        try {
+            if ((Get-FileHash -InputStream $icon).Hash -cne (Get-FileHash -InputStream $appIcon).Hash) {
+                throw 'Expected the generated 44px app artwork as the file association icon.'
+            }
+        } finally { $icon.Dispose(); $appIcon.Dispose() }
+    } finally { $archive.Dispose() }
+
     $invalidMetadata = Join-Path $fixture 'InvalidMetadata.json'
+    $tooManyExtensions = @(1..1001 | ForEach-Object { "spdoc$_" })
+    foreach ($case in @(
+        @('duplicate-scheme', 'unique MSIX protocol schemes', 'protocols', @(@{ scheme = 'Example' }, @{ scheme = 'example' })),
+        @('malformed-scheme', 'unique MSIX protocol schemes', 'protocols', @(@{ scheme = 'example:' })),
+        @('overlong-scheme', 'unique MSIX protocol schemes', 'protocols', @(@{ scheme = $longProtocol + 's' })),
+        @('protocol-label-whitespace', 'without surrounding whitespace', 'protocols', @(@{ scheme = 'example'; displayName = ' Open' })),
+        @('duplicate-extension', 'unique MSIX file extensions', 'fileAssociations', @(@{ name = 'doc'; extensions = @('spdoc', 'SpDoc') })),
+        @('malformed-extension', 'unique MSIX file extensions', 'fileAssociations', @(@{ name = 'doc'; extensions = @('.spdoc') })),
+        @('too-many-extensions', '1 to 1000 unique MSIX file extensions per association', 'fileAssociations', @(@{ name = 'doc'; extensions = $tooManyExtensions })),
+        @('file-label-whitespace', 'without surrounding whitespace', 'fileAssociations', @(@{ name = 'doc'; extensions = @('spdoc'); displayName = 'Open ' })),
+        @('malformed-association', 'unique lowercase MSIX file association names', 'fileAssociations', @(@{ name = 'Not valid'; extensions = @('spdoc') }))
+    )) {
+        $invalidAssociation = $metadata.Clone()
+        $invalidAssociation[$case[2]] = $case[3]
+        $invalidAssociation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $invalidMetadata
+        Confirm-GeneratedRejection $case[0] $case[1] @('--metadata', $invalidMetadata)
+    }
+    Copy-Item -LiteralPath "$stage/Assets/Square44x44Logo.png" -Destination "$generatedStage/Assets/fileicon.PNG"
+    Confirm-GeneratedRejection 'file-icon-collision' 'cannot replace existing artwork' @('--metadata', $associationPath)
     $metadata.version = '1.2.3'
     $metadata | ConvertTo-Json | Set-Content -LiteralPath $invalidMetadata
     Confirm-GeneratedRejection 'invalid-version' 'four-part MSIX Identity Version' @('--metadata', $invalidMetadata)

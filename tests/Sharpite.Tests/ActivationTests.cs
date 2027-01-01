@@ -44,7 +44,11 @@ public sealed class ActivationTests
         var builder = SharpiteApp.CreateBuilder().DeepLink("myapp");
         Assert.Contains("myapp", builder.DeepLinkSchemes);
         Assert.Throws<ArgumentException>(() => builder.DeepLink("bad:scheme"));
-        Assert.Contains("windows.protocol", DeepLinkManifest.Windows("myapp"));
+        Assert.Equal("<uap10:Extension Category=\"windows.protocol\"><uap10:Protocol Name=\"myapp\" Parameters=\"&quot;%1&quot;\" /></uap10:Extension>",
+            DeepLinkManifest.Windows("MyApp"));
+        Assert.Contains(new string('s', 2048), DeepLinkManifest.Windows(new string('s', 2048)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DeepLinkManifest.Windows("a"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DeepLinkManifest.Windows(new string('s', 2049)));
         Assert.Contains("x-scheme-handler/myapp", DeepLinkManifest.Linux("myapp", "/opt/my app"));
         Assert.Contains("CFBundleURLSchemes", DeepLinkManifest.MacOS("myapp"));
     }

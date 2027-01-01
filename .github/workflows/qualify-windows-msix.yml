@@ -8,6 +8,7 @@ on:
       - eng/test-windows-msix-lifecycle.ps1
       - samples/Sharpite.Demo/packaging/windows/AppxManifest.xml
       - src/Sharpite.Cli/MsixBundle.cs
+      - src/Sharpite.Cli/MsixAuthoring.cs
       - src/Sharpite/Activation.cs
       - src/Sharpite/Windows/**
   workflow_dispatch:

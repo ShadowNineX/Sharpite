@@ -45,8 +45,12 @@ if ($Activation) {
         throw 'Shell activation requires the exact disposable MSIX fixture directory.'
     }
     Add-Type -TypeDefinition @'
+#nullable enable
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 
 public static class SharpiteMsixActivation
 {
@@ -55,9 +59,6 @@ public static class SharpiteMsixActivation
     {
         [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string name,
             [MarshalAs(UnmanagedType.LPWStr)] string arguments, uint options, out uint pid);
-        [PreserveSig] int ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr files,
-            [MarshalAs(UnmanagedType.LPWStr)] string verb, out uint pid);
-        [PreserveSig] int ActivateForProtocol([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr items, out uint pid);
     }
 
     [DllImport("ole32.dll", ExactSpelling = true)]
@@ -66,19 +67,18 @@ public static class SharpiteMsixActivation
     private static extern int CoInitializeEx(IntPtr reserved, uint flags);
     [DllImport("ole32.dll", ExactSpelling = true)]
     private static extern void CoUninitialize();
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IntPtr item);
-    [DllImport("shell32.dll", ExactSpelling = true)]
-    private static extern int SHCreateShellItemArrayFromShellItem(IntPtr item, ref Guid iid, out IntPtr array);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int AssocQueryStringW(uint flags, uint value, string association, string? verb,
+        StringBuilder result, ref uint capacity);
 
-    public static uint Activate(string name, string kind, string target)
+    public static uint Activate(string name)
     {
         Marshal.ThrowExceptionForHR(CoInitializeEx(IntPtr.Zero, 2));
-        try { return ActivateInApartment(name, kind, target); }
+        try { return ActivateInApartment(name); }
         finally { CoUninitialize(); }
     }
 
-    private static uint ActivateInApartment(string name, string kind, string target)
+    private static uint ActivateInApartment(string name)
     {
         var clsid = new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C");
         var iid = typeof(ActivationManager).GUID;
@@ -88,35 +88,33 @@ public static class SharpiteMsixActivation
             var manager = (ActivationManager)Marshal.GetObjectForIUnknown(raw);
             try
             {
-                uint pid;
-                if (kind == "launch")
-                {
-                    Marshal.ThrowExceptionForHR(manager.ActivateApplication(name, "", 2, out pid));
-                    return pid;
-                }
-
-                var itemIid = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
-                var arrayIid = new Guid("B63EA76D-1F85-456F-A19C-48159EFA858B");
-                IntPtr item = IntPtr.Zero, array = IntPtr.Zero;
-                try
-                {
-                    Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(target, IntPtr.Zero, ref itemIid, out item));
-                    Marshal.ThrowExceptionForHR(SHCreateShellItemArrayFromShellItem(item, ref arrayIid, out array));
-                    int result = kind == "file"
-                        ? manager.ActivateForFile(name, array, "open", out pid)
-                        : manager.ActivateForProtocol(name, array, out pid);
-                    Marshal.ThrowExceptionForHR(result);
-                    return pid;
-                }
-                finally
-                {
-                    if (array != IntPtr.Zero) Marshal.Release(array);
-                    if (item != IntPtr.Zero) Marshal.Release(item);
-                }
+                Marshal.ThrowExceptionForHR(manager.ActivateApplication(name, "", 2, out uint pid));
+                return pid;
             }
             finally { Marshal.ReleaseComObject(manager); }
         }
         finally { Marshal.Release(raw); }
+    }
+
+    public static void OpenAssociation(string aumid, string association, string target, bool protocol)
+    {
+        const uint associatedAppId = 21, protocolAssociation = 0x1000;
+        var buffer = new StringBuilder(1024);
+        var timer = Stopwatch.StartNew();
+        int result;
+        do
+        {
+            uint capacity = (uint)buffer.Capacity;
+            buffer.Clear();
+            result = AssocQueryStringW(protocol ? protocolAssociation : 0, associatedAppId, association, null, buffer, ref capacity);
+            if (result == 0 && string.Equals(buffer.ToString(), aumid, StringComparison.OrdinalIgnoreCase))
+            {
+                using var process = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "open" });
+                return;
+            }
+            Thread.Sleep(100);
+        } while (timer.Elapsed < TimeSpan.FromSeconds(8));
+        throw new InvalidOperationException($"Shell association '{association}' did not resolve to the fixture AUMID (HRESULT 0x{result:X8}).");
     }
 }
 '@
@@ -131,8 +129,17 @@ public static class SharpiteMsixActivation
         }
         launch { '' }
     }
-    $processId = [SharpiteMsixActivation]::Activate("$($name)_$PublisherId!App", $Activation, $target)
-    if (!$processId) { throw 'The packaged activation returned no process.' }
+    $applicationId = "$($name)_$PublisherId!App"
+    $processId = 0
+    if ($Activation -eq 'launch') {
+        $processId = [SharpiteMsixActivation]::Activate($applicationId)
+        if (!$processId) { throw 'The packaged activation returned no process.' }
+    } else {
+        $isProtocol = $Activation -eq 'protocol'
+        $association = if ($isProtocol) { $scheme } else { $extension }
+        [SharpiteMsixActivation]::OpenAssociation($applicationId, $association, $target, $isProtocol)
+        # A shell launch can return a broker process or no usable PID.
+    }
     [IO.File]::WriteAllText((Join-Path $fixture "$Activation.pid"), $processId.ToString())
     return
 }
@@ -330,34 +337,53 @@ $logo = [Drawing.Image]::FromFile("$repo/src/Sharpite.Build/sharpite.png")
 try {
     foreach ($version in $versions) {
         $stage = Join-Path $fixture "stage-$version"
-        New-Item -ItemType Directory -Path "$stage/Assets" | Out-Null
+        New-Item -ItemType Directory -Path $stage | Out-Null
         Get-ChildItem -LiteralPath $publish | Copy-Item -Destination $stage -Recurse
         Set-Content -LiteralPath "$stage/fixture.txt" -Value @($Nonce, $version, $architecture)
-        $manifest = [xml](Get-Content -LiteralPath "$repo/samples/Sharpite.Demo/packaging/windows/AppxManifest.xml" -Raw)
-        $identity = $manifest.Package.Identity
-        $identity.Name = $name
-        $identity.Publisher = $publisher
-        $identity.Version = $version
-        $identity.ProcessorArchitecture = $architecture
-        $manifest.Package.Properties.DisplayName = "Sharpite MSIX fixture $Nonce"
-        $application = $manifest.Package.Applications.Application
-        $application.Executable = 'MsixLifecycleProbe.exe'
-        $protocol = $application.Extensions.Extension | Where-Object Category -eq 'windows.protocol'
-        $protocol.Protocol.Name = $scheme
-        $association = $application.Extensions.Extension | Where-Object Category -eq 'windows.fileTypeAssociation'
-        $association.FileTypeAssociation.Name = "sharpite-msix-document-$Nonce"
-        $association.FileTypeAssociation.SupportedFileTypes.FileType = $extension
-        $manifestPath = Join-Path $stage 'AppxManifest.xml'
-        $manifest.Save($manifestPath)
-        foreach ($asset in @(@('StoreLogo', 50), @('Square150x150Logo', 150), @('Square44x44Logo', 44))) {
-            $bitmap = [Drawing.Bitmap]::new($logo, $asset[1], $asset[1])
-            try { $bitmap.Save("$stage/Assets/$($asset[0]).png", [Drawing.Imaging.ImageFormat]::Png) }
-            finally { $bitmap.Dispose() }
+        $generate = $CliDll -and $version -eq $versions[1]
+        if ($generate) {
+            $metadataPath = Join-Path $fixture 'upgrade-metadata.json'
+            @{
+                identityName = $name
+                publisher = $publisher
+                version = $version
+                displayName = "Sharpite MSIX fixture $Nonce"
+                publisherDisplayName = 'Sharpite'
+                executable = 'MsixLifecycleProbe.exe'
+                icon = "$repo/src/Sharpite.Build/sharpite.png"
+                protocols = @(@{ scheme = $scheme })
+                fileAssociations = @(@{ name = "sharpite-msix-document-$Nonce"; extensions = @($extension.Substring(1)) })
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $metadataPath
+        } else {
+            $manifest = [xml](Get-Content -LiteralPath "$repo/samples/Sharpite.Demo/packaging/windows/AppxManifest.xml" -Raw)
+            $identity = $manifest.Package.Identity
+            $identity.Name = $name
+            $identity.Publisher = $publisher
+            $identity.Version = $version
+            $identity.ProcessorArchitecture = $architecture
+            $manifest.Package.Properties.DisplayName = "Sharpite MSIX fixture $Nonce"
+            $application = $manifest.Package.Applications.Application
+            $application.Executable = 'MsixLifecycleProbe.exe'
+            $protocol = $application.Extensions.Extension | Where-Object Category -eq 'windows.protocol'
+            $protocol.Protocol.Name = $scheme
+            $association = $application.Extensions.Extension | Where-Object Category -eq 'windows.fileTypeAssociation'
+            $association.FileTypeAssociation.Name = "sharpite-msix-document-$Nonce"
+            $association.FileTypeAssociation.SupportedFileTypes.FileType = $extension
+            $manifestPath = Join-Path $stage 'AppxManifest.xml'
+            $manifest.Save($manifestPath)
+            New-Item -ItemType Directory -Path "$stage/Assets" | Out-Null
+            foreach ($asset in @(@('StoreLogo', 50), @('Square150x150Logo', 150), @('Square44x44Logo', 44))) {
+                $bitmap = [Drawing.Bitmap]::new($logo, $asset[1], $asset[1])
+                try { $bitmap.Save("$stage/Assets/$($asset[0]).png", [Drawing.Imaging.ImageFormat]::Png) }
+                finally { $bitmap.Dispose() }
+            }
         }
         $package = Join-Path $fixture "$version.msix"
         $packLog = Join-Path $fixture "$version.pack.log"
         try {
-            if ($CliDll) {
+            if ($generate) {
+                & dotnet $CliDll bundle msix --input $stage --metadata $metadataPath --output $package > $packLog
+            } elseif ($CliDll) {
                 & dotnet $CliDll bundle msix --input $stage --manifest $manifestPath --output $package > $packLog
             } else {
                 & $makeAppx pack /no /d $stage /p $package > $packLog
@@ -381,10 +407,13 @@ try {
                 $actualManifest.Package.Identity.ProcessorArchitecture -cne $architecture -or
                 $actualManifest.Package.Identity.Version -cne $version -or
                 $actualApplication.Id -cne 'App' -or $actualApplication.Executable -cne 'MsixLifecycleProbe.exe' -or
-                $actualProtocol.Protocol.Name -cne $scheme -or
+                $actualProtocol.Protocol.Name -cne $scheme -or $actualProtocol.Protocol.Parameters -cne '"%1"' -or
                 $actualAssociation.FileTypeAssociation.SupportedFileTypes.FileType -cne $extension -or
                 $actualAssociation.FileTypeAssociation.Parameters -cne '"%1"') {
                 throw 'The packaged manifest does not match the fixture identity and activation contracts.'
+            }
+            if ($generate -and !$archive.GetEntry('Assets/FileIcon.png').Length) {
+                throw 'The generated upgrade is missing association artwork.'
             }
         } finally { $archive.Dispose() }
         $packages[$version] = $package
@@ -438,6 +467,13 @@ function Get-FixtureRegistration([string] $Version) {
 }
 
 function Invoke-FixtureActivation([object] $Registration, [string] $Kind) {
+    $state = Join-Path $localAppData "Packages/$($Registration.PackageFamilyName)/LocalState"
+    $existingResults = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($Kind -ne 'launch' -and (Test-Path -LiteralPath $state -PathType Container)) {
+        foreach ($entry in Get-ChildItem -LiteralPath $state -Filter 'probe-*' -File) {
+            $null = $existingResults.Add($entry.Name)
+        }
+    }
     $marker = Join-Path $fixture "$Kind.pid"
     if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
     $start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
@@ -462,15 +498,30 @@ function Invoke-FixtureActivation([object] $Registration, [string] $Kind) {
         if ($helper.ExitCode -ne 0) { throw "AppX $Kind activation failed ($($helper.ExitCode)). $output $errors" }
     } finally { $helper.Dispose() }
     $processId = 0
-    if (![int]::TryParse((Get-Content -LiteralPath $marker -Raw), [ref]$processId) -or $processId -le 0) {
+    if (![int]::TryParse((Get-Content -LiteralPath $marker -Raw), [ref]$processId) -or
+        ($Kind -eq 'launch' -and $processId -le 0) -or ($Kind -ne 'launch' -and $processId -ne 0)) {
         throw "AppX $Kind activation did not report a valid process."
     }
-    $state = Join-Path $localAppData "Packages/$($Registration.PackageFamilyName)/LocalState"
     $resultFile = Join-Path $state "probe-$processId.json"
     $errorFile = Join-Path $state "probe-$processId.error"
     $deadline = [Diagnostics.Stopwatch]::StartNew()
-    while (!(Test-Path -LiteralPath $resultFile -PathType Leaf)) {
-        if (Test-Path -LiteralPath $errorFile -PathType Leaf) {
+    while ($true) {
+        if ($processId -eq 0 -and (Test-Path -LiteralPath $state -PathType Container)) {
+            $newResults = @(Get-ChildItem -LiteralPath $state -Filter 'probe-*' -File | Where-Object {
+                $_.Name -cmatch '^probe-[1-9][0-9]*\.(json|error)$' -and !$existingResults.Contains($_.Name)
+            })
+            if ($newResults.Count -gt 1) { throw "The packaged $Kind probe returned multiple results." }
+            if ($newResults.Count -eq 1) {
+                $entry = $newResults[0]
+                if ($entry.Extension -ceq '.error') {
+                    throw "The packaged $Kind probe failed: $(Get-Content -LiteralPath $entry.FullName -Raw)"
+                }
+                $resultFile = $entry.FullName
+                $processId = [int]($entry.BaseName.Substring(6))
+                break
+            }
+        } elseif (Test-Path -LiteralPath $resultFile -PathType Leaf) { break }
+        if ($processId -ne 0 -and (Test-Path -LiteralPath $errorFile -PathType Leaf)) {
             throw "The packaged $Kind probe failed: $(Get-Content -LiteralPath $errorFile -Raw)"
         }
         if ($deadline.Elapsed.TotalSeconds -ge 55) { throw "The packaged $Kind probe returned no frontend result." }
@@ -551,7 +602,9 @@ try {
     $before = Invoke-FixtureActivation $initial 'launch'
     if (@($before.Links).Count -or @($before.Files).Count) { throw 'Plain launch delivered unexpected activation data.' }
 
-    Add-AppxPackage -Path $packages[$versions[1]] -ErrorAction Stop
+    # WebView2 can hold the old package open briefly after the apphost exits.
+    # Shut down only the exact disposable target package, never its dependencies.
+    Add-AppxPackage -Path $packages[$versions[1]] -ForceTargetApplicationShutdown -ErrorAction Stop
     $upgraded = Get-FixtureRegistration $versions[1]
     if ($upgraded.PackageFamilyName -cne $family -or $upgraded.PackageFullName -ceq $initial.PackageFullName) {
         throw 'The upgrade did not replace the first version in the same package family.'
