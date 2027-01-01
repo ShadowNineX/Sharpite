@@ -49,33 +49,41 @@ grep -F 'PASS: native webview, generated C# call, broadcast and typed frontend r
 }
 echo "Ad-hoc signed app smoke passed; artifacts: $work"
 
+image_stage() {
+  stage=$1
+  shift
+  if "$@"; then return 0; else status=$?; fi
+  printf 'Signed disk image stage failed (%s, exit %s). Artifacts: %s\n' "$stage" "$status" "$work" >&2
+  return "$status"
+}
+
 # Qualify the signed disk image and its payload with local, ad-hoc signatures.
 image_root="$work/image"
 mount="$work/mounted"
 mkdir "$image_root" "$mount"
-ditto "$work/Signed.app" "$image_root/Signed.app"
+image_stage 'copy signed app into image payload' ditto "$work/Signed.app" "$image_root/Signed.app"
 unsigned="$work/Unsigned.dmg"
 signed="$work/Signed.dmg"
-hdiutil create -quiet -srcfolder "$image_root" -format UDZO -volname 'Sharpite signing probe' "$unsigned"
+image_stage 'create unsigned image' hdiutil create -srcfolder "$image_root" -format UDZO -volname 'Sharpite signing probe' "$unsigned"
 image_hash=$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)
-SHARPITE_SIGN_IDENTITY=- sh "$root/eng/macos/sign.sh" dmg "$unsigned" "$signed"
+SHARPITE_SIGN_IDENTITY=- image_stage 'sign disk image' sh "$root/eng/macos/sign.sh" dmg "$unsigned" "$signed"
 test "$image_hash" = "$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)" || {
   echo 'Signing changed the input disk image.' >&2; exit 1;
 }
-codesign --verify --strict --verbose=2 "$signed"
-hdiutil verify "$signed" -quiet
+image_stage 'verify disk image signature' codesign --verify --strict --verbose=2 "$signed"
+image_stage 'verify disk image contents' hdiutil verify "$signed"
 mounted=0
 detach() {
-  if [ "$mounted" -eq 1 ]; then hdiutil detach "$mount" -quiet; fi
+  if [ "$mounted" -eq 1 ]; then image_stage 'detach signed image' hdiutil detach "$mount"; fi
 }
 trap detach EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-hdiutil attach "$signed" -readonly -nobrowse -mountpoint "$mount" -quiet
+image_stage 'mount signed image' hdiutil attach "$signed" -readonly -nobrowse -mountpoint "$mount"
 mounted=1
-codesign --verify --deep --strict --verbose=2 "$mount/Signed.app"
-cmp "$work/Signed.app/Contents/MacOS/$exe" "$mount/Signed.app/Contents/MacOS/$exe"
-cmp "$work/Signed.app/Contents/Info.plist" "$mount/Signed.app/Contents/Info.plist"
+image_stage 'verify mounted app signature' codesign --verify --deep --strict --verbose=2 "$mount/Signed.app"
+image_stage 'compare mounted app executable' cmp "$work/Signed.app/Contents/MacOS/$exe" "$mount/Signed.app/Contents/MacOS/$exe"
+image_stage 'compare mounted app metadata' cmp "$work/Signed.app/Contents/Info.plist" "$mount/Signed.app/Contents/Info.plist"
 detach
 mounted=0
 echo 'PASS: ad-hoc hardened runtime and JIT entitlements, signed disk image and mounted signed app payload'

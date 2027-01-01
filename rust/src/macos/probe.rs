@@ -399,6 +399,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-cursor-appearance" => super::cursor_appearance::probe(),
         "macos-cursor-grab-lifecycle" => super::cursor_grab::probe(),
         "macos-about-metadata" => super::services::about_probe(),
+        "macos-message-buttons" => super::services::message_buttons_probe(),
         "macos-magnification" => super::magnification::probe(),
         "macos-minimum-font-size" => super::minimum_font_size::probe(),
         "macos-swipe-navigation" => super::swipe_navigation::probe(),

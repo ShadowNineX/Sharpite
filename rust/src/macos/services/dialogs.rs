@@ -18,6 +18,10 @@ extern "C" {}
 
 #[path = "dialog_filters.rs"]
 mod dialog_filters;
+#[path = "message_buttons.rs"]
+mod message_buttons;
+#[cfg(feature = "native-probes")]
+pub(in crate::macos) use message_buttons::probe as message_buttons_probe;
 thread_local! { static DIALOGS: RefCell<HashMap<i32,*mut AnyObject>> = RefCell::new(HashMap::new()); }
 unsafe fn text(value: *const c_char) -> objc2::rc::Retained<NSString> {
     if value.is_null() {
@@ -30,6 +34,7 @@ unsafe fn available(id: i32) -> bool {
     !super::super::get_window(id).is_null()
         && !super::super::is_quitting()
         && DIALOGS.with(|d| !d.borrow().contains_key(&id))
+        && !message_buttons::is_open(id)
 }
 unsafe fn run(id: i32, dialog: *mut AnyObject, runner: *mut AnyObject) -> isize {
     let _: *mut AnyObject = msg_send![dialog, retain];
@@ -44,6 +49,7 @@ unsafe fn run(id: i32, dialog: *mut AnyObject, runner: *mut AnyObject) -> isize 
     response
 }
 pub(super) unsafe fn abort_dialog(id: i32) {
+    message_buttons::cancel(id);
     let dialog = DIALOGS.with(|d| d.borrow().get(&id).copied());
     if let Some(dialog) = dialog {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -54,6 +60,7 @@ pub(super) unsafe fn abort_dialog(id: i32) {
     }
 }
 pub(super) unsafe fn shutdown() {
+    message_buttons::shutdown();
     let ids = DIALOGS.with(|d| d.borrow().keys().copied().collect::<Vec<_>>());
     for id in ids {
         abort_dialog(id);

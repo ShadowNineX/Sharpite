@@ -8,7 +8,7 @@ mod hotkeys;
 mod menu;
 mod opener;
 #[cfg(feature = "native-probes")]
-pub(super) use dialogs::message_severity_probe;
+pub(super) use dialogs::{message_buttons_probe, message_severity_probe};
 #[cfg(feature = "native-probes")]
 pub(super) unsafe fn about_probe() {
     about::probe();

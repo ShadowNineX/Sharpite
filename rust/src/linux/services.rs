@@ -3,6 +3,8 @@ use crate::file_dialog_filters::{parse_named_filters, NamedFilter};
 use std::ffi::{c_char, CStr};
 use std::ptr::{null, null_mut};
 
+mod message_buttons;
+
 #[cfg(test)]
 #[path = "message_dialog_fixture.rs"]
 mod message_dialog_fixture;

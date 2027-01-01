@@ -34,6 +34,7 @@ struct Observation {
     has_cancel: bool,
     title_matches: bool,
     text_matches: bool,
+    captions: [Option<Vec<u8>>; 4],
 }
 
 const TITLE: &std::ffi::CStr = c"Sharpite severity probe";
@@ -81,10 +82,26 @@ unsafe extern "C" fn inspect_and_click(data: gpointer) -> gboolean {
         has_cancel: !cancel.is_null(),
         title_matches: g_strcmp0(gtk_window_get_title(window), TITLE.as_ptr()) == 0,
         text_matches: g_strcmp0(text, BODY.as_ptr()) == 0,
+        captions: [
+            GTK_RESPONSE_OK,
+            GTK_RESPONSE_CANCEL,
+            GTK_RESPONSE_YES,
+            GTK_RESPONSE_NO,
+        ]
+        .map(|response| {
+            let button = gtk_dialog_get_widget_for_response(gtk_dialog, response);
+            if button.is_null() {
+                return None;
+            }
+            let label = gtk_button_get_label(button.cast());
+            (!label.is_null()).then(|| CStr::from_ptr(label).to_bytes().to_vec())
+        }),
     });
     g_free(text.cast());
     let button = gtk_dialog_get_widget_for_response(gtk_dialog, probe.response);
-    if button.is_null() {
+    if probe.response == GTK_RESPONSE_DELETE_EVENT {
+        gtk_window_close(window);
+    } else if button.is_null() {
         // Unblock the nested GTK loop so the missing button can fail the test.
         gtk_dialog_response(gtk_dialog, GTK_RESPONSE_CANCEL);
     } else {
@@ -163,12 +180,105 @@ fn message_dialog_severity_uses_native_style_owner_and_buttons() {
                 assert_eq!(result, expected_result);
             }
         }
+        check_named_buttons(owner);
+        let close = g_idle_add(Some(close_owner), null_mut());
+        let response = message_buttons::sp_linux_message_buttons(
+            1,
+            TITLE.as_ptr(),
+            BODY.as_ptr(),
+            0,
+            0,
+            null(),
+            null(),
+            null(),
+        );
+        if response == -1 {
+            g_source_remove(close);
+        }
+        assert_eq!(response, 0, "destroying the owner must cancel the GTK dialog");
+        assert!(lookup(1).is_null());
         sp_quit();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !lookup(1).is_null() {
             g_main_context_iteration(null_mut(), 0);
             assert!(Instant::now() < deadline, "GTK test owner did not close");
         }
-        println!("PASS: GTK message dialog Info, Warning and Error styles, transient owner and OK/Cancel responses");
+        println!(
+            "PASS: GTK message styles, transient ownership, legacy responses and named buttons"
+        );
+    }
+}
+
+unsafe extern "C" fn close_owner(_: gpointer) -> gboolean {
+    gtk_widget_destroy((*lookup(1)).window);
+    0
+}
+
+unsafe fn check_named_buttons(owner: *mut GtkWindow) {
+    let yes = c"Keep_this";
+    let no = c"Start over";
+    let cancel = c"Come back later";
+    let named = [yes.as_ptr(), no.as_ptr(), cancel.as_ptr()];
+    assert_eq!(
+        message_buttons::sp_linux_message_buttons(
+            1,
+            TITLE.as_ptr(),
+            BODY.as_ptr(),
+            0,
+            3,
+            named[0],
+            named[1],
+            null(),
+        ),
+        -1
+    );
+    for (set, response, expected, custom, visible) in [
+        (0, GTK_RESPONSE_OK, 1, false, [true, false, false, false]),
+        (1, GTK_RESPONSE_CANCEL, 0, false, [true, true, false, false]),
+        (2, GTK_RESPONSE_NO, 3, false, [false, false, true, true]),
+        (3, GTK_RESPONSE_YES, 2, true, [false, true, true, true]),
+        (3, GTK_RESPONSE_NO, 3, true, [false, true, true, true]),
+        (3, GTK_RESPONSE_CANCEL, 0, true, [false, true, true, true]),
+        (
+            3,
+            GTK_RESPONSE_DELETE_EVENT,
+            0,
+            true,
+            [false, true, true, true],
+        ),
+    ] {
+        let mut probe = DialogProbe {
+            response,
+            observed: None,
+        };
+        let idle = g_idle_add(
+            Some(inspect_and_click),
+            (&mut probe as *mut DialogProbe).cast(),
+        );
+        let [first, second, third] = if custom { named } else { [null(); 3] };
+        let actual = message_buttons::sp_linux_message_buttons(
+            1,
+            TITLE.as_ptr(),
+            BODY.as_ptr(),
+            1,
+            set,
+            first,
+            second,
+            third,
+        );
+        let Some(observed) = probe.observed else {
+            g_source_remove(idle);
+            panic!("GTK named dialog was never shown for button set {set}");
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(observed.style, GTK_MESSAGE_WARNING);
+        assert_eq!(observed.owner, owner);
+        assert!(observed.modal && observed.title_matches && observed.text_matches);
+        assert_eq!(observed.captions.each_ref().map(Option::is_some), visible);
+        if custom {
+            assert_eq!(observed.captions[1].as_deref(), Some(cancel.to_bytes()));
+            assert_eq!(observed.captions[2].as_deref(), Some(yes.to_bytes()));
+            assert_eq!(observed.captions[3].as_deref(), Some(no.to_bytes()));
+        }
     }
 }

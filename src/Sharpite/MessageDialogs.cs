@@ -73,7 +73,7 @@ public sealed partial class Window
 {
     private bool messageDialogOpen;
 
-    /// <summary>Shows an owned native Windows message dialog with named button roles.</summary>
+    /// <summary>Shows an owned native message dialog with named button roles.</summary>
     /// <param name="title">The dialog title.</param>
     /// <param name="message">The plain-text message.</param>
     /// <param name="options">Optional button and severity configuration.</param>
@@ -84,11 +84,20 @@ public sealed partial class Window
         var request = (options ?? new DialogMessageOptions()).Prepare(title, message);
         return app.OnUiAsync(() =>
         {
-            if (!Native.Windows) throw new PlatformNotSupportedException("Message dialogs with named buttons currently require Windows.");
+            // AppKit tracks the sheet and completes the task when it closes.
+            if (OperatingSystem.IsMacOS()) return ShowMacButtonMessageOnUi(request);
+
             if (messageDialogOpen) throw new InvalidOperationException("This window already owns a message dialog.");
             messageDialogOpen = true;
-            try { return WindowsDialogs.ShowButtonMessage(Native.sp_win32_window(Id), request); }
+            try
+            {
+                if (Native.Windows)
+                    return Task.FromResult(WindowsDialogs.ShowButtonMessage(Native.sp_win32_window(Id), request));
+                if (OperatingSystem.IsLinux())
+                    return Task.FromResult(Native.ShowLinuxMessageButtons(Id, request));
+                throw new PlatformNotSupportedException("Message dialogs with named buttons require a desktop adapter.");
+            }
             finally { messageDialogOpen = false; }
-        });
+        }).Unwrap();
     }
 }
