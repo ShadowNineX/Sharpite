@@ -39,6 +39,16 @@ fi
 work="$parent/portal"
 mkdir "$work"
 portal_logs() {
+  if [ -f "$work/gtk.log" ]; then
+    printf '\nFlatpak portal GTK titles and keyboard focus\n'
+    grep -E 'set_title\(|wl_keyboard[@#][0-9]+\.(enter|leave)\(' "$work/gtk.log" | tail -24
+    printf '\nFlatpak portal GTK chooser shortcut and Return keys\n'
+    grep -E 'wl_keyboard[@#][0-9]+\.key\([^)]*, (1|28|29|38|46|56), [01]\)' "$work/gtk.log" | tail -80
+  fi
+  if [ -f "$work/bus.log" ]; then
+    printf '\nFlatpak portal D-Bus response statuses\n'
+    grep -A 1 'interface=org.freedesktop.portal.Request; member=Response' "$work/bus.log" | tail -24
+  fi
   for log in weston-stderr.log weston.log gtk.log portal.log documents.log bus.log app.log; do
     if [ -f "$work/$log" ]; then
       printf '\nFlatpak portal log %s\n' "$log"
@@ -136,7 +146,7 @@ cleanup() {
 }
 trap cleanup EXIT
 echo 'Flatpak portal stage: start the Wayland GTK portal backend'
-env -u DISPLAY -u XAUTHORITY GDK_BACKEND=wayland WAYLAND_DEBUG=client GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
+env -u DISPLAY -u XAUTHORITY LC_ALL=C GDK_BACKEND=wayland WAYLAND_DEBUG=client GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
   /usr/libexec/xdg-desktop-portal-gtk > "$work/gtk.log" 2>&1 &
 backend=$!
 gdbus wait --session --timeout 15 org.freedesktop.impl.portal.desktop.gtk
@@ -161,24 +171,93 @@ env -u DISPLAY -u XAUTHORITY timeout --kill-after=5 110 flatpak run --user \
   "$app_ref" "$work/host-files/selected.txt" "$work/host-files/decoy.txt" > "$work/app.log" 2>&1 &
 app=$!
 
+focused_picker_surface() {
+  awk -v title="$1" '
+    function object(kind) {
+      if (match($0, kind "[@#][0-9]+")) return substr($0, RSTART + length(kind) + 1, RLENGTH - length(kind) - 1)
+      return ""
+    }
+    /xdg_wm_base[@#][0-9]+\.get_xdg_surface\(/ {
+      surface = object("wl_surface")
+      surfaces[object("xdg_surface")] = surface
+      # The mapping line distinguishes later reuse of the same Wayland object ID.
+      mappings[surface] = NR
+    }
+    /xdg_surface[@#][0-9]+\.get_toplevel\(/ { toplevels[object("xdg_toplevel")] = surfaces[object("xdg_surface")] }
+    /xdg_toplevel[@#][0-9]+\.set_title\(/ {
+      surface = toplevels[object("xdg_toplevel")]
+      if (index($0, "set_title(\"" title "\")")) picker = surface
+      else if (picker == surface) picker = ""
+    }
+    /wl_keyboard[@#][0-9]+\.enter\(/ { focused = object("wl_surface") }
+    /wl_keyboard[@#][0-9]+\.leave\(/ { focused = "" }
+    /wl_surface[@#][0-9]+\.destroy\(/ {
+      surface = object("wl_surface")
+      if (picker == surface) picker = ""
+      if (focused == surface) focused = ""
+    }
+    END { if (picker != "" && picker == focused) print picker ":" mappings[picker]; else exit 1 }
+  ' "$work/gtk.log"
+}
 wait_for_picker_focus() {
   printf 'Flatpak portal stage: wait for keyboard focus on "%s"\n' "$1"
   for attempt in $(seq 1 200); do
-    if awk -v title="$1" 'index($0, "set_title(\"" title "\")") { shown = 1 }
-      shown && /wl_keyboard@[0-9]+\.enter\(/ { focused = 1; exit }
-      END { exit !focused }' "$work/gtk.log"; then return 0; fi
+    if picker_focus=$(focused_picker_surface "$1"); then
+      printf 'Flatpak portal stage: "%s" has keyboard focus on Wayland surface %s\n' "$1" "${picker_focus%:*}"
+      return 0
+    fi
     if ! kill -0 "$app" 2>/dev/null; then break; fi
     sleep 0.1
   done
   echo "Timed out waiting for the Wayland portal chooser to receive keyboard focus ($1)." >&2
   return 1
 }
+submit_picker_location() {
+  previous_lines=$(wc -l < "$work/gtk.log")
+  xdotool key Return
+  for attempt in $(seq 1 50); do
+    # Wayland sends Linux evdev keycode 28 for Return and state 0 for release.
+    if awk -v previous="$previous_lines" 'NR > previous && /wl_keyboard[@#][0-9]+\.key\([^)]*, 28, 0\)/ { received = 1 }
+      END { exit !received }' "$work/gtk.log"; then
+      return 0
+    fi
+    if ! kill -0 "$app" 2>/dev/null; then return 0; fi
+    sleep 0.1
+  done
+  echo 'The GTK portal did not receive the Return key release.' >&2
+  return 1
+}
 wait_for_picker_focus 'Sharpite portal cancel'
-xdotool key Escape
+# Use the GTK Cancel button mnemonic. Escape closes the dialog with response 2.
+xdotool key alt+c
 wait_for_picker_focus 'Sharpite portal choose'
+choose_focus=$picker_focus
 xdotool key ctrl+l
 xdotool type --clearmodifiers "$work/host-files/selected.txt"
-xdotool key Return
+submit_picker_location
+# GTK entry completion can consume the first Return. Allow the picker to close,
+# and retransmit once only if the exact chooser still holds keyboard focus.
+still_focused=1
+for attempt in $(seq 1 15); do
+  if ! kill -0 "$app" 2>/dev/null || [ "$(focused_picker_surface 'Sharpite portal choose')" != "$choose_focus" ]; then
+    still_focused=0
+    break
+  fi
+  sleep 0.1
+done
+if [ "$still_focused" -eq 1 ] && kill -0 "$app" 2>/dev/null &&
+  [ "$(focused_picker_surface 'Sharpite portal choose')" = "$choose_focus" ]; then
+  echo 'Flatpak portal stage: submit the completed location in the still-focused chooser'
+  submit_picker_location
+fi
+for attempt in $(seq 1 200); do
+  kill -0 "$app" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "$app" 2>/dev/null; then
+  echo 'The focused GTK file chooser did not complete document selection.' >&2
+  exit 1
+fi
 wait "$app"
 app=''
 echo 'Flatpak portal stage: verify the chooser responses, filters, and confined document access'
