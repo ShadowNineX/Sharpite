@@ -111,6 +111,7 @@ jobs:
           dotnet restore src/Sharpite/Sharpite.csproj
           dotnet build src/Sharpite.Generator/Sharpite.Generator.csproj -c Release
           ./rust/build.ps1 -Architecture arm64
+          dotnet build src/Sharpite.Cli/Sharpite.Cli.csproj -c Release
       - name: Verify the native PNG mask on the ARM64 desktop
         shell: pwsh
         run: ./eng/test-windows-window-mask.ps1 -RuntimeIdentifier win-arm64
