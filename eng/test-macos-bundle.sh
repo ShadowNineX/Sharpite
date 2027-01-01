@@ -230,7 +230,27 @@ mkdir "$work/update"
 update="$work/update/Sharpite Demo.app"
 dmg="$work/Sharpite Demo.dmg"
 "$@" bundle app --input "$payload" --manifest "$work/update.json" --output "$update"
-"$@" bundle dmg --input "$update" --output "$dmg" --volume-name 'Sharpite Demo update'
+create_update_image() {
+    image_attempt=1
+    while :; do
+        image_log="$work/create-image-$image_attempt.log"
+        if LC_ALL=C "$@" bundle dmg --input "$update" --output "$dmg" --volume-name 'Sharpite Demo update' >"$image_log" 2>&1; then
+            cat "$image_log"
+            return 0
+        else
+            image_status=$?
+        fi
+        cat "$image_log" >&2
+        if [ "$image_attempt" -ge 3 ] || [ -e "$dmg" ] || [ -L "$dmg" ] ||
+            [ "$(tail -n 1 "$image_log")" != 'hdiutil: create failed - Resource busy' ]; then
+            return "$image_status"
+        fi
+        echo "Disk image resource busy on attempt $image_attempt. Retrying in $image_attempt second(s)." >&2
+        sleep "$image_attempt"
+        image_attempt=$((image_attempt + 1))
+    done
+}
+create_update_image "$@"
 hdiutil verify "$dmg" -quiet
 SHARPITE_SIGN_IDENTITY=- sh eng/macos/sign.sh dmg "$dmg" "$work/Signed.dmg"
 hdiutil verify "$work/Signed.dmg" -quiet
