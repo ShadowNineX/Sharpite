@@ -26,6 +26,7 @@ mod website_data;
 pub(super) mod tests;
 mod window;
 mod window_resize;
+mod window_shape;
 use platform::*;
 
 #[repr(C)]

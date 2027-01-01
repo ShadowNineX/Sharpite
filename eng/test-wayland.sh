@@ -32,6 +32,9 @@ if [[ ${1:-} != --existing-display ]]; then
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       window_input_enabled_preserves_child_and_peer_state -- --ignored --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- timeout -k 5s 45s cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      gtk3_window_shape_updates_bounding_region_and_preserves_input_policy -- --ignored --nocapture --test-threads=1
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1

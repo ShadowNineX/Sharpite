@@ -280,6 +280,10 @@ await window.SetWindowsShapeAsync([]); // Restore the rectangular window.
 
 Coordinates stay fixed as the window moves, resizes or changes DPI. The region can clip the native frame. Use a borderless window to draw controls inside the region. The method returns whether Windows accepted the update.
 
+### Shape a Linux window on X11
+
+From trusted C#, use `SetLinuxShapeAsync` on a borderless GTK 3 system-webview window. Pass up to 1,024 rectangles in window-relative logical pixels. The shape clips both drawing and pointer input. Pass an empty list to restore the full window. The method returns `false` on Wayland or if a scaled rectangle exceeds the X11 coordinate range.
+
 ## Toggle native window decorations
 
 Use `window.SetDecorations(false)` to switch a live window to custom chrome. Pass `true` to restore the native frame. The bridge updates `data-sharpite-borderless` on the local page so its [custom window controls](../getting-started/development.md#custom-windows) can follow the change.
