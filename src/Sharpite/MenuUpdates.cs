@@ -13,17 +13,19 @@ public sealed partial class Window
         return app.DispatchAsync(() => InstallMenu(menu));
     }
 
-    /// <summary>Reads whether the Windows window menu bar is attached.</summary>
-    /// <returns>False when the window has no attached menu, or null when the operation is unavailable.</returns>
+    /// <summary>Reads whether the window menu bar is visible on Windows or GTK.</summary>
+    /// <returns>False when the window has no visible menu, or null when the operation is unavailable.</returns>
     public Task<bool?> GetMenuVisibleAsync() => app.OnUiAsync<bool?>(() =>
-        Native.Windows ? WindowsHost.Find(Id)?.IsMenuVisible : null);
+        Native.Windows ? WindowsHost.Find(Id)?.IsMenuVisible :
+        OperatingSystem.IsLinux() ? Native.GetGtkMenuVisible(Id) : null);
 
-    /// <summary>Attaches or detaches the existing Windows window menu bar.</summary>
+    /// <summary>Shows or hides the existing window menu bar on Windows or GTK.</summary>
     /// <param name="visible">Whether to show the menu bar.</param>
     /// <returns>True when the configured menu is in the requested state, or false when no menu is configured or the operation is unavailable.</returns>
     /// <remarks>Menu items and their keyboard shortcuts remain configured when the bar is hidden.</remarks>
     public Task<bool> SetMenuVisibleAsync(bool visible) => app.OnUiAsync(() =>
-        Native.Windows && WindowsHost.Find(Id)?.SetMenuVisible(visible) == true);
+        Native.Windows ? WindowsHost.Find(Id)?.SetMenuVisible(visible) == true :
+        OperatingSystem.IsLinux() && Native.SetGtkMenuVisible(Id, visible));
 
     /// <summary>Updates an identified item while retaining its callback.</summary>
     /// <param name="id">The item's stable ID.</param>

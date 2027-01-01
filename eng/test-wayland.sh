@@ -39,6 +39,10 @@ if [[ ${1:-} != --existing-display ]]; then
     dbus-run-session -- timeout -k 5s 45s cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       linux::window::renderer_recovery_fixture::webkit_renderer_loss_allows_a_replacement_view \
       -- --ignored --exact --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- timeout -k 5s 45s cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      linux::window::window_menu_fixture::gtk3_window_menu_visibility_preserves_layout_and_shortcuts \
+      -- --ignored --exact --nocapture --test-threads=1
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \
     dbus-run-session -- timeout -k 5s 120s dotnet run --project tests/Fixtures/LinuxRendererRecoveryProbe -c Release
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \

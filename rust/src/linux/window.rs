@@ -21,6 +21,10 @@ mod status_notifier;
 mod window_order;
 
 #[cfg(test)]
+#[path = "window_menu_fixture.rs"]
+mod window_menu_fixture;
+
+#[cfg(test)]
 #[path = "renderer_recovery_fixture.rs"]
 mod renderer_recovery_fixture;
 
@@ -2504,8 +2508,13 @@ pub unsafe extern "C" fn sp_menu(id: i32, menu: *const std::ffi::c_char) -> i32 
     if w.is_null() {
         return 0;
     }
-    if !(*w).menu.is_null() {
-        gtk_widget_destroy((*w).menu);
+    let previous = std::mem::replace(&mut (*w).menu, null_mut());
+    let hidden = !previous.is_null() && gtk_widget_get_no_show_all(previous) != 0;
+    if !previous.is_null() {
+        gtk_widget_destroy(previous);
+        if lookup(id) != w {
+            return 0;
+        }
     }
     let old = g_object_get_data((*w).window.cast(), b"sp-menu-accels\0".as_ptr().cast());
     if !old.is_null() {
@@ -2519,10 +2528,55 @@ pub unsafe extern "C" fn sp_menu(id: i32, menu: *const std::ffi::c_char) -> i32 
         group.cast(),
         Some(g_object_unref),
     );
-    (*w).menu = build_menu(id, menu, SP_MENU, true, group);
-    gtk_box_pack_start((*w).box_.cast(), (*w).menu, 0, 0, 0);
-    gtk_widget_show_all((*w).menu);
+    let bar = build_menu(id, menu, SP_MENU, true, group);
+    connect!(
+        bar,
+        b"can-activate-accel\0",
+        hidden_menu_accel,
+        null_mut::<c_void>(),
+        0
+    );
+    if hidden {
+        set_menu_bar_visible(bar, 0);
+    }
+    (*w).menu = bar;
+    gtk_box_pack_start((*w).box_.cast(), bar, 0, 0, 0);
     1
+}
+
+unsafe extern "C" fn hidden_menu_accel(bar: *mut GtkWidget, _: u32, _: gpointer) -> gboolean {
+    // GTK menu items ask their attached menu bar whether they can activate.
+    // Keep shortcuts in effect while only the bar is hidden.
+    let parent = gtk_widget_get_parent(bar);
+    (gtk_widget_get_no_show_all(bar) != 0
+        && !parent.is_null()
+        && gtk_widget_get_mapped(parent) != 0
+        && gtk_widget_is_sensitive(bar) != 0) as gboolean
+}
+
+unsafe fn set_menu_bar_visible(menu: *mut GtkWidget, visible: gboolean) {
+    gtk_widget_set_no_show_all(menu, (visible == 0) as gboolean);
+    gtk_widget_set_visible(menu, visible);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_gtk_menu_visible(id: i32) -> i32 {
+    let w = lookup(id);
+    if w.is_null() || QUITTING != 0 {
+        return -1;
+    }
+    (!(*w).menu.is_null() && gtk_widget_get_visible((*w).menu) != 0) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_gtk_set_menu_visible(id: i32, visible: i32) -> i32 {
+    let w = lookup(id);
+    if w.is_null() || QUITTING != 0 || !matches!(visible, 0 | 1) || (*w).menu.is_null() {
+        return 0;
+    }
+    let menu = (*w).menu;
+    set_menu_bar_visible(menu, visible);
+    (lookup(id) == w && (*w).menu == menu && sp_gtk_menu_visible(id) == visible) as i32
 }
 
 unsafe extern "C" fn drop_received(
