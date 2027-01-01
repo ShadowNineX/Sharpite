@@ -14,6 +14,8 @@ fn main() {
         .allowlist_function("gtk_(widget_(set_visible|get_(width|height|display))|native_get_surface|window_(get_(title|resizable|default_size)|set_resizable|is_active|minimize|unminimize|maximize|unmaximize))")
         .allowlist_function("gtk_window_(get|set)_transient_for")
         .allowlist_function("gtk_message_dialog_new")
+        .allowlist_function("gtk_(dialog_(add_button|get_widget_for_response)|button_set_(label|use_underline))")
+        .allowlist_function("g_dgettext")
         .allowlist_function("gtk_(dialog_error_quark|file_dialog_(new|set_(title|modal|initial_folder|initial_name|filters|default_filter)|(open|open_multiple|save|select_folder|select_multiple_folders)(_finish)?)|file_filter_(new|get_type|set_name|add_suffix))")
         .allowlist_function("gtk_widget_(get|set)_cursor|gdk_cursor_new_from_name")
         .allowlist_function("gdk_(display_get_default|toplevel_get_state)")

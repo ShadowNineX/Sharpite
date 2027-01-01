@@ -4,6 +4,14 @@ The GTK4 probe library is separate from the desktop runtime package. Build it
 with the GTK4 and WebKitGTK 6 development libraries and the repository's Rust
 toolchain.
 
+## Message dialogs
+
+The private adapter supports owned GTK message dialogs with the OK, OK/Cancel,
+Yes/No, and Yes/No/Cancel button sets. Custom captions keep the same response
+roles and preserve literal text. The lifecycle probe verifies these results
+alongside the legacy alert, dialog dismissal, owner closure, and shutdown.
+Run `bash eng/test-gtk4.sh` inside an isolated X11 or Wayland session.
+
 ## File choosers
 
 The private adapter supports opening one or more existing files or folders and
