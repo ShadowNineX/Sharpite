@@ -1,7 +1,8 @@
 #Requires -Version 7.3
 param(
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
-    [string] $NativeDll
+    [string] $NativeDll,
+    [string] $ArtifactsPath = $env:CODEX_BUILD_OUT
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -9,17 +10,19 @@ if (!$IsWindows) { throw 'Run this probe on Windows with WebView2.' }
 $root = Split-Path $PSScriptRoot -Parent
 $rid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else { [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier }
 $id = [Guid]::NewGuid().ToString('N')
-$probe = Join-Path $root "artifacts/webview2-file-drops-$id"
+if (!$ArtifactsPath) { $ArtifactsPath = Join-Path $root 'artifacts' }
+$probe = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) "webview2-file-drops-$id"
 $profile = Join-Path $probe 'profile'
 New-Item -ItemType Directory -Path "$probe/frontend", $profile | Out-Null
 $project = Join-Path $probe 'FileDropProbe.csproj'
-Set-Content -LiteralPath $project @'
+$projectXml = @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/Sharpite/Sharpite.csproj" /></ItemGroup>
   <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
 </Project>
 '@
+Set-Content -LiteralPath $project $projectXml.Replace('../..', [Security.SecurityElement]::Escape($root))
 Set-Content -LiteralPath "$probe/Program.cs" @'
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -111,9 +114,8 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [root, id, ...files] = process.argv.slice(2);
+const [root, id, port, ...files] = process.argv.slice(2);
 const deadline = AbortSignal.timeout(25000);
-const profile = path.join(root, 'profile');
 async function waitFor(stage, get) {
     try {
         while (!deadline.aborted) {
@@ -126,16 +128,6 @@ async function waitFor(stage, get) {
         throw new Error('WebView2 file-drop fixture did not reach ' + stage, { cause: error });
     }
 }
-async function activePortFile() {
-    for (const relative of ['DevToolsActivePort', 'EBWebView/DevToolsActivePort']) {
-        const file = path.join(profile, relative);
-        const text = await readFile(file, 'utf8').catch(error => {
-            if (error.code !== 'ENOENT') throw error;
-        });
-        if (text) return text.trim().split(/\r?\n/, 1)[0];
-    }
-}
-const port = await waitFor('its private DevTools port file', activePortFile);
 assert.match(port, /^[1-9][0-9]{0,4}$/);
 assert(Number(port) <= 65535);
 const target = await waitFor('its matching CDP page target', async () => {
@@ -266,8 +258,14 @@ try {
 $fixtureFiles = @("$probe/fixture one.txt", "$probe/日本語.txt")
 foreach ($file in $fixtureFiles) { Set-Content -LiteralPath $file 'Fixture-only contents.' }
 $output = Join-Path $probe 'published'
-dotnet publish $project -c Release -r $rid --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
+dotnet publish $project -c Release -r $rid --self-contained true -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
 if ($NativeDll) { Copy-Item -LiteralPath $NativeDll -Destination (Join-Path $output 'sharpite_native.dll') -Force }
+# The browser's port-file location depends on the runtime. Pick a loopback port and
+# verify the process hosting it before connecting if another process gets there first.
+$reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$reservation.Start()
+try { $port = $reservation.LocalEndpoint.Port }
+finally { $reservation.Stop() }
 $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $output 'FileDropProbe.exe'))
 $start.UseShellExecute = $false
 $start.WorkingDirectory = $probe
@@ -275,11 +273,26 @@ foreach ($name in @($start.Environment.Keys | Where-Object { $_ -like 'WEBVIEW2_
     [void] $start.Environment.Remove($name)
 }
 $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
-$start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --disable-background-networking --disable-component-update'
+$start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking --disable-component-update"
 foreach ($arg in @($rid, $probe, $id)) { $start.ArgumentList.Add($arg) }
 $process = [Diagnostics.Process]::Start($start)
 try {
-    node "$probe/probe.mjs" $probe $id @fixtureFiles
+    $startupDeadline = [DateTime]::UtcNow.AddSeconds(25)
+    while ($true) {
+        if ($process.HasExited) { throw "The WebView2 fixture exited before starting CDP, code $($process.ExitCode)." }
+        $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+        if ($listener) {
+            $browser = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+            if ($browser.Name -ne 'msedgewebview2.exe' -or
+                !$browser.CommandLine -or !$browser.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'The loopback CDP listener does not belong to the fixture WebView2 profile.'
+            }
+            break
+        }
+        if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'The fixture WebView2 profile did not open its loopback CDP listener.' }
+        Start-Sleep -Milliseconds 150
+    }
+    node "$probe/probe.mjs" $probe $id $port @fixtureFiles
     if (!$process.WaitForExit(7000)) { throw 'The fixture process did not close after CDP detached.' }
     if ($process.ExitCode -ne 0) { throw "The WebView2 fixture exited with $($process.ExitCode)." }
 } finally {
@@ -287,3 +300,12 @@ try {
     $process.Dispose()
     if (Test-Path -LiteralPath "$probe/errors.txt") { Get-Content -LiteralPath "$probe/errors.txt" }
 }
+$shutdownDeadline = [DateTime]::UtcNow.AddSeconds(12)
+do {
+    $writers = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase) }
+    if (!$writers) { break }
+    Start-Sleep -Milliseconds 200
+} while ([DateTime]::UtcNow -lt $shutdownDeadline)
+if ($writers) { throw 'The file-drop fixture still owns WebView2 profile processes.' }
+Start-Sleep -Milliseconds 300

@@ -162,6 +162,10 @@ jobs:
           if ($hostRid -ne $env:SHARPITE_EXPECTED_RID -or $sdkRid -ne $env:SHARPITE_EXPECTED_RID) {
               throw "Expected $env:SHARPITE_EXPECTED_RID, got host $hostRid and SDK $sdkRid."
           }
+      - name: Verify named AppKit message sheets
+        if: runner.os == 'macOS'
+        timeout-minutes: 8
+        run: sh rust/test.sh macos-message-buttons
       - name: Exercise WebKitGTK applications and local packages
         if: runner.os == 'Linux'
         env:
@@ -281,11 +285,6 @@ jobs:
         env:
           SHARPITE_CI_RUNNER: ${{ runner.environment }}
         run: ./eng/test-macos-opener-url.ps1 -Named
-      - name: Verify named AppKit message sheets
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        timeout-minutes: 8
-        run: sh rust/test.sh macos-message-buttons
-
   universal-app:
     name: Universal app on ${{ matrix.os }}
     needs: system-webview

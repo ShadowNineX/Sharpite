@@ -1,26 +1,33 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
+    [switch] $WithLocalProfile,
+    [string] $NativeDll,
+    [string] $ArtifactsPath = $env:CODEX_BUILD_OUT,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if (!$IsWindows -or (!$BuildOnly -and
+if (!$IsWindows -or (!$BuildOnly -and !$WithLocalProfile -and
     ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'))) {
-    throw 'The Windows filter fixture requires -BuildOnly or a disposable GitHub-hosted desktop.'
+    throw 'Use -BuildOnly, pass -WithLocalProfile to test only the fixture windows, or use a disposable GitHub-hosted desktop.'
 }
-if (!$BuildOnly -and $env:WEBVIEW2_USER_DATA_FOLDER) { throw 'Clear WEBVIEW2_USER_DATA_FOLDER to isolate the fixture profile.' }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
-$probe = Join-Path $root "artifacts/picker-filters-$([Guid]::NewGuid().ToString('N'))"
-New-Item -ItemType Directory -Path "$probe/frontend", "$probe/picker" | Out-Null
+if (!$ArtifactsPath) { $ArtifactsPath = Join-Path $root 'artifacts' }
+$probe = Join-Path $ArtifactsPath "picker-filters-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path "$probe/frontend", "$probe/picker", "$probe/profile" | Out-Null
 $project = "$probe/PickerFilterProbe.csproj"
-Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+$projectXml = Get-Content -LiteralPath "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" -Raw
+Set-Content -LiteralPath $project $projectXml.Replace('../..', [Security.SecurityElement]::Escape($root)).Replace(
+    '<TargetFramework>net11.0</TargetFramework>', "<TargetFramework>net11.0-windows</TargetFramework>`n    <UseWPF>true</UseWPF>")
 Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Picker filter probe</title>'
 Set-Content "$probe/Program.cs" @'
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Automation;
 using Sharpite;
 using Sharpite.Samples;
 
@@ -53,8 +60,9 @@ app.Run();
 internal static class Filters
 {
     private const uint GetCount = 0x0146, GetSelection = 0x0147, GetText = 0x0148,
-        GetTextLength = 0x0149, SetSelection = 0x014e, Command = 0x0111, Close = 0x0010;
+        GetTextLength = 0x0149, Close = 0x0010;
     private static readonly string[] Names = ["Probe images", "Probe archives"];
+    private static readonly string[] Patterns = ["*.png;*.jpg", "*.zip"];
 
     internal static async Task Verify(Window window, string folder, SmokeTest smoke)
     {
@@ -79,13 +87,8 @@ internal static class Filters
                     dialog = WaitFor(() => Own(FindWindowW("#32770", title)), "fixture dialog");
                     nint control = WaitFor(() => FindFilter(dialog), "two-group native ComboBox");
                     if (Send(control, GetSelection) != 0) throw new InvalidOperationException("The first filter was not selected by default.");
-                    if (Send(control, SetSelection, 1) != 1) throw new InvalidOperationException("The second filter could not be selected.");
-                    nint parent = Own(GetParent(control));
-                    int id = GetDlgCtrlID(control);
-                    if (parent == 0 || id <= 0) throw new InvalidOperationException("The filter control is missing its fixture parent or ID.");
-                    // SetCurSel does not raise CBN_SELCHANGE. Notify the fixture parent as the control would.
-                    Send(parent, Command, (nuint)(0x10000 | (id & 0xffff)), control);
-                    if (Send(control, GetSelection) != 1 || ReadText(control, 1) != Names[1])
+                    SelectSecondFilter(control);
+                    if (Send(control, GetSelection) != 1 || !MatchesLabel(ReadText(control, 1), 1))
                         throw new InvalidOperationException("The picker did not retain the second filter.");
                 }
                 finally
@@ -101,6 +104,19 @@ internal static class Filters
         catch (Exception error) { smoke.Fail(error.Message); }
     }
 
+    private static void SelectSecondFilter(nint control)
+    {
+        if (Own(control) == 0) throw new InvalidOperationException("The fixture filter control was destroyed.");
+        var combo = AutomationElement.FromHandle(control);
+        var items = combo.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))
+            .Cast<AutomationElement>().Where(item => item.Current.ProcessId == Environment.ProcessId).ToArray();
+        if (items.Length != 2 || !MatchesLabel(items[0].Current.Name, 0) || !MatchesLabel(items[1].Current.Name, 1))
+            throw new InvalidOperationException("The picker did not expose both ordered filter choices.");
+        if (!items[1].TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? selection))
+            throw new InvalidOperationException("The second native filter does not expose a selection action.");
+        ((SelectionItemPattern)selection).Select();
+    }
+
     private static nint FindFilter(nint dialog)
     {
         var candidates = new List<nint>();
@@ -113,8 +129,12 @@ internal static class Filters
             return true;
         }, 0);
         return candidates.FirstOrDefault(child => Send(child, GetCount) == 2 &&
-            ReadText(child, 0) == Names[0] && ReadText(child, 1) == Names[1]);
+            MatchesLabel(ReadText(child, 0), 0) && MatchesLabel(ReadText(child, 1), 1));
     }
+
+    // Recent Windows builds append the wildcard to the display name.
+    private static bool MatchesLabel(string label, int index) =>
+        label == Names[index] || label == $"{Names[index]} ({Patterns[index]})";
 
     private static string ReadText(nint control, nuint index)
     {
@@ -157,8 +177,6 @@ internal static class Filters
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint window, StringBuilder name, int maximum);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint window, WindowVisitor callback, nint data);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
-    [DllImport("user32.dll")] private static extern nint GetParent(nint window);
-    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(nint window);
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint window, uint message, nuint wparam, nint lparam);
     [DllImport("user32.dll")] private static extern nint SendMessageW(nint window, uint message, nuint wparam, nint lparam);
     [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint window, uint message, nuint wparam, nint lparam, uint flags, uint timeout, out nint result);
@@ -166,12 +184,24 @@ internal static class Filters
 '@
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
-    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
 } else {
-    $output = "$probe/bin/Release/net11.0"
-    dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q
+    $output = "$probe/output"
+    dotnet build $project -c Release -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
 }
 $exe = "$output/PickerFilterProbe.exe"
 if ($BuildOnly) { $exe; return }
+if ($NativeDll) { Copy-Item -LiteralPath $NativeDll -Destination (Join-Path $output 'sharpite_native.dll') -Force }
 $arguments = @("--folder=$probe/picker"; if ($RuntimeIdentifier) { "--expect-rid=$RuntimeIdentifier" })
-Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75
+$profile = Join-Path $probe 'profile'
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75 -Environment @{ WEBVIEW2_USER_DATA_FOLDER = $profile }
+# The app exits before its WebView2 profile processes finish flushing data.
+$deadline = [DateTime]::UtcNow.AddSeconds(12)
+do {
+    $writers = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$profile*" }
+    if (!$writers) { break }
+    Start-Sleep -Milliseconds 200
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($writers) { throw 'The picker filter fixture still owns WebView2 profile processes.' }
+Start-Sleep -Milliseconds 300
