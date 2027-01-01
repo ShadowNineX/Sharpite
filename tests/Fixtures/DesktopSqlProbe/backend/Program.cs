@@ -103,12 +103,16 @@ using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
 });
 SqlProbe.Watch = smoke;
 SqlProbe.CurrentPhase = phase;
-app.WindowReady += window => { if (window.Name == "main") smoke.Begin("SQL checks in the three local documents"); };
-app.Error += error =>
+var readyWindows = new HashSet<string>(StringComparer.Ordinal);
+app.WindowReady += window =>
 {
-    if (error.Source is "frontend" or "callback" or "native" or "webview" or "chromium")
-        smoke.Fail($"{error.Source}: {error.Message}");
+    readyWindows.Add(window.Name);
+    string ready = string.Join(", ", readyWindows.Order(StringComparer.Ordinal));
+    string check = $"SQL checks in the three local documents (ready: {ready})";
+    if (window.Name == "main") smoke.Begin(check);
+    else if (!smoke.WaitingFor(check)) smoke.PageLoaded($"the main SQL document to load (ready: {ready})");
 };
+app.Error += error => smoke.Fail($"{error.Source} ({error.WindowName ?? "app"}): {error.Message}");
 app.Run();
 
 /// <summary>Reports the result of the SQL integration fixture.</summary>
