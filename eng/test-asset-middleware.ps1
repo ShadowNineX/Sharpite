@@ -1,5 +1,6 @@
 #Requires -Version 7.3
-param([switch] $Chromium, [switch] $BuildOnly, [switch] $DiskDevelopment, [switch] $ViteDevelopment)
+param([switch] $Chromium, [switch] $BuildOnly, [switch] $DiskDevelopment, [switch] $ViteDevelopment,
+    [string] $NativeAdapterDirectory)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -18,11 +19,17 @@ Probe.Chromium = args.Contains("--chromium");
 Probe.Vite = args.Contains("--vite-development");
 var builder = SharpiteApp.CreateBuilder(args)
     .Identity("org.sharpite.probe.middleware." + Guid.NewGuid().ToString("N"), "Asset middleware probe")
+    .CaptureFrontendErrors()
     .Window("retire", window => window.Navigate("/retire.html"))
     .Window("csp", window => window.Navigate("/csp.html"))
     .UseAssetMiddleware(next => async (window, request, token) =>
     {
+        string path = request.RequestUri!.AbsolutePath;
+        bool startup = request.Method == HttpMethod.Get &&
+            path is "/" or "/index.html" or "/retire.html" or "/csp.html";
+        if (startup) Console.WriteLine($"Asset probe document request ({window.Name}): {path}");
         var result = await next(window, request, token);
+        if (startup) Console.WriteLine($"Asset probe document response ({window.Name}): {(int)result.StatusCode} {path}");
         result.Headers.Add("X-Outer", result.Headers.Contains("X-Inner") ? "outer after inner" : "inner missing");
         return result;
     })
@@ -92,9 +99,15 @@ using var smoke = new SmokeTest(TimeProvider.System, 55, error =>
     app.Quit();
 });
 Probe.Smoke = smoke;
-app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
-app.WindowReady += window => { if (window.Name == "main") smoke.Begin("asset middleware"); };
+app.Error += error => smoke.Fail($"{error.Source} ({error.WindowName ?? "app"}): {error.Message}");
+app.WindowReady += window =>
+{
+    Console.WriteLine($"Asset probe navigation ready: {window.Name}");
+    if (window.Name == "main") smoke.Begin("asset middleware");
+};
+Console.WriteLine("Asset probe entering the app run loop.");
 app.Run();
+Console.WriteLine("Asset probe app run loop returned.");
 
 /// <summary>Observes the native asset request lifetime from the test page.</summary>
 public static class Probe
@@ -209,8 +222,9 @@ globalThis.cspViolation = new Promise(resolve => addEventListener('securitypolic
 }));
 '@
 Set-Content "$probe/frontend/csp-check.js" @'
-import {cspDone} from './sharpite/bindings.js';
+import {checkpoint, cspDone} from './sharpite/bindings.js';
 try {
+  await checkpoint('Asset probe bridge ready: csp');
   await Promise.race([globalThis.cspViolation, new Promise((_, reject) =>
     setTimeout(() => reject(new Error('No enforced inline script CSP violation was observed.')), 8000))]);
   if (globalThis.cspInlineExecuted) throw new Error('The CSP-blocked inline script executed.');
@@ -219,9 +233,10 @@ try {
 '@
 Set-Content "$probe/frontend/retire.html" @'
 <!DOCTYPE html><html><body>Asset window<script type="module">
-import {waitPeerStream} from './sharpite/bindings.js';
+import {checkpoint, waitPeerStream} from './sharpite/bindings.js';
 fetch('/api/hold').catch(() => {});
 (async () => {
+  await checkpoint('Asset probe bridge ready: retire');
   await waitPeerStream();
   const reader = (await fetch('/api/stream?2')).body.getReader();
   while (!(await reader.read()).done) {}
@@ -263,6 +278,7 @@ async function checkStream(index, incremental) {
   await waitStreamDisposed(index);
 }
 try {
+  await checkpoint('Asset probe bridge ready: main');
   const cspPage = await fetch('/csp.html');
   verify(cspPage.headers.get('content-security-policy')?.includes("script-src 'self'"), 'The CSP response header was lost.');
   const cspError = await waitCsp();
@@ -406,6 +422,7 @@ await checkpoint('Vite HTTP fallback, redirect and hot update passed.');
 $options = @(
     if ($Chromium) { '-p:SharpiteBundleChromium=true' }
     if ($ViteDevelopment) { '-p:SharpiteFrontend=Vite' }
+    if ($NativeAdapterDirectory) { "-p:_SpNative=$((Resolve-Path -LiteralPath $NativeAdapterDirectory).Path)" }
 )
 $configuration = if ($DiskDevelopment -or $ViteDevelopment) { 'Debug' } else { 'Release' }
 dotnet build "$probe/AssetProbe.csproj" -c $configuration -m:1 -p:UseSharedCompilation=false -v:q @options

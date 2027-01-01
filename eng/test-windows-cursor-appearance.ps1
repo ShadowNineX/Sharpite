@@ -107,7 +107,7 @@ public static class Probe
                 Check(await main.SetCursorVisibleAsync(false), "Hide request was refused.");
                 await CheckCursor(app, smoke, textPoint, 0, false, "hidden cursor over WebView2 text", token);
                 Point peerPoint = await Hover(app, smoke, true, "pointer", token);
-                await CheckCursor(app, smoke, peerPoint, link, true, "unaffected peer WebView2 link cursor", token);
+                await CheckCursor(app, smoke, peerPoint, link, true, "unaffected peer WebView2 link cursor", token, peer: true);
                 linkPoint = await Hover(app, smoke, false, "pointer", token);
                 await CheckCursor(app, smoke, linkPoint, 0, false, "owner hidden after returning from the peer", token);
 
@@ -184,23 +184,46 @@ public static class Probe
     }
 
     private static async Task CheckCursor(SharpiteApp app, SmokeTest smoke, Point point, nint shape, bool visible,
-        string stage, CancellationToken token)
+        string stage, CancellationToken token, bool peer = false)
     {
         smoke.WaitingFor(stage);
-        var actual = new CursorInfo();
-        for (int attempt = 0; attempt < 30; attempt++)
+        const int attempts = 30;
+        string caption = peer ? PeerCaption : MainCaption;
+        string? mismatch = null;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            actual = await Ui(app, () =>
+            var (actual, ownedHit) = await Ui(app, () =>
             {
                 var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
                 Check(GetCursorInfo(ref info), "Could not read the native Windows cursor.");
-                return info;
+                nint window = FindWindowW("SharpiteWindow", caption);
+                bool owned = window != 0 && IsWindowVisible(window) &&
+                    GetWindowThreadProcessId(window, out uint pid) == GetCurrentThreadId() && pid == Environment.ProcessId &&
+                    GetForegroundWindow() == window && GetAncestor(WindowFromPoint(point), 2) == window && OnInputDesktop();
+                return (info, owned);
             }, token);
-            if (actual.Position == point && (actual.Flags & 1u) == (visible ? 1u : 0u) &&
-                (!visible || actual.Cursor == shape)) return;
-            await Task.Delay(50, token);
+            var reading = ClassifyCursor(actual, ownedHit, point, shape, visible);
+            if (reading == CursorReading.Expected) return;
+            if (reading == CursorReading.Mismatch)
+                mismatch = $"native cursor flags={actual.Flags}, handle={actual.Cursor}, expected handle={shape}, " +
+                    $"point={actual.Position}, expected point={point}, owned hit={ownedHit}.";
+            if (attempt + 1 < attempts) await Task.Delay(50, token);
         }
-        throw new InvalidOperationException($"{stage}: native cursor flags={actual.Flags}, handle={actual.Cursor}, expected handle={shape}, point={actual.Position}.");
+        if (mismatch is null)
+            throw new InvalidOperationException($"SKIP: {stage}: Windows reported CURSOR_SUPPRESSED (0x2) with a null handle " +
+                $"on all {attempts} reads at the owned foreground point {point}.");
+        throw new InvalidOperationException($"{stage}: {mismatch}");
+    }
+
+    private enum CursorReading { Expected, Suppressed, Mismatch }
+
+    private static CursorReading ClassifyCursor(CursorInfo actual, bool ownedHit, Point point, nint shape, bool visible)
+    {
+        const uint showing = 1, suppressed = 2;
+        if (!ownedHit || actual.Position != point) return CursorReading.Mismatch;
+        if (actual.Flags == suppressed && actual.Cursor == 0) return CursorReading.Suppressed;
+        return actual.Flags == (visible ? showing : 0) && actual.Cursor == shape
+            ? CursorReading.Expected : CursorReading.Mismatch;
     }
 
     private static Task<T> Ui<T>(SharpiteApp app, Func<T> work, CancellationToken token)

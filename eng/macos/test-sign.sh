@@ -2,6 +2,7 @@
 set -eu
 if [ "$#" -ne 1 ]; then echo 'Usage: test-sign.sh DEMO_APP' >&2; exit 2; fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$root/eng/macos/fixture-dmg.sh"
 source=$(cd "$1" && pwd -P)
 mkdir -p "$root/artifacts"
 work=$(mktemp -d "$root/artifacts/macos-sign.XXXXXXXX")
@@ -69,7 +70,8 @@ signed="$work/Signed.dmg"
 find "$image_root" -type f -exec stat -f '%z' {} + > "$work/image-file-sizes.txt"
 image_mib=$(awk '{ bytes += $1 } END { print int((bytes + 1048575) / 1048576) + 64 }' "$work/image-file-sizes.txt")
 echo "Creating unsigned signing fixture with ${image_mib} MiB of volume capacity."
-if image_stage 'create unsigned image' hdiutil create -srcfolder "$image_root" -size "${image_mib}m" -format UDZO -volname 'Sharpite signing probe' "$unsigned"; then
+if image_stage 'create unsigned image' create_fixture_dmg "$unsigned" "$work" hdiutil create \
+  -srcfolder "$image_root" -size "${image_mib}m" -format UDZO -volname 'Sharpite signing probe' "$unsigned"; then
   :
 else
   image_status=$?
