@@ -16,7 +16,8 @@
 enum { WAKE = 1, NAVIGATING = 2, READY = 3, MESSAGE = 4, CLOSING = 5, CLOSED = 6, COMMITTED = 11 };
 enum { PERMISSION = 28 };
 enum { DRAG = 1, MINIMIZE = 2, MAXIMIZE = 3, RESTORE = 4, TOGGLE_MAXIMIZE = 5 };
-enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13, NAVIGATE = 17 };
+enum { TITLE = 1, SIZE = 2, POSITION = 3, RESIZABLE = 7, ZOOM = 11, BACK = 12, FORWARD = 13,
+       DECORATIONS = 15, DECORATIONS_QUERY = 16, NAVIGATE = 17 };
 enum { OWNER = 12 };
 
 struct asset_stream;
@@ -1002,6 +1003,71 @@ static void test_owned_windows(void *library)
     run();
     assert(owner_ready == 3 && owner_closed == 3);
     puts("PASS: GTK4 read back nonmodal transient parenting, rejected invalid owners and cycles, and detached surviving windows on owner close");
+}
+
+enum { FRAME_PRIMARY = 74, FRAME_PEER = 75 };
+static const char frame_primary_title[] = "GTK4 borderless primary";
+static const char frame_peer_title[] = "GTK4 decorated peer";
+static int32_t (*gtk_window_decorated)(void *);
+static int32_t (*gtk_widget_mapped)(void *);
+static int32_t frame_ready, frame_closed;
+
+static void expect_frame(int32_t id, int32_t decorated, int32_t mapped)
+{
+    void *window = owner_window(id == FRAME_PRIMARY ? frame_primary_title : frame_peer_title);
+    assert(window);
+    assert(gtk_window_decorated(window) == decorated && gtk_widget_mapped(window) == mapped);
+    assert(control(id, DECORATIONS_QUERY, 0, 0, NULL) == (decorated ? 1 : 2));
+    gtk_unref(window);
+}
+
+static int32_t frame_events(int32_t id, int32_t kind, const char *value, const char *source)
+{
+    assert(pthread_equal(ui_thread, pthread_self()) && (id == FRAME_PRIMARY || id == FRAME_PEER) && !source);
+    if (kind == READY) {
+        assert(value && strcmp(value, "about:blank") == 0);
+        if (++frame_ready == 2) {
+            expect_frame(FRAME_PRIMARY, 0, 1);
+            expect_frame(FRAME_PEER, 1, 1);
+            assert(control(FRAME_PRIMARY, DECORATIONS, 1, 0, NULL) == 1);
+            expect_frame(FRAME_PRIMARY, 1, 1);
+            assert(control(FRAME_PRIMARY, DECORATIONS, 0, 0, NULL) == 1);
+            expect_frame(FRAME_PRIMARY, 0, 1);
+            hide_window(FRAME_PRIMARY);
+            expect_frame(FRAME_PRIMARY, 0, 0);
+            show_window(FRAME_PRIMARY);
+            expect_frame(FRAME_PRIMARY, 0, 1);
+            expect_frame(FRAME_PEER, 1, 1);
+            close_window(FRAME_PRIMARY);
+        }
+    } else if (kind == CLOSED) {
+        assert(control(id, DECORATIONS_QUERY, 0, 0, NULL) == 0);
+        assert(control(id, DECORATIONS, 1, 0, NULL) == 0);
+        frame_closed++;
+        if (id == FRAME_PRIMARY) close_window(FRAME_PEER);
+        else quit();
+    } else {
+        assert(kind == NAVIGATING || kind == COMMITTED || kind == CLOSING);
+    }
+    return 0;
+}
+
+static void test_decorations(void *library)
+{
+    gtk_window_decorated = symbol(library, "gtk_window_get_decorated");
+    gtk_widget_mapped = symbol(library, "gtk_widget_get_mapped");
+    assert(init(frame_events, assets, uploads) == 1);
+    assert(create_window(FRAME_PRIMARY, frame_primary_title, 320, 180, "about:blank", "", 0, 2, "", 0) == 0);
+    assert(create_window(FRAME_PRIMARY, frame_primary_title, 320, 180, "about:blank", "", 0, 1, "", 0) == 1);
+    assert(create_window(FRAME_PEER, frame_peer_title, 320, 180, "about:blank", "", 0, 0, "", 0) == 1);
+    assert(control(FRAME_PRIMARY, DECORATIONS, 2, 0, NULL) == 0);
+    expect_frame(FRAME_PRIMARY, 0, 0);
+    expect_frame(FRAME_PEER, 1, 0);
+    show_window(FRAME_PRIMARY);
+    show_window(FRAME_PEER);
+    run();
+    assert(frame_ready == 2 && frame_closed == 2);
+    puts("PASS: GTK4 startup borderless, reversible decorations, hide/show persistence and peer isolation");
 }
 
 static int32_t (*cursor_icon)(int32_t, const char *);
@@ -2515,6 +2581,7 @@ int main(int argc, char **argv)
     test_window_controls();
     test_size_zoom_and_history();
     test_owned_windows(library);
+    test_decorations(library);
     test_cursor(library);
     test_message_dialogs(library);
     const char *file_choosers = getenv("SHARPITE_GTK4_TEST_FILE_CHOOSERS");

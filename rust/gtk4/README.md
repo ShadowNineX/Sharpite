@@ -4,6 +4,13 @@ The GTK4 probe library is separate from the desktop runtime package. Build it
 with the GTK4 and WebKitGTK 6 development libraries and the repository's Rust
 toolchain.
 
+## Window decorations
+
+The private adapter accepts borderless windows at startup and lets each window
+toggle and query GTK decorations. The lifecycle probe checks the native GTK
+property before the first show, while mapped, and across hide and show. It also
+checks a decorated peer and rejects operations after close.
+
 ## Message dialogs
 
 The private adapter supports owned GTK message dialogs with the OK, OK/Cancel,

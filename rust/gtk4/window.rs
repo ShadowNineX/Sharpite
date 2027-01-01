@@ -120,6 +120,15 @@ impl Window {
         }
     }
 
+    pub(super) fn set_decorated(&self, decorated: bool) -> bool {
+        unsafe { gtk_window_set_decorated(self.0.as_ptr(), decorated as gboolean) };
+        self.is_decorated() == decorated
+    }
+
+    pub(super) fn is_decorated(&self) -> bool {
+        unsafe { gtk_window_get_decorated(self.0.as_ptr()) != 0 }
+    }
+
     pub(super) fn action(&self, action: i32) {
         if !self.is_visible() {
             return;
