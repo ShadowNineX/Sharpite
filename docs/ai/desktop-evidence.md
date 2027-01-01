@@ -297,6 +297,8 @@ At `bf8ad27`, the fixture-only Quartz backend received the expected release call
 
 ## Flatpak document picker
 
+The [x64](https://github.com/ShadowNineX/Sharpite/actions/runs/53181927556/job/164691947105) and [ARM64](https://github.com/ShadowNineX/Sharpite/actions/runs/53181927556/job/164691947036) hosted probes at `de235b3` timed out during chooser setup. A private x64 Xvfb and Weston A/B test reproduced the legacy-title lookup timeout against a mapped Weston window. Matching the X11 window class and reading back keyboard focus selected that same window. The full hosted chooser round trip remains pending.
+
 The [GTK lifecycle test](../../rust/src/linux/native_file_picker_fixture.rs) passed on Linux x64 under private Xvfb and D-Bus. It verified that destroying the owner cancels the real GTK native chooser. The [Wayland Flatpak probe](../../eng/flatpak/verify-portal-ci.sh) is wired for x64 and ARM64. It builds a separate strict fixture bundle, correlates a real FileChooser request and response, and checks cancellation, the exact selected document bytes and lack of direct access to both host fixture files. Local build, shell and D-Bus parser checks passed. The installed Wayland portal round trip and transient parenting remain open.
 
 ## Named file picker filters

@@ -38,6 +38,15 @@ if flatpak info --user "$id" >/dev/null 2>&1; then
 fi
 work="$parent/portal"
 mkdir "$work"
+portal_logs() {
+  for log in weston-stderr.log weston.log gtk.log portal.log documents.log bus.log app.log; do
+    if [ -f "$work/$log" ]; then
+      printf '\nFlatpak portal log %s\n' "$log"
+      tail -80 "$work/$log"
+    fi
+  done
+}
+echo 'Flatpak portal stage: build and install the picker fixture'
 cat > "$work/app.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -81,20 +90,37 @@ XDG_RUNTIME_DIR=$(mktemp -d "$RUNNER_TEMP/sharpite-portal.XXXXXXXX")
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=sharpite-portal XDG_CURRENT_DESKTOP=SharpiteCi XDG_SESSION_TYPE=wayland
 unset WAYLAND_SOCKET GDK_BACKEND
 printf '%s\n' '[core]' 'backend=x11' 'renderer=pixman' 'xwayland=false' > "$work/weston.ini"
+echo 'Flatpak portal stage: start nested Weston and wait for its Wayland socket'
 weston --config="$work/weston.ini" --socket="$WAYLAND_DISPLAY" --idle-time=0 \
   --width=1120 --height=770 --log="$work/weston.log" > "$work/weston-stderr.log" 2>&1 &
 compositor=$!
 trap 'kill "$compositor" 2>/dev/null || true; wait "$compositor" 2>/dev/null || true' EXIT
 for attempt in $(seq 1 100); do
   [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || break
-  if ! kill -0 "$compositor" 2>/dev/null; then cat "$work/weston-stderr.log"; exit 1; fi
+  kill -0 "$compositor" 2>/dev/null || break
   sleep 0.1
 done
-test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-# Weston is the only visible top-level window on this fixture's Xvfb display.
-xwindow=$(timeout 10 xdotool search --sync --onlyvisible --maxdepth 1 --name '.+')
-case "$xwindow" in ''|*[!0-9]*) echo 'Expected one nested Weston output.' >&2; exit 1 ;; esac
-xdotool windowfocus --sync "$xwindow"
+if [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+  echo 'Nested Weston exited or did not open its Wayland socket.' >&2
+  portal_logs
+  exit 1
+fi
+echo 'Flatpak portal stage: focus the single nested Weston X11 output'
+# Weston sets an EWMH title and a WM_CLASS. xdotool --name reads the legacy WM_NAME.
+if ! xwindow=$(timeout 10 xdotool search --sync --onlyvisible --maxdepth 1 --class '^Weston Compositor$'); then
+  echo 'Timed out or failed finding the mapped Weston X11 output by class.' >&2
+  portal_logs
+  exit 1
+fi
+case "$xwindow" in
+  ''|*[!0-9]*) echo 'Expected exactly one mapped Weston X11 output.' >&2; portal_logs; exit 1 ;;
+esac
+if ! timeout 10 xdotool windowfocus --sync "$xwindow" ||
+  [ "$(timeout 10 xdotool getwindowfocus -f)" != "$xwindow" ]; then
+  echo 'Could not verify X11 keyboard focus on the nested Weston output.' >&2
+  portal_logs
+  exit 1
+fi
 
 if ! dbus-run-session -- sh -s "$root" "$work" "$app_ref" "$documents_runtime" <<'SESSION'
 set -eu
@@ -109,16 +135,19 @@ cleanup() {
   done
 }
 trap cleanup EXIT
+echo 'Flatpak portal stage: start the Wayland GTK portal backend'
 env -u DISPLAY -u XAUTHORITY GDK_BACKEND=wayland WAYLAND_DEBUG=client GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
   /usr/libexec/xdg-desktop-portal-gtk > "$work/gtk.log" 2>&1 &
 backend=$!
 gdbus wait --session --timeout 15 org.freedesktop.impl.portal.desktop.gtk
+echo 'Flatpak portal stage: start the document portal and verify its mount'
 env XDG_RUNTIME_DIR="$documents_runtime" /usr/libexec/xdg-document-portal > "$work/documents.log" 2>&1 &
 documents=$!
 gdbus wait --session --timeout 15 org.freedesktop.portal.Documents
 gdbus call --session --timeout 15 --dest org.freedesktop.portal.Documents \
   --object-path /org/freedesktop/portal/documents --method org.freedesktop.portal.Documents.GetMountPoint
 mountpoint -q "$documents_runtime/doc"
+echo 'Flatpak portal stage: start the desktop portal and launch the confined picker'
 /usr/libexec/xdg-desktop-portal --verbose > "$work/portal.log" 2>&1 &
 portal=$!
 gdbus wait --session --timeout 15 org.freedesktop.portal.Desktop
@@ -133,6 +162,7 @@ env -u DISPLAY -u XAUTHORITY timeout --kill-after=5 110 flatpak run --user \
 app=$!
 
 wait_for_picker_focus() {
+  printf 'Flatpak portal stage: wait for keyboard focus on "%s"\n' "$1"
   for attempt in $(seq 1 200); do
     if awk -v title="$1" 'index($0, "set_title(\"" title "\")") { shown = 1 }
       shown && /wl_keyboard@[0-9]+\.enter\(/ { focused = 1; exit }
@@ -151,14 +181,13 @@ xdotool type --clearmodifiers "$work/host-files/selected.txt"
 xdotool key Return
 wait "$app"
 app=''
+echo 'Flatpak portal stage: verify the chooser responses, filters, and confined document access'
 grep -Fx 'Sharpite GTK display: GdkWaylandDisplay' "$work/app.log"
 grep -Fx 'PASS: Flatpak managed picker canceled and read only the selected portal document' "$work/app.log"
 python3 "$root/eng/flatpak/verify-portal-log.py" "$work/bus.log" "$work/app.log"
 SESSION
 then
-  for log in weston-stderr.log weston.log gtk.log portal.log documents.log bus.log app.log; do
-    if [ -f "$work/$log" ]; then tail -80 "$work/$log"; fi
-  done
+  portal_logs
   exit 1
 fi
 timeout 180 flatpak uninstall --user --app --noninteractive --assumeyes "$app_ref"
