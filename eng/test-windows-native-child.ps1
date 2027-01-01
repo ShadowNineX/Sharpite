@@ -1,6 +1,8 @@
 #Requires -Version 7.3
 param(
     [switch] $BuildOnly,
+    [string] $ArtifactsPath,
+    [string] $NativeDirectory,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier
 )
 $ErrorActionPreference = 'Stop'
@@ -11,16 +13,23 @@ if (!$IsWindows) { throw 'This probe requires Windows.' }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $id = [Guid]::NewGuid().ToString('N')
-$probe = Join-Path $root "artifacts/native-child-$id"
+$artifacts = if ($ArtifactsPath) { [IO.Path]::GetFullPath($ArtifactsPath) } else { Join-Path $root 'artifacts' }
+$probe = Join-Path $artifacts "native-child-$id"
 New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
 $project = Join-Path $probe 'NativeChildProbe.csproj'
-Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+$projectXml = Get-Content -LiteralPath "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" -Raw
+Set-Content -LiteralPath $project $projectXml.Replace('../..', [Security.SecurityElement]::Escape($root))
 Set-Content "$probe/frontend/index.html" @'
 <!doctype html><meta charset="utf-8"><title>Native child probe</title>
 <button type="button" style="position:fixed;inset:0;width:100%;height:100%">Input probe</button>
 <script type="module">
-import { pointerClicked, pointerReady } from '/sharpite/bindings.js';
+import { pointerClicked, pointerPhase, pointerReady } from '/sharpite/bindings.js';
 const embedded = location.search === '?embedded';
+for (const phase of ['pointerdown', 'pointerup']) {
+    document.addEventListener(phase, event => {
+        if (event.isTrusted && event.button === 0) void pointerPhase(embedded, phase);
+    }, { capture: true });
+}
 document.querySelector('button').addEventListener('click', event => {
     if (event.isTrusted && event.button === 0) void pointerClicked(embedded);
 });
@@ -69,11 +78,22 @@ public static partial class Probe
     private static readonly TaskCompletionSource peerReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource childReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource clicked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static int childClicks, peerClicks;
+    private static int childClicks, peerClicks, childDowns, childUps, peerDowns, peerUps;
+    private static string inputTarget = "none";
 
     /// <summary>Indicates that the document installed its pointer listener.</summary>
     [JsFunction]
     public static void PointerReady(bool embedded) => (embedded ? childReady : peerReady).TrySetResult();
+
+    /// <summary>Records trusted primary pointer phases for failure diagnostics.</summary>
+    [JsFunction]
+    public static void PointerPhase(bool embedded, string phase)
+    {
+        if (phase == "pointerdown")
+            Interlocked.Increment(ref (embedded ? ref childDowns : ref peerDowns));
+        else if (phase == "pointerup")
+            Interlocked.Increment(ref (embedded ? ref childUps : ref peerUps));
+    }
 
     /// <summary>Records a trusted primary-button click from the input probe.</summary>
     [JsFunction]
@@ -113,8 +133,7 @@ public static partial class Probe
                     throw new InvalidOperationException("A top-level operation accepted an embedded child.");
                 if ((GetWindowLong(child, -16) & 0x40000000) == 0)
                     throw new InvalidOperationException("A window operation removed WS_CHILD.");
-                if (CheckPointerInput) _ = CheckHostedPointerInput(child);
-                else VerifyCleanup();
+                _ = VerifyPages(child);
             }
             else if (window.Name == "pending") pendingReady = true;
         }
@@ -140,40 +159,50 @@ public static partial class Probe
         _ = VerifyLateCallbacks();
     }
 
-    private static async Task CheckHostedPointerInput(nint child)
+    private static async Task VerifyPages(nint child)
     {
+        string stage = "child and peer pointer listeners";
         try
         {
-            Smoke.WaitingFor("child and peer pointer listeners");
+            Smoke.WaitingFor(stage);
             await Task.WhenAll(childReady.Task, peerReady.Task).WaitAsync(TimeSpan.FromSeconds(8));
-            await OnUi(() => ShowWindow(parent, 5));
-
-            Smoke.WaitingFor("foreground and hit-tested embedded child");
-            bool sent = false;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
-            {
-                while (!sent)
-                {
-                    sent = await OnUi(() => TryClick(child, timeout.Token));
-                    if (!sent) await Task.Delay(75, timeout.Token);
-                }
-            }
-            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-            {
-                Console.WriteLine("SKIP: native child pointer input could not acquire the hosted foreground and hit target");
-            }
-            if (sent)
-            {
-                Smoke.WaitingFor("trusted embedded WebView2 click");
-                await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                if (Volatile.Read(ref childClicks) != 1 || Volatile.Read(ref peerClicks) != 0)
-                    throw new InvalidOperationException($"Trusted click counts were child={childClicks}, peer={peerClicks}.");
-                Console.WriteLine("PASS: native child routed one trusted pointer click to the embedded WebView2 page only");
-            }
+            if (CheckPointerInput) await VerifyHostedClick(child);
             await OnUi(() => { VerifyCleanup(); return true; });
         }
-        catch (Exception ex) { Smoke.Fail(ex.Message); }
+        catch (TimeoutException)
+        {
+            Smoke.Fail($"Timed out waiting for {stage} (child ready={childReady.Task.IsCompletedSuccessfully}, peer ready={peerReady.Task.IsCompletedSuccessfully}).");
+        }
+        catch (Exception ex) { Smoke.Fail(ex.ToString()); }
+    }
+
+    private static async Task VerifyHostedClick(nint child)
+    {
+        await OnUi(() => ShowWindow(parent, 5));
+        Smoke.WaitingFor("foreground and hit-tested embedded child");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (!await OnUi(() => TryClick(child, timeout.Token)))
+            {
+                await Task.Delay(75, timeout.Token);
+            }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            Console.WriteLine("SKIP: native child pointer input could not acquire the hosted foreground and hit target");
+            return;
+        }
+        Smoke.WaitingFor("trusted embedded WebView2 click");
+        try { await clicked.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException ex)
+        {
+            throw new InvalidOperationException($"Timed out after SendInput at {inputTarget}. " +
+                $"Trusted down/up/click counts: child={childDowns}/{childUps}/{childClicks}, peer={peerDowns}/{peerUps}/{peerClicks}.", ex);
+        }
+        if (Volatile.Read(ref childClicks) != 1 || Volatile.Read(ref peerClicks) != 0)
+            throw new InvalidOperationException($"Trusted click counts were child={childClicks}, peer={peerClicks}.");
+        Console.WriteLine("PASS: native child routed one trusted pointer click to the embedded WebView2 page only");
     }
 
     private static Task<T> OnUi<T>(Func<T> callback)
@@ -215,6 +244,7 @@ public static partial class Probe
         bool HitChild()
         {
             nint hit = WindowFromPoint(point);
+            inputTarget = hit == child ? "Sharpite child frame" : $"child descendant HWND 0x{hit:X}";
             return hit == child || IsChild(child, hit);
         }
     }
@@ -308,12 +338,17 @@ public static partial class Probe
 $arguments = @()
 if ($RuntimeIdentifier) {
     $output = "$probe/published"
-    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -p:AllowUnsafeBlocks=true -v:q
+    dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained true -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -p:AllowUnsafeBlocks=true -v:q
     $arguments += "--architecture=$($RuntimeIdentifier.Substring(4))"
 } else {
-    $output = "$probe/bin/Release/net11.0"
-    dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -p:AllowUnsafeBlocks=true -v:q
+    $output = "$probe/output"
+    dotnet build $project -c Release -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -p:AllowUnsafeBlocks=true -v:q
 }
 $exe = "$output/NativeChildProbe.exe"
 if ($BuildOnly) { $exe; return }
-Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75
+if ($NativeDirectory) {
+    Copy-Item -LiteralPath (Join-Path $NativeDirectory 'sharpite_native.dll') -Destination $output
+}
+$profile = Join-Path $probe 'profile'
+New-Item -ItemType Directory -Path $profile | Out-Null
+Invoke-SharpiteSmoke $exe $arguments -TimeoutSeconds 75 -Environment @{ WEBVIEW2_USER_DATA_FOLDER = $profile }
