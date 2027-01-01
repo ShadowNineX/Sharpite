@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Renderer recovery fixture</title>
+<input id="draft" aria-label="Draft">
+<script type="module">
+  import { readDraft, checkDraft } from './sharpite/bindings.js';
+
+  const field = document.getElementById('draft');
+  const saved = await readDraft();
+  field.value = saved ?? 'Unsaved text from the original renderer';
+  await checkDraft(field.value, saved != null);
+</script>

@@ -20,6 +20,10 @@ mod status_notifier;
 #[path = "window_order.rs"]
 mod window_order;
 
+#[cfg(test)]
+#[path = "renderer_recovery_fixture.rs"]
+mod renderer_recovery_fixture;
+
 #[cfg(all(feature = "linux-webdriver-test", debug_assertions))]
 #[path = "webdriver.rs"]
 mod webdriver;

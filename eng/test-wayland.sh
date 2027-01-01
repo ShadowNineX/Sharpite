@@ -35,6 +35,12 @@ if [[ ${1:-} != --existing-display ]]; then
   SHARPITE_TEST_PRIVATE_DISPLAY=1 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
     dbus-run-session -- cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
       cursor_position_and_owned_window_movement -- --ignored --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
+    dbus-run-session -- timeout -k 5s 45s cargo test --manifest-path rust/Cargo.toml --release --locked --lib \
+      linux::window::renderer_recovery_fixture::webkit_renderer_loss_allows_a_replacement_view \
+      -- --ignored --exact --nocapture --test-threads=1
+  SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \
+    dbus-run-session -- timeout -k 5s 120s dotnet run --project tests/Fixtures/LinuxRendererRecoveryProbe -c Release
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland \
     dbus-run-session -- pwsh -NoProfile -File ./eng/test-linux-move-events.ps1 -DisplayBackend Wayland
   SHARPITE_TEST_PRIVATE_DISPLAY=1 GDK_BACKEND=wayland CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/artifacts/rust-native}" \
