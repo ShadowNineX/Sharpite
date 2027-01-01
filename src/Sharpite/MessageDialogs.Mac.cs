@@ -12,7 +12,7 @@ public sealed partial class Window
 
 internal static partial class Native
 {
-    internal static unsafe Task<DialogMessageResult> ShowMacButtonMessage(int id, DialogMessageRequest request)
+    internal static unsafe Task<DialogMessageResult> ShowMacButtonMessage(int id, DialogMessageRequest request) // sonda-ignore: cs/unsafe-code -- Passes a static callback and a managed handle. AppKit consumes the handle only after accepting the sheet.
     {
         var buttons = request.Roles switch
         {
@@ -62,6 +62,6 @@ internal static partial class Native
 
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    private static unsafe partial int sp_mac_message_buttons(int id, string title, string body, int severity,
+    private static unsafe partial int sp_mac_message_buttons(int id, string title, string body, int severity, // sonda-ignore: cs/unsafe-code -- The native ABI requires a Cdecl callback.
         int buttons, string? captions, nint context, delegate* unmanaged[Cdecl]<nint, int, void> reply);
 }
