@@ -70,7 +70,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, string? userAgent = null, nint nativeOwner = 0,
         NativeChildBounds? nativeChild = null, bool? initialShadow = null, int cooperativeOwnerProcessId = 0,
-        WindowsFramePalette? palette = null)
+        WindowsFramePalette? palette = null, bool captionIconVisible = true)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id || (ownerId != 0 && nativeOwner != 0)) return 0;
@@ -94,7 +94,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         try
         {
             bool frameCreated = nativeChild is { } bounds ? frame.CreateNativeChild(title, bounds)
-                : frame.Create(title, width, height, Chromium, owner, initialShadow);
+                : frame.Create(title, width, height, Chromium, owner, initialShadow, captionIconVisible);
             if (!frameCreated || !frames.ContainsKey(id)) return 0;
             if (nativeOwner != 0)
             {

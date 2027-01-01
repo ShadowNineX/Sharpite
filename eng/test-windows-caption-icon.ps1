@@ -377,7 +377,8 @@ CaptionFixture.WriteIcon(secondIcon, 255, 0);
 
 using var app = SharpiteApp.CreateBuilder().Identity("org.sharpite.probe.caption." + suffix, "Caption probe")
     .UseBackend(WebViewBackend.System)
-    .MainWindow(w => w.Title(title).Size(400, 300))
+    .Icon(firstIcon)
+    .MainWindow(w => w.Title(title).Size(400, 300).UseWindowsCaptionIcon(false))
     .Window("peer", w => w.Title(peerTitle).Size(400, 300))
     .Build();
 Environment.ExitCode = 1;
@@ -385,7 +386,7 @@ using var smoke = new SmokeTest(TimeProvider.System, 30, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: live Sharpite caption icon toggled across window icon changes and preserved the system menu, shell lookups and peer");
+        Console.WriteLine("PASS: live Sharpite caption started hidden, toggled across window icon changes and preserved the system menu, shell lookups and peer");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -404,10 +405,13 @@ async Task Verify()
     try
     {
         var windows = await Task.WhenAll(main.Task, peer.Task);
-        Require(await windows[0].SetIconAsync(firstIcon) && await windows[1].SetIconAsync(firstIcon), "Initial marker icons could not be applied.");
-        var before = await Read(title);
+        var startup = await Read(title);
         var peerBefore = await Read(peerTitle);
-        Require(before.Image.First >= 12 && peerBefore.Image.First >= 12, "The ordinary captions did not show their markers.");
+        Require(startup.Image.MarkerHidden && startup.Menu && startup.Icons == peerBefore.Icons && peerBefore.Image.First >= 12,
+            $"The startup caption did not hide only the configured window's icon. {startup}");
+        Require(await windows[0].SetWindowsCaptionIconVisibleAsync(true), "Could not show the startup icon.");
+        var before = await Read(title);
+        Require(before.Image.First >= 12 && before.Icons == startup.Icons, "The ordinary caption did not show its startup marker.");
         Require(await windows[0].SetWindowsCaptionIconVisibleAsync(false), "Could not hide the caption icon.");
         var hidden = await Read(title);
         Require(hidden.Image.MarkerHidden && hidden.Menu && hidden.Icons == before.Icons, $"Hidden caption did not retain the menu and icon lookups. {hidden}");
@@ -418,6 +422,9 @@ async Task Verify()
         Require(await windows[0].SetWindowsCaptionIconVisibleAsync(true), "Could not restore the caption icon.");
         var restored = await Read(title);
         Require(restored.Image.Second >= 12 && restored.Menu && restored.Icons == updated.Icons, $"The caption did not restore the current icon. {restored}");
+        Require(await windows[0].SetIconAsync(), "Could not reset the window icon.");
+        var reset = await Read(title);
+        Require(reset.Image.First >= 12 && reset.Icons == startup.Icons, "The caption did not reset to the application icon.");
         var peerAfter = await Read(peerTitle);
         Require(peerAfter.Image.First >= 12 && peerAfter.Icons == peerBefore.Icons, "The ordinary peer icon changed.");
         smoke.Pass();

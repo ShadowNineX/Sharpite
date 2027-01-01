@@ -265,7 +265,7 @@ Call `await window.SetWindowsFrameColorsAsync(palette)` on an open window to cha
 
 ### Hide the Windows caption icon
 
-From trusted C#, call `await window.SetWindowsCaptionIconVisibleAsync(false)` to draw a transparent caption icon on a top-level Windows 11 window. Pass `true` to restore the current icon. The title bar retains its icon space and system menu.
+Set `w.UseWindowsCaptionIcon(false)` when configuring a top-level Windows 11 window to use a transparent caption icon from startup. From trusted C#, call `await window.SetWindowsCaptionIconVisibleAsync(false)` to hide the icon of an open window. Pass `true` to restore the current icon. The title bar retains its icon space and system menu.
 
 The app's large icon and standard small-icon lookup remain available. Shell surfaces using the alternate small-icon lookup can receive the transparent icon while the caption icon is hidden.
 

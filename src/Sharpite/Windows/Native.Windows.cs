@@ -69,13 +69,14 @@ internal static partial class Native
         string initJs, int transparent, int borderless, string profile, TitleBarTheme theme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, bool disablePageJavaScript = false, string? userAgent = null,
         nint nativeOwner = 0, NativeChildBounds? nativeChild = null, bool? windowsShadow = null, int cooperativeOwnerProcessId = 0,
-        WindowsFramePalette? windowsPalette = null)
+        WindowsFramePalette? windowsPalette = null, bool captionIconVisible = true)
     {
         if (Windows)
         {
             if (disablePageJavaScript) webView2Options |= WebView2StartOptions.DisableJavaScript;
             return WindowsHost.Create(id, title, width, height, url, initJs, transparent, borderless, profile, theme, ownerId,
-                webView2Options, userAgent, nativeOwner, nativeChild, windowsShadow, cooperativeOwnerProcessId, windowsPalette);
+                webView2Options, userAgent, nativeOwner, nativeChild, windowsShadow, cooperativeOwnerProcessId, windowsPalette,
+                captionIconVisible);
         }
         if (nativeOwner != 0 || nativeChild is not null || windowsShadow is not null || cooperativeOwnerProcessId != 0) return 0;
         if (userAgent is not null)

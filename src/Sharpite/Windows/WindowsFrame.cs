@@ -87,7 +87,8 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         return true;
     }
 
-    internal bool Create(string title, int width, int height, bool chromium, HWND owner = default, bool? initialShadow = null)
+    internal bool Create(string title, int width, int height, bool chromium, HWND owner = default, bool? initialShadow = null,
+        bool captionIconVisible = true)
     {
         int dpi = (int)PInvoke.GetDpiForSystem();
         width = PInvoke.MulDiv(width, dpi, 96);
@@ -117,6 +118,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         }
         if (Decorated) ApplyTheme(theme);
         if (initialShadow is { } requested && !SetShadow(requested)) return false;
+        if (!captionIconVisible && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && !SetCaptionIconVisible(false)) return false;
         PInvoke.ShowWindow(Handle, SHOW_WINDOW_CMD.SW_SHOW);
         return true;
     }
