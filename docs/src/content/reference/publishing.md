@@ -318,7 +318,9 @@ Pass `--metadata` in place of `--manifest` to generate a standard full-trust des
   "displayName": "My App",
   "publisherDisplayName": "Example",
   "executable": "MyApp.exe",
-  "icon": "artwork/app.svg"
+  "icon": "artwork/app.svg",
+  "protocols": [{ "scheme": "example-app" }],
+  "fileAssociations": [{ "name": "example-document", "extensions": ["exampledoc"] }]
 }
 ```
 
@@ -326,7 +328,11 @@ Pass `--metadata` in place of `--manifest` to generate a standard full-trust des
 sharpite bundle msix --input ../publish --metadata ./msix.json --output ../MyApp.msix
 ```
 
-Set `executable` to the publish-relative path to your apphost. Sharpite reads the target architecture from that executable and generates the store, square, wide, and splash assets with a transparent contain fit. Omit the optional `description` to use the display name. The package uses the same unsigned Windows SDK workflow. To specify custom package extensions such as protocols and file associations, provide your own `AppxManifest.xml`. [Wails 3.2.0 MSIX manifest and artwork generation](https://github.com/wailsapp/wails/blob/v3.2.0/v3/internal/commands/msix.go#L357-L447).
+Set `executable` to the publish-relative path to your apphost. Sharpite reads the target architecture from that executable and generates the store, square, wide, and splash assets with a transparent contain fit. Omit the optional `description` to use the display name. The package uses the same unsigned Windows SDK workflow.
+
+The optional `protocols` and `fileAssociations` arrays register schemes and file types in the application manifest. Write each scheme without a trailing colon and each file extension without a leading dot. Use a unique lowercase name and list up to 1,000 extensions in each file association. Either type can supply a `displayName` without leading or trailing whitespace. An omitted label uses the application's display name. Sharpite also generates the file association icon from the supplied artwork. Configure the matching handlers in your app to receive [activation arguments](../desktop/activation.md). [Windows protocol manifest schema](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap10-protocol).
+
+Provide your own `AppxManifest.xml` for additional manifest extensions. [Wails 3.2.0 MSIX manifest and artwork generation](https://github.com/wailsapp/wails/blob/v3.2.0/v3/internal/commands/msix.go#L357-L447).
 
 ## Package for macOS
 
@@ -752,7 +758,7 @@ For app-owned document types, add `fileAssociations` to a Windows NSIS or MSI, D
 - Debian, RPM, and Pacman bundles install a shared MIME declaration and add its types to the desktop launcher. AppImages carry the same metadata inside the image. Keep using `mimeTypes` for existing MIME registrations. The installed desktop's MIME and application caches handle recognition and default app selection. [Shared MIME-info specification](https://specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html).
 - macOS bundles advertise the document types and export their content identifiers in `Info.plist`. Set `typeIdentifier` to supply a reverse-DNS identifier, or keep the default bundle identifier followed by the first extension. `role` defaults to `Viewer` and also accepts `Editor`. For existing content types or custom declarations, supply the relevant properties through `infoPlist`. [Apple document types](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundledocumenttypes).
 - For [NSIS or MSI](#package-for-windows-with-nsis-or-msi), the installer registers the declared handler with the published apphost. Windows manages the default app for each extension. [Windows default apps](https://support.microsoft.com/en-us/windows/apps/change-default-apps-in-windows).
-- For MSIX, add a `windows.fileTypeAssociation` extension following the [demo manifest](../../../../samples/Sharpite.Demo/packaging/windows/AppxManifest.xml). The `Parameters` attribute passes the selected path as one quoted argument. [Microsoft packaged app file associations](https://learn.microsoft.com/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
+- For MSIX, set `fileAssociations` in [generated metadata](#generate-the-msix-manifest-and-artwork) or add a `windows.fileTypeAssociation` extension to an authored manifest. The `Parameters` attribute passes the selected path as one quoted argument. [Microsoft packaged app file associations](https://learn.microsoft.com/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer).
 
 Use the same extension in [`HandleFileExtension`](../desktop/activation.md#open-associated-documents) to receive document opens at runtime.
 

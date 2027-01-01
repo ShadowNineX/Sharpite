@@ -251,6 +251,35 @@ await desktop.window.setTitleBarTheme('system'); // 'system' | 'light' | 'dark'
 
 This setting leaves `desktop.theme.get()` reporting the desktop preference. Style a custom borderless title bar in CSS. Windows honors high contrast, macOS applies the appearance to the native window, and X11 window managers can choose whether to honor the decoration hint. Native Wayland uses the desktop's decorations. A desktop that cannot apply a runtime override can reject the request.
 
+### Set Windows 11 frame colors
+
+Use `UseWindowsFrameColors` from C# to set the native caption, caption text, and border colors for a decorated window. A palette can specify different colors for active and inactive windows in light and dark mode. Each omitted color or state uses the system defaults. Windows high contrast takes precedence.
+
+```csharp
+var palette = new WindowsFramePalette(
+    DarkActive: new WindowsFrameColors(Caption: new(24, 42, 63), Text: new(240, 246, 252)));
+builder.MainWindow(w => w.TitleBarTheme(TitleBarTheme.Dark).UseWindowsFrameColors(palette));
+```
+
+Call `await window.SetWindowsFrameColorsAsync(palette)` on an open window to change its colors. Pass `null` to restore the system colors. The method returns `false` when the window or its native color controls are unavailable, including for a borderless or fullscreen window.
+
+### Hide the Windows caption icon
+
+From trusted C#, call `await window.SetWindowsCaptionIconVisibleAsync(false)` to draw a transparent caption icon on a top-level Windows 11 window. Pass `true` to restore the current icon. The title bar retains its icon space and system menu.
+
+The app's large icon and standard small-icon lookup remain available. Shell surfaces using the alternate small-icon lookup can receive the transparent icon while the caption icon is hidden.
+
+### Shape a Windows window
+
+From trusted C#, call `SetWindowsShapeAsync` to set the drawing and pointer input region of a top-level Windows window. Pass up to 1,024 rectangles with nonnegative origins and positive dimensions. Their union defines the region, using physical pixels relative to the upper-left outer window corner.
+
+```csharp
+await window.SetWindowsShapeAsync([new(0, 0, 320, 160), new(0, 160, 240, 80)]);
+await window.SetWindowsShapeAsync([]); // Restore the rectangular window.
+```
+
+Coordinates stay fixed as the window moves, resizes or changes DPI. The region can clip the native frame. Use a borderless window to draw controls inside the region. The method returns whether Windows accepted the update.
+
 ## Toggle native window decorations
 
 Use `window.SetDecorations(false)` to switch a live window to custom chrome. Pass `true` to restore the native frame. The bridge updates `data-sharpite-borderless` on the local page so its [custom window controls](../getting-started/development.md#custom-windows) can follow the change.
@@ -436,9 +465,9 @@ Event subscriptions such as `onChanged` and `onDropped` return unsubscribe funct
 
 Pass `'info'`, `'warning'`, or `'error'` as the third argument to `desktop.dialogs.alert` or `desktop.dialogs.confirm`. The page needs the `Dialogs` grant. In C#, use `await window.AlertAsync(title, message, DialogMessageKind.Warning)` or pass the same enum to `ConfirmAsync`. Windows selects the native dialog icon, GTK selects the message type and AppKit selects the alert style. Leave severity unset to use the platform's default.
 
-### Choose Windows message dialog buttons and captions
+### Choose native message dialog buttons and captions
 
-On Windows, call `window.ShowMessageAsync` from trusted C# to show an owned native task dialog with logical button results. Choose OK, OK and Cancel, Yes and No, or Yes, No and Cancel. Windows supplies its native captions by default. To use custom captions, give every role in the selected set a nonempty label on one line.
+Call `window.ShowMessageAsync` from trusted C# to show an owned Windows task dialog, Linux GTK dialog, or macOS AppKit sheet with logical button results. Choose OK, OK and Cancel, Yes and No, or Yes, No and Cancel. To use custom captions, give every role in the selected set a nonempty label on one line.
 
 ```csharp
 var result = await window.ShowMessageAsync("Save changes?", "This report has unsaved edits.",
@@ -1056,6 +1085,12 @@ await desktop.menus.popup([
   { label: 'Show line numbers', id: 'line-numbers', checked: false },
 ]);
 ```
+
+### Show and hide a window menu bar
+
+From trusted C# on Windows or Linux GTK, use `await window.SetMenuVisibleAsync(false)` to hide the configured menu bar. Pass `true` to restore it. Items, keyboard shortcuts and callbacks stay configured while the bar is hidden. Replacing the menu while it is hidden keeps the new bar hidden.
+
+`await window.GetMenuVisibleAsync()` returns `false` when the window has no attached menu bar and `null` when the operation is unavailable. The setter returns `false` for an unconfigured window or when the platform does not support the operation.
 
 ### Use standard macOS application menu actions
 

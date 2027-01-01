@@ -14,11 +14,11 @@ The current goal is a system-webview desktop framework that developers can use f
 
 | Area | Implementation | Remaining qualification |
 | --- | --- | --- |
-| Host reliability | ABI check before initialization, tray Open recreates the main window, cancellation on shutdown, opt-in renderer recovery and local error events | Force a renderer failure on each desktop and verify recovery with unsaved application state. |
-| Desktop features | [C# and typed JS/TS](../src/content/desktop/desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. | Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. Keep OS-specific limits visible. |
-| App distribution | [Protocol declarations](../src/content/desktop/activation.md) for packaging and a Windows startup shortcut that verifies its target | Verify installed protocol activation and sign-in on disposable desktops. |
+| Host reliability | ABI check before initialization, tray Open recreates the main window, cancellation on shutdown, opt-in renderer recovery and local error events. [Linux fixtures](desktop-evidence.md#webkitgtk-renderer-termination-and-replacement) exercised native renderer loss and managed recovery with an unsaved draft on X11 and Wayland. | Run the managed fixture on hosted Linux and exercise native renderer loss and state recovery on the other desktops. |
+| Desktop features | [C# and typed JS/TS](../src/content/desktop/desktop-api.md#desktop-integration) cover activation, drops, appearance, placement, menus, shortcuts, indicators, data and startup. The [parity matrix](feature-parity.md) records the current Windows frame palette and native message dialog checks. | Run the hosted DWM and AppKit probes. Confirm physical drops over web content, multi-monitor positioning, compositor effects and shell UI. |
+| App distribution | [Protocol and file declarations](../src/content/desktop/activation.md) for packaging and a Windows startup shortcut that verifies its target. The [unsigned MSIX fixture](../../eng/test-msix.ps1) checks generated declarations and artwork. | Verify signed MSIX installation, upgrade and handler activation, plus sign-in on disposable desktops. |
 | Everyday workflow | [Doctor, compiler errors and binding watch](../src/content/reference/tooling.md) plus developer tools and frontend error reporting | Exercise project and package workflows on each supported RID. |
-| CI | Windows and Linux test all four demos, generated bindings, local packages and publish variants. macOS compiles the native adapter for both architectures. | Qualify interactive macOS behavior on Intel and Apple Silicon before calling it supported. |
+| CI | Windows and Linux test all four demos, generated bindings, local packages and publish variants. [Hosted package evidence](desktop-evidence.md#installed-packages-at-c60c63b) includes live WKWebView and package checks on Intel and Apple Silicon. | Run the new probes on their target hosts and record per-workflow results in the parity matrix. |
 
 ## Build order
 

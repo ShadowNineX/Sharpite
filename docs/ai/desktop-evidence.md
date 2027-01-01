@@ -2,6 +2,32 @@
 
 These runs support the [capability matrix](feature-parity.md). Each revision identifies the tested Sharpite checkout. A later addition to a script needs fresh evidence. CI uses disposable user profiles and local package feeds. No public release, signing identity, store review, Touch ID enrollment or account login is implied.
 
+## Native dialog, frame palette and MSIX association checks
+
+The Windows x64 working tree based on `8553ad9` passed 42 focused managed tests for named dialogs, frame palette state and desktop reliability. The [DWM frame palette fixture](../../eng/test-windows-frame-palette.ps1) ran on Windows build 26300 as x64 and x86 under WOW64 with fresh native adapters and isolated profiles. DWM accepted caption, text and border writes and the reset, and the window removed and restored its decorations. Owned-window captures matched the startup and all four light, dark, active and inactive caption and text colors. DWM color attribute readback returned `0x80070057`, leaving the border color, peer isolation and exact reset values unobserved.
+
+The [GTK 3 dialog fixture](../../rust/src/linux/message_dialog_fixture.rs) passed on Ubuntu WSL x64 in private Xvfb/X11 and seatless Weston/Wayland sessions. It checked the native owner, stock and custom buttons, exact labels, role results, dialog dismissal and cancellation when the owner is destroyed. The [AppKit probe](../../rust/src/macos/services/message_buttons_probe.rs) passed cross-target type checks for Intel and Apple Silicon. [Apple Silicon at `870532e`](https://github.com/ShadowNineX/Sharpite/actions/runs/53162729848/job/164626727881) passed the live AppKit sheet probe, including role preservation, overlap rejection and cancellation on owner close.
+
+Windows x64 MakeAppx packed and checked unsigned x64, x86 and ARM64 payloads through the [MSIX fixture](../../eng/test-msix.ps1). The fixture verified a 2,048-character scheme, quoted activation parameters and association artwork. It also checked rejected overlong schemes, oversized extension lists and labels with surrounding whitespace. [Hosted Windows ARM64 at `78ab43a`](https://github.com/ShadowNineX/Sharpite/actions/runs/53163154783/job/164628094221) passed signing, install, launch, upgrade from an authored to a generated manifest, exact protocol and file activation, LocalState preservation and removal. The x64 and x86 signed jobs use the same fixture.
+
+## WebKitGTK renderer termination and replacement
+
+The [native fixture](../../rust/src/linux/renderer_recovery_fixture.rs) passed on Ubuntu WSL x64 under isolated Xvfb/X11 and seatless Weston/Wayland. Terminating an owned WebKitGTK renderer emitted one process-loss event. The retired view closed, and a fresh private view loaded a page with the expected title and reported ready. The [managed recovery fixture](../../tests/Fixtures/LinuxRendererRecoveryProbe) also passed on both displays using a fresh GTK 3 adapter. An actual renderer termination closed the original window despite its normal close veto, emitted one managed error and recreated the main window. The replacement document restored the host-held unsaved draft through generated bindings. These local runs used an outer read-only, private-network Bubblewrap sandbox with WebKit's nested sandbox disabled in the test environment. The tracked runners use their default WebKit configuration. Hosted renderer recovery remains open.
+
+## Windows binary window shape
+
+The [live Sharpite fixture](../../eng/test-windows-window-shape-app.ps1) passed on Windows x64 WebView2 with a fresh native adapter. `SetWindowsShapeAsync` rejected an overflowing rectangle, applied the exact region, retained its coordinates across resize, replaced and cleared the region and left the peer window unchanged. The [independent Win32 fixture](../../eng/test-windows-window-shape.ps1) verified that excluded points stopped hitting the shaped window. The fallback target at those points was unavailable for comparison. Wails-style PNG alpha composition, mask dragging and the other Windows architectures remain open.
+
+The [layered mask fixture](../../eng/test-windows-layered-webview-mask.ps1) observed the expected fully transparent, translucent and opaque pixels on an owned Win32 control window. The same layer on the current WebView2 host changed hit routing and left all three sampled webview pixels opaque green. The document continued running, and restoring the normal style restored the baseline. This isolates a rendering limitation in the current HWND-hosted adapter.
+
+The [visual-hosting fixture](../../eng/test-windows-webview-composition.ps1) created a WebView2 composition controller and DirectComposition visual on Windows x64. Owned pixels confirmed a rectangular clip, 50 percent opacity and live DOM changes with both effects active. Clearing the effects restored the full view. Per-pixel PNG masking, input forwarding and accessibility remain open for the composition host.
+
+## Reversible native window menu bars
+
+The [Windows x64 WebView2 owned-window fixture](../../eng/test-windows-menu-visibility.ps1) exercised menu-bar hide and show, hidden item updates and replacement, unchanged peer state, and disposal of a detached menu on window close. The fixture invoked accelerator callbacks while the menu was shown and hidden. Hosted architectures and physical keyboard input remain open.
+
+The [GTK 3 native fixture](../../rust/src/linux/window_menu_fixture.rs) passed on Ubuntu WSL x64 under isolated X11 and Wayland. It exercised hiding and restoring the bar, layout, replacement while hidden, peer isolation and teardown. GTK dispatched enabled accelerators while the bar was hidden and refused the disabled item and unmapped window cases.
+
 ## Supervised development input directories
 
 The [development watcher](../../src/Sharpite.Cli/SourceWatcher.cs) ran through the actual Sharpite CLI and MSBuild targets on Windows x64. A supervised fixture rebuilt and restarted once after an atomic edit to an embedded JSON input in a sibling path containing spaces. Duplicate and overlapping inputs coalesced. Explicit and external generated directories, an unrelated sibling, and a junction into that sibling did not restart the session. App arguments arrived unchanged. The [installed starter fixture](../../eng/test-installed-build-hooks.ps1) now tests the shared input with generated bindings and the real desktop page. Its hosted Windows, Linux and macOS results remain pending.
@@ -143,7 +169,7 @@ The [cooperative owner fixture](../../eng/test-windows-cooperative-owner.ps1) pa
 
 ## Windows native caption icon suppression
 
-The [hosted caption fixture](../../eng/test-windows-caption-icon.ps1) compiled on Windows x64 with local execution restricted to build-only. The hosted probe compares actual caption pixels and both window icon handles while changing and restoring icons, and checks system-menu access, theme, geometry and a regular peer window. It reports separately when the native capture cannot show the ordinary reference icon. Hosted rendering, visible taskbar and Alt-Tab behavior and the public workflow remain open. [Wails 3.2.0 option](https://github.com/wailsapp/wails/blob/v3.2.0/v3/pkg/application/webview_window_options.go#L381-L383) · [Win32 extended styles](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles).
+The [caption fixture](../../eng/test-windows-caption-icon.ps1) ran on Windows x64 build 26300 with `-WithLocalProfile`. The three `WS_EX_DLGMODALFRAME` candidates left the caption icon visible. A transparent small icon hid the caption pixels while retaining the ordinary small and large icon lookup results. The `-Framework` run passed in real WebView2 windows. It verified hiding, hiding through a per-window icon change, restoring the newer icon, keeping the system menu, and leaving the peer unchanged. The alternate small-icon lookup can return the transparent icon. Visible taskbar and Alt-Tab behavior need their own checks. [Wails 3.2.0 implementation](https://raw.githubusercontent.com/wailsapp/wails/v3.2.0/v3/pkg/application/webview_window_windows.go) · [Win32 icon lookup](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-geticon).
 
 ## WebView2 native CSS drag regions
 
@@ -155,11 +181,11 @@ Fifty-four focused managed tests passed on Windows x64, covering the timing boun
 
 ## Windows Snap maximize-target policy
 
-The [owned-window policy fixture](../../eng/test-snap.ps1) built for x64, x86 and ARM64. It checks that a borderless window exposes `HTMAXBUTTON` only while its effective maximize policy allows it, including an explicit override on a fixed-size window. It checks the native maximize style and stable client and outer-frame bounds under both borderless shadow settings. Fifty-one Windows x64 desktop contract and hidden-window tests passed. Hosted native geometry and the Explorer Snap flyout remain separate results. [Microsoft Snap Layout guidance](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu).
+The [owned-window policy fixture](../../eng/test-snap.ps1) built for x64, x86 and ARM64. The live Windows x64 run with `-VerifyPolicy -WithLocalProfile` confirmed that a borderless window exposes `HTMAXBUTTON` only while its effective maximize policy allows it, including an explicit override on a fixed-size window. Native maximize style and client and outer-frame bounds matched expectations under both borderless shadow settings. Fifty-one Windows x64 desktop contract and hidden-window tests also passed. The Explorer Snap flyout and the other Windows architectures need live results. [Microsoft Snap Layout guidance](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu).
 
 ## Windows native message buttons
 
-The [owned task dialog fixture](../../eng/test-windows-message-buttons.ps1) built for x64, x86 and ARM64 with Common Controls version 6 embedded in each apphost. Sixteen focused managed tests passed on Windows x64 and x86 under WOW64, checking native structure sizes, button IDs, validation, labels and dismissal mapping. The hosted fixture checks actual dialog ownership, native and custom captions, logical results, and close behavior. Live dialogs and the other desktop backends remain open. [Tauri Dialog 2.9.0 button sets](https://github.com/tauri-apps/plugins-workspace/blob/dialog-v2.9.0/plugins/dialog/src/desktop.rs#L100-L127) · [Microsoft task dialogs](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-taskdialogindirect).
+The [owned task dialog fixture](../../eng/test-windows-message-buttons.ps1) built for x64, x86 and ARM64 with Common Controls version 6 embedded in each apphost. Sixteen focused managed tests passed on Windows x64 and x86 under WOW64. Live runs on Windows x64 and x86 under WOW64 passed eight cases for dialog ownership, stock and custom buttons, exact custom captions, logical results and dismissal. The fixture reads visible DirectUI buttons through UI Automation scoped to its own dialog. ARM64 and physical input remain open. [Tauri Dialog 2.9.0 button sets](https://github.com/tauri-apps/plugins-workspace/blob/dialog-v2.9.0/plugins/dialog/src/desktop.rs#L100-L127) · [Microsoft task dialogs](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-taskdialogindirect).
 
 ## Linux GTK 3 move notifications
 
@@ -398,6 +424,8 @@ On Ubuntu 26.04 x64 under WSLg and D-Bus, the [complete Linux fixture](../../eng
 The Ubuntu x64 solution checkpoint used an isolated `7405084` checkout with the [NSIS line-ending fixture correction](../../tests/Sharpite.Tests/NsisLanguageTests.cs). The desktop suite passed 681 tests, the generator suite passed 25, and the web type checks passed.
 
 ## GTK 4 and WebKitGTK 6 qualification
+
+The [private GTK 4 lifecycle fixture](../../rust/gtk4/lifecycle_probe.c) passed on Ubuntu WSL x64 with GTK 4.22.4 and WebKitGTK 2.52.6 on isolated X11 and Wayland. The named-message ABI returned the expected roles for stock and custom buttons and preserved literal custom captions. The fixture also exercised dialog dismissal, owner and app shutdown, and legacy dialogs. Production GTK 4 selection and ARM64 qualification remain open.
 
 The [private named-session fixture](../../rust/gtk4/README.md#named-webkit-sessions) passed on Linux x64 under Openbox X11 and Weston Wayland. Separate writer and reader processes used fresh XDG paths and verified same-key sharing, isolation between keys and the default profile, rejection of redirected profile paths, and persisted cookies for each key. The checks use WebKit's cookie manager with a synthetic domain and perform no network requests. Hosted ARM64 and integration with the normal package selector remain open.
 
