@@ -31,6 +31,7 @@ using Sharpite;
 if (RuntimeInformation.RuntimeIdentifier != args[0])
     throw new InvalidOperationException("The fixture architecture does not match.");
 string root = args[1];
+FileDropBindings.ReadyFile = Path.Combine(root, "page-ready");
 using var app = SharpiteApp.CreateBuilder()
     .Identity("org.sharpite.probe.browserdrop." + args[2], "WebView2 file-drop probe")
     .MainWindow(w => w.Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops())
@@ -62,9 +63,15 @@ finally
 /// <summary>Confirms the fixture page has an active native bridge document.</summary>
 public static class FileDropBindings
 {
+    internal static string ReadyFile { get; set; } = "";
+
     /// <summary>Acknowledges the page before it submits the first drop.</summary>
     [JsFunction]
-    public static bool FixtureReady() => true;
+    public static bool FixtureReady()
+    {
+        File.WriteAllText(ReadyFile, "");
+        return true;
+    }
 }
 '@
 Set-Content -LiteralPath "$probe/frontend/index.html" @'
@@ -275,6 +282,38 @@ foreach ($name in @($start.Environment.Keys | Where-Object { $_ -like 'WEBVIEW2_
 $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
 $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking --disable-component-update"
 foreach ($arg in @($rid, $probe, $id)) { $start.ArgumentList.Add($arg) }
+
+function Write-CdpStartupDiagnostics([int] $hostProcess, [int] $expectedPort) {
+    try {
+        $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+            Where-Object { $_.ParentProcessId -eq $hostProcess -or
+                ($_.CommandLine -and $_.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase)) })
+        $main = @($owned | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '(?:^|\s)--type=' })
+        # Report observed flags rather than browser command lines or policy values of arbitrary types.
+        $profileMatched = @($main | Where-Object {
+            $_.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase)
+        }).Count
+        $portMatched = @($main | Where-Object {
+            $_.CommandLine -match ('(?:^|\s|")--remote-debugging-port={0}(?:\s|"|$)' -f $expectedPort)
+        }).Count
+        $versions = @($main | ForEach-Object {
+            if ($_.ExecutablePath -and (Test-Path -LiteralPath $_.ExecutablePath -PathType Leaf)) {
+                (Get-Item -LiteralPath $_.ExecutablePath).VersionInfo.FileVersion -replace '[^0-9.]'
+            }
+        } | Where-Object { $_ } | Select-Object -Unique)
+        $listenerKinds = @(Get-NetTCPConnection -LocalPort $expectedPort -State Listen -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                if ($_.LocalAddress -eq '127.0.0.1') { 'IPv4 loopback' }
+                elseif ($_.LocalAddress -eq '::1') { 'IPv6 loopback' }
+                else { 'another address' }
+            } | Select-Object -Unique)
+        Write-Warning ("CDP startup: host-ready={0}, page-bridge-ready={1}, WebView2 processes={2}, browser roots={3}, profile matches={4}, port flag matches={5}, runtimes=[{6}], listeners=[{7}]." -f
+            (Test-Path -LiteralPath "$probe/managed-ready"), (Test-Path -LiteralPath "$probe/page-ready"),
+            $owned.Count, $main.Count, $profileMatched, $portMatched, ($versions -join ', '), ($listenerKinds -join ', '))
+    }
+    catch { Write-Warning 'The fixture could not read WebView2 process and listener diagnostics.' }
+}
+
 $process = [Diagnostics.Process]::Start($start)
 try {
     $startupDeadline = [DateTime]::UtcNow.AddSeconds(25)
@@ -289,7 +328,10 @@ try {
             }
             break
         }
-        if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'The fixture WebView2 profile did not open its loopback CDP listener.' }
+        if ([DateTime]::UtcNow -ge $startupDeadline) {
+            Write-CdpStartupDiagnostics $process.Id $port
+            throw 'The fixture WebView2 profile did not open its loopback CDP listener.'
+        }
         Start-Sleep -Milliseconds 150
     }
     node "$probe/probe.mjs" $probe $id $port @fixtureFiles
