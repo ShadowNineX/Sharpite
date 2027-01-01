@@ -6,6 +6,7 @@
 #include <wrl.h>
 #ifdef SHARPITE_PNG_MASK
 #include <DispatcherQueue.h>
+#include <UIAutomationCore.h>
 #include <windows.ui.composition.interop.h>
 #include <wincodec.h>
 #include <winrt/Windows.Foundation.h>
@@ -21,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -262,16 +264,27 @@ BrowserView StartBrowser(HWND window, const wchar_t* profile, IUnknown* visual)
     return browser;
 }
 
-void SetRed(ICoreWebView2* page)
+std::wstring ExecuteScript(ICoreWebView2* page, LPCWSTR script)
 {
-    auto result = std::make_shared<HRESULT>(E_PENDING);
-    Check(page->ExecuteScript(L"document.documentElement.style.backgroundColor = '#ff0000'",
-        Callback<ICoreWebView2ExecuteScriptCompletedHandler>([result](HRESULT value, LPCWSTR) -> HRESULT {
-            *result = value;
+    struct Result {
+        HRESULT error = E_PENDING;
+        std::wstring json;
+    };
+    auto result = std::make_shared<Result>();
+    Check(page->ExecuteScript(script,
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>([result](HRESULT error, LPCWSTR json) -> HRESULT {
+            if (json) result->json = json;
+            result->error = error;
             return S_OK;
         }).Get()), "ExecuteScript");
-    WaitFor("the DOM color change", [&] { return *result != E_PENDING; });
-    Check(*result, "Apply DOM color change");
+    WaitFor("the fixture script result", [&] { return result->error != E_PENDING; });
+    Check(result->error, "Read fixture script result");
+    return result->json;
+}
+
+void SetRed(ICoreWebView2* page)
+{
+    ExecuteScript(page, L"document.documentElement.style.backgroundColor = '#ff0000'");
 }
 
 #ifndef SHARPITE_PNG_MASK
@@ -350,6 +363,57 @@ std::array<BYTE, 3> ReadPngAlpha()
     return {rgba[3], rgba[7], rgba[11]};
 }
 
+void VerifyMaskedMouseInput(const BrowserView& browser)
+{
+    const wchar_t* setup = LR"js(
+        (() => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Input probe';
+            button.style.cssText = 'position:fixed;left:40%;top:8%;width:20%;height:28%';
+            window.maskClicks = 0;
+            button.addEventListener('click', event => {
+                if (event.isTrusted && event.button === 0) window.maskClicks++;
+            });
+            document.body.append(button);
+            return document.elementFromPoint(innerWidth / 2, innerHeight * 0.22) === button;
+        })()
+    )js";
+    if (ExecuteScript(browser.page.Get(), setup) != L"true")
+        throw std::runtime_error("The DOM button did not occupy the controller-local click position");
+
+    // The middle third of the owned composition visual has PNG alpha 128.
+    // These calls address its controller directly without moving the system pointer.
+    POINT inside{Width / 2, 33};
+    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
+        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, inside), "Forward mouse move");
+    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
+        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, 0, inside), "Forward mouse down");
+    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
+        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, inside), "Forward mouse up");
+    WaitFor("one trusted DOM click in the masked WebView", [&] {
+        return ExecuteScript(browser.page.Get(), L"window.maskClicks") == L"1";
+    });
+    std::cout << "PASS: the half-alpha DOM button received one trusted controller-local click\n";
+}
+
+void VerifyAutomationProvider(const BrowserView& browser)
+{
+    ComPtr<ICoreWebView2CompositionController2> composition2;
+    Check(browser.composition.As(&composition2), "Query ICoreWebView2CompositionController2");
+    ComPtr<IUnknown> unknown;
+    Check(composition2->get_AutomationProvider(&unknown), "Get WebView automation provider");
+    if (!unknown) throw std::runtime_error("WebView2 returned no automation provider");
+    ComPtr<IRawElementProviderSimple> provider;
+    Check(unknown.As(&provider), "Query IRawElementProviderSimple");
+    ProviderOptions options{};
+    Check(provider->get_ProviderOptions(&options), "Read UI Automation provider options");
+    if ((options & (ProviderOptions_ServerSideProvider | ProviderOptions_ClientSideProvider)) == 0)
+        throw std::runtime_error("The WebView automation provider returned no provider type");
+    std::cout << std::format("PASS: masked WebView2 exposed IRawElementProviderSimple (0x{:X})\n",
+        static_cast<unsigned>(options));
+}
+
 void ProbeMask(const wchar_t* profile)
 {
     using namespace winrt::Windows::UI::Composition;
@@ -398,6 +462,8 @@ void ProbeMask(const wchar_t* profile)
     ExpectPixels(sampler, "PNG alpha applied to the live green page", [](auto left, auto middle, auto right) {
         return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(0, 128, 0)) && Near(right, RGB(0, 255, 0));
     });
+    VerifyMaskedMouseInput(browser);
+    VerifyAutomationProvider(browser);
     SetRed(browser.page.Get());
     ExpectPixels(sampler, "PNG alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
         return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(128, 0, 0)) && Near(right, RGB(255, 0, 0));
