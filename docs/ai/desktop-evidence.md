@@ -38,6 +38,8 @@ The [visual-hosting fixture](../../eng/test-windows-webview-composition.ps1) cre
 
 ## Production Windows PNG window mask
 
+The [first native ARM64 run](https://github.com/ShadowNineX/Sharpite/actions/runs/53181927566/job/164687395676) reached the live fixture and found an unexpected HWND at a fully transparent sample. The revised fixture independently compares the window's native region with the PNG alpha grid and identifies unexpected hit owners. It can reposition the owned windows once when their stack is obstructed. On x64 the revised fixture passed its full pixel and trusted-input checks. Its separate whole-mask drag run verified `HTCAPTION` over an occupied client point and the exact backdrop HWND through fully transparent cells. The revised fixture also cross-published for ARM64.
+
 The [live Sharpite fixture](../../eng/test-windows-window-mask.ps1) exercised the opt-in production composition backend on Windows x64 and x86 under WOW64. Startup PNG masks matched the expected transparent, translucent and opaque colors over an owned backdrop on both architectures. Windows x64 also opened an unmasked InPrivate window and applied its first mask at runtime. The fixture verified actual HWND hit targets, one trusted DOM click with the expected coordinates, a backdrop click through a hole, and a trusted wheel event only over a nonzero-alpha pixel. Replacing, resizing and clearing the mask preserved the live document. A malformed PNG left the previous mask intact. Native ARM64, physical input, assistive-technology behavior and mixed-monitor DPI remain open.
 
 ## Windows display-capture permission

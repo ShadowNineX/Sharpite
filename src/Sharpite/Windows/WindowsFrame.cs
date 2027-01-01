@@ -31,6 +31,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private const int Caption = (int)WINDOW_STYLE.WS_CAPTION;
     private const int Popup = unchecked((int)WINDOW_STYLE.WS_POPUP);
     private readonly bool transparent;
+    private readonly bool maskDraggable;
     private bool ignoringCursor;
     private bool? taskbarVisible;
     private bool taskbarTabAdded, changingTaskbar, taskbarRefreshQueued;
@@ -53,12 +54,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal WindowsCursorAppearanceState CursorAppearance { get; } = new(WindowsCursorAppearance.LoadSystemCursor);
 
     internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme, WindowsFramePalette? palette = null,
-        bool compositionMask = false)
+        bool compositionMask = false, bool maskDraggable = false)
     {
         Id = id;
         this.transparent = transparent;
         Decorated = !borderless;
         CompositionMask = compositionMask;
+        this.maskDraggable = compositionMask && maskDraggable;
         this.theme = theme;
         framePalette = palette;
     }
@@ -501,8 +503,10 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 return (LRESULT)(nint)(left ? PInvoke.HTTOPLEFT : right ? PInvoke.HTTOPRIGHT : PInvoke.HTTOP);
             if (y >= bounds.bottom - Math.Max(edge, insets.bottom))
                 return (LRESULT)(nint)(left ? PInvoke.HTBOTTOMLEFT : right ? PInvoke.HTBOTTOMRIGHT : PInvoke.HTBOTTOM);
-            return (LRESULT)(nint)(left ? PInvoke.HTLEFT : right ? PInvoke.HTRIGHT : PInvoke.HTCLIENT);
+            uint interior = maskDraggable ? PInvoke.HTCAPTION : PInvoke.HTCLIENT;
+            return (LRESULT)(nint)(left ? PInvoke.HTLEFT : right ? PInvoke.HTRIGHT : interior);
         }
+        if (msg == PInvoke.WM_NCHITTEST && maskDraggable && !Fullscreen) return (LRESULT)(nint)PInvoke.HTCAPTION;
         if (msg == PInvoke.WM_ERASEBKGND && (CompositionMask || TryPaintClientBackground((HDC)(nint)(nuint)wp)))
             return (LRESULT)1;
         if (msg == PInvoke.WM_ERASEBKGND && transparent)

@@ -4,6 +4,7 @@ param(
     [switch] $BuildOnly,
     [switch] $DynamicFirst,
     [switch] $InPrivate,
+    [switch] $DragMode,
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
     [string] $NativeDirectory,
     [string] $ArtifactsPath = $env:CODEX_BUILD_OUT
@@ -65,17 +66,20 @@ if (RuntimeInformation.RuntimeIdentifier != args[0]) throw new InvalidOperationE
 string startup = args[1], replacement = args[2], invalid = args[3];
 bool dynamicFirst = args.Contains("--dynamic-first");
 bool inPrivate = args.Contains("--inprivate");
+bool dragMode = args.Contains("--drag-mode");
 using var app = SharpiteApp.CreateBuilder().Identity("org.sharpite.probe.windowmask." + id, "Window mask probe")
     .UseBackend(WebViewBackend.System)
     .MainWindow(w => w.Title(title).Size(400, 300).Center().Borderless()
-        .UseWindowsMask(dynamicFirst ? null : startup).UsePrivateBrowserSession(inPrivate))
+        .UseWindowsMask(dynamicFirst ? null : startup, draggable: dragMode).UsePrivateBrowserSession(inPrivate))
     .Build();
 Environment.ExitCode = 1;
 using var smoke = new SmokeTest(TimeProvider.System, 40, error =>
 {
     if (error is null)
     {
-        Console.WriteLine("PASS: live Sharpite WebView2 window preserved the document across PNG alpha, backdrop hit testing, trusted input, mask replacement, rejection and reset");
+        Console.WriteLine(dragMode
+            ? "PASS: live Sharpite WebView2 masked drag mode reported HTCAPTION for an occupied pixel and let the zero-alpha point reach the owned backdrop"
+            : "PASS: live Sharpite WebView2 window preserved the document across PNG alpha, backdrop hit testing, trusted input, mask replacement, rejection and reset");
         Environment.ExitCode = 0;
     }
     else Console.Error.WriteLine(error);
@@ -106,6 +110,13 @@ async Task Verify()
             if (!await window.SetWindowsMaskAsync(startup)) throw new InvalidOperationException("The first dynamic PNG was rejected.");
         }
         await WaitForFrame(dynamicFirst ? "first dynamic green mask" : "startup green mask", first, red: false);
+        if (dragMode)
+        {
+            await OnUi(() => { owned.VerifyCaptionHit(); owned.Dispose(); return true; });
+            owned = null;
+            smoke.Pass();
+            return;
+        }
 
         var click = await OnUi(() => owned.Click(1));
         await OnUi(() => owned.Click(0));
@@ -155,7 +166,7 @@ async Task Verify()
             string? mismatch = null;
             for (int attempt = 0; attempt < 75; attempt++)
             {
-                mismatch = await OnUi(() => owned!.ReadFrame(alpha, red));
+                mismatch = await OnUi(() => owned!.ReadFrame(alpha, red, checkPixels: !dragMode));
                 if (mismatch is null) return;
                 await Task.Delay(50);
             }
@@ -218,6 +229,7 @@ internal sealed class OwnedBackdrop : IDisposable
     private readonly string className = "SharpiteMaskBackdrop" + Guid.NewGuid().ToString("N");
     private readonly WindowProc windowProc;
     private nint backdrop;
+    private bool retriedPlacement;
     internal int BackdropClicks { get; private set; }
 
     internal OwnedBackdrop(string title)
@@ -251,10 +263,11 @@ internal sealed class OwnedBackdrop : IDisposable
     internal void FitToFrame()
     {
         (Point origin, Rect bounds) = Geometry();
-        if (!SetWindowPos(backdrop, -1, origin.X, origin.Y, bounds.Right, bounds.Bottom, NoActivate | ShowWindow) ||
-            !SetWindowPos(frame, -1, 0, 0, 0, 0, NoSize | NoMove | NoActivate))
+        if (!SetWindowPos(frame, -1, 0, 0, 0, 0, NoSize | NoMove | NoActivate) ||
+            !SetWindowPos(backdrop, frame, origin.X, origin.Y, bounds.Right, bounds.Bottom, NoActivate | ShowWindow))
             throw new InvalidOperationException("The fixture could not align its backdrop and WebView2 window.");
-        UpdateWindow(backdrop);
+        if (!InvalidateRect(backdrop, 0, true) || !UpdateWindow(backdrop))
+            throw new InvalidOperationException("The fixture could not repaint its owned backdrop.");
     }
 
     internal (int Width, int Height) Size()
@@ -263,9 +276,10 @@ internal sealed class OwnedBackdrop : IDisposable
         return (bounds.Right, bounds.Bottom);
     }
 
-    internal string? ReadFrame(byte[] alpha, bool red)
+    internal string? ReadFrame(byte[] alpha, bool red, bool checkPixels)
     {
         (Point origin, Rect bounds) = Geometry();
+        if (CheckRegion(origin, bounds, alpha) is { } regionProblem) return regionProblem;
         for (int i = 0; i < alpha.Length; i++)
         {
             Point local = SamplePoint(bounds, i);
@@ -273,13 +287,84 @@ internal sealed class OwnedBackdrop : IDisposable
             nint expectedHit = alpha[i] == 0 ? backdrop : frame;
             nint hit = WindowFromPhysicalPoint(screen);
             if (hit != expectedHit)
-                return $"sample {i} hit {Describe(hit)} instead of {Describe(expectedHit)}";
+            {
+                string problem = $"native region matched, but sample {i} at ({screen.X},{screen.Y}) " +
+                    $"hit {Describe(hit)} instead of {Role(expectedHit)}; on-monitor={MonitorFromPoint(screen, 0) != 0}; " +
+                    $"frame={Describe(frame)}; backdrop={Describe(backdrop)}; foreground={Describe(GetForegroundWindow())}";
+                nint targetRoot = GetAncestor(hit, 2);
+                if (!retriedPlacement && targetRoot != frame && targetRoot != backdrop)
+                {
+                    retriedPlacement = true;
+                    Console.WriteLine($"Retrying the fixture's placement once: {problem}");
+                    MoveToAlternateWorkAreaPoint();
+                    FitToFrame();
+                }
+                return problem;
+            }
+            if (!checkPixels) continue;
             uint actual = ReadPixel(screen);
             int amount = alpha[i];
             uint expected = (uint)((255 - amount) << 16 | (red ? amount : amount << 8));
-            if (!Near(actual, expected)) return $"sample {i} was BGR 0x{actual:X6}, expected 0x{expected:X6}";
+            if (!Near(actual, expected)) return $"native region and hit matched, but sample {i} was BGR 0x{actual:X6}, expected 0x{expected:X6}";
         }
         return null;
+    }
+
+    private string? CheckRegion(Point origin, Rect bounds, byte[] alpha)
+    {
+        RequireOwned(frame);
+        if (!GetWindowRect(frame, out Rect outer)) throw new InvalidOperationException("The masked window bounds were unavailable.");
+        nint actual = CreateRectRgn(0, 0, 0, 0);
+        nint expected = CreateRectRgn(0, 0, 0, 0);
+        nint cell = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            if (actual == 0 || expected == 0 || cell == 0) throw new InvalidOperationException("Could not allocate private fixture regions.");
+            int kind = GetWindowRgn(frame, actual);
+            if (alpha.All(value => value == 255))
+                return kind == 0 ? null : $"the unmasked window still has a native region of type {kind}";
+            if (kind == 0) return "the masked window has no native region";
+
+            int offsetX = origin.X - outer.Left, offsetY = origin.Y - outer.Top;
+            // A mask cell covers the destination pixels whose centers map into it.
+            static int Boundary(int cell, int length, int divisions) => (int)Math.Ceiling((double)cell * length / divisions - 0.5);
+            for (int i = 0; i < alpha.Length; i++)
+            {
+                if (alpha[i] == 0) continue;
+                int column = i % 3, row = i / 3;
+                if (!SetRectRgn(cell, offsetX + Boundary(column, bounds.Right, 3), offsetY + Boundary(row, bounds.Bottom, 2),
+                    offsetX + Boundary(column + 1, bounds.Right, 3), offsetY + Boundary(row + 1, bounds.Bottom, 2)) ||
+                    CombineRgn(expected, expected, cell, 2) == 0)
+                    throw new InvalidOperationException("Could not construct the expected native mask region.");
+            }
+            if (EqualRgn(actual, expected)) return null;
+            GetRgnBox(actual, out Rect actualBox);
+            GetRgnBox(expected, out Rect expectedBox);
+            return $"native region of type {kind} has different pixels (bounds {actualBox}, expected {expectedBox})";
+        }
+        finally
+        {
+            if (cell != 0) DeleteObject(cell);
+            if (expected != 0) DeleteObject(expected);
+            if (actual != 0) DeleteObject(actual);
+        }
+    }
+
+    private void MoveToAlternateWorkAreaPoint()
+    {
+        const uint getWorkArea = 0x0030;
+        if (!SystemParametersInfo(getWorkArea, 0, out Rect work, 0) || !GetWindowRect(frame, out Rect outer))
+            throw new InvalidOperationException("Could not locate an on-screen position for the owned fixture.");
+        static int Alternate(int first, int last, int start, int end)
+        {
+            int space = Math.Max(0, last - first - (end - start));
+            int inset = Math.Min(16, space / 2);
+            return first + (start + end >= first + last ? inset : space - inset);
+        }
+        int x = Alternate(work.Left, work.Right, outer.Left, outer.Right);
+        int y = Alternate(work.Top, work.Bottom, outer.Top, outer.Bottom);
+        if (!SetWindowPos(frame, -1, x, y, 0, 0, NoSize | NoActivate))
+            throw new InvalidOperationException("Could not move the owned fixture without activating it.");
     }
 
     internal Point Click(int sample)
@@ -296,6 +381,21 @@ internal sealed class OwnedBackdrop : IDisposable
         SendMessage(target, LeftDown, 1, position);
         SendMessage(target, LeftUp, 0, position);
         return local;
+    }
+
+    internal void VerifyCaptionHit()
+    {
+        const uint hitTest = 0x0084;
+        const int caption = 2;
+        (Point origin, Rect bounds) = Geometry();
+        Point zero = SamplePoint(bounds, 0), occupied = SamplePoint(bounds, 1);
+        Point screen = new(origin.X + occupied.X, origin.Y + occupied.Y);
+        if (WindowFromPhysicalPoint(new(origin.X + zero.X, origin.Y + zero.Y)) != backdrop || WindowFromPhysicalPoint(screen) != frame)
+            throw new InvalidOperationException("The drag mode points no longer hit their owned windows.");
+        RequireOwned(frame);
+        nint position = (ushort)screen.X | ((nint)(ushort)screen.Y << 16);
+        if (SendMessage(frame, hitTest, 0, position) != caption)
+            throw new InvalidOperationException("An occupied mask point did not report native caption hit testing.");
     }
 
     internal void Wheel(int sample)
@@ -324,7 +424,25 @@ internal sealed class OwnedBackdrop : IDisposable
     private static Point SamplePoint(Rect bounds, int index) =>
         new(bounds.Right * (2 * (index % 3) + 1) / 6, bounds.Bottom * (2 * (index / 3) + 1) / 4);
 
-    private string Describe(nint hit) => hit == frame ? "the masked window" : hit == backdrop ? "the blue backdrop" : "another window";
+    private string Role(nint window)
+    {
+        if (window == 0) return "no window";
+        if (window == frame) return "masked window";
+        if (window == backdrop) return "blue backdrop";
+        return GetWindowThreadProcessId(window, out uint pid) != 0 && pid == (uint)Environment.ProcessId ? "another fixture window" : "external window";
+    }
+
+    private string Describe(nint window)
+    {
+        if (window == 0) return "no window";
+        nint root = GetAncestor(window, 2);
+        if (root == 0) root = window;
+        string cloak = DwmGetWindowAttribute(root, 14, out int flags, sizeof(int)) == 0 ? $"0x{flags:X}" : "unavailable";
+        string owner = Role(GetWindow(root, 4));
+        bool topmost = (GetWindowLong(root, -20) & 8) != 0;
+        return $"{Role(window)} [child={window != root}, root={Role(root)}, owner={owner}, " +
+            $"visible={IsWindowVisible(window)}, enabled={IsWindowEnabled(window)}, cloaked={cloak}, topmost={topmost}]";
+    }
 
     private static void RequireOwned(nint window)
     {
@@ -377,7 +495,11 @@ internal sealed class OwnedBackdrop : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)] internal record struct Point(int X, int Y);
-    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+        public override string ToString() => $"({Left},{Top})-({Right},{Bottom})";
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct WindowClass
     {
         public uint Style;
@@ -399,13 +521,30 @@ internal sealed class OwnedBackdrop : IDisposable
     [DllImport("user32", EntryPoint = "SendMessageW")] private static extern nint SendMessage(nint window, uint message, nuint wParam, nint lParam);
     [DllImport("user32")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32")] private static extern bool UpdateWindow(nint window);
+    [DllImport("user32")] private static extern bool InvalidateRect(nint window, nint rect, bool erase);
     [DllImport("user32")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, int flags);
     [DllImport("user32")] private static extern bool GetClientRect(nint window, out Rect bounds);
+    [DllImport("user32")] private static extern bool GetWindowRect(nint window, out Rect bounds);
+    [DllImport("user32")] private static extern int GetWindowRgn(nint window, nint region);
     [DllImport("user32")] private static extern bool ClientToScreen(nint window, ref Point point);
     [DllImport("user32")] private static extern nint WindowFromPhysicalPoint(Point point);
+    [DllImport("user32")] private static extern nint GetAncestor(nint window, uint relation);
+    [DllImport("user32")] private static extern nint GetWindow(nint window, uint relation);
+    [DllImport("user32")] private static extern nint GetForegroundWindow();
+    [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int index);
+    [DllImport("user32", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(uint action, uint parameter, out Rect value, uint flags);
+    [DllImport("user32")] private static extern nint MonitorFromPoint(Point point, uint flags);
+    [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, uint size);
     [DllImport("user32")] private static extern nint GetDC(nint window);
     [DllImport("user32")] private static extern int ReleaseDC(nint window, nint dc);
     [DllImport("gdi32")] private static extern nint CreateSolidBrush(uint color);
+    [DllImport("gdi32")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32")] private static extern bool SetRectRgn(nint region, int left, int top, int right, int bottom);
+    [DllImport("gdi32")] private static extern int CombineRgn(nint destination, nint first, nint second, int mode);
+    [DllImport("gdi32")] private static extern bool EqualRgn(nint first, nint second);
+    [DllImport("gdi32")] private static extern int GetRgnBox(nint region, out Rect bounds);
     [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32")] private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
     [DllImport("gdi32")] private static extern nint SelectObject(nint dc, nint item);
@@ -424,5 +563,6 @@ Copy-Item -LiteralPath $native -Destination $output
 $options = @($rid, "$probe/startup.png", "$probe/replacement.png", "$probe/invalid.png")
 if ($DynamicFirst) { $options += '--dynamic-first' }
 if ($InPrivate) { $options += '--inprivate' }
+if ($DragMode) { $options += '--drag-mode' }
 Invoke-SharpiteSmoke "$output/WindowMaskProbe.exe" $options -TimeoutSeconds 50 `
     -Environment @{ WEBVIEW2_USER_DATA_FOLDER = "$probe/profile"; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-background-networking --disable-component-update' }

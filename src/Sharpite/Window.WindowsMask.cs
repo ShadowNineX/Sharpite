@@ -6,6 +6,7 @@ namespace Sharpite;
 public sealed partial class WindowOptions
 {
     internal bool WindowsMaskEnabled { get; private set; }
+    internal bool WindowsMaskDraggable { get; private set; }
     internal string? WindowsMaskPath { get; private set; }
 
     /// <summary>Enables per-pixel PNG masking on a borderless Windows WebView2 window.</summary>
@@ -13,10 +14,19 @@ public sealed partial class WindowOptions
     /// <returns>These options.</returns>
     /// <remarks>The PNG is scaled to the client area. Fully transparent pixels let pointer input reach the window below.
     /// Pass null to start without a mask and apply one later from trusted host code.</remarks>
-    public WindowOptions UseWindowsMask(string? pngPath = null)
+    public WindowOptions UseWindowsMask(string? pngPath = null) => UseWindowsMask(pngPath, draggable: false);
+
+    /// <summary>Enables per-pixel PNG masking with an optional native window drag area.</summary>
+    /// <param name="pngPath">An optional initial PNG path, relative to the application base directory.</param>
+    /// <param name="draggable">Whether the visible mask interior behaves as a native caption outside fullscreen.</param>
+    /// <returns>These options.</returns>
+    /// <remarks>Drag mode reserves pointer clicks in the visible interior for native window movement. Resize edges
+    /// and transparent holes keep their normal behavior. An unmasked window uses its full interior.</remarks>
+    public WindowOptions UseWindowsMask(string? pngPath, bool draggable)
     {
         WindowsMaskPath = ResolveWindowsMaskPath(pngPath);
         WindowsMaskEnabled = true;
+        WindowsMaskDraggable = draggable;
         return this;
     }
 
@@ -36,7 +46,7 @@ public sealed partial class Window
     /// <summary>Replaces or clears the PNG alpha mask on a composition-enabled Windows window.</summary>
     /// <param name="pngPath">The PNG path relative to the application base directory, or null to clear the mask.</param>
     /// <returns>True when the change was applied. A failed operation preserves the previous mask.</returns>
-    /// <remarks>Enable masking through <see cref="WindowOptions.UseWindowsMask"/> before opening the window.
+    /// <remarks>Enable masking through <see cref="WindowOptions.UseWindowsMask(string)"/> before opening the window.
     /// Apply changes after the window is ready.</remarks>
     public async Task<bool> SetWindowsMaskAsync(string? pngPath)
     {

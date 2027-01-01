@@ -298,6 +298,8 @@ Deploy PNG files next to the executable at the configured paths. Masks can be up
 
 PNG masking requires Windows 10 version 1903 or later and the Windows system backend. It uses its own drawing and input region, so that window cannot also use `SetWindowsShapeAsync`, whole-window cursor passthrough, native menus, backdrops or native decorations. WebView2 browser file-drop mode and native CSS non-client regions require a regular WebView2 window.
 
+For overlays that users should move by grabbing the visible shape, call `UseWindowsMask("masks/preview.png", draggable: true)`. The visible interior handles native window movement outside fullscreen. Resize edges stay usable, and transparent holes still pass input through. Use the default mode when the page needs pointer clicks in the interior.
+
 ### Shape a Linux window on X11
 
 From trusted C#, use `SetLinuxShapeAsync` on a borderless GTK 3 system-webview window. Pass up to 1,024 rectangles in window-relative logical pixels. The shape clips both drawing and pointer input. Pass an empty list to restore the full window. The method returns `false` on Wayland or if a scaled rectangle exceeds the X11 coordinate range.

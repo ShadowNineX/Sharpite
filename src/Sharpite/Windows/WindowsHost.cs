@@ -73,7 +73,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, string? userAgent = null, nint nativeOwner = 0,
         NativeChildBounds? nativeChild = null, bool? initialShadow = null, int cooperativeOwnerProcessId = 0,
-        WindowsFramePalette? palette = null, bool captionIconVisible = true)
+        WindowsFramePalette? palette = null, bool captionIconVisible = true, bool maskDraggable = false)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id || (ownerId != 0 && nativeOwner != 0)) return 0;
@@ -90,7 +90,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         if (ownerId != 0 && owner.IsNull) return 0;
         bool compositionMask = (webView2Options & WebView2StartOptions.CompositionMask) != 0;
         if (compositionMask && (Chromium || nativeChild is not null || borderless == 0)) return 0;
-        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme, palette, compositionMask)
+        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme, palette, compositionMask, maskDraggable)
         {
             Dismissal = pendingDismissals.GetValueOrDefault(id)
         };
