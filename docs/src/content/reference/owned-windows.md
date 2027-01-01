@@ -38,3 +38,5 @@ await preview.SetNativeChildBoundsAsync(12, 12, 600, 400);
 ```
 
 The coordinates and size use logical pixels relative to the parent's client area. Update them when the host layout or DPI changes. Windows clips the child to its parent, and the host keeps the HWND alive for the life of the child. Destroying the parent forces removal and fires `Closed` without a cancellable `Closing` event. The child uses WebView2 and cannot use top-level placement, fullscreen, caption buttons or owned-window configuration. [Win32 child windows](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#child-windows).
+
+You can open the child while the parent is hidden. The webview becomes visible when the parent is shown. If you call `Hide()` on the child, it stays hidden until you call `Show()` on it.

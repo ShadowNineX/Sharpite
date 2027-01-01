@@ -133,7 +133,7 @@ public static partial class Probe
                     throw new InvalidOperationException("A top-level operation accepted an embedded child.");
                 if ((GetWindowLong(child, -16) & 0x40000000) == 0)
                     throw new InvalidOperationException("A window operation removed WS_CHILD.");
-                _ = VerifyPages(child);
+                _ = VerifyPages(window, child);
             }
             else if (window.Name == "pending") pendingReady = true;
         }
@@ -159,13 +159,14 @@ public static partial class Probe
         _ = VerifyLateCallbacks();
     }
 
-    private static async Task VerifyPages(nint child)
+    private static async Task VerifyPages(Window window, nint child)
     {
         string stage = "child and peer pointer listeners";
         try
         {
             Smoke.WaitingFor(stage);
             await Task.WhenAll(childReady.Task, peerReady.Task).WaitAsync(TimeSpan.FromSeconds(8));
+            await OnUi(() => { VerifyVisibility(window, child); return true; });
             if (CheckPointerInput) await VerifyHostedClick(child);
             await OnUi(() => { VerifyCleanup(); return true; });
         }
@@ -176,9 +177,57 @@ public static partial class Probe
         catch (Exception ex) { Smoke.Fail(ex.ToString()); }
     }
 
+    private static void VerifyVisibility(Window window, nint child)
+    {
+        Smoke.WaitingFor("embedded controller visibility");
+        var browser = GetWindow(child, 5); // GW_CHILD
+        if (browser == 0 || GetParent(browser) != child)
+            throw new InvalidOperationException("The embedded browser HWND was not a direct child of the frame.");
+        var renderer = FindRenderer(browser);
+        if (renderer == 0)
+            Console.WriteLine("SKIP: the browser's window tree did not expose a recognized renderer HWND");
+
+        Check(false, "initially hidden borrowed parent");
+        ShowParent();
+        Check(true, "shown borrowed parent");
+        window.Hide();
+        Check(false, "explicitly hidden embedded child");
+        ShowWindow(parent, 0); // SW_HIDE
+        ShowParent();
+        Check(false, "explicitly hidden child after a borrowed parent visibility cycle");
+        window.Show();
+        Check(true, "reshown embedded child");
+        if (!CheckPointerInput && GetForegroundWindow() == parent)
+            throw new InvalidOperationException("The local visibility check activated its borrowed parent.");
+        Console.WriteLine("PASS: showing the borrowed parent and hiding or showing its child controlled the embedded browser");
+
+        void ShowParent() => ShowWindow(parent, CheckPointerInput ? 5 : 4); // SW_SHOW or SW_SHOWNOACTIVATE
+
+        void Check(bool visible, string stage)
+        {
+            bool? rendererVisible = renderer == 0 ? null : IsWindowVisible(renderer);
+            if (IsWindowVisible(child) != visible || IsWindowVisible(browser) != visible ||
+                rendererVisible is { } actual && actual != visible)
+                throw new InvalidOperationException($"Unexpected embedded visibility with {stage}: " +
+                    $"frame={IsWindowVisible(child)}, browser={IsWindowVisible(browser)}, renderer={rendererVisible}; expected {visible}.");
+        }
+    }
+
+    private static nint FindRenderer(nint top)
+    {
+        var name = new System.Text.StringBuilder(100);
+        for (var child = GetWindow(top, 5); child != 0; child = GetWindow(child, 2)) // GW_CHILD, GW_HWNDNEXT
+        {
+            if (GetClassName(child, name, name.Capacity) != 0 && name.ToString() == "Chrome_RenderWidgetHostHWND")
+                return child;
+            var renderer = FindRenderer(child);
+            if (renderer != 0) return renderer;
+        }
+        return 0;
+    }
+
     private static async Task VerifyHostedClick(nint child)
     {
-        await OnUi(() => ShowWindow(parent, 5));
         Smoke.WaitingFor("foreground and hit-tested embedded child");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
@@ -262,7 +311,9 @@ public static partial class Probe
 
     private static nint MakeParent()
     {
-        var result = CreateWindowEx(0, "STATIC", ParentTitle, 0x00CF0000, 0, 0, 200, 150, 0, 0, 0, 0);
+        const uint noActivate = 0x08000000;
+        var result = CreateWindowEx(CheckPointerInput ? 0 : noActivate, "STATIC", ParentTitle, 0x00CF0000,
+            0, 0, 200, 150, 0, 0, 0, 0);
         return result != 0 ? result : throw new InvalidOperationException("Could not create the disposable owner.");
     }
 
@@ -305,6 +356,13 @@ public static partial class Probe
     private static partial nint FindWindowEx(nint parent, nint after, string className, string title);
     [LibraryImport("user32.dll")]
     private static partial nint GetParent(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint window, uint command);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint window, System.Text.StringBuilder name, int maximum);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(nint window);
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static partial int GetWindowLong(nint window, int index);
     [LibraryImport("user32.dll")]

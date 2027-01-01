@@ -1,4 +1,5 @@
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_STYLE, WS_CHILD};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Handlers {
@@ -242,6 +243,12 @@ pub(super) unsafe fn install(
     }
     c.SetBounds(w.bounds.get())
         .map_err(|_| "WebView2 bounds unavailable")?;
+    // A borrowed child's ancestor may be hidden during controller creation.
+    // Request visibility explicitly and let Win32 enforce all ancestor visibility.
+    if GetWindowLongW(w.hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0 {
+        c.SetIsVisible(true)
+            .map_err(|_| "WebView2 child visibility unavailable")?;
+    }
     let result = register(w, &web, &c, env, &mut handlers);
     w.handlers.set(handlers);
     result.map_err(|_| "WebView2 event registration failed")?;
