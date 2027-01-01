@@ -37,18 +37,7 @@ internal static partial class WindowsHost
     internal static int SetMenu(int id, string items)
     {
         if (Find(id) is not { } frame) return 0;
-        var (menu, accelerators) = WindowsMenu.Create(items, true);
-        if (menu == 0) return 0;
-        var old = PInvoke.GetMenu(frame.Handle);
-        if (!PInvoke.SetMenu(frame.Handle, (HMENU)menu))
-        {
-            WindowsMenu.Destroy(menu, accelerators);
-            return 0;
-        }
-        WindowsMenu.Destroy((nint)old, (nint)frame.Accelerators);
-        frame.Accelerators = (HACCEL)accelerators;
-        PInvoke.DrawMenuBar(frame.Handle);
-        return 1;
+        return frame.ReplaceMenu(items) ? 1 : 0;
     }
 
     private static void CloseTray()

@@ -323,7 +323,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 frames.Remove(id);
                 frame.ReleaseTaskbarTab();
                 if (drops.Remove(id)) WindowsDropTarget.Set(id, frame.Handle, false);
-                if ((nint)frame.Accelerators != 0) PInvoke.DestroyAcceleratorTable(frame.Accelerators);
+                frame.ReleaseMenu();
                 if (!Chromium) Native.sp_webview_detach(id);
                 Emit(id, 6);
                 return (LRESULT)0;
