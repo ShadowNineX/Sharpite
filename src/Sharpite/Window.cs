@@ -181,7 +181,7 @@ public sealed partial class Window
             if (Native.sp_create_window(Id, Options.Caption, Options.Width, Options.Height, uri.AbsoluteUri, script,
                 Options.Transparent ? 1 : 0, Options.Frameless ? 1 : 0, ProfileKey, Options.FrameTheme, Owner?.Id ?? 0,
                 webView2Options, PageJavaScriptDisabled && app.Backend == WebViewBackend.System, webViewUserAgent, nativeOwnerHandle, nativeChild,
-                Options.WindowsWindowShadow, cooperativeOwnerProcessId) == 0)
+                Options.WindowsWindowShadow, cooperativeOwnerProcessId, Options.WindowsPalette) == 0)
                 throw new InvalidOperationException($"Could not create window '{Name}'. Check your desktop runtime.");
             shellCreated = true;
             ObserveCooperativeNativeOwner();

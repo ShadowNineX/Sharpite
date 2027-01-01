@@ -55,7 +55,11 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     private bool ChangeFullscreen(RECT? desired)
     {
         var changed = ChangeFullscreen(desired, CaptureFullscreenFrame, ApplyFullscreenFrame, RestoreFullscreenFrame);
-        if (changed) WindowsHost.Emit(Id, 15);
+        if (changed)
+        {
+            RefreshFrameColors();
+            WindowsHost.Emit(Id, 15);
+        }
         return changed;
     }
 

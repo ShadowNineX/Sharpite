@@ -142,7 +142,9 @@ try {
             Invoke-DesktopCheck 'windows-dialog-buttons' { pwsh -NoProfile -File ./eng/test-windows-message-buttons.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-picker-filters' { pwsh -NoProfile -File ./eng/test-windows-picker-filters.ps1 }
             Invoke-DesktopCheck 'windows-app-icon' { pwsh -NoProfile -File ./eng/test-windows-app-icon.ps1 }
-            Invoke-DesktopCheck 'windows-caption-icon-proof' { pwsh -NoProfile -File ./eng/test-windows-caption-icon.ps1 }
+            Invoke-DesktopCheck 'windows-caption-icon' { pwsh -NoProfile -File ./eng/test-windows-caption-icon.ps1 -Framework }
+            Invoke-DesktopCheck 'windows-frame-palette' { pwsh -NoProfile -File ./eng/test-windows-frame-palette.ps1 -RuntimeIdentifier $rid }
+            Invoke-DesktopCheck 'windows-window-shape' { pwsh -NoProfile -File ./eng/test-windows-window-shape-app.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }
         }

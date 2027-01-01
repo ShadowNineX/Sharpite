@@ -13,12 +13,14 @@ CloseDesktop
 CoCreateInstance
 CoInitializeEx
 CoUninitialize
+CombineRgn
 CopyIcon
 CreateAcceleratorTable
 CreateBitmap
 CreateCompatibleBitmap
 CreateCompatibleDC
 CreateFile
+CreateIcon
 CreateIconIndirect
 CreateMenu
 CreatePopupMenu
@@ -204,6 +206,7 @@ SetTimer
 SetWindowLong
 SetWindowPlacement
 SetWindowPos
+SetWindowRgn
 SetWindowText
 ShellExecute
 SHOpenFolderAndSelectItems
@@ -237,6 +240,7 @@ WM_DESTROY
 WM_DPICHANGED
 WM_ENABLE
 WM_ERASEBKGND
+WM_GETICON
 WM_GETMINMAXINFO
 WM_HOTKEY
 WM_LBUTTONUP

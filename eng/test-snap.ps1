@@ -6,6 +6,9 @@ param(
     [Parameter(ParameterSetName = 'Demo')][switch] $Chromium,
     [Parameter(Mandatory, ParameterSetName = 'Policy')][switch] $VerifyPolicy,
     [Parameter(ParameterSetName = 'Policy')][switch] $BuildOnly,
+    [Parameter(ParameterSetName = 'Policy')][switch] $WithLocalProfile,
+    [Parameter(ParameterSetName = 'Policy')][string] $ArtifactsPath,
+    [Parameter(ParameterSetName = 'Policy')][string] $NativeDirectory,
     [Parameter(ParameterSetName = 'Policy')]
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')][string] $RuntimeIdentifier
 )
@@ -91,8 +94,9 @@ public static class SharpiteSnapProbe
 }
 '@
 if ($VerifyPolicy) {
-    if (!$BuildOnly -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted')) {
-        throw 'The Snap policy fixture requires a disposable GitHub-hosted desktop.'
+    if (!$BuildOnly -and !$WithLocalProfile -and
+        ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted')) {
+        throw 'Pass -WithLocalProfile to test only the fixture windows locally, or use a disposable GitHub-hosted desktop.'
     }
     $PSNativeCommandUseErrorActionPreference = $true
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -100,10 +104,12 @@ if ($VerifyPolicy) {
     . "$PSScriptRoot/smoke.ps1"
     $root = Split-Path $PSScriptRoot -Parent
     $id = [Guid]::NewGuid().ToString('N')
-    $probe = Join-Path $root "artifacts/snap-policy-$id"
+    $artifacts = if ($ArtifactsPath) { [IO.Path]::GetFullPath($ArtifactsPath) } else { Join-Path $root 'artifacts' }
+    $probe = Join-Path $artifacts "snap-policy-$id"
     New-Item -ItemType Directory -Path "$probe/frontend" | Out-Null
     $project = "$probe/SnapPolicyProbe.csproj"
-    Copy-Item "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" $project
+    $projectXml = Get-Content -LiteralPath "$root/samples/Sharpite.Demo/Sharpite.Demo.csproj" -Raw
+    Set-Content -LiteralPath $project $projectXml.Replace('../..', [Security.SecurityElement]::Escape($root))
     Set-Content "$probe/SnapNative.cs" $nativeProbe
     Set-Content "$probe/frontend/index.html" '<!doctype html><meta charset="utf-8"><title>Snap policy probe</title><button type="button" data-sharpite-window="toggle-maximize">Maximize</button>'
     Set-Content "$probe/Program.cs" ((@'
@@ -111,10 +117,11 @@ using System.Runtime.InteropServices;
 using Sharpite;
 using Sharpite.Samples;
 
-if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
-    throw new PlatformNotSupportedException("The Snap policy fixture requires a disposable hosted desktop.");
-if (args.Length != 1 || args[0] != RuntimeInformation.RuntimeIdentifier)
+bool hosted = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
+if (!hosted && !args.Contains("--local-profile"))
+    throw new PlatformNotSupportedException("The Snap policy fixture requires a hosted desktop or an isolated local profile.");
+if (args.FirstOrDefault() != RuntimeInformation.RuntimeIdentifier)
     throw new PlatformNotSupportedException($"Expected {args.FirstOrDefault()} but got {RuntimeInformation.RuntimeIdentifier}.");
 
 const string plainTitle = "Plain Snap PROBE_ID", shadowTitle = "Shadowed Snap PROBE_ID";
@@ -243,16 +250,22 @@ Task<T> OnUi<T>(Func<T> callback)
     $rid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else {
         [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier
     }
+    $output = "$probe/output"
     if ($RuntimeIdentifier) {
-        $output = "$probe/published"
-        dotnet publish $project -c Release -r $rid --self-contained true -o $output -m:1 -p:UseSharedCompilation=false -v:q
+        dotnet publish $project -c Release -r $rid --self-contained true -o $output `
+            --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
     } else {
-        $output = "$probe/bin/Release/net11.0"
-        dotnet build $project -c Release -m:1 -p:UseSharedCompilation=false -v:q
+        dotnet build $project -c Release -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
     }
     $probeExecutable = "$output/SnapPolicyProbe.exe"
     if ($BuildOnly) { $probeExecutable; return }
-    Invoke-SharpiteSmoke $probeExecutable @($rid) -TimeoutSeconds 65
+    if ($NativeDirectory) {
+        Copy-Item -LiteralPath (Join-Path $NativeDirectory 'sharpite_native.dll') -Destination $output
+    }
+    $profile = Join-Path $probe 'profile'
+    New-Item -ItemType Directory -Path $profile | Out-Null
+    $flags = @($rid; if ($WithLocalProfile) { '--local-profile' })
+    Invoke-SharpiteSmoke $probeExecutable $flags -TimeoutSeconds 65 -Environment @{ WEBVIEW2_USER_DATA_FOLDER = $profile }
     return
 }
 

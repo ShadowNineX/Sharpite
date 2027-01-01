@@ -51,12 +51,13 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal HACCEL Accelerators { get; set; }
     internal WindowsCursorAppearanceState CursorAppearance { get; } = new(WindowsCursorAppearance.LoadSystemCursor);
 
-    internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme)
+    internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme, WindowsFramePalette? palette = null)
     {
         Id = id;
         this.transparent = transparent;
         Decorated = !borderless;
         this.theme = theme;
+        framePalette = palette;
     }
 
     internal static int ReadTheme()
@@ -80,6 +81,9 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         int dark = !high && (requested == TitleBarTheme.Dark || (requested == TitleBarTheme.System && ReadTheme() == 1)) ? 1 : 0;
         if (PInvoke.DwmSetWindowAttribute(Handle, DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(int)).Value < 0) return false;
         theme = requested;
+        frameDark = dark != 0;
+        frameHighContrast = high;
+        RefreshFrameColors();
         return true;
     }
 
@@ -274,6 +278,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 ApplyTheme(theme);
             }
         }
+        if (!decorated) RefreshFrameColors();
         WindowsHost.Emit(Id, 15);
         return true;
     }
@@ -432,6 +437,11 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         if (msg == PInvoke.WM_WINDOWPOSCHANGING && (nint)lp != 0) KeepWindowAtBottom(ref *(WINDOWPOS*)(nint)lp);
         if (msg == PInvoke.WM_SYSCOMMAND && BlocksCaptionCommand((uint)(nuint)wp)) return (LRESULT)0;
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
+        if (msg == PInvoke.WM_ACTIVATE)
+        {
+            frameActive = (ushort)(nuint)wp != 0;
+            RefreshFrameColors();
+        }
         if (msg == PInvoke.WM_DPICHANGED && !IsNativeChild)
         {
             if (fullscreenTransition || (nint)lp == 0) return (LRESULT)0;

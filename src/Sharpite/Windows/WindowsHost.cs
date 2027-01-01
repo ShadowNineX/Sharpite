@@ -69,7 +69,8 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     internal static int Create(int id, string title, int width, int height, string url, string initJs,
         int transparent, int borderless, string profile, TitleBarTheme titleBarTheme, int ownerId = 0,
         WebView2StartOptions webView2Options = WebView2StartOptions.None, string? userAgent = null, nint nativeOwner = 0,
-        NativeChildBounds? nativeChild = null, bool? initialShadow = null, int cooperativeOwnerProcessId = 0)
+        NativeChildBounds? nativeChild = null, bool? initialShadow = null, int cooperativeOwnerProcessId = 0,
+        WindowsFramePalette? palette = null)
     {
         if (id <= 0 || !initialized || quitting) return 0;
         if (ownerId < 0 || ownerId == id || (ownerId != 0 && nativeOwner != 0)) return 0;
@@ -84,7 +85,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             !WindowsNativeChild.IsValid(child.Parent))) return 0;
         var owner = nativeOwner != 0 ? (HWND)nativeOwner : ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
         if (ownerId != 0 && owner.IsNull) return 0;
-        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme)
+        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme, palette)
         {
             Dismissal = pendingDismissals.GetValueOrDefault(id)
         };
@@ -258,6 +259,11 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
         }
         switch (msg)
         {
+            // Preserve explicit ICON_SMALL queries. The native caption uses its alternate lookup.
+            case PInvoke.WM_GETICON when (nuint)wp == 0:
+                nint small = frame.CaptionSmallIconOverride;
+                if (small != 0) return (LRESULT)small;
+                break;
             case RefreshTaskbarTab:
                 frame.RefreshTaskbarVisibility();
                 return (LRESULT)0;
@@ -312,7 +318,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             case PInvoke.WM_DESTROY:
                 DisarmTransientDismissal(frame);
                 WindowsCursorConfinement.Release(frame);
-                frame.SetIcon(null);
+                frame.ReleaseWindowIcons();
                 handles.Remove(frame.Handle);
                 frames.Remove(id);
                 frame.ReleaseTaskbarTab();
