@@ -4,6 +4,14 @@
 #include <dcomp.h>
 #include <WebView2.h>
 #include <wrl.h>
+#ifdef SHARPITE_PNG_MASK
+#include <DispatcherQueue.h>
+#include <windows.ui.composition.interop.h>
+#include <wincodec.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Composition.Desktop.h>
+#endif
 
 #include <array>
 #include <chrono>
@@ -131,15 +139,17 @@ public:
         if (screen) ReleaseDC(nullptr, screen);
     }
 
-    std::optional<std::array<COLORREF, 2>> Read() const
+    std::optional<std::array<COLORREF, 3>> Read() const
     {
         RECT bounds{};
         Win32(GetWindowRect(window, &bounds) != FALSE, "GetWindowRect");
-        POINT left{bounds.left + 75, bounds.top + 75}, right{bounds.left + 225, bounds.top + 75};
+        POINT left{bounds.left + 50, bounds.top + 75}, middle{bounds.left + 150, bounds.top + 75},
+            right{bounds.left + 250, bounds.top + 75};
         if (GetAncestor(WindowFromPhysicalPoint(left), GA_ROOT) != window ||
+            GetAncestor(WindowFromPhysicalPoint(middle), GA_ROOT) != window ||
             GetAncestor(WindowFromPhysicalPoint(right), GA_ROOT) != window)
             return std::nullopt;
-        return std::array{ReadAt(left), ReadAt(right)};
+        return std::array{ReadAt(left), ReadAt(middle), ReadAt(right)};
     }
 
     void Report() const
@@ -155,9 +165,10 @@ public:
             GetWindowThreadProcessId(hit, &process);
             return process == GetCurrentProcessId() ? "same process" : "another process";
         };
-        std::cerr << std::format("Owned host visible={}, topmost={}, first point={}, second point={}\n",
+        std::cerr << std::format("Owned host visible={}, topmost={}, left={}, middle={}, right={}\n",
             IsWindowVisible(window) != FALSE, (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
-            describe({bounds.left + 75, bounds.top + 75}), describe({bounds.left + 225, bounds.top + 75}));
+            describe({bounds.left + 50, bounds.top + 75}), describe({bounds.left + 150, bounds.top + 75}),
+            describe({bounds.left + 250, bounds.top + 75}));
     }
 
 private:
@@ -183,17 +194,19 @@ bool Near(COLORREF observed, COLORREF expected)
         std::abs(GetBValue(observed) - GetBValue(expected)) <= 4;
 }
 
+#ifndef SHARPITE_PNG_MASK
 bool Dimmed(COLORREF observed, bool red)
 {
     auto channel = red ? GetRValue(observed) : GetGValue(observed);
     auto other = red ? GetGValue(observed) : GetRValue(observed);
     return channel >= 32 && channel <= 223 && other <= 4 && GetBValue(observed) <= 4;
 }
+#endif
 
 template<class Matches>
 void ExpectPixels(const PixelSampler& sampler, const char* stage, Matches matches)
 {
-    std::array<COLORREF, 2> sampled{};
+    std::array<COLORREF, 3> sampled{};
     bool owned = false;
     try {
         WaitFor(stage, [&] {
@@ -201,17 +214,67 @@ void ExpectPixels(const PixelSampler& sampler, const char* stage, Matches matche
             if (!pixel) return false;
             owned = true;
             sampled = *pixel;
-            return matches(sampled[0], sampled[1]);
+            return matches(sampled[0], sampled[1], sampled[2]);
         });
     } catch (const std::exception&) {
         if (owned)
-            std::cerr << std::format("Last {} samples (COLORREF) {:06X}/{:06X}\n", stage, sampled[0], sampled[1]);
+            std::cerr << std::format("Last {} samples (COLORREF) {:06X}/{:06X}/{:06X}\n", stage, sampled[0], sampled[1], sampled[2]);
         else sampler.Report();
         throw;
     }
-    std::cout << std::format("{} (COLORREF) {:06X}/{:06X}\n", stage, sampled[0], sampled[1]);
+    std::cout << std::format("{} (COLORREF) {:06X}/{:06X}/{:06X}\n", stage, sampled[0], sampled[1], sampled[2]);
 }
 
+struct BrowserView {
+    ComPtr<ICoreWebView2Environment> environment;
+    ComPtr<ICoreWebView2CompositionController> composition;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> page;
+
+    void Close() const
+    {
+        Check(composition->put_RootVisualTarget(nullptr), "DetachRootVisualTarget");
+        Check(controller->Close(), "CloseController");
+    }
+};
+
+BrowserView StartBrowser(HWND window, const wchar_t* profile, IUnknown* visual)
+{
+    BrowserView browser;
+    browser.environment = AwaitObject<ICoreWebView2Environment, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+        "CreateCoreWebView2EnvironmentWithOptions",
+        [&](auto callback) { return CreateCoreWebView2EnvironmentWithOptions(nullptr, profile, nullptr, callback); });
+    ComPtr<ICoreWebView2Environment3> environment3;
+    Check(browser.environment.As(&environment3), "Query ICoreWebView2Environment3");
+    browser.composition = AwaitObject<ICoreWebView2CompositionController,
+        ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+        "CreateCoreWebView2CompositionController",
+        [&](auto callback) { return environment3->CreateCoreWebView2CompositionController(window, callback); });
+    Check(browser.composition.As(&browser.controller), "Query ICoreWebView2Controller");
+    Check(browser.controller->put_Bounds({0, 0, Width, Height}), "SetBounds");
+    Check(browser.composition->put_RootVisualTarget(visual), "SetRootVisualTarget");
+    Check(browser.controller->put_IsVisible(TRUE), "SetVisible");
+    Check(browser.controller->get_CoreWebView2(&browser.page), "GetCoreWebView2");
+    Check(browser.page->NavigateToString(L"<!doctype html><title>Owned composition test</title><style>html{background:#00ff00}</style>"),
+        "NavigateToString");
+    Win32(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE, "Reestablish owned host z-order");
+    return browser;
+}
+
+void SetRed(ICoreWebView2* page)
+{
+    auto result = std::make_shared<HRESULT>(E_PENDING);
+    Check(page->ExecuteScript(L"document.documentElement.style.backgroundColor = '#ff0000'",
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>([result](HRESULT value, LPCWSTR) -> HRESULT {
+            *result = value;
+            return S_OK;
+        }).Get()), "ExecuteScript");
+    WaitFor("the DOM color change", [&] { return *result != E_PENDING; });
+    Check(*result, "Apply DOM color change");
+}
+
+#ifndef SHARPITE_PNG_MASK
 void Probe(const wchar_t* profile)
 {
     FixtureWindow fixture;
@@ -228,61 +291,141 @@ void Probe(const wchar_t* profile)
     Check(root->AddVisual(content.Get(), FALSE, nullptr), "AddVisual");
     Check(root->SetEffect(effect.Get()), "SetEffect");
     Check(target->SetRoot(root.Get()), "SetRoot");
-
-    auto environment = AwaitObject<ICoreWebView2Environment, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-        "CreateCoreWebView2EnvironmentWithOptions",
-        [&](auto callback) { return CreateCoreWebView2EnvironmentWithOptions(nullptr, profile, nullptr, callback); });
-    ComPtr<ICoreWebView2Environment3> environment3;
-    Check(environment.As(&environment3), "Query ICoreWebView2Environment3");
-    auto composition = AwaitObject<ICoreWebView2CompositionController,
-        ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
-        "CreateCoreWebView2CompositionController",
-        [&](auto callback) { return environment3->CreateCoreWebView2CompositionController(fixture.window, callback); });
-    ComPtr<ICoreWebView2Controller> controller;
-    Check(composition.As(&controller), "Query ICoreWebView2Controller");
-    Check(controller->put_Bounds({0, 0, Width, Height}), "SetBounds");
-    Check(composition->put_RootVisualTarget(content.Get()), "SetRootVisualTarget");
-    Check(controller->put_IsVisible(TRUE), "SetVisible");
+    auto browser = StartBrowser(fixture.window, profile, content.Get());
     Check(device->Commit(), "Commit baseline visual");
-    ComPtr<ICoreWebView2> page;
-    Check(controller->get_CoreWebView2(&page), "GetCoreWebView2");
-    Check(page->NavigateToString(L"<!doctype html><title>Owned composition test</title><style>html{background:#00ff00}</style>"),
-        "NavigateToString");
-    Win32(SetWindowPos(fixture.window, HWND_TOPMOST, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE, "Reestablish owned host z-order");
 
-    ExpectPixels(sampler, "baseline green", [](auto left, auto right) {
+    ExpectPixels(sampler, "baseline green", [](auto left, auto, auto right) {
         return Near(left, RGB(0, 255, 0)) && Near(right, RGB(0, 255, 0));
     });
     Check(effect->SetOpacity(0.5f), "SetOpacity");
     Check(root->SetClip(D2D_RECT_F{0, 0, Width / 2.0f, Height}), "SetClip");
     Check(device->Commit(), "Commit clip and opacity");
-    ExpectPixels(sampler, "dim green and black clip", [](auto left, auto right) {
+    ExpectPixels(sampler, "dim green and black clip", [](auto left, auto, auto right) {
         return Dimmed(left, false) && Near(right, RGB(0, 0, 0));
     });
 
-    auto scriptResult = std::make_shared<HRESULT>(E_PENDING);
-    Check(page->ExecuteScript(L"document.documentElement.style.backgroundColor = '#ff0000'",
-        Callback<ICoreWebView2ExecuteScriptCompletedHandler>([scriptResult](HRESULT value, LPCWSTR) -> HRESULT {
-            *scriptResult = value;
-            return S_OK;
-        }).Get()), "ExecuteScript");
-    WaitFor("the DOM color change", [&] { return *scriptResult != E_PENDING; });
-    Check(*scriptResult, "Apply DOM color change");
-    ExpectPixels(sampler, "live dim red and black clip", [](auto left, auto right) {
+    SetRed(browser.page.Get());
+    ExpectPixels(sampler, "live dim red and black clip", [](auto left, auto, auto right) {
         return Dimmed(left, true) && Near(right, RGB(0, 0, 0));
     });
 
     Check(effect->SetOpacity(1.0f), "ClearOpacity");
     Check(root->SetClip(static_cast<IDCompositionClip*>(nullptr)), "ClearClip");
     Check(device->Commit(), "Commit restored visual");
-    ExpectPixels(sampler, "restored full red", [](auto left, auto right) {
+    ExpectPixels(sampler, "restored full red", [](auto left, auto, auto right) {
         return Near(left, RGB(255, 0, 0)) && Near(right, RGB(255, 0, 0));
     });
-    Check(composition->put_RootVisualTarget(nullptr), "DetachRootVisualTarget");
-    Check(controller->Close(), "CloseController");
+    browser.Close();
     std::cout << "PASS: DirectComposition clip and opacity applied to live WebView2 DOM changes and restored\n";
 }
+#else
+std::array<BYTE, 3> ReadPngAlpha()
+{
+    // Three original red PNG pixels with alpha 0, 128 and 255.
+    BYTE png[] = {
+        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x03,0x00,0x00,0x00,0x01,0x08,0x06,0x00,0x00,0x00,0x1b,0xe0,0x14,
+        0xb4,0x00,0x00,0x00,0x12,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0xf8,0xcf,0xc0,0xc0,
+        0x00,0xc4,0x0d,0x40,0xfc,0x1f,0x00,0x1b,0x74,0x04,0x7d,0xf9,0x01,0xa6,0xf8,0x00,
+        0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,
+    };
+    ComPtr<IWICImagingFactory> factory;
+    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)), "Create WIC factory");
+    ComPtr<IWICStream> stream;
+    Check(factory->CreateStream(&stream), "Create PNG stream");
+    Check(stream->InitializeFromMemory(png, sizeof(png)), "Initialize PNG stream");
+    ComPtr<IWICBitmapDecoder> decoder;
+    Check(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder), "Create PNG decoder");
+    ComPtr<IWICBitmapFrameDecode> frame;
+    Check(decoder->GetFrame(0, &frame), "Get PNG frame");
+    UINT width{}, height{};
+    Check(frame->GetSize(&width, &height), "Get PNG dimensions");
+    if (width != 3 || height != 1) throw std::runtime_error("The fixture PNG did not decode as three pixels");
+    ComPtr<IWICFormatConverter> converter;
+    Check(factory->CreateFormatConverter(&converter), "Create PNG format converter");
+    Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+        nullptr, 0, WICBitmapPaletteTypeCustom), "Convert PNG to RGBA");
+    std::array<BYTE, 12> rgba{};
+    Check(converter->CopyPixels(nullptr, 12, 12, rgba.data()), "Read PNG alpha");
+    return {rgba[3], rgba[7], rgba[11]};
+}
+
+void ProbeMask(const wchar_t* profile)
+{
+    using namespace winrt::Windows::UI::Composition;
+    using winrt::Windows::UI::Composition::Desktop::DesktopWindowTarget;
+    using ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop;
+    FixtureWindow fixture;
+    PixelSampler sampler(fixture.window);
+    Compositor compositor;
+    DesktopWindowTarget target{nullptr};
+    Check(compositor.as<ICompositorDesktopInterop>()->CreateDesktopWindowTarget(fixture.window, TRUE,
+        reinterpret_cast<ABI::Windows::UI::Composition::Desktop::IDesktopWindowTarget**>(winrt::put_abi(target))),
+        "CreateDesktopWindowTarget");
+    auto root = compositor.CreateContainerVisual();
+    target.Root(root);
+    auto content = compositor.CreateContainerVisual();
+    root.Children().InsertAtTop(content);
+    auto browser = StartBrowser(fixture.window, profile, winrt::get_unknown(content));
+
+    ExpectPixels(sampler, "baseline green", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 255, 0)) && Near(middle, RGB(0, 255, 0)) && Near(right, RGB(0, 255, 0));
+    });
+
+    auto stencil = compositor.CreateContainerVisual();
+    auto levels = ReadPngAlpha();
+    for (size_t index = 0; index < levels.size(); index++) {
+        auto stripe = compositor.CreateSpriteVisual();
+        stripe.Size({100, Height});
+        stripe.Offset({static_cast<float>(index) * 100, 0, 0});
+        stripe.Brush(compositor.CreateColorBrush({levels[index], 255, 255, 255}));
+        stencil.Children().InsertAtTop(stripe);
+    }
+    auto contentSurface = compositor.CreateVisualSurface();
+    contentSurface.SourceVisual(content);
+    contentSurface.SourceSize({Width, Height});
+    auto maskSurface = compositor.CreateVisualSurface();
+    maskSurface.SourceVisual(stencil);
+    maskSurface.SourceSize({Width, Height});
+    auto brush = compositor.CreateMaskBrush();
+    brush.Source(compositor.CreateSurfaceBrush(contentSurface));
+    brush.Mask(compositor.CreateSurfaceBrush(maskSurface));
+    auto masked = compositor.CreateSpriteVisual();
+    masked.Size({Width, Height});
+    masked.Brush(brush);
+    root.Children().Remove(content);
+    root.Children().InsertAtTop(masked);
+    ExpectPixels(sampler, "PNG alpha applied to the live green page", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(0, 128, 0)) && Near(right, RGB(0, 255, 0));
+    });
+    SetRed(browser.page.Get());
+    ExpectPixels(sampler, "PNG alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(128, 0, 0)) && Near(right, RGB(255, 0, 0));
+    });
+    root.Children().Remove(masked);
+    root.Children().InsertAtTop(content);
+    ExpectPixels(sampler, "unmasked red page", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(255, 0, 0)) && Near(middle, RGB(255, 0, 0)) && Near(right, RGB(255, 0, 0));
+    });
+    browser.Close();
+}
+
+void Probe(const wchar_t* profile)
+{
+    using winrt::Windows::System::DispatcherQueueController;
+    DispatcherQueueOptions options{sizeof(options), DQTYPE_THREAD_CURRENT, DQTAT_COM_NONE};
+    DispatcherQueueController queue{nullptr};
+    Check(CreateDispatcherQueueController(options,
+        reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(queue))),
+        "CreateDispatcherQueueController");
+    ProbeMask(profile);
+    auto shutdown = queue.ShutdownQueueAsync();
+    WaitFor("the fixture composition queue to shut down", [&] {
+        return shutdown.Status() == winrt::Windows::Foundation::AsyncStatus::Completed;
+    });
+    std::cout << "PASS: decoded PNG alpha masked live WebView2 visual pixels and clearing the mask restored the page\n";
+}
+#endif
 }
 
 int wmain(int argc, wchar_t** argv)
@@ -291,7 +434,11 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << "Pass an isolated WebView2 profile directory.\n";
         return 2;
     }
+#ifdef SHARPITE_PNG_MASK
+    HRESULT initialized = RoInitialize(RO_INIT_SINGLETHREADED);
+#else
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
     if (FAILED(initialized)) return 2;
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int status = 0;
@@ -300,6 +447,14 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << exception.what() << '\n';
         status = 1;
     }
+#ifdef SHARPITE_PNG_MASK
+    catch (const winrt::hresult_error& exception) {
+        std::wcerr << L"Windows Composition failed: " << exception.message().c_str() << L'\n';
+        status = 1;
+    }
+    RoUninitialize();
+#else
     CoUninitialize();
+#endif
     return status;
 }

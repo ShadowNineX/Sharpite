@@ -1,5 +1,5 @@
 #Requires -Version 7.3
-param([switch] $WithLocalProfile, [string] $ArtifactsPath = $env:CODEX_BUILD_OUT)
+param([switch] $WithLocalProfile, [switch] $PngMask, [string] $ArtifactsPath = $env:CODEX_BUILD_OUT)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -26,18 +26,31 @@ if (!$env:WindowsSdkDir) {
         (Test-Path -LiteralPath "$kits/Lib/$($_.Name)/um/x64/dcomp.lib")
     } | Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1
     if (!$kit) { throw 'A Windows SDK with DirectComposition x64 libraries is required.' }
+    $kitInclude = $kit.FullName
     $env:INCLUDE += ";$($kit.FullName)/ucrt;$($kit.FullName)/shared;$($kit.FullName)/um;$($kit.FullName)/winrt"
     $env:LIB += ";$kits/Lib/$($kit.Name)/ucrt/x64;$kits/Lib/$($kit.Name)/um/x64"
+} else {
+    $kitInclude = Join-Path $env:WindowsSdkDir "Include/$($env:WindowsSDKVersion)"
 }
 $project = [xml](Get-Content -LiteralPath "$root/src/Sharpite/Sharpite.csproj" -Raw)
 $version = $project.SelectSingleNode("//PackageDownload[@Include='Microsoft.Web.WebView2']").Version.Trim('[', ']')
 $packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget/packages' }
 $sdk = (Resolve-Path -LiteralPath "$packages/microsoft.web.webview2/$version/build/native").Path
 $exe = "$probe/WebViewCompositionProbe.exe"
+$options = @()
+$libraries = @()
+if ($PngMask) {
+    if (!(Test-Path -LiteralPath "$kitInclude/cppwinrt/winrt/Windows.UI.Composition.h")) {
+        throw 'The PNG mask mode needs a Windows SDK with C++/WinRT Composition headers.'
+    }
+    $env:INCLUDE += ";$kitInclude/cppwinrt"
+    $options = @('/DSHARPITE_PNG_MASK', '/bigobj')
+    $libraries = @('windowsapp.lib', 'coremessaging.lib', 'windowscodecs.lib')
+}
 Push-Location -LiteralPath $probe
 try {
-    cl.exe /nologo /std:c++20 /EHsc /W4 /WX /MT /DUNICODE /D_UNICODE "/I$sdk/include" "/Fe:$exe" `
+    cl.exe /nologo /std:c++20 /EHsc /W4 /WX /MT /DUNICODE /D_UNICODE @options "/I$sdk/include" "/Fe:$exe" `
         "$PSScriptRoot/windows-webview-composition-probe.cpp" "$sdk/x64/WebView2LoaderStatic.lib" `
-        /link dcomp.lib user32.lib gdi32.lib ole32.lib advapi32.lib shlwapi.lib version.lib
+        /link dcomp.lib user32.lib gdi32.lib ole32.lib advapi32.lib shlwapi.lib version.lib @libraries
     Invoke-SharpiteSmoke $exe @("$probe/profile") -TimeoutSeconds 75
 } finally { Pop-Location }
