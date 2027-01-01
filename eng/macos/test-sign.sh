@@ -64,7 +64,18 @@ mkdir "$image_root" "$mount"
 image_stage 'copy signed app into image payload' ditto "$work/Signed.app" "$image_root/Signed.app"
 unsigned="$work/Unsigned.dmg"
 signed="$work/Signed.dmg"
-image_stage 'create unsigned image' hdiutil create -srcfolder "$image_root" -format UDZO -volname 'Sharpite signing probe' "$unsigned"
+# Size the staging volume for the logical payload plus filesystem overhead,
+# independent of how much space the fixture's single-file app uses on disk.
+find "$image_root" -type f -exec stat -f '%z' {} + > "$work/image-file-sizes.txt"
+image_mib=$(awk '{ bytes += $1 } END { print int((bytes + 1048575) / 1048576) + 64 }' "$work/image-file-sizes.txt")
+echo "Creating unsigned signing fixture with ${image_mib} MiB of volume capacity."
+if image_stage 'create unsigned image' hdiutil create -srcfolder "$image_root" -size "${image_mib}m" -format UDZO -volname 'Sharpite signing probe' "$unsigned"; then
+  :
+else
+  image_status=$?
+  df -k "$work" "${TMPDIR:-/tmp}" >&2 || :
+  exit "$image_status"
+fi
 image_hash=$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)
 SHARPITE_SIGN_IDENTITY=- image_stage 'sign disk image' sh "$root/eng/macos/sign.sh" dmg "$unsigned" "$signed"
 test "$image_hash" = "$(shasum -a 256 "$unsigned" | cut -d ' ' -f 1)" || {

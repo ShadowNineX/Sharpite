@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw 'This compiler and archive inspection fixture requires Windows.' }
 $cliPath = (Resolve-Path -LiteralPath $Cli).Path
-$dotnet = (Get-Command dotnet.exe -CommandType Application).Source
+$dotnet = (Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source
 foreach ($tool in 'makensis.exe', 'wix.exe', '7z.exe') {
     if (!(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
         throw "Put $tool on PATH before running this compile-only fixture."

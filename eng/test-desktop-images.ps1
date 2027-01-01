@@ -49,7 +49,8 @@ using var smoke = new SmokeTest(TimeProvider.System, 45, error =>
     app.Quit();
 });
 Probe.Smoke = smoke;
-app.Error += error => smoke.Fail($"{error.Source}: {error.Message}");
+app.WindowReady += window => Console.WriteLine($"Image probe native window ready: {window.Name}");
+app.Error += error => smoke.Fail($"{error.Source} ({error.WindowName ?? "app"}): {error.Message}");
 smoke.Begin("image decoding and independent window and file permissions");
 app.Run();
 
@@ -58,6 +59,10 @@ public static class Probe
 {
     private static int completed;
     internal static SmokeTest Smoke = null!;
+
+    /// <summary>Records the last frontend step reached in each fixture window.</summary>
+    [JsFunction]
+    public static void ImageStage(string page, string stage) => Console.WriteLine($"Image probe {page}: {stage}");
 
     /// <summary>Marks one window's checks complete.</summary>
     [JsFunction]
@@ -74,7 +79,7 @@ public static class Probe
 }
 '@
 Set-Content "$probe/frontend/check.js" @'
-import { desktop, failed, verified } from '/sharpite/bindings.js';
+import { desktop, failed, imageStage, verified } from '/sharpite/bindings.js';
 const { image, fs } = desktop;
 const page = location.search.slice(1) || 'main';
 const expected = [8, 24, 70, 0, 100, 145, 232, 128, 9, 25, 71, 3, 104, 151, 240, 255];
@@ -100,8 +105,10 @@ async function verifyMultipleChunks() {
   const context = canvas.getContext('2d');
   context.fillStyle = '#0b1725';
   context.fillRect(0, 0, canvas.width, canvas.height);
+  await imageStage(page, 'encode large canvas');
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Could not generate the test PNG');
+  await imageStage(page, 'decode large PNG');
   const decoded = await image.fromBytes(await blob.arrayBuffer());
   if (decoded.width !== 513 || decoded.height !== 257 || decoded.rgba.byteLength !== 513 * 257 * 4 ||
       !new Uint8Array(decoded.rgba).every((channel, index) => channel === [11, 23, 37, 255][index % 4]))
@@ -109,8 +116,10 @@ async function verifyMultipleChunks() {
 }
 
 try {
+  await imageStage(page, 'started');
   if (page === 'main') {
     await expectError(() => image.fromBytes(new Uint8Array([0, 1, 2])), 'invalid_image');
+    await imageStage(page, 'decode scoped PNG and ICO files');
     assertPixels(await image.fromFile('fixtures', 'fixture.png'));
     assertPixels(await image.fromFile('fixtures', 'fixture.ico'));
     const indexed = await image.fromFile('fixtures', 'indexed.png');
@@ -135,9 +144,10 @@ try {
     await expectError(() => image.fromBytes(bytes), 'forbidden');
     await expectError(() => image.fromFile('fixtures', 'fixture.png'), 'forbidden');
   }
+  await imageStage(page, 'verified');
   await verified(page);
 } catch (error) {
-  await failed(String(error?.stack ?? error));
+  await failed(`${page}: ${String(error?.stack ?? error)}`);
 }
 '@
 $output = "$probe/published"
