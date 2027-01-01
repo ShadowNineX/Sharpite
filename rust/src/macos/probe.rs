@@ -402,6 +402,7 @@ pub(super) unsafe fn run_scoped(scope: &str) {
         "macos-message-buttons" => super::services::message_buttons_probe(),
         "macos-magnification" => super::magnification::probe(),
         "macos-minimum-font-size" => super::minimum_font_size::probe(),
+        "macos-webview-print" => super::printing::probe(),
         "macos-swipe-navigation" => super::swipe_navigation::probe(),
         "macos-transient-hide" => super::transient_hide::probe(),
         "macos-file-drag" => delegate::file_drag_probe(),

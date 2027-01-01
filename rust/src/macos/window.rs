@@ -1,7 +1,7 @@
 //! Window inspection and display geometry, in AppKit desktop points.
 use super::{
-    app, caption, cursor_grab, emit, entry, fullscreen_target, is_quitting, services,
-    simple_fullscreen, title_bar, window_order,
+    app, caption, cursor_grab, emit, entry, fullscreen_target, is_quitting, printing,
+    services, simple_fullscreen, title_bar, window_order,
 };
 use crate::abi::*;
 use block2::RcBlock;
@@ -9,7 +9,7 @@ use objc2::{
     class, msg_send,
     runtime::{AnyObject, Bool},
 };
-use objc2_app_kit::NSWindowCollectionBehavior;
+use objc2_app_kit::{NSPrintInfo, NSWindowCollectionBehavior};
 use objc2_foundation::{NSOperatingSystemVersion, NSPoint, NSRect, NSSize, NSString};
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
@@ -321,9 +321,10 @@ pub unsafe extern "C" fn sp_control(
             let _: *mut AnyObject = msg_send![view, goForward];
         }
         SP_PRINT => {
-            let info: *mut AnyObject = msg_send![class!(NSPrintInfo), sharedPrintInfo];
-            let operation: *mut AnyObject = msg_send![view, printOperationWithPrintInfo: info];
-            let _: Bool = msg_send![operation, runOperation];
+            let Some(operation) = printing::operation(view, &NSPrintInfo::sharedPrintInfo()) else {
+                return 0;
+            };
+            operation.runOperation();
         }
         _ => return 0,
     }
