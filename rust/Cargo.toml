@@ -17,6 +17,7 @@ native-probes = []
 linux-fixtures = []
 linux-webdriver-test = []
 webview-background-test = []
+windows-devtools-fixture = []
 
 [[bin]]
 name = "native-probe"

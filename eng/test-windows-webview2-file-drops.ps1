@@ -2,11 +2,15 @@
 param(
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
     [string] $NativeDll,
-    [string] $ArtifactsPath = $env:CODEX_BUILD_OUT
+    [string] $ArtifactsPath = $env:CODEX_BUILD_OUT,
+    [switch] $InProcessDevTools
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 if (!$IsWindows) { throw 'Run this probe on Windows with WebView2.' }
+if ($NativeDll -and $InProcessDevTools) { throw 'The in-process fixture builds its own debug adapter.' }
 $root = Split-Path $PSScriptRoot -Parent
 $rid = if ($RuntimeIdentifier) { $RuntimeIdentifier } else { [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier }
 $id = [Guid]::NewGuid().ToString('N')
@@ -17,7 +21,7 @@ New-Item -ItemType Directory -Path "$probe/frontend", $profile | Out-Null
 $project = Join-Path $probe 'FileDropProbe.csproj'
 $projectXml = @'
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/Sharpite/Sharpite.csproj" /></ItemGroup>
   <Import Project="../../src/Sharpite.Build/Sharpite.targets" />
 </Project>
@@ -27,22 +31,26 @@ Set-Content -LiteralPath "$probe/Program.cs" @'
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharpite;
+using Sharpite.Fixtures.FileDrop;
 
 if (RuntimeInformation.RuntimeIdentifier != args[0])
     throw new InvalidOperationException("The fixture architecture does not match.");
 string root = args[1];
+string title = "WebView2 file-drop probe " + args[2];
 FileDropBindings.ReadyFile = Path.Combine(root, "page-ready");
 using var app = SharpiteApp.CreateBuilder()
     .Identity("org.sharpite.probe.browserdrop." + args[2], "WebView2 file-drop probe")
-    .MainWindow(w => w.Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops())
+    .MainWindow(w => w.Title(title).Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops())
     .Build();
+using var lifetime = new CancellationTokenSource();
+using var devTools = args.Length == 4 ? new FileDropDevTools(app, args[2], lifetime.Token) : null;
 app.Error += error => File.AppendAllText(Path.Combine(root, "errors.txt"), error.Message + "\n");
 app.WindowReady += window =>
 {
     window.FileDropped += path => File.AppendAllText(Path.Combine(root, "paths.jsonl"), JsonSerializer.Serialize(path) + "\n");
+    devTools?.Start(title);
     File.WriteAllText(Path.Combine(root, "managed-ready"), "");
 };
-using var lifetime = new CancellationTokenSource();
 var finish = Task.Run(async () =>
 {
     try
@@ -74,6 +82,7 @@ public static class FileDropBindings
     }
 }
 '@
+Copy-Item -LiteralPath "$PSScriptRoot/windows-webview2-file-drop-devtools.cs" -Destination "$probe/FileDropDevTools.cs"
 Set-Content -LiteralPath "$probe/frontend/index.html" @'
 <!doctype html>
 <meta charset="utf-8">
@@ -118,10 +127,12 @@ globalThis.fixtureBridgeReady = await fixtureReady();
 Set-Content -LiteralPath "$probe/probe.mjs" @'
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [root, id, port, ...files] = process.argv.slice(2);
+const [root, id, transport, ...files] = process.argv.slice(2);
 const deadline = AbortSignal.timeout(25000);
 async function waitFor(stage, get) {
     try {
@@ -135,51 +146,83 @@ async function waitFor(stage, get) {
         throw new Error('WebView2 file-drop fixture did not reach ' + stage, { cause: error });
     }
 }
-assert.match(port, /^[1-9][0-9]{0,4}$/);
-assert(Number(port) <= 65535);
-const target = await waitFor('its matching CDP page target', async () => {
-    const response = await fetch('http://127.0.0.1:' + port + '/json/list', {
-        redirect: 'error', signal: deadline,
-    }).catch(error => {
-        if (error.cause?.code === 'ECONNREFUSED') return;
-        throw error;
+async function findDebugger(port) {
+    assert.match(port, /^[1-9][0-9]{0,4}$/);
+    assert(Number(port) <= 65535);
+    const target = await waitFor('its matching CDP page target', async () => {
+        const response = await fetch('http://127.0.0.1:' + port + '/json/list', {
+            redirect: 'error', signal: deadline,
+        }).catch(error => {
+            if (error.cause?.code === 'ECONNREFUSED') return;
+            throw error;
+        });
+        if (!response) return;
+        assert(response.ok);
+        const targets = await response.json();
+        return targets.find(page => page.type === 'page' &&
+            new URL(page.url).origin === 'https://sharpite.localhost' &&
+            new URL(page.url).searchParams.get('drop-probe') === id);
     });
-    if (!response) return;
-    assert(response.ok);
-    const targets = await response.json();
-    return targets.find(page => page.type === 'page' &&
-        new URL(page.url).origin === 'https://sharpite.localhost' &&
-        new URL(page.url).searchParams.get('drop-probe') === id);
-});
-const endpoint = new URL(target.webSocketDebuggerUrl);
-assert.equal(endpoint.protocol, 'ws:');
-assert.equal(endpoint.hostname, '127.0.0.1');
-assert.equal(endpoint.port, port);
-assert.match(endpoint.pathname, /^\/devtools\/page\/[A-F0-9]+$/i);
-assert.equal(endpoint.search + endpoint.hash + endpoint.username + endpoint.password, '');
-const socket = new WebSocket(endpoint);
+    const endpoint = new URL(target.webSocketDebuggerUrl);
+    assert.equal(endpoint.protocol, 'ws:');
+    assert.equal(endpoint.hostname, '127.0.0.1');
+    assert.equal(endpoint.port, port);
+    assert.match(endpoint.pathname, /^\/devtools\/page\/[A-F0-9]+$/i);
+    assert.equal(endpoint.search + endpoint.hash + endpoint.username + endpoint.password, '');
+    return endpoint;
+}
+
 const pending = new Map();
 let sequence = 0;
 let interceptedDrag;
-const failed = new Promise((_, reject) => {
-    socket.addEventListener('error', () => reject(new Error('Fixture CDP connection failed.')), { once: true });
-    socket.addEventListener('close', () => reject(new Error('Fixture CDP connection closed.')), { once: true });
-    deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
-});
-socket.addEventListener('message', event => {
-    const response = JSON.parse(event.data);
+function receive(message) {
+    const response = JSON.parse(message);
     if (response.method === 'Input.dragIntercepted') interceptedDrag = response.params.data;
     const callback = pending.get(response.id);
     if (callback) {
         pending.delete(response.id);
         callback(response);
     }
-});
+}
+
+const connection = transport === 'in-process'
+    ? connectPipe()
+    : connectWebSocket(await findDebugger(transport));
+function connectPipe() {
+    assert.match(id, /^[a-f0-9]{32}$/);
+    const pipe = createConnection('\\\\.\\pipe\\sharpite-file-drop-' + id);
+    createInterface({ input: pipe }).on('line', receive);
+    return {
+        ready: new Promise(resolve => pipe.once('connect', resolve)),
+        failed: new Promise((_, reject) => {
+            pipe.once('error', reject);
+            pipe.once('close', () => reject(new Error('Fixture DevTools pipe closed.')));
+        }),
+        send: data => pipe.write(data + '\n'),
+        close: () => pipe.destroy(),
+    };
+}
+function connectWebSocket(endpoint) {
+    const socket = new WebSocket(endpoint);
+    socket.addEventListener('message', event => receive(event.data));
+    return {
+        ready: new Promise(resolve => socket.addEventListener('open', resolve, { once: true })),
+        failed: new Promise((_, reject) => {
+            socket.addEventListener('error', () => reject(new Error('Fixture CDP connection failed.')), { once: true });
+            socket.addEventListener('close', () => reject(new Error('Fixture CDP connection closed.')), { once: true });
+        }),
+        send: data => socket.send(data),
+        close: () => socket.close(),
+    };
+}
+const failed = Promise.race([connection.failed, new Promise((_, reject) => {
+    deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+})]);
 const cdp = async (method, params) => {
     const id = ++sequence;
     const result = await Promise.race([failed, new Promise(resolve => {
         pending.set(id, resolve);
-        socket.send(JSON.stringify({ id, method, params }));
+        connection.send(JSON.stringify({ id, method, params }));
     })]);
     assert(!result.error, method + ': ' + JSON.stringify(result.error));
     return result.result;
@@ -196,7 +239,7 @@ const paths = () => readFile(path.join(root, 'paths.jsonl'), 'utf8').then(text =
 });
 
 try {
-    await Promise.race([failed, new Promise(resolve => socket.addEventListener('open', resolve, { once: true }))]);
+    await Promise.race([failed, connection.ready]);
     await waitFor('the active bridge document and managed drop handler', async () =>
         await evaluate('globalThis.fixtureBridgeReady === true && Array.isArray(globalThis.fixtureDrops)') &&
         (await readdir(root)).includes('managed-ready') ? true : undefined);
@@ -258,7 +301,7 @@ try {
     assert.deepEqual(await paths(), files);
     console.log('PASS: a trusted internal HTML5 drag delivered text to the page and emitted no additional managed file paths.');
 } finally {
-    socket.close();
+    connection.close();
     await writeFile(path.join(root, 'finished'), '');
 }
 '@
@@ -267,12 +310,28 @@ foreach ($file in $fixtureFiles) { Set-Content -LiteralPath $file 'Fixture-only 
 $output = Join-Path $probe 'published'
 dotnet publish $project -c Release -r $rid --self-contained true -o $output --artifacts-path "$probe/build" -m:1 -p:UseSharedCompilation=false -v:q
 if ($NativeDll) { Copy-Item -LiteralPath $NativeDll -Destination (Join-Path $output 'sharpite_native.dll') -Force }
-# The browser's port-file location depends on the runtime. Pick a loopback port and
-# verify the process hosting it before connecting if another process gets there first.
-$reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$reservation.Start()
-try { $port = $reservation.LocalEndpoint.Port }
-finally { $reservation.Stop() }
+if ($InProcessDevTools) {
+    # Keep MSVC's linker paths short even in the fixture's isolated build workspace.
+    $native = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) "cdp-$id"
+    $target = switch ($rid) {
+        'win-x64' { 'x86_64-pc-windows-msvc' }
+        'win-x86' { 'i686-pc-windows-msvc' }
+        'win-arm64' { 'aarch64-pc-windows-msvc' }
+    }
+    cargo build --locked --manifest-path "$root/rust/Cargo.toml" --target $target --target-dir $native `
+        -p sharpite_native --features windows-devtools-fixture
+    Copy-Item -LiteralPath "$native/$target/debug/sharpite_native.dll" -Destination $output -Force
+    cargo clean --manifest-path "$root/rust/Cargo.toml" --target-dir $native
+    $transport = 'in-process'
+    Write-Host 'Using the debug fixture adapter and a current-user pipe to invoke DevTools without a browser listener.'
+} else {
+    # Verify the owner of the ephemeral loopback listener before connecting.
+    $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $reservation.Start()
+    try { $port = $reservation.LocalEndpoint.Port }
+    finally { $reservation.Stop() }
+    $transport = [string] $port
+}
 $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $output 'FileDropProbe.exe'))
 $start.UseShellExecute = $false
 $start.WorkingDirectory = $probe
@@ -280,8 +339,11 @@ foreach ($name in @($start.Environment.Keys | Where-Object { $_ -like 'WEBVIEW2_
     [void] $start.Environment.Remove($name)
 }
 $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profile
-$start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-background-networking --disable-component-update"
+$browserArgs = '--disable-background-networking --disable-component-update'
+if (!$InProcessDevTools) { $browserArgs += " --remote-debugging-address=127.0.0.1 --remote-debugging-port=$port" }
+$start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = $browserArgs
 foreach ($arg in @($rid, $probe, $id)) { $start.ArgumentList.Add($arg) }
+if ($InProcessDevTools) { $start.ArgumentList.Add($transport) }
 
 function Write-CdpStartupDiagnostics([int] $hostProcess, [int] $expectedPort) {
     try {
@@ -319,22 +381,27 @@ try {
     $startupDeadline = [DateTime]::UtcNow.AddSeconds(25)
     while ($true) {
         if ($process.HasExited) { throw "The WebView2 fixture exited before starting CDP, code $($process.ExitCode)." }
-        $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction SilentlyContinue
-        if ($listener) {
-            $browser = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
-            if ($browser.Name -ne 'msedgewebview2.exe' -or
-                !$browser.CommandLine -or !$browser.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'The loopback CDP listener does not belong to the fixture WebView2 profile.'
+        if ($InProcessDevTools) {
+            if (Test-Path -LiteralPath "$probe/managed-ready") { break }
+            if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'The in-process WebView2 DevTools fixture did not become ready.' }
+        } else {
+            $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+            if ($listener) {
+                $browser = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+                if ($browser.Name -ne 'msedgewebview2.exe' -or
+                    !$browser.CommandLine -or !$browser.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw 'The loopback CDP listener does not belong to the fixture WebView2 profile.'
+                }
+                break
             }
-            break
-        }
-        if ([DateTime]::UtcNow -ge $startupDeadline) {
-            Write-CdpStartupDiagnostics $process.Id $port
-            throw 'The fixture WebView2 profile did not open its loopback CDP listener.'
+            if ([DateTime]::UtcNow -ge $startupDeadline) {
+                Write-CdpStartupDiagnostics $process.Id $port
+                throw 'The fixture WebView2 profile did not open its loopback CDP listener.'
+            }
         }
         Start-Sleep -Milliseconds 150
     }
-    node "$probe/probe.mjs" $probe $id $port @fixtureFiles
+    node "$probe/probe.mjs" $probe $id $transport @fixtureFiles
     if (!$process.WaitForExit(7000)) { throw 'The fixture process did not close after CDP detached.' }
     if ($process.ExitCode -ne 0) { throw "The WebView2 fixture exited with $($process.ExitCode)." }
 } finally {

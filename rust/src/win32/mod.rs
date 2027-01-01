@@ -10,6 +10,8 @@ use windows::core::{Interface, Result, BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWS
 use windows::Win32::Foundation::*;
 
 mod assets;
+#[cfg(all(feature = "windows-devtools-fixture", debug_assertions))]
+mod devtools_fixture;
 mod events;
 mod downloads;
 mod file_drop;
