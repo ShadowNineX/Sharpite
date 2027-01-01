@@ -99,7 +99,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - name: Build the native ARM64 WebView2 adapter
+      - name: Build the ARM64 adapter and fixture tools
+        id: prepare
         shell: pwsh
         run: |
           if ([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier -ne 'win-arm64') {
@@ -108,11 +109,13 @@ jobs:
           rustup target add aarch64-pc-windows-msvc
           bun install --cwd web --frozen-lockfile
           dotnet restore src/Sharpite/Sharpite.csproj
+          dotnet build src/Sharpite.Generator/Sharpite.Generator.csproj -c Release
           ./rust/build.ps1 -Architecture arm64
       - name: Verify the native PNG mask on the ARM64 desktop
         shell: pwsh
         run: ./eng/test-windows-window-mask.ps1 -RuntimeIdentifier win-arm64
       - name: Verify the masked native window drag area
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: pwsh
         run: ./eng/test-windows-window-mask.ps1 -RuntimeIdentifier win-arm64 -DragMode
 
