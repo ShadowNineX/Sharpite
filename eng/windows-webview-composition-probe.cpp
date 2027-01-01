@@ -7,6 +7,8 @@
 #ifdef SHARPITE_PNG_MASK
 #include <DispatcherQueue.h>
 #include <UIAutomationCore.h>
+#include <d2d1_1.h>
+#include <d3d11.h>
 #include <windows.ui.composition.interop.h>
 #include <wincodec.h>
 #include <winrt/Windows.Foundation.h>
@@ -21,8 +23,11 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -83,11 +88,23 @@ ComPtr<Interface> AwaitObject(const char* operation, Start start)
 
 class FixtureWindow {
 public:
-    FixtureWindow()
+    explicit FixtureWindow(bool useBackdrop = false)
     {
         WNDCLASSW type{};
         type.hInstance = GetModuleHandleW(nullptr);
         type.lpfnWndProc = [](HWND window, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
+            if (message == WM_NCCREATE) {
+                auto create = reinterpret_cast<const CREATESTRUCTW*>(lp);
+                SetWindowLongPtrW(window, GWLP_USERDATA, create->lpCreateParams ? 1 : 0);
+            }
+            if (message == WM_PAINT && GetWindowLongPtrW(window, GWLP_USERDATA) != 0) {
+                PAINTSTRUCT paint{};
+                HDC dc = BeginPaint(window, &paint);
+                SetDCBrushColor(dc, RGB(0, 0, 255));
+                FillRect(dc, &paint.rcPaint, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+                EndPaint(window, &paint);
+                return 0;
+            }
             return message == WM_NCHITTEST ? HTCLIENT : DefWindowProcW(window, message, wp, lp);
         };
         type.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
@@ -97,7 +114,17 @@ public:
         Win32(SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0) != FALSE, "Get work area");
         const int x = (area.left + area.right - Width) / 2;
         const int y = (area.top + area.bottom - Height) / 2;
-        window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WindowClass, L"Owned WebView2 visual probe",
+        constexpr DWORD Style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        if (useBackdrop) {
+            backdrop = CreateWindowExW(Style, WindowClass, L"Owned blue composition backdrop",
+                WS_POPUP, x, y, Width, Height, nullptr, nullptr, type.hInstance, this);
+            Win32(backdrop != nullptr, "Create backdrop window");
+            Win32(SetWindowPos(backdrop, HWND_TOPMOST, x, y, Width, Height, SWP_NOACTIVATE | SWP_SHOWWINDOW) != FALSE,
+                "Show backdrop window");
+            UpdateWindow(backdrop);
+        }
+        DWORD style = Style | (useBackdrop ? WS_EX_NOREDIRECTIONBITMAP : 0);
+        window = CreateWindowExW(style, WindowClass, L"Owned WebView2 visual probe",
             WS_POPUP, x, y, Width, Height, nullptr, nullptr, type.hInstance, nullptr);
         Win32(window != nullptr, "CreateWindowExW");
         Win32(SetWindowPos(window, HWND_TOPMOST, x, y, Width, Height, SWP_NOACTIVATE | SWP_SHOWWINDOW) != FALSE, "SetWindowPos");
@@ -107,15 +134,16 @@ public:
     ~FixtureWindow()
     {
         if (window) DestroyWindow(window);
+        if (backdrop) DestroyWindow(backdrop);
         UnregisterClassW(WindowClass, GetModuleHandleW(nullptr));
     }
 
-    HWND window{};
+    HWND window{}, backdrop{};
 };
 
 class PixelSampler {
 public:
-    explicit PixelSampler(HWND window) : window(window)
+    explicit PixelSampler(HWND window, HWND backdrop = nullptr) : window(window), backdrop(backdrop)
     {
         screen = GetDC(nullptr);
         Win32(screen != nullptr, "GetDC");
@@ -141,20 +169,22 @@ public:
         if (screen) ReleaseDC(nullptr, screen);
     }
 
-    std::optional<std::array<COLORREF, 3>> Read() const
+    std::optional<std::array<COLORREF, 3>> Read(LONG y) const
     {
         RECT bounds{};
         Win32(GetWindowRect(window, &bounds) != FALSE, "GetWindowRect");
-        POINT left{bounds.left + 50, bounds.top + 75}, middle{bounds.left + 150, bounds.top + 75},
-            right{bounds.left + 250, bounds.top + 75};
-        if (GetAncestor(WindowFromPhysicalPoint(left), GA_ROOT) != window ||
-            GetAncestor(WindowFromPhysicalPoint(middle), GA_ROOT) != window ||
-            GetAncestor(WindowFromPhysicalPoint(right), GA_ROOT) != window)
+        POINT left{bounds.left + 50, bounds.top + y}, middle{bounds.left + 150, bounds.top + y},
+            right{bounds.left + 250, bounds.top + y};
+        auto isOwned = [&](POINT point) {
+            HWND root = GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
+            return root == window || (backdrop && root == backdrop);
+        };
+        if (!isOwned(left) || !isOwned(middle) || !isOwned(right))
             return std::nullopt;
         return std::array{ReadAt(left), ReadAt(middle), ReadAt(right)};
     }
 
-    void Report() const
+    void Report(LONG y) const
     {
         RECT bounds{};
         GetWindowRect(window, &bounds);
@@ -169,8 +199,8 @@ public:
         };
         std::cerr << std::format("Owned host visible={}, topmost={}, left={}, middle={}, right={}\n",
             IsWindowVisible(window) != FALSE, (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
-            describe({bounds.left + 50, bounds.top + 75}), describe({bounds.left + 150, bounds.top + 75}),
-            describe({bounds.left + 250, bounds.top + 75}));
+            describe({bounds.left + 50, bounds.top + y}), describe({bounds.left + 150, bounds.top + y}),
+            describe({bounds.left + 250, bounds.top + y}));
     }
 
 private:
@@ -182,7 +212,7 @@ private:
         return RGB((value >> 16) & 255, (value >> 8) & 255, value & 255);
     }
 
-    HWND window;
+    HWND window, backdrop;
     HDC screen{}, dc{};
     HBITMAP bitmap{};
     HGDIOBJ previous{};
@@ -206,13 +236,13 @@ bool Dimmed(COLORREF observed, bool red)
 #endif
 
 template<class Matches>
-void ExpectPixels(const PixelSampler& sampler, const char* stage, Matches matches)
+void ExpectPixels(const PixelSampler& sampler, const char* stage, Matches matches, LONG y = Height / 2)
 {
     std::array<COLORREF, 3> sampled{};
     bool owned = false;
     try {
         WaitFor(stage, [&] {
-            auto pixel = sampler.Read();
+            auto pixel = sampler.Read(y);
             if (!pixel) return false;
             owned = true;
             sampled = *pixel;
@@ -221,7 +251,7 @@ void ExpectPixels(const PixelSampler& sampler, const char* stage, Matches matche
     } catch (const std::exception&) {
         if (owned)
             std::cerr << std::format("Last {} samples (COLORREF) {:06X}/{:06X}/{:06X}\n", stage, sampled[0], sampled[1], sampled[2]);
-        else sampler.Report();
+        else sampler.Report(y);
         throw;
     }
     std::cout << std::format("{} (COLORREF) {:06X}/{:06X}/{:06X}\n", stage, sampled[0], sampled[1], sampled[2]);
@@ -332,35 +362,142 @@ void Probe(const wchar_t* profile)
     std::cout << "PASS: DirectComposition clip and opacity applied to live WebView2 DOM changes and restored\n";
 }
 #else
-std::array<BYTE, 3> ReadPngAlpha()
+struct MaskImage {
+    UINT width{}, height{};
+    std::vector<BYTE> pixels;
+};
+
+MaskImage DecodeMask(std::span<BYTE> png)
 {
-    // Three original red PNG pixels with alpha 0, 128 and 255.
-    BYTE png[] = {
-        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
-        0x00,0x00,0x00,0x03,0x00,0x00,0x00,0x01,0x08,0x06,0x00,0x00,0x00,0x1b,0xe0,0x14,
-        0xb4,0x00,0x00,0x00,0x12,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0xf8,0xcf,0xc0,0xc0,
-        0x00,0xc4,0x0d,0x40,0xfc,0x1f,0x00,0x1b,0x74,0x04,0x7d,0xf9,0x01,0xa6,0xf8,0x00,
-        0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,
-    };
+    constexpr size_t MaxEncodedBytes = 16 * 1024 * 1024;
+    constexpr UINT MaxDimension = 4096;
+    if (png.empty() || png.size() > MaxEncodedBytes)
+        throw std::runtime_error("The mask is empty or exceeds the PNG size limit");
     ComPtr<IWICImagingFactory> factory;
     Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)), "Create WIC factory");
     ComPtr<IWICStream> stream;
     Check(factory->CreateStream(&stream), "Create PNG stream");
-    Check(stream->InitializeFromMemory(png, sizeof(png)), "Initialize PNG stream");
+    Check(stream->InitializeFromMemory(png.data(), static_cast<DWORD>(png.size())), "Initialize PNG stream");
     ComPtr<IWICBitmapDecoder> decoder;
-    Check(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder), "Create PNG decoder");
+    Check(factory->CreateDecoder(GUID_ContainerFormatPng, nullptr, &decoder), "Create PNG decoder");
+    Check(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnLoad), "Initialize PNG decoder");
     ComPtr<IWICBitmapFrameDecode> frame;
     Check(decoder->GetFrame(0, &frame), "Get PNG frame");
-    UINT width{}, height{};
-    Check(frame->GetSize(&width, &height), "Get PNG dimensions");
-    if (width != 3 || height != 1) throw std::runtime_error("The fixture PNG did not decode as three pixels");
+    MaskImage image;
+    Check(frame->GetSize(&image.width, &image.height), "Get PNG dimensions");
+    if (image.width == 0 || image.height == 0 || image.width > MaxDimension || image.height > MaxDimension)
+        throw std::runtime_error("The mask exceeds the PNG dimension limit");
     ComPtr<IWICFormatConverter> converter;
     Check(factory->CreateFormatConverter(&converter), "Create PNG format converter");
-    Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
-        nullptr, 0, WICBitmapPaletteTypeCustom), "Convert PNG to RGBA");
-    std::array<BYTE, 12> rgba{};
-    Check(converter->CopyPixels(nullptr, 12, 12, rgba.data()), "Read PNG alpha");
-    return {rgba[3], rgba[7], rgba[11]};
+    Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+        nullptr, 0, WICBitmapPaletteTypeCustom), "Convert PNG to premultiplied BGRA");
+    UINT stride = image.width * 4;
+    UINT length = stride * image.height;
+    image.pixels.resize(length);
+    Check(converter->CopyPixels(nullptr, stride, length, image.pixels.data()), "Read PNG pixels");
+    return image;
+}
+
+winrt::Windows::UI::Composition::CompositionGraphicsDevice CreateGraphicsDevice(
+    const winrt::Windows::UI::Composition::Compositor& compositor)
+{
+    ComPtr<ID3D11Device> d3d;
+    auto createDevice = [&](D3D_DRIVER_TYPE type) {
+        return D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+            D3D11_SDK_VERSION, d3d.ReleaseAndGetAddressOf(), nullptr, nullptr);
+    };
+    if (FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE)))
+        Check(createDevice(D3D_DRIVER_TYPE_WARP), "Create software D3D11 device");
+    ComPtr<IDXGIDevice> dxgi;
+    Check(d3d.As(&dxgi), "Query DXGI device");
+    ComPtr<ID2D1Device> d2d;
+    Check(D2D1CreateDevice(dxgi.Get(), nullptr, &d2d), "Create Direct2D device");
+    winrt::Windows::UI::Composition::CompositionGraphicsDevice graphics{nullptr};
+    Check(compositor.as<ABI::Windows::UI::Composition::ICompositorInterop>()->CreateGraphicsDevice(d2d.Get(),
+        reinterpret_cast<ABI::Windows::UI::Composition::ICompositionGraphicsDevice**>(winrt::put_abi(graphics))),
+        "Create composition graphics device");
+    return graphics;
+}
+
+winrt::Windows::UI::Composition::CompositionDrawingSurface UploadMask(
+    const winrt::Windows::UI::Composition::CompositionGraphicsDevice& graphics, const MaskImage& image)
+{
+    using winrt::Windows::Graphics::DirectX::DirectXAlphaMode;
+    using winrt::Windows::Graphics::DirectX::DirectXPixelFormat;
+    auto surface = graphics.CreateDrawingSurface({static_cast<float>(image.width), static_cast<float>(image.height)},
+        DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied);
+    auto interop = surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();
+    ComPtr<ID2D1DeviceContext> context;
+    POINT offset{};
+    Check(interop->BeginDraw(nullptr, IID_PPV_ARGS(&context), &offset), "Begin writing the mask surface");
+    auto properties = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    ComPtr<ID2D1Bitmap> bitmap;
+    auto result = context->CreateBitmap(D2D1::SizeU(image.width, image.height), image.pixels.data(), image.width * 4,
+        properties, &bitmap);
+    if (SUCCEEDED(result)) {
+        context->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+        context->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        auto bounds = D2D1::RectF(static_cast<float>(offset.x), static_cast<float>(offset.y),
+            static_cast<float>(offset.x) + static_cast<float>(image.width),
+            static_cast<float>(offset.y) + static_cast<float>(image.height));
+        context->DrawBitmap(bitmap.Get(), bounds, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        result = context->Flush();
+    }
+    auto end = interop->EndDraw();
+    Check(result, "Write PNG pixels to the mask surface");
+    Check(end, "End writing the mask surface");
+    return surface;
+}
+
+void ApplyMaskHitRegion(HWND window, const MaskImage& image)
+{
+    RECT bounds{};
+    Win32(GetClientRect(window, &bounds) != FALSE, "Get mask bounds");
+    auto scaledBoundary = [](UINT position, LONG extent, UINT sourceSize) {
+        // Match nearest-neighbor sampling at the center of each destination pixel.
+        return static_cast<LONG>((2LL * position * extent + sourceSize - 1) / (2LL * sourceSize));
+    };
+    using Region = std::unique_ptr<std::remove_pointer_t<HRGN>, decltype(&DeleteObject)>;
+    Region region(CreateRectRgn(0, 0, 0, 0), DeleteObject);
+    Win32(region != nullptr, "Create mask region");
+    constexpr UINT MaxRectangles = 1024;
+    UINT rectangles = 0;
+    for (UINT y = 0; y < image.height; y++) {
+        LONG top = scaledBoundary(y, bounds.bottom, image.height);
+        LONG bottom = scaledBoundary(y + 1, bounds.bottom, image.height);
+        if (top == bottom) continue;
+        auto visible = [&](UINT x) { return image.pixels[(y * image.width + x) * 4 + 3] != 0; };
+        for (UINT x = 0; x < image.width;) {
+            if (!visible(x)) { x++; continue; }
+            UINT start = x++;
+            while (x < image.width && visible(x)) x++;
+            LONG left = scaledBoundary(start, bounds.right, image.width);
+            LONG right = scaledBoundary(x, bounds.right, image.width);
+            if (left == right) continue;
+            if (++rectangles > MaxRectangles) throw std::runtime_error("The mask exceeds the native hit region limit");
+            Region run(CreateRectRgn(left, top, right, bottom), DeleteObject);
+            Win32(run != nullptr, "Create mask region row");
+            Win32(CombineRgn(region.get(), region.get(), run.get(), RGN_OR) != ERROR, "Combine mask region row");
+        }
+    }
+    Win32(SetWindowRgn(window, region.get(), TRUE) != 0, "Apply mask region");
+    region.release(); // Windows owns the region after a successful call.
+}
+
+void ExpectMaskHits(const FixtureWindow& fixture, bool shaped)
+{
+    RECT bounds{};
+    Win32(GetWindowRect(fixture.window, &bounds) != FALSE, "Get fixture bounds");
+    auto hits = [&](int x, int y, HWND expected) {
+        POINT point{bounds.left + x, bounds.top + y};
+        return GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) == expected;
+    };
+    WaitFor("the owned mask host and backdrop hit targets", [&] {
+        HWND zeroAlpha = shaped ? fixture.backdrop : fixture.window;
+        return hits(50, Height * 2 / 5, zeroAlpha) && hits(150, Height * 3 / 4, zeroAlpha) &&
+            hits(150, Height * 2 / 5, fixture.window) && hits(250, Height * 3 / 4, fixture.window) &&
+            hits(250, Height * 2 / 5, fixture.window) && hits(50, Height * 3 / 4, fixture.window);
+    });
 }
 
 void VerifyMaskedMouseInput(const BrowserView& browser)
@@ -419,8 +556,8 @@ void ProbeMask(const wchar_t* profile)
     using namespace winrt::Windows::UI::Composition;
     using winrt::Windows::UI::Composition::Desktop::DesktopWindowTarget;
     using ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop;
-    FixtureWindow fixture;
-    PixelSampler sampler(fixture.window);
+    FixtureWindow fixture(true);
+    PixelSampler sampler(fixture.window, fixture.backdrop);
     Compositor compositor;
     DesktopWindowTarget target{nullptr};
     Check(compositor.as<ICompositorDesktopInterop>()->CreateDesktopWindowTarget(fixture.window, TRUE,
@@ -436,40 +573,55 @@ void ProbeMask(const wchar_t* profile)
         return Near(left, RGB(0, 255, 0)) && Near(middle, RGB(0, 255, 0)) && Near(right, RGB(0, 255, 0));
     });
 
-    auto stencil = compositor.CreateContainerVisual();
-    auto levels = ReadPngAlpha();
-    for (size_t index = 0; index < levels.size(); index++) {
-        auto stripe = compositor.CreateSpriteVisual();
-        stripe.Size({100, Height});
-        stripe.Offset({static_cast<float>(index) * 100, 0, 0});
-        stripe.Brush(compositor.CreateColorBrush({levels[index], 255, 255, 255}));
-        stencil.Children().InsertAtTop(stripe);
-    }
+    // Two rows use different RGB values and permute the same three alpha levels.
+    BYTE png[] = {
+        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x03,0x00,0x00,0x00,0x02,0x08,0x06,0x00,0x00,0x00,0x9d,0x74,0x66,
+        0x1a,0x00,0x00,0x00,0x20,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0xf8,0xcf,0xf0,0x9f,
+        0x81,0xa1,0xe1,0x7f,0xc3,0xff,0x55,0x0c,0x60,0xe6,0x7f,0xe3,0xf2,0x99,0x0c,0xab,
+        0x76,0x9f,0x69,0x00,0x00,0xa3,0xa3,0x0c,0x98,0xd2,0xd2,0x7b,0xa0,0x00,0x00,0x00,
+        0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,
+    };
+    auto graphics = CreateGraphicsDevice(compositor);
+    auto image = DecodeMask(png);
+    auto maskSurface = UploadMask(graphics, image);
+    auto maskBrush = compositor.CreateSurfaceBrush(maskSurface);
+    maskBrush.Stretch(CompositionStretch::Fill);
+    maskBrush.BitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor);
     auto contentSurface = compositor.CreateVisualSurface();
     contentSurface.SourceVisual(content);
     contentSurface.SourceSize({Width, Height});
-    auto maskSurface = compositor.CreateVisualSurface();
-    maskSurface.SourceVisual(stencil);
-    maskSurface.SourceSize({Width, Height});
     auto brush = compositor.CreateMaskBrush();
     brush.Source(compositor.CreateSurfaceBrush(contentSurface));
-    brush.Mask(compositor.CreateSurfaceBrush(maskSurface));
+    brush.Mask(maskBrush);
     auto masked = compositor.CreateSpriteVisual();
     masked.Size({Width, Height});
     masked.Brush(brush);
     root.Children().Remove(content);
     root.Children().InsertAtTop(masked);
-    ExpectPixels(sampler, "PNG alpha applied to the live green page", [](auto left, auto middle, auto right) {
-        return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(0, 128, 0)) && Near(right, RGB(0, 255, 0));
-    });
+    ExpectPixels(sampler, "PNG top row alpha applied to the live green page", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 255)) && Near(middle, RGB(0, 128, 127)) && Near(right, RGB(0, 255, 0));
+    }, Height * 2 / 5);
+    ExpectPixels(sampler, "PNG bottom row alpha applied to the live green page", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 255, 0)) && Near(middle, RGB(0, 0, 255)) && Near(right, RGB(0, 128, 127));
+    }, Height * 3 / 4);
+    ExpectMaskHits(fixture, false);
+    ApplyMaskHitRegion(fixture.window, image);
+    ExpectMaskHits(fixture, true);
+    std::cout << "PASS: zero-alpha points hit the owned backdrop while translucent and opaque points hit the browser host\n";
     VerifyMaskedMouseInput(browser);
     VerifyAutomationProvider(browser);
     SetRed(browser.page.Get());
-    ExpectPixels(sampler, "PNG alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
-        return Near(left, RGB(0, 0, 0)) && Near(middle, RGB(128, 0, 0)) && Near(right, RGB(255, 0, 0));
-    });
+    ExpectPixels(sampler, "PNG top row alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 255)) && Near(middle, RGB(128, 0, 127)) && Near(right, RGB(255, 0, 0));
+    }, Height * 2 / 5);
+    ExpectPixels(sampler, "PNG bottom row alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(255, 0, 0)) && Near(middle, RGB(0, 0, 255)) && Near(right, RGB(128, 0, 127));
+    }, Height * 3 / 4);
     root.Children().Remove(masked);
     root.Children().InsertAtTop(content);
+    Win32(SetWindowRgn(fixture.window, nullptr, TRUE) != 0, "Clear mask region");
+    ExpectMaskHits(fixture, false);
     ExpectPixels(sampler, "unmasked red page", [](auto left, auto middle, auto right) {
         return Near(left, RGB(255, 0, 0)) && Near(middle, RGB(255, 0, 0)) && Near(right, RGB(255, 0, 0));
     });
