@@ -8,13 +8,13 @@
   <script type="module" src="./main.js"></script>
 </head>
 <body>
-  <header>
+  <header class="titlebar">
     <div class="brand"><svg width="32" height="32" aria-hidden="true" viewBox="0 0 140 140">
       <path fill="#075462" d="M79 37h25l1 2-26 14zM32 102l25-16v18H34z"/>
       <path fill="#00866e" d="M25 76l18-24 11 7h52l25 25-34 42H14l18-24h50l15-19H32z"/>
       <path fill="#27d1b0" d="M9 59l34-45h80l-18 25H54L26 77z"/>
     </svg>Sharpite</div>
-    <span id="status" role="status">Connecting…</span>
+    <span id="status" role="status">Connecting to C#…</span>
     <div class="window-controls">
       <button class="minimize" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 16 16"><path d="M2 8h12"/></svg></button>
       <button class="maximize" aria-label="Maximize or restore" title="Maximize or restore"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11"/></svg></button>
@@ -22,27 +22,47 @@
     </div>
   </header>
   <main>
-    <h1>Try the bridge.</h1>
-    <p class="intro">Call C# from this page, then ask the page for a value from C#.</p>
-    <div class="panels">
-      <section>
-        <h2>Round trip</h2>
-        <label for="name">Name</label>
-        <form><input id="name" value="Sharpite" required maxlength="45"><button>Greet</button></form>
-        <output id="greeting" aria-live="polite">Waiting for a call</output>
-        <button class="secondary" id="read">Read from C# <span>↗</span></button>
-        <output id="selection"></output>
-      </section>
-      <section>
-        <h2>Desktop controls</h2>
-        <button class="secondary" id="pulse">Broadcast an event <b id="count">0</b></button>
-        <button class="secondary" id="pick">Choose a file <span>↗</span></button>
-        <button class="secondary" id="folder">Choose a folder <span>↗</span></button>
-        <button class="secondary" id="notify">Send a notification <span>↗</span></button>
-        <output id="response" aria-live="polite">Events and file names appear here.</output>
-      </section>
+    <div class="intro">
+      <h1>Hello, desktop.</h1>
+      <p>Send a name to C# and see the reply.</p>
     </div>
-    <footer>
+
+    <section class="bridge" aria-label="C# round trip">
+      <div class="bridge-input">
+        <form>
+          <label for="name">Name</label>
+          <div class="input-row">
+            <input id="name" value="Sharpite" required maxlength="45">
+            <button type="submit">Greet</button>
+          </div>
+        </form>
+      </div>
+      <div class="bridge-result">
+        <span class="bridge-direction" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
+        </span>
+        <div class="result-label"><h2>C# reply</h2><code>greet(name)</code></div>
+        <output id="greeting" for="name" aria-live="polite">Waiting for a call</output>
+      </div>
+    </section>
+
+    <div class="readback">
+      <button class="secondary" id="read">Read from C#</button>
+      <output id="selection" aria-live="polite"></output>
+    </div>
+
+    <section class="desktop-tools" aria-labelledby="desktop-title">
+      <h2 id="desktop-title">Desktop controls</h2>
+      <div class="actions">
+        <button class="secondary" id="pulse">Broadcast an event <b id="count">0</b></button>
+        <button class="secondary" id="pick">Choose a file</button>
+        <button class="secondary" id="folder">Choose a folder</button>
+        <button class="secondary" id="notify">Send a notification</button>
+      </div>
+      <output id="response" aria-live="polite">Events and file names appear here.</output>
+    </section>
+
+    <footer class="toolbar">
       <div class="view-controls" role="group" aria-label="View">
         <button id="zoom-out" aria-label="Zoom out">−</button>
         <button id="zoom-reset" aria-label="Reset zoom">100%</button>
