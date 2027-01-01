@@ -272,7 +272,7 @@ struct BrowserView {
     }
 };
 
-BrowserView StartBrowser(HWND window, const wchar_t* profile, IUnknown* visual)
+BrowserView StartBrowser(HWND window, const wchar_t* profile, IUnknown* visual, bool loadColorPage = true)
 {
     BrowserView browser;
     browser.environment = AwaitObject<ICoreWebView2Environment, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
@@ -289,8 +289,9 @@ BrowserView StartBrowser(HWND window, const wchar_t* profile, IUnknown* visual)
     Check(browser.composition->put_RootVisualTarget(visual), "SetRootVisualTarget");
     Check(browser.controller->put_IsVisible(TRUE), "SetVisible");
     Check(browser.controller->get_CoreWebView2(&browser.page), "GetCoreWebView2");
-    Check(browser.page->NavigateToString(L"<!doctype html><title>Owned composition test</title><style>html{background:#00ff00}</style>"),
-        "NavigateToString");
+    if (loadColorPage)
+        Check(browser.page->NavigateToString(L"<!doctype html><title>Owned composition test</title><style>html{background:#00ff00}</style>"),
+            "NavigateToString");
     Win32(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE, "Reestablish owned host z-order");
     return browser;
@@ -320,7 +321,128 @@ void SetRed(ICoreWebView2* page)
 }
 
 #ifndef SHARPITE_PNG_MASK
-void Probe(const wchar_t* profile)
+void VerifyCaptureDenial(const BrowserView& browser, const wchar_t* assets)
+{
+    constexpr wchar_t Host[] = L"sharpite-display-capture.example.test";
+    constexpr wchar_t Page[] = L"https://sharpite-display-capture.example.test/index.html";
+    struct FrameObservation {
+        UINT32 id = 0;
+        COREWEBVIEW2_FRAME_KIND kind = COREWEBVIEW2_FRAME_KIND_UNKNOWN;
+        std::wstring name, source;
+    };
+    struct CaptureRequests {
+        size_t count = 0;
+        std::array<FrameObservation, 2> frames;
+        std::string error;
+    };
+    auto requests = std::make_shared<CaptureRequests>();
+    ComPtr<ICoreWebView2_27> capture;
+    Check(browser.page.As(&capture), "Query WebView2 screen capture support");
+    EventRegistrationToken token{};
+    Check(capture->add_ScreenCaptureStarting(Callback<ICoreWebView2ScreenCaptureStartingEventHandler>(
+        [requests](ICoreWebView2*, ICoreWebView2ScreenCaptureStartingEventArgs* args) -> HRESULT {
+            auto canceled = args->put_Cancel(TRUE);
+            if (FAILED(canceled)) return canceled;
+            size_t index = requests->count++;
+            if (index >= requests->frames.size()) return S_OK;
+
+            try {
+                auto& frame = requests->frames[index];
+                ComPtr<ICoreWebView2FrameInfo> info;
+                Check(args->get_OriginalSourceFrameInfo(&info), "Read requesting frame");
+                if (!info) throw std::runtime_error("WebView2 returned no requesting frame");
+                ComPtr<ICoreWebView2FrameInfo2> info2;
+                Check(info.As(&info2), "Query requesting frame extensions");
+                Check(info2->get_FrameId(&frame.id), "Read requesting frame ID");
+                Check(info2->get_FrameKind(&frame.kind), "Read requesting frame kind");
+                auto readText = [](auto read) {
+                    LPWSTR raw = nullptr;
+                    auto result = read(&raw);
+                    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> text(raw, CoTaskMemFree);
+                    Check(result, "Read requesting frame text");
+                    return std::wstring(text ? text.get() : L"");
+                };
+                frame.name = readText([&](LPWSTR* text) { return info->get_Name(text); });
+                frame.source = readText([&](LPWSTR* text) { return info->get_Source(text); });
+            } catch (const std::exception& exception) {
+                requests->error = exception.what();
+            }
+            return S_OK;
+        }).Get(), &token), "Register screen capture denial");
+    auto expectedChildId = std::make_shared<UINT32>();
+    EventRegistrationToken frameToken{};
+    Check(capture->add_FrameCreated(Callback<ICoreWebView2FrameCreatedEventHandler>(
+        [expectedChildId](ICoreWebView2*, ICoreWebView2FrameCreatedEventArgs* args) -> HRESULT {
+            ComPtr<ICoreWebView2Frame> frame;
+            auto result = args->get_Frame(&frame);
+            if (FAILED(result)) return result;
+            if (!frame) return E_UNEXPECTED;
+            ComPtr<ICoreWebView2Frame5> frame5;
+            result = frame.As(&frame5);
+            return FAILED(result) ? result : frame5->get_FrameId(expectedChildId.get());
+        }).Get(), &frameToken), "Observe the owned child frame ID");
+
+    ComPtr<ICoreWebView2_3> localAssets;
+    Check(browser.page.As(&localAssets), "Query virtual asset host support");
+    Check(localAssets->SetVirtualHostNameToFolderMapping(Host, assets, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY),
+        "Map only the owned fixture documents");
+    Check(browser.page->Navigate(Page), "Load the secure fixture document");
+    WaitFor("secure fixture documents in both frames", [&] {
+        return ExecuteScript(browser.page.Get(), L"window.captureReady && frames[0]?.captureReady") == L"true";
+    });
+    UINT32 expectedMainId{};
+    Check(capture->get_FrameId(&expectedMainId), "Read the owned main frame ID");
+    if (!expectedMainId || !*expectedChildId || expectedMainId == *expectedChildId)
+        throw std::runtime_error("The fixture did not establish distinct live frame IDs");
+
+    for (size_t index = 0; index < requests->frames.size(); ++index) {
+        POINT point{Width / 2, static_cast<LONG>(Height * (index * 2 + 1) / 4)};
+        auto hovered = index == 0 ? L"window.captureHover" : L"frames[0].captureHover";
+        WaitFor("the fixture button's trusted pointer target", [&] {
+            if (ExecuteScript(browser.page.Get(), hovered) == L"true") return true;
+            Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
+                COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, point), "Move inside the owned controller");
+            return false;
+        });
+        Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, 0, point), "Press the fixture capture button");
+        Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, point), "Release the fixture capture button");
+        auto stage = std::format(L"window.captureReports.length === {}", index + 1);
+        try {
+            WaitFor("the denied fixture request", [&] { return ExecuteScript(browser.page.Get(), stage.c_str()) == L"true"; });
+        } catch (const std::exception&) {
+            std::wcerr << L"Fixture state: " << ExecuteScript(browser.page.Get(),
+                L"({ captureClicks, captureReports, width: innerWidth, height: innerHeight, devicePixelRatio })") << L'\n';
+            std::cerr << std::format("Capture callbacks observed: {}\n", requests->count);
+            throw;
+        }
+        auto expected = std::format(L"captureReports[{}].child === {} && captureReports[{}].secure && "
+            L"captureReports[{}].result === 'NotAllowedError'", index, index == 1, index, index);
+        if (ExecuteScript(browser.page.Get(), expected.c_str()) != L"true" || requests->count != index + 1) {
+            std::wcerr << L"Fixture reports: " << ExecuteScript(browser.page.Get(), L"captureReports") << L'\n';
+            throw std::runtime_error(std::format("Expected a denied request and one native callback, got {} callbacks", requests->count));
+        }
+        if (!requests->error.empty()) throw std::runtime_error(requests->error);
+    }
+
+    const auto& main = requests->frames[0];
+    const auto& child = requests->frames[1];
+    if (main.kind != COREWEBVIEW2_FRAME_KIND_MAIN_FRAME || main.source != Page || main.id != expectedMainId ||
+        child.kind != COREWEBVIEW2_FRAME_KIND_IFRAME || child.source != std::wstring(Page) + L"?child" ||
+        child.name != L"display-capture-child" || child.id != *expectedChildId) {
+        for (const auto& frame : requests->frames)
+            std::wcerr << std::format(L"Capture frame kind={}, id={}, name={}, source={}\n",
+                static_cast<int>(frame.kind), frame.id, frame.name, frame.source);
+        throw std::runtime_error("The capture permission callback did not identify both exact source frames");
+    }
+
+    Check(capture->remove_FrameCreated(frameToken), "Remove frame observer");
+    Check(capture->remove_ScreenCaptureStarting(token), "Remove screen capture handler");
+    std::cout << "PASS: canceled trusted main-frame and child-frame display capture requests with exact native frame identity\n";
+}
+
+void Probe(const wchar_t* profile, const wchar_t* captureAssets)
 {
     FixtureWindow fixture;
     PixelSampler sampler(fixture.window);
@@ -336,8 +458,13 @@ void Probe(const wchar_t* profile)
     Check(root->AddVisual(content.Get(), FALSE, nullptr), "AddVisual");
     Check(root->SetEffect(effect.Get()), "SetEffect");
     Check(target->SetRoot(root.Get()), "SetRoot");
-    auto browser = StartBrowser(fixture.window, profile, content.Get());
+    auto browser = StartBrowser(fixture.window, profile, content.Get(), captureAssets == nullptr);
     Check(device->Commit(), "Commit baseline visual");
+    if (captureAssets) {
+        VerifyCaptureDenial(browser, captureAssets);
+        browser.Close();
+        return;
+    }
 
     ExpectPixels(sampler, "baseline green", [](auto left, auto, auto right) {
         return Near(left, RGB(0, 255, 0)) && Near(right, RGB(0, 255, 0));
@@ -749,7 +876,12 @@ void Probe(const wchar_t* profile)
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 2) {
+#ifdef SHARPITE_PNG_MASK
+    const bool validArguments = argc == 2;
+#else
+    const bool validArguments = argc == 2 || argc == 3;
+#endif
+    if (!validArguments) {
         std::cerr << "Pass an isolated WebView2 profile directory.\n";
         return 2;
     }
@@ -761,7 +893,13 @@ int wmain(int argc, wchar_t** argv)
     if (FAILED(initialized)) return 2;
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int status = 0;
-    try { Probe(argv[1]); }
+    try {
+#ifdef SHARPITE_PNG_MASK
+        Probe(argv[1]);
+#else
+        Probe(argv[1], argc == 3 ? argv[2] : nullptr);
+#endif
+    }
     catch (const std::exception& exception) {
         std::cerr << exception.what() << '\n';
         status = 1;

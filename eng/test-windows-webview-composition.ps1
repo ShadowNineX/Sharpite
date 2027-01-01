@@ -1,5 +1,6 @@
 #Requires -Version 7.3
-param([switch] $WithLocalProfile, [switch] $PngMask, [string] $ArtifactsPath = $env:CODEX_BUILD_OUT)
+param([switch] $WithLocalProfile, [switch] $PngMask, [string] $ArtifactsPath = $env:CODEX_BUILD_OUT,
+    [switch] $DisplayCapture)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -9,11 +10,66 @@ if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchite
 if (!$WithLocalProfile -and ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted')) {
     throw 'Pass -WithLocalProfile to test only the fixture window on this desktop.'
 }
+if ($DisplayCapture -and $PngMask) { throw 'Choose one composition probe mode.' }
 . "$PSScriptRoot/smoke.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 if (!$ArtifactsPath) { $ArtifactsPath = Join-Path $root 'artifacts' }
 $probe = Join-Path $ArtifactsPath "webview-composition-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path "$probe/profile" | Out-Null
+$launch = @("$probe/profile")
+if ($DisplayCapture) {
+    $assets = New-Item -ItemType Directory -Path "$probe/assets"
+    $launch += $assets.FullName
+    Set-Content -LiteralPath "$assets/index.html" -Value @'
+<!doctype html>
+<meta charset="utf-8">
+<title>Owned WebView2 capture denial</title>
+<style>
+    body { margin: 0; }
+    button, iframe { position: fixed; width: 100%; border: 0; }
+    button { top: 0; height: 50%; }
+    iframe { top: 50%; height: 50%; }
+</style>
+<button type="button">Request capture in the owned fixture</button>
+<script>
+    const child = location.search === '?child';
+    const button = document.querySelector('button');
+    button.addEventListener('pointermove', event => { window.captureHover = event.isTrusted; });
+    window.captureReady = window.isSecureContext && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+    if (child) {
+        button.style.height = '100%';
+    } else {
+        const frame = document.createElement('iframe');
+        frame.name = 'display-capture-child';
+        frame.allow = 'display-capture';
+        frame.src = 'index.html?child';
+        document.body.append(frame);
+        window.captureReports = [];
+        window.captureClicks = [];
+        addEventListener('message', event => {
+            if (event.origin !== location.origin || (event.source !== window && event.source !== frame.contentWindow)) return;
+            if (event.data.stage === 'click') window.captureClicks.push(event.data);
+            else window.captureReports.push(event.data);
+        });
+    }
+    button.addEventListener('click', async event => {
+        const click = { stage: 'click', child, trusted: event.isTrusted, active: navigator.userActivation.isActive,
+            focused: document.hasFocus() };
+        parent.postMessage(click, location.origin);
+        if (!click.trusted || !click.active) return;
+        const report = { child, secure: window.isSecureContext };
+        try {
+            const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+            stream.getTracks().forEach(track => track.stop());
+            report.result = 'unexpected-stream';
+        } catch (error) {
+            report.result = error.name;
+        }
+        parent.postMessage(report, location.origin);
+    });
+</script>
+'@
+}
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$install) { throw 'A Visual Studio C++ x64 toolchain is required.' }
@@ -52,5 +108,5 @@ try {
     cl.exe /nologo /std:c++20 /EHsc /W4 /WX /MT /DUNICODE /D_UNICODE @options "/I$sdk/include" "/Fe:$exe" `
         "$PSScriptRoot/windows-webview-composition-probe.cpp" "$sdk/x64/WebView2LoaderStatic.lib" `
         /link dcomp.lib user32.lib gdi32.lib ole32.lib advapi32.lib shlwapi.lib version.lib @libraries
-    Invoke-SharpiteSmoke $exe @("$probe/profile") -TimeoutSeconds 75
+    Invoke-SharpiteSmoke $exe $launch -TimeoutSeconds 75
 } finally { Pop-Location }
