@@ -3,7 +3,8 @@ param(
     [ValidateSet('win-x64', 'win-x86', 'win-arm64')] [string] $RuntimeIdentifier,
     [string] $NativeDll,
     [string] $ArtifactsPath = $env:CODEX_BUILD_OUT,
-    [switch] $InProcessDevTools
+    [switch] $InProcessDevTools,
+    [switch] $Masked
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -18,6 +19,10 @@ if (!$ArtifactsPath) { $ArtifactsPath = Join-Path $root 'artifacts' }
 $probe = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) "webview2-file-drops-$id"
 $profile = Join-Path $probe 'profile'
 New-Item -ItemType Directory -Path "$probe/frontend", $profile | Out-Null
+if ($Masked) {
+    # A 2x1 RGBA mask leaves the left half, including all CDP coordinates, opaque.
+    [IO.File]::WriteAllBytes((Join-Path $probe 'fixture-mask.png'), [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADElEQVR4nGP4DwEMACLmBvoI+gInAAAAAElFTkSuQmCC'))
+}
 $project = Join-Path $probe 'FileDropProbe.csproj'
 $projectXml = @'
 <Project Sdk="Microsoft.NET.Sdk">
@@ -37,13 +42,19 @@ if (RuntimeInformation.RuntimeIdentifier != args[0])
     throw new InvalidOperationException("The fixture architecture does not match.");
 string root = args[1];
 string title = "WebView2 file-drop probe " + args[2];
+bool masked = args.Skip(3).Contains("masked", StringComparer.Ordinal);
+bool inProcess = args.Skip(3).Contains("in-process", StringComparer.Ordinal);
 FileDropBindings.ReadyFile = Path.Combine(root, "page-ready");
 using var app = SharpiteApp.CreateBuilder()
     .Identity("org.sharpite.probe.browserdrop." + args[2], "WebView2 file-drop probe")
-    .MainWindow(w => w.Title(title).Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops())
+    .MainWindow(w =>
+    {
+        w.Title(title).Navigate("/?drop-probe=" + args[2]).UseWebView2FileDrops();
+        if (masked) w.Size(400, 300).Borderless().UseWindowsMask(Path.Combine(root, "fixture-mask.png"));
+    })
     .Build();
 using var lifetime = new CancellationTokenSource();
-using var devTools = args.Length == 4 ? new FileDropDevTools(app, args[2], lifetime.Token) : null;
+using var devTools = inProcess ? new FileDropDevTools(app, args[2], lifetime.Token) : null;
 app.Error += error => File.AppendAllText(Path.Combine(root, "errors.txt"), error.Message + "\n");
 app.WindowReady += window =>
 {
@@ -132,7 +143,8 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [root, id, transport, ...files] = process.argv.slice(2);
+const [root, id, transport, mode, ...files] = process.argv.slice(2);
+assert(mode === 'regular' || mode === 'masked');
 const deadline = AbortSignal.timeout(25000);
 async function waitFor(stage, get) {
     try {
@@ -243,6 +255,7 @@ try {
     await waitFor('the active bridge document and managed drop handler', async () =>
         await evaluate('globalThis.fixtureBridgeReady === true && Array.isArray(globalThis.fixtureDrops)') &&
         (await readdir(root)).includes('managed-ready') ? true : undefined);
+    if (mode === 'masked') assert.equal(await evaluate('innerWidth / 2 > 25 && innerHeight > 120'), true);
     const dom = await cdp('DOM.getDocument');
     const { nodeId } = await cdp('DOM.querySelector', { nodeId: dom.root.nodeId, selector: '#picked' });
     await cdp('DOM.setFileInputFiles', { nodeId, files: [files[0]] });
@@ -300,6 +313,7 @@ try {
     });
     assert.deepEqual(await paths(), files);
     console.log('PASS: a trusted internal HTML5 drag delivered text to the page and emitted no additional managed file paths.');
+    if (mode === 'masked') console.log('PASS: the same browser file-drop policies held in the opaque half of a PNG-masked WebView2 window.');
 } finally {
     connection.close();
     await writeFile(path.join(root, 'finished'), '');
@@ -344,6 +358,8 @@ if (!$InProcessDevTools) { $browserArgs += " --remote-debugging-address=127.0.0.
 $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = $browserArgs
 foreach ($arg in @($rid, $probe, $id)) { $start.ArgumentList.Add($arg) }
 if ($InProcessDevTools) { $start.ArgumentList.Add($transport) }
+$mode = if ($Masked) { 'masked' } else { 'regular' }
+if ($Masked) { $start.ArgumentList.Add($mode) }
 
 function Write-CdpStartupDiagnostics([int] $hostProcess, [int] $expectedPort) {
     try {
@@ -401,7 +417,7 @@ try {
         }
         Start-Sleep -Milliseconds 150
     }
-    node "$probe/probe.mjs" $probe $id $transport @fixtureFiles
+    node "$probe/probe.mjs" $probe $id $transport $mode @fixtureFiles
     if (!$process.WaitForExit(7000)) { throw 'The fixture process did not close after CDP detached.' }
     if ($process.ExitCode -ne 0) { throw "The WebView2 fixture exited with $($process.ExitCode)." }
 } finally {

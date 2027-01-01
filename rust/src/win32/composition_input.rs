@@ -105,13 +105,24 @@ impl Route {
                 let visible = wparam.0 != 0;
                 if !visible {
                     self.cancel_mouse();
+                    if let Some(w) = window(self.id) {
+                        composition_drop::cancel(&w);
+                    }
                 }
                 let _ = self.base.SetIsVisible(visible);
             }
-            WM_CANCELMODE => self.cancel_mouse(),
+            WM_CANCELMODE => {
+                self.cancel_mouse();
+                if let Some(w) = window(self.id) {
+                    composition_drop::cancel(&w);
+                }
+            }
             WM_CAPTURECHANGED => {
                 if self.captured.replace(false) {
                     self.leave();
+                    if let Some(w) = window(self.id) {
+                        composition_drop::cancel(&w);
+                    }
                 }
             }
             WM_NCDESTROY => self.detach(),

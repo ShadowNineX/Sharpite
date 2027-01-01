@@ -34,7 +34,7 @@ public sealed partial class Window
     {
         try
         {
-            if (SharpiteApp.EnableWebView2FileDrops(Id)) return;
+            if (SharpiteApp.EnableWebView2FileDrops(Id, Options.WindowsMaskEnabled)) return;
         }
         catch (EntryPointNotFoundException ex)
         {
@@ -63,8 +63,10 @@ public sealed partial class Window
 
 public sealed partial class SharpiteApp
 {
-    internal static unsafe bool EnableWebView2FileDrops(int id) // sonda-ignore: cs/unsafe-code
-        => Native.sp_webview_browser_file_drop(id, &ReceiveWebView2FileDrop) != 0;
+    internal static unsafe bool EnableWebView2FileDrops(int id, bool composition) // sonda-ignore: cs/unsafe-code
+        => (composition
+            ? Native.sp_webview_composition_browser_file_drop(id, &ReceiveWebView2FileDrop)
+            : Native.sp_webview_browser_file_drop(id, &ReceiveWebView2FileDrop)) != 0;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int ReceiveWebView2FileDrop(int id, nint header, nint source, nint paths, int count)
@@ -104,5 +106,10 @@ internal static unsafe partial class Native // sonda-ignore: cs/unsafe-code
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     [LibraryImport(Library)]
     internal static partial int sp_webview_browser_file_drop(int id,
+        delegate* unmanaged[Cdecl]<int, nint, nint, nint, int, int> callback);
+
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    [LibraryImport(Library)]
+    internal static partial int sp_webview_composition_browser_file_drop(int id,
         delegate* unmanaged[Cdecl]<int, nint, nint, nint, int, int> callback);
 }

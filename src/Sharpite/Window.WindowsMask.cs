@@ -74,9 +74,9 @@ public sealed partial class Window
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18362) || app.Backend != WebViewBackend.System)
             throw new PlatformNotSupportedException("PNG window masking requires the Windows WebView2 system backend on Windows 10 version 1903 or later.");
         if (!Options.Frameless || nativeChild is not null || Options.Items is not null || Options.Surface != WindowBackdrop.None ||
-            Options.WindowsWindowShadow is not null || UsesWebView2FileDrops ||
+            Options.WindowsWindowShadow is not null ||
             (webView2Options & WebView2StartOptions.EnableNonClientRegions) != 0)
-            throw new InvalidOperationException("PNG masking requires a borderless top-level window without a native menu, backdrop, shadow, browser file drops or WebView2 non-client regions.");
+            throw new InvalidOperationException("PNG masking requires a borderless top-level window without a native menu, backdrop, shadow or WebView2 non-client regions.");
     }
 
     private bool PrepareWindowsMask()

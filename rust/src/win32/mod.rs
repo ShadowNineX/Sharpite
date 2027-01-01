@@ -11,6 +11,7 @@ use windows::Win32::Foundation::*;
 
 mod assets;
 mod composition;
+mod composition_drop;
 mod composition_input;
 #[cfg(all(feature = "windows-devtools-fixture", debug_assertions))]
 mod devtools_fixture;
@@ -74,6 +75,10 @@ struct Window {
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
     composition: RefCell<Option<composition::Surface>>,
+    composition_enabled: bool,
+    composition_drop: RefCell<Option<composition_drop::Registration>>,
+    composition_drop_busy: Cell<bool>,
+    composition_drop_detach: Cell<bool>,
     composition_busy: Cell<bool>,
     composition_deferred_close: RefCell<Option<ICoreWebView2Controller>>,
     composition_input: RefCell<Option<Rc<composition_input::Route>>>,
@@ -189,9 +194,15 @@ pub unsafe extern "C" fn sp_webview_detach(id: i32) {
 }
 
 unsafe fn detach_controller(w: &Window) {
-    drop(w.requests.take());
+    if w.composition_drop_busy.get() {
+        w.composition_drop_detach.set(true);
+        composition_drop::revoke(w);
+        return;
+    }
     let input = w.composition_input.take();
     let _operation = input.as_ref().map(|_| composition::Operation::begin());
+    drop(w.composition_drop.take());
+    drop(w.requests.take());
     if let Some(input) = input {
         input.detach();
     }
@@ -391,10 +402,37 @@ pub unsafe extern "C" fn sp_extra(id: i32, kind: i32, a: i32, _: *const c_char) 
 #[no_mangle]
 pub extern "C" fn sp_webview_browser_file_drop(id: i32, callback: Option<file_drop::Callback>) -> i32 {
     let Some(w) = window(id) else { return 0 };
-    if callback.is_some() && (w.drops.get() || w.disable_javascript) {
+    if w.composition_enabled || (callback.is_some() && (w.drops.get() || w.disable_javascript)) {
         return 0;
     }
     w.browser_file_drop.replace(callback.map(Rc::new));
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_composition_browser_file_drop(
+    id: i32,
+    callback: Option<file_drop::Callback>,
+) -> i32 {
+    let Some(w) = window(id) else { return 0 };
+    if !w.composition_enabled || (callback.is_some() && (w.drops.get() || w.disable_javascript)) {
+        return 0;
+    }
+    if let Some(callback) = callback {
+        let previous = w.browser_file_drop.replace(Some(Rc::new(callback)));
+        if let Some(base) = w.controller() {
+            if composition_drop::enable(&w, &base).is_err() {
+                w.browser_file_drop.replace(previous);
+                return 0;
+            }
+        }
+    } else {
+        w.browser_file_drop.take();
+        composition_drop::cancel(&w);
+        if !w.composition_drop_busy.get() {
+            drop(w.composition_drop.take());
+        }
+    }
     1
 }
 
@@ -772,6 +810,7 @@ unsafe fn attach(
     let w = Rc::new(Window {
         id,
         hwnd: HWND(parent as _),
+        composition_enabled: composition,
         url: HSTRING::from_wide(url.as_wide()),
         script: HSTRING::from_wide(script.as_wide()),
         user_agent,
@@ -980,6 +1019,11 @@ unsafe fn install_composition(
     }
     w.composition.replace(Some(surface));
     w.composition_input.replace(Some(input.clone()));
+    w.controller.replace(Some(base.clone()));
+    if w.browser_file_drop.borrow().is_some() {
+        composition_drop::enable(w, base)
+            .map_err(|_| "WebView2 composition browser file drop initialization failed")?;
+    }
     events::install(w, env, base.clone())?;
     if w.active() {
         input.focus_if_current();
