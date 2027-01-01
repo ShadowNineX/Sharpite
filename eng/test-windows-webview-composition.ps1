@@ -45,7 +45,7 @@ if ($PngMask) {
     }
     $env:INCLUDE += ";$kitInclude/cppwinrt"
     $options = @('/DSHARPITE_PNG_MASK', '/bigobj')
-    $libraries = @('windowsapp.lib', 'coremessaging.lib', 'windowscodecs.lib', 'd3d11.lib', 'd2d1.lib')
+    $libraries = @('windowsapp.lib', 'coremessaging.lib', 'windowscodecs.lib', 'd3d11.lib', 'd2d1.lib', 'comctl32.lib')
 }
 Push-Location -LiteralPath $probe
 try {

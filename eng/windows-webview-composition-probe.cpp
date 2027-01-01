@@ -7,8 +7,10 @@
 #ifdef SHARPITE_PNG_MASK
 #include <DispatcherQueue.h>
 #include <UIAutomationCore.h>
+#include <commctrl.h>
 #include <d2d1_1.h>
 #include <d3d11.h>
+#include <windowsx.h>
 #include <windows.ui.composition.interop.h>
 #include <wincodec.h>
 #include <winrt/Windows.Foundation.h>
@@ -500,7 +502,61 @@ void ExpectMaskHits(const FixtureWindow& fixture, bool shaped)
     });
 }
 
-void VerifyMaskedMouseInput(const BrowserView& browser)
+class MouseMessageRoute {
+public:
+    MouseMessageRoute(HWND window, ICoreWebView2CompositionController& controller) : window(window), controller(controller)
+    {
+        Win32(SetWindowSubclass(window, RouteMessage, SubclassId, reinterpret_cast<DWORD_PTR>(this)) != FALSE,
+            "Attach host mouse router");
+    }
+
+    ~MouseMessageRoute() { RemoveWindowSubclass(window, RouteMessage, SubclassId); }
+
+    void ExpectForwarded(UINT count) const
+    {
+        Check(firstFailure, "Forward native mouse message");
+        if (forwarded != count) throw std::runtime_error("Unexpected number of forwarded host mouse messages");
+    }
+
+    static void ExpectDetached(HWND window)
+    {
+        DWORD_PTR context{};
+        if (GetWindowSubclass(window, RouteMessage, SubclassId, &context))
+            throw std::runtime_error("The host mouse router remained attached after teardown");
+    }
+
+private:
+    static LRESULT CALLBACK RouteMessage(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR context)
+    {
+        if (message != WM_MOUSEMOVE && message != WM_LBUTTONDOWN && message != WM_LBUTTONUP &&
+            message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL && message != WM_MOUSELEAVE)
+            return DefSubclassProc(window, message, wp, lp);
+
+        auto& self = *reinterpret_cast<MouseMessageRoute*>(context);
+        POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        UINT32 data = 0;
+        if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+            if (!ScreenToClient(window, &point)) {
+                self.firstFailure = E_FAIL;
+                return 0;
+            }
+            data = static_cast<UINT32>(GET_WHEEL_DELTA_WPARAM(wp));
+        }
+        auto result = self.controller.SendMouseInput(static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(message),
+            static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(GET_KEYSTATE_WPARAM(wp)), data, point);
+        if (FAILED(result) && SUCCEEDED(self.firstFailure)) self.firstFailure = result;
+        self.forwarded++;
+        return 0;
+    }
+
+    static constexpr UINT_PTR SubclassId = 1;
+    HWND window;
+    ICoreWebView2CompositionController& controller;
+    HRESULT firstFailure = S_OK;
+    UINT forwarded = 0;
+};
+
+void VerifyMaskedMouseInput(const FixtureWindow& fixture, const BrowserView& browser)
 {
     const wchar_t* setup = LR"js(
         (() => {
@@ -508,30 +564,65 @@ void VerifyMaskedMouseInput(const BrowserView& browser)
             button.type = 'button';
             button.textContent = 'Input probe';
             button.style.cssText = 'position:fixed;left:40%;top:8%;width:20%;height:28%';
-            window.maskClicks = 0;
-            button.addEventListener('click', event => {
-                if (event.isTrusted && event.button === 0) window.maskClicks++;
-            });
             document.body.append(button);
+            const events = [];
+            for (const kind of ['pointermove', 'pointerdown', 'pointerup', 'click', 'wheel']) {
+                document.addEventListener(kind, event => {
+                    events.push({ kind, trusted: event.isTrusted, hit: event.target === button,
+                        x: event.clientX, y: event.clientY, buttons: event.buttons, delta: event.deltaY });
+                });
+            }
+            window.maskInputEvents = events;
+            window.checkMaskInput = (x, y) => {
+                const tolerance = devicePixelRatio;
+                const inside = event => event.trusted && event.hit &&
+                    Math.abs(event.x * devicePixelRatio - x) <= tolerance &&
+                    Math.abs(event.y * devicePixelRatio - y) <= tolerance;
+                const moves = events.filter(event => event.kind === 'pointermove');
+                const stages = events.filter(event => event.kind !== 'pointermove');
+                return moves.some(inside) && stages.every(inside) &&
+                    stages.map(event => event.kind).join() === 'pointerdown,pointerup,click,wheel' &&
+                    stages[0].buttons === 1 && stages[1].buttons === 0 && stages[3].delta > 0;
+            };
             return document.elementFromPoint(innerWidth / 2, innerHeight * 0.22) === button;
         })()
     )js";
     if (ExecuteScript(browser.page.Get(), setup) != L"true")
         throw std::runtime_error("The DOM button did not occupy the controller-local click position");
 
-    // The middle third of the owned composition visual has PNG alpha 128.
-    // These calls address its controller directly without moving the system pointer.
+    auto sendToHitTarget = [&](POINT client, HWND expected, bool wheel) {
+        POINT screen = client;
+        Win32(ClientToScreen(fixture.window, &screen) != FALSE, "Map fixture input point to the desktop");
+        HWND target = WindowFromPhysicalPoint(screen);
+        if (target != expected) throw std::runtime_error("The fixture input point did not hit its expected owned window");
+        LPARAM local = MAKELPARAM(client.x, client.y);
+        SendMessageW(target, WM_MOUSEMOVE, 0, local);
+        SendMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, local);
+        SendMessageW(target, WM_LBUTTONUP, 0, local);
+        if (wheel)
+            SendMessageW(target, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
+    };
+
     POINT inside{Width / 2, 33};
-    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
-        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, inside), "Forward mouse move");
-    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
-        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, 0, inside), "Forward mouse down");
-    Check(browser.composition->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
-        COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, inside), "Forward mouse up");
-    WaitFor("one trusted DOM click in the masked WebView", [&] {
-        return ExecuteScript(browser.page.Get(), L"window.maskClicks") == L"1";
-    });
-    std::cout << "PASS: the half-alpha DOM button received one trusted controller-local click\n";
+    {
+        MouseMessageRoute route(fixture.window, *browser.composition.Get());
+        // Send only to the fixture's hit-tested HWNDs. The system pointer stays in place.
+        sendToHitTarget({Width / 6, 33}, fixture.backdrop, false);
+        route.ExpectForwarded(0);
+        sendToHitTarget(inside, fixture.window, true);
+        route.ExpectForwarded(4);
+    }
+    MouseMessageRoute::ExpectDetached(fixture.window);
+    auto check = std::format(L"window.checkMaskInput({}, {})", inside.x, inside.y);
+    try {
+        WaitFor("the trusted DOM click and wheel at the masked host coordinates", [&] {
+            return ExecuteScript(browser.page.Get(), check.c_str()) == L"true";
+        });
+    } catch (const std::exception&) {
+        std::wcerr << L"Observed masked input: " << ExecuteScript(browser.page.Get(), L"window.maskInputEvents") << L'\n';
+        throw;
+    }
+    std::cout << "PASS: the HWND router delivered one trusted click and a signed wheel event at the half-alpha DOM button\n";
 }
 
 void VerifyAutomationProvider(const BrowserView& browser)
@@ -609,7 +700,7 @@ void ProbeMask(const wchar_t* profile)
     ApplyMaskHitRegion(fixture.window, image);
     ExpectMaskHits(fixture, true);
     std::cout << "PASS: zero-alpha points hit the owned backdrop while translucent and opaque points hit the browser host\n";
-    VerifyMaskedMouseInput(browser);
+    VerifyMaskedMouseInput(fixture, browser);
     VerifyAutomationProvider(browser);
     SetRed(browser.page.Get());
     ExpectPixels(sampler, "PNG top row alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
@@ -618,6 +709,16 @@ void ProbeMask(const wchar_t* profile)
     ExpectPixels(sampler, "PNG bottom row alpha applied after a live DOM update", [](auto left, auto middle, auto right) {
         return Near(left, RGB(255, 0, 0)) && Near(middle, RGB(0, 0, 255)) && Near(right, RGB(128, 0, 127));
     }, Height * 3 / 4);
+
+    Check(browser.controller->put_IsVisible(FALSE), "Hide masked controller");
+    ExpectPixels(sampler, "hidden masked controller exposes the backdrop", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 255)) && Near(middle, RGB(0, 0, 255)) && Near(right, RGB(0, 0, 255));
+    }, Height * 2 / 5);
+    Check(browser.controller->put_IsVisible(TRUE), "Show masked controller");
+    ExpectPixels(sampler, "reshown controller restores its mask", [](auto left, auto middle, auto right) {
+        return Near(left, RGB(0, 0, 255)) && Near(middle, RGB(128, 0, 127)) && Near(right, RGB(255, 0, 0));
+    }, Height * 2 / 5);
+
     root.Children().Remove(masked);
     root.Children().InsertAtTop(content);
     Win32(SetWindowRgn(fixture.window, nullptr, TRUE) != 0, "Clear mask region");
