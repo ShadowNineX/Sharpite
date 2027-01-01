@@ -12,7 +12,7 @@ internal sealed partial class WindowsFrame
     internal bool SetShape(ReadOnlySpan<DesktopRect> rectangles)
     {
         var target = Handle;
-        if (target.IsNull || IsNativeChild || changingShape) return false;
+        if (target.IsNull || IsNativeChild || CompositionMask || changingShape) return false;
 
         changingShape = true;
         HRGN region = default;

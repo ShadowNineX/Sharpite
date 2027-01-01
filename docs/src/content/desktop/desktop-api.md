@@ -280,6 +280,24 @@ await window.SetWindowsShapeAsync([]); // Restore the rectangular window.
 
 Coordinates stay fixed as the window moves, resizes or changes DPI. The region can clip the native frame. Use a borderless window to draw controls inside the region. The method returns whether Windows accepted the update.
 
+### Apply a PNG alpha mask on Windows
+
+Opt in when you configure a borderless, top-level WebView2 window. Supply an optional startup PNG path relative to the application base directory. The mask stretches over the client area on resize. Zero-alpha pixels pass pointer hits to the window below, and translucent pixels blend with the desktop and still receive input.
+
+```csharp
+var preview = app.OpenWindow("preview", window => window
+    .Borderless()
+    .UseWindowsMask("masks/preview.png"));
+
+// After the preview window is ready:
+await preview.SetWindowsMaskAsync("masks/compact.png");
+await preview.SetWindowsMaskAsync(null); // Remove the alpha mask.
+```
+
+Deploy PNG files next to the executable at the configured paths. Masks can be up to 4,096 pixels on either axis and 8 MiB on disk. A shape with too many separate hit regions is rejected. Use `UseWindowsMask()` to open a composition-enabled window without an initial mask. Apply updates from trusted C# after the window is ready. A missing, invalid or unsupported replacement returns `false` and leaves the existing mask in place.
+
+PNG masking requires Windows 10 version 1903 or later and the Windows system backend. It uses its own drawing and input region, so that window cannot also use `SetWindowsShapeAsync`, whole-window cursor passthrough, native menus, backdrops or native decorations. WebView2 browser file-drop mode and native CSS non-client regions require a regular WebView2 window.
+
 ### Shape a Linux window on X11
 
 From trusted C#, use `SetLinuxShapeAsync` on a borderless GTK 3 system-webview window. Pass up to 1,024 rectangles in window-relative logical pixels. The shape clips both drawing and pointer input. Pass an empty list to restore the full window. The method returns `false` on Wayland or if a scaled rectangle exceeds the X11 coordinate range.

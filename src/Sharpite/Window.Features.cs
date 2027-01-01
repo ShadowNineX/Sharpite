@@ -371,6 +371,8 @@ public sealed partial class Window
 
     private bool ApplyFeature(Feature kind, int value, string text)
     {
+        if (kind == Feature.Backdrop && Options.WindowsMaskEnabled)
+            return value == (int)WindowBackdrop.None;
         if (OperatingSystem.IsMacOS() && kind == Feature.Backdrop)
             text = ((int)Options.MacMaterial).ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (OperatingSystem.IsLinux() && kind is Feature.Progress or Feature.ProgressPaused or Feature.ProgressError or Feature.Badge)

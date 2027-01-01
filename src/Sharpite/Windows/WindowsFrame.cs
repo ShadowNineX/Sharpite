@@ -46,16 +46,19 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal bool FocusDismissalArmed { get; set; }
     internal uint PendingEscape { get; set; }
     internal bool Decorated { get; private set; }
+    internal bool CompositionMask { get; }
     internal bool Fullscreen { get; private set; }
     internal bool Resizable { get; private set; } = true;
     internal HACCEL Accelerators { get; set; }
     internal WindowsCursorAppearanceState CursorAppearance { get; } = new(WindowsCursorAppearance.LoadSystemCursor);
 
-    internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme, WindowsFramePalette? palette = null)
+    internal WindowsFrame(int id, bool transparent, bool borderless, TitleBarTheme theme, WindowsFramePalette? palette = null,
+        bool compositionMask = false)
     {
         Id = id;
         this.transparent = transparent;
         Decorated = !borderless;
+        CompositionMask = compositionMask;
         this.theme = theme;
         framePalette = palette;
     }
@@ -95,8 +98,9 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
         height = PInvoke.MulDiv(height, dpi, 96);
         var style = (WINDOW_STYLE)DecorationStyle((int)WINDOW_STYLE.WS_OVERLAPPEDWINDOW, Decorated);
         if (chromium) style |= WINDOW_STYLE.WS_CLIPCHILDREN;
+        var extended = CompositionMask ? WINDOW_EX_STYLE.WS_EX_NOREDIRECTIONBITMAP : 0;
         fixed (char* cls = "SharpiteWindow", caption = title)
-            Handle = PInvoke.CreateWindowEx(0, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, owner, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
+            Handle = PInvoke.CreateWindowEx(extended, cls, caption, style, PInvoke.CW_USEDEFAULT, PInvoke.CW_USEDEFAULT, width, height, owner, default, (HINSTANCE)PInvoke.GetModuleHandle((PCWSTR)default), (void*)(nint)Id);
         if ((nint)Handle == 0) return false;
         if (WindowsIcons.CurrentLarge != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)1, (LPARAM)WindowsIcons.CurrentLarge);
         if (WindowsIcons.CurrentSmall != 0) PInvoke.SendMessage(Handle, PInvoke.WM_SETICON, (WPARAM)(nuint)0, (LPARAM)WindowsIcons.CurrentSmall);
@@ -106,7 +110,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
             if (PInvoke.GetMonitorInfo(PInvoke.MonitorFromWindow(Handle, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY), ref m))
                 PInvoke.SetWindowPos(Handle, default, m.rcWork.left + Math.Max(0, (m.rcWork.right - m.rcWork.left - width) / 2), m.rcWork.top + Math.Max(0, (m.rcWork.bottom - m.rcWork.top - height) / 2), width, height, Reframe);
         }
-        if (transparent)
+        if (transparent && !CompositionMask)
         {
             ApplyGlassMargins();
             HRGN region = PInvoke.CreateRectRgn(0, 0, -1, -1);
@@ -173,6 +177,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     {
         if (Handle.IsNull) return false;
         if (ignoringCursor == ignore) return true;
+        if (CompositionMask) return false;
         // A layered, transparent top-level HWND passes hit testing through the
         // entire window, including browser child windows on other UI threads.
         const int flags = (int)(WINDOW_EX_STYLE.WS_EX_LAYERED | WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
@@ -246,7 +251,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     private bool SetDecorations(bool decorated)
     {
-        if (Handle.IsNull || shadowTransition) return false;
+        if (Handle.IsNull || shadowTransition || (CompositionMask && decorated)) return false;
         if (Decorated == decorated) return true;
         if (Fullscreen)
         {
@@ -296,7 +301,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
     internal bool SetShadow(bool enabled, Func<HWND, bool> ownsTarget)
     {
         HWND target = Handle;
-        if (target.IsNull || IsNativeChild || shadowTransition || fullscreenTransition || !ownsTarget(target)) return false;
+        if (target.IsNull || IsNativeChild || CompositionMask || shadowTransition || fullscreenTransition || !ownsTarget(target)) return false;
         if (shadow == enabled) return true;
 
         var previous = shadow;
@@ -355,7 +360,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     private void ApplyGlassMargins()
     {
-        if (!transparent) return;
+        if (!transparent || CompositionMask) return;
         int margin = Decorated && !Fullscreen ? -1 : 0;
         MARGINS margins = new() { cxLeftWidth = margin, cxRightWidth = margin, cyTopHeight = margin, cyBottomHeight = margin };
         PInvoke.DwmExtendFrameIntoClientArea(Handle, &margins);
@@ -435,7 +440,14 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal LRESULT? HandleMessage(uint msg, WPARAM wp, LPARAM lp)
     {
-        if (msg == PInvoke.WM_SETCURSOR) return WindowsCursorAppearance.HandleSetCursor(this, wp, lp);
+        if (msg == PInvoke.WM_SETCURSOR)
+        {
+            var cursor = WindowsCursorAppearance.HandleSetCursor(this, wp, lp);
+            if (cursor is null && CompositionMask && unchecked((ushort)(nint)lp) == PInvoke.HTCLIENT &&
+                (nint)(nuint)wp == (nint)Handle && Native.sp_webview_composition_cursor(Id) != 0)
+                return (LRESULT)1;
+            return cursor;
+        }
         if (msg == PInvoke.WM_WINDOWPOSCHANGING && (nint)lp != 0) KeepWindowAtBottom(ref *(WINDOWPOS*)(nint)lp);
         if (msg == PInvoke.WM_SYSCOMMAND && BlocksCaptionCommand((uint)(nuint)wp)) return (LRESULT)0;
         if ((msg == PInvoke.WM_SETTINGCHANGE || msg == PInvoke.WM_THEMECHANGED) && Decorated) ApplyTheme(theme);
@@ -491,7 +503,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
                 return (LRESULT)(nint)(left ? PInvoke.HTBOTTOMLEFT : right ? PInvoke.HTBOTTOMRIGHT : PInvoke.HTBOTTOM);
             return (LRESULT)(nint)(left ? PInvoke.HTLEFT : right ? PInvoke.HTRIGHT : PInvoke.HTCLIENT);
         }
-        if (msg == PInvoke.WM_ERASEBKGND && TryPaintClientBackground((HDC)(nint)(nuint)wp))
+        if (msg == PInvoke.WM_ERASEBKGND && (CompositionMask || TryPaintClientBackground((HDC)(nint)(nuint)wp)))
             return (LRESULT)1;
         if (msg == PInvoke.WM_ERASEBKGND && transparent)
         {

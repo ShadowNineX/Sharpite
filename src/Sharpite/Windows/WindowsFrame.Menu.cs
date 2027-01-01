@@ -13,6 +13,7 @@ internal sealed partial class WindowsFrame
 
     internal bool ReplaceMenu(string items)
     {
+        if (CompositionMask) return false;
         var (menu, accelerators) = WindowsMenu.Create(items, true);
         if (menu == 0) return false;
 

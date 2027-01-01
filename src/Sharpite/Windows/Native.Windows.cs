@@ -23,6 +23,7 @@ internal enum WebView2StartOptions
     EnablePasswordAutosave = 4096,
     DisableNonClientRegions = 8192,
     EnableNonClientRegions = 16384,
+    CompositionMask = 32768,
     NonClientRegions = DisableNonClientRegions | EnableNonClientRegions,
 }
 

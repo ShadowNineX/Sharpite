@@ -234,6 +234,7 @@ pub(super) unsafe fn install(
             return Err("WebView2 did not retain the requested native CSS drag region setting");
         }
     } else if w.borderless
+        && w.composition_input.borrow().is_none()
         && (url.starts_with("https://sharpite.localhost/") || url.starts_with("http://127.0.0.1:"))
     {
         let _ = web

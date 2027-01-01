@@ -10,6 +10,8 @@ use windows::core::{Interface, Result, BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWS
 use windows::Win32::Foundation::*;
 
 mod assets;
+mod composition;
+mod composition_input;
 #[cfg(all(feature = "windows-devtools-fixture", debug_assertions))]
 mod devtools_fixture;
 mod events;
@@ -44,6 +46,7 @@ thread_local! {
     static EVENTS: Cell<sp_event_fn> = const { Cell::new(None) };
     static ASSETS: Cell<sp_asset_fn> = const { Cell::new(None) };
     static UPLOADS: Cell<sp_upload_fn> = const { Cell::new(None) };
+    static PREPARED_ALPHA_MASKS: RefCell<BTreeMap<i32, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 #[derive(Default)]
@@ -70,6 +73,10 @@ struct Window {
     browser_file_drop: RefCell<Option<Rc<file_drop::Callback>>>,
     bounds: Cell<RECT>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
+    composition: RefCell<Option<composition::Surface>>,
+    composition_busy: Cell<bool>,
+    composition_deferred_close: RefCell<Option<ICoreWebView2Controller>>,
+    composition_input: RefCell<Option<Rc<composition_input::Route>>>,
     web: RefCell<Option<ICoreWebView2>>,
     handlers: Cell<events::Handlers>,
     escape: transient_escape::Callback,
@@ -178,12 +185,24 @@ pub unsafe extern "C" fn sp_webview_detach(id: i32) {
     let Some(w) = WINDOWS.with_borrow_mut(|m| m.remove(&id)) else {
         return;
     };
+    detach_controller(&w);
+}
+
+unsafe fn detach_controller(w: &Window) {
     drop(w.requests.take());
+    let input = w.composition_input.take();
+    let _operation = input.as_ref().map(|_| composition::Operation::begin());
+    if let Some(input) = input {
+        input.detach();
+    }
     let controller = w.controller.take();
     if let (Some(web), Some(c)) = (w.web.take(), &controller) {
         w.handlers.get().detach(&web, c);
     }
-    if let Some(c) = controller {
+    drop(w.composition.take());
+    if w.composition_busy.get() {
+        w.composition_deferred_close.replace(controller);
+    } else if let Some(c) = controller {
         let _ = c.Close();
     }
 }
@@ -197,11 +216,51 @@ pub unsafe extern "C" fn sp_webview_bounds(id: i32, moved: i32, width: i32, heig
         ..Default::default()
     });
     if let Some(c) = w.controller() {
-        let _ = if moved != 0 {
+        let changed = if moved != 0 {
             c.NotifyParentWindowPositionChanged()
         } else {
             c.SetBounds(w.bounds.get())
         };
+        if changed.is_ok() {
+            let _ = composition::with_surface(&w, |surface| surface.resize(w.bounds.get()));
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_prepare_alpha_mask(id: i32, png: *const u8, len: usize) -> i32 {
+    if id <= 0
+        || png.is_null()
+        || !(1..=composition::MAX_PNG_BYTES).contains(&len)
+        || window(id).is_some()
+    {
+        return 0;
+    }
+    PREPARED_ALPHA_MASKS.with_borrow_mut(|masks| {
+        let std::collections::btree_map::Entry::Vacant(slot) = masks.entry(id) else {
+            return 0;
+        };
+        slot.insert(std::slice::from_raw_parts(png, len).to_vec());
+        1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sp_webview_cancel_alpha_mask(id: i32) {
+    PREPARED_ALPHA_MASKS.with_borrow_mut(|masks| masks.remove(&id));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sp_webview_composition_cursor(id: i32) -> i32 {
+    let input = window(id).and_then(|window| window.composition_input.borrow().clone());
+    input.is_some_and(|input| input.set_cursor()) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn sp_webview_composition_shutdown() {
+    if WINDOWS.with_borrow(BTreeMap::is_empty) {
+        PREPARED_ALPHA_MASKS.with_borrow_mut(BTreeMap::clear);
+        composition::shutdown();
     }
 }
 
@@ -401,6 +460,7 @@ const ATTACH_DISABLE_PASSWORD_AUTOSAVE: i32 = 1 << 11;
 const ATTACH_ENABLE_PASSWORD_AUTOSAVE: i32 = 1 << 12;
 const ATTACH_DISABLE_NON_CLIENT_REGIONS: i32 = 1 << 13;
 const ATTACH_ENABLE_NON_CLIENT_REGIONS: i32 = 1 << 14;
+const ATTACH_COMPOSITION: i32 = 1 << 15;
 const ATTACH_SWIPE_NAVIGATION: i32 = ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_SWIPE_NAVIGATION;
 const ATTACH_PASSWORD_AUTOSAVE: i32 = ATTACH_DISABLE_PASSWORD_AUTOSAVE | ATTACH_ENABLE_PASSWORD_AUTOSAVE;
 const ATTACH_NON_CLIENT_REGIONS: i32 = ATTACH_DISABLE_NON_CLIENT_REGIONS | ATTACH_ENABLE_NON_CLIENT_REGIONS;
@@ -415,12 +475,15 @@ const ATTACH_KNOWN_FLAGS: i32 = ATTACH_SSO
     | ATTACH_UNIQUE_PRIVATE_PROFILE
     | ATTACH_SWIPE_NAVIGATION
     | ATTACH_PASSWORD_AUTOSAVE
-    | ATTACH_NON_CLIENT_REGIONS;
+    | ATTACH_NON_CLIENT_REGIONS
+    | ATTACH_COMPOSITION;
 
 fn valid_attach_flags(flags: i32) -> bool {
     let incompatible = ATTACH_SSO | ATTACH_IN_PRIVATE;
+    let composition_non_client = ATTACH_COMPOSITION | ATTACH_ENABLE_NON_CLIENT_REGIONS;
     flags & !ATTACH_KNOWN_FLAGS == 0
         && flags & incompatible != incompatible
+        && flags & composition_non_client != composition_non_client
         && flags & ATTACH_SWIPE_NAVIGATION != ATTACH_SWIPE_NAVIGATION
         && flags & ATTACH_PASSWORD_AUTOSAVE != ATTACH_PASSWORD_AUTOSAVE
         && flags & ATTACH_NON_CLIENT_REGIONS != ATTACH_NON_CLIENT_REGIONS
@@ -444,7 +507,10 @@ fn private_webview_options_exclude_primary_account_sso() {
         ATTACH_IN_PRIVATE | ATTACH_UNIQUE_PRIVATE_PROFILE
     ));
     assert!(!valid_attach_flags(ATTACH_UNIQUE_PRIVATE_PROFILE));
-    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 15)));
+    assert!(valid_attach_flags(ATTACH_IN_PRIVATE | ATTACH_COMPOSITION));
+    assert!(valid_attach_flags(ATTACH_COMPOSITION | ATTACH_DISABLE_NON_CLIENT_REGIONS));
+    assert!(!valid_attach_flags(ATTACH_COMPOSITION | ATTACH_ENABLE_NON_CLIENT_REGIONS));
+    assert!(!valid_attach_flags(ATTACH_IN_PRIVATE | (1 << 16)));
     assert!(valid_attach_flags(ATTACH_DISABLE_SWIPE_NAVIGATION | ATTACH_ENABLE_PASSWORD_AUTOSAVE));
     assert!(!valid_attach_flags(ATTACH_SWIPE_NAVIGATION));
     assert!(!valid_attach_flags(ATTACH_PASSWORD_AUTOSAVE));
@@ -675,6 +741,10 @@ unsafe fn attach(
     {
         return 0;
     }
+    let composition = flags & ATTACH_COMPOSITION != 0;
+    let initial_mask = composition
+        .then(|| PREPARED_ALPHA_MASKS.with_borrow_mut(|masks| masks.remove(&id)))
+        .flatten();
     let sso = flags & ATTACH_SSO != 0;
     let private_profile = if flags & ATTACH_UNIQUE_PRIVATE_PROFILE != 0 {
         let Ok(id) = GUID::new() else {
@@ -746,6 +816,16 @@ unsafe fn attach(
                     return Ok(());
                 }
             };
+            if composition {
+                if let Err(error) = create_composition_controller(&w, &env, fixed, initial_mask) {
+                    w.init_error(
+                        fixed,
+                        "WebView2 composition controller creation failed",
+                        error.code(),
+                    );
+                }
+                return Ok(());
+            }
             let target = w.clone();
             let keep = env.clone();
             let on_ready = wv::CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -777,11 +857,7 @@ unsafe fn attach(
             ));
             let creation = if w.in_private {
                 env.cast::<ICoreWebView2Environment10>().and_then(|env| {
-                    let options = env.CreateCoreWebView2ControllerOptions()?;
-                    options.SetIsInPrivateModeEnabled(true)?;
-                    if let Some(name) = &w.private_profile {
-                        options.SetProfileName(name)?;
-                    }
+                    let options = private_controller_options(&w, &env)?;
                     env.CreateCoreWebView2ControllerWithOptions(w.hwnd, &options, &on_ready)
                 })
             } else {
@@ -812,4 +888,101 @@ unsafe fn attach(
         return 0;
     }
     1
+}
+
+unsafe fn private_controller_options(
+    window: &Window,
+    env: &ICoreWebView2Environment10,
+) -> Result<ICoreWebView2ControllerOptions> {
+    let options = env.CreateCoreWebView2ControllerOptions()?;
+    options.SetIsInPrivateModeEnabled(true)?;
+    if let Some(name) = &window.private_profile {
+        options.SetProfileName(name)?;
+    }
+    Ok(options)
+}
+
+unsafe fn create_composition_controller(
+    w: &Rc<Window>,
+    env: &ICoreWebView2Environment,
+    fixed: bool,
+    initial_mask: Option<Vec<u8>>,
+) -> Result<()> {
+    let target = w.clone();
+    let keep = env.clone();
+    let on_ready = wv::CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(
+        move |result, controller| {
+            let controller = result
+                .and_then(|()| controller.ok_or_else(|| E_UNEXPECTED.into()))
+                .and_then(|composition| {
+                    composition
+                        .cast::<ICoreWebView2Controller>()
+                        .map(|base| (composition, base))
+                });
+            match controller {
+                Ok((composition, base)) if target.active() => {
+                    let _operation = composition::Operation::begin();
+                    if let Err(message) =
+                        install_composition(&target, &keep, &composition, &base, initial_mask)
+                    {
+                        if target.controller().is_some() {
+                            detach_controller(&target);
+                        } else {
+                            let _ = base.Close();
+                        }
+                        target.error(message);
+                    }
+                }
+                Ok((_, base)) => {
+                    let _ = base.Close();
+                }
+                Err(error) => target.init_error(
+                    fixed,
+                    "WebView2 composition controller failed",
+                    error.code(),
+                ),
+            }
+            Ok(())
+        },
+    ));
+    if w.in_private {
+        let env = env.cast::<ICoreWebView2Environment10>()?;
+        let options = private_controller_options(w, &env)?;
+        env.CreateCoreWebView2CompositionControllerWithOptions(w.hwnd, &options, &on_ready)
+    } else {
+        env.cast::<ICoreWebView2Environment3>()?
+            .CreateCoreWebView2CompositionController(w.hwnd, &on_ready)
+    }
+}
+
+unsafe fn install_composition(
+    w: &Rc<Window>,
+    env: &ICoreWebView2Environment,
+    controller: &ICoreWebView2CompositionController,
+    base: &ICoreWebView2Controller,
+    initial_mask: Option<Vec<u8>>,
+) -> std::result::Result<(), &'static str> {
+    let mut surface = composition::Surface::new(w.hwnd, controller, w.bounds.get())
+        .map_err(|_| "WebView2 composition surface initialization failed")?;
+    if let Some(png) = initial_mask {
+        surface
+            .set_mask(&png)
+            .map_err(|_| "WebView2 startup alpha mask failed")?;
+    }
+    if !w.active() {
+        return Err("The WebView2 composition window closed during initialization");
+    }
+    let input = composition_input::Route::install(w.id, w.hwnd, controller, base)
+        .map_err(|_| "WebView2 composition input initialization failed")?;
+    if !w.active() {
+        input.detach();
+        return Err("The WebView2 composition window closed during initialization");
+    }
+    w.composition.replace(Some(surface));
+    w.composition_input.replace(Some(input.clone()));
+    events::install(w, env, base.clone())?;
+    if w.active() {
+        input.focus_if_current();
+    }
+    Ok(())
 }

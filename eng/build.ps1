@@ -147,6 +147,7 @@ try {
             Invoke-DesktopCheck 'windows-caption-icon' { pwsh -NoProfile -File ./eng/test-windows-caption-icon.ps1 -Framework }
             Invoke-DesktopCheck 'windows-frame-palette' { pwsh -NoProfile -File ./eng/test-windows-frame-palette.ps1 -RuntimeIdentifier $rid }
             Invoke-DesktopCheck 'windows-window-shape' { pwsh -NoProfile -File ./eng/test-windows-window-shape-app.ps1 }
+            Invoke-DesktopCheck 'windows-window-mask' { pwsh -NoProfile -File ./eng/test-windows-window-mask.ps1 }
             Invoke-DesktopCheck 'windows-menu-visibility' { pwsh -NoProfile -File ./eng/test-windows-menu-visibility.ps1 }
             Invoke-DesktopCheck 'windows-window-policies' { pwsh -NoProfile -File ./eng/test-windows-window-policies.ps1 }
             Invoke-DesktopCheck 'windows-notification-permissions' { pwsh -NoProfile -File ./eng/test-windows-notification-permissions.ps1 }

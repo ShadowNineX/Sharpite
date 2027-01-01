@@ -20,6 +20,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     private static DPI_AWARENESS_CONTEXT previousDpi;
     private static volatile nint dispatcher;
     private static bool initialized, quitting, pumping;
+    private static bool compositionUsed;
     private static string? fixedWebView2Runtime;
     private static bool webView2SingleSignOn;
     private static int theme;
@@ -50,6 +51,8 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             {
                 WNDCLASSW cls = new()
                 {
+                    // Composition controllers receive Win32 double-click messages from the host.
+                    style = WNDCLASS_STYLES.CS_DBLCLKS,
                     lpfnWndProc = &WindowProc,
                     hInstance = (HINSTANCE)PInvoke.GetModuleHandle(default(PCWSTR)),
                     hCursor = PInvoke.LoadCursor(default(HINSTANCE), new PCWSTR((char*)32512)),
@@ -85,7 +88,9 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
             !WindowsNativeChild.IsValid(child.Parent))) return 0;
         var owner = nativeOwner != 0 ? (HWND)nativeOwner : ownerId == 0 ? default : Find(ownerId)?.Handle ?? default;
         if (ownerId != 0 && owner.IsNull) return 0;
-        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme, palette)
+        bool compositionMask = (webView2Options & WebView2StartOptions.CompositionMask) != 0;
+        if (compositionMask && (Chromium || nativeChild is not null || borderless == 0)) return 0;
+        var frame = new WindowsFrame(id, transparent != 0, borderless != 0, titleBarTheme, palette, compositionMask)
         {
             Dismissal = pendingDismissals.GetValueOrDefault(id)
         };
@@ -107,6 +112,7 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
                 if (Parent(id, out int w, out int h) == 0 || WindowsWebView.Attach(id, (nint)frame.Handle,
                     url, initJs, transparent, borderless, profile, w, h, fixedWebView2Runtime, webView2SingleSignOn,
                     webView2Options, userAgent) == 0) return 0;
+                compositionUsed |= compositionMask;
             }
             if (cooperativeOwner is { } capturedOwner &&
                 (!capturedOwner.Matches(frame.Handle) || !ReferenceEquals(Find(id), frame))) return 0;
@@ -212,6 +218,11 @@ internal static unsafe partial class WindowsHost // sonda-ignore: cs/unsafe-code
     {
         if (!initialized) return;
         Quit();
+        if (compositionUsed)
+        {
+            compositionUsed = false;
+            Native.sp_webview_composition_shutdown();
+        }
         var target = (HWND)Interlocked.Exchange(ref dispatcher, 0);
         if (!target.IsNull) PInvoke.DestroyWindow(target);
         WindowsIcons.Release();

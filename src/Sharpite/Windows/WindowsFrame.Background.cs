@@ -11,7 +11,7 @@ internal sealed unsafe partial class WindowsFrame // sonda-ignore: cs/unsafe-cod
 
     internal bool SetClientBackground(byte red, byte green, byte blue)
     {
-        if (Handle.IsNull || !InvalidateClient((nint)Handle, 0, true)) return false;
+        if (Handle.IsNull || CompositionMask || !InvalidateClient((nint)Handle, 0, true)) return false;
         clientBackgroundColor = (COLORREF)(uint)(red | (green << 8) | (blue << 16));
         return true;
     }
